@@ -37,7 +37,7 @@ export function forecastFact(forecast: ForecastSummary | null): Fact {
 	if (!forecast) {
 		return {
 			headline: 'No forecast yet',
-			detail: 'Ask the assistant to run this season’s forecast'
+			detail: 'Start a forecast from + New → Forecast'
 		};
 	}
 	if (forecast.status !== 'complete') {

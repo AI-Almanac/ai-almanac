@@ -2096,7 +2096,8 @@ export interface paths {
         get: operations["get_workspace_workspaces__workspace_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Workspace */
+        delete: operations["delete_workspace_workspaces__workspace_id__delete"];
         options?: never;
         head?: never;
         /** Describe Workspace */
@@ -2273,6 +2274,23 @@ export interface paths {
         /** Link Job */
         post: operations["link_job_workspaces__workspace_id__jobs_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink Job */
+        delete: operations["unlink_job_workspaces__workspace_id__jobs__job_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4177,6 +4195,11 @@ export interface components {
         JobOut: {
             /** Id */
             id: string;
+            /**
+             * Job Type
+             * @default benchmark
+             */
+            job_type: string;
             /** Dataset Id */
             dataset_id: string;
             /** Status */
@@ -4195,6 +4218,22 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Blend Name */
+            blend_name?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            /** Blend Params */
+            blend_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Season Year */
+            season_year?: number | null;
             /** Region Id */
             region_id?: string | null;
             /** Region Name */
@@ -10568,6 +10607,35 @@ export interface operations {
             };
         };
     };
+    delete_workspace_workspaces__workspace_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     describe_workspace_workspaces__workspace_id__patch: {
         parameters: {
             query?: never;
@@ -10947,6 +11015,38 @@ export interface operations {
                 "application/json": components["schemas"]["LinkJobIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceJobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_job_workspaces__workspace_id__jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

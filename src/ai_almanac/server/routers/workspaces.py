@@ -3,6 +3,7 @@
 POST /workspaces                                   create
 GET  /workspaces                                   list mine
 GET  /workspaces/{id}                              detail: settings, jobs + artifacts
+DELETE /workspaces/{id}                            delete workspace, keep jobs + ledger
 GET  /workspaces/{id}/summary                      season state, setup, latest forecast, headline skill
 GET  /workspaces/{id}/runs/{run}/skill-by-area     a benchmark run's skill per area, model, window
 GET  /workspaces/{id}/settings                     the workspace's defaults, e.g. its season
@@ -13,6 +14,7 @@ PATCH /workspaces/{id}/analyses/{turn_id}          rename an analysis; null clea
 PUT  /workspaces/{id}/analyses/{turn_id}/hidden    hide an analysis from the products list
 DELETE /workspaces/{id}/analyses/{turn_id}/hidden  show it again
 POST /workspaces/{id}/jobs                         link a job
+DELETE /workspaces/{id}/jobs/{job_id}              unlink a job from this workspace
 GET  /workspaces/{id}/addable-jobs                 the user's runs not in the workspace yet
 GET  /workspaces/{id}/artifacts                    artifacts with breadcrumbs
 GET  /workspaces/{id}/artifacts/{aid}/download     the file
@@ -40,6 +42,7 @@ from starlette.background import BackgroundTask
 from ai_almanac.server.auth import CurrentUser, require_workspaces
 
 from ..services import (
+    boundaries,
     follow_ups,
     ledger,
     skill_area_summaries,
@@ -314,6 +317,11 @@ async def describe_workspace(workspace: OwnedWorkspace, body: WorkspaceDescripti
     return _out(described)
 
 
+@router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workspace(workspace: OwnedWorkspace) -> None:
+    await workspaces.delete_workspace(workspace["id"], workspace["user_id"])
+
+
 @router.get("/{workspace_id}/summary", response_model=WorkspaceSummary)
 async def get_workspace_summary(workspace: OwnedWorkspace):
     """The facts above a workspace's results: season state, setup, latest forecast, skill."""
@@ -341,6 +349,8 @@ async def get_run_skill_by_area(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except skill_area_summaries.SkillByAreaError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except boundaries.BoundaryUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except skill_area_summaries.SkillMapsUnreadable as exc:
         raise HTTPException(
             status_code=500, detail=skill_area_summaries.SKILL_MAPS_UNREADABLE
@@ -524,6 +534,14 @@ async def link_job(workspace: OwnedWorkspace, body: LinkJobIn):
         await workspaces.link_job(workspace_id, body.job_id, added_by=added_by)
     except workspaces.UnreadableJob as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await _job_outs(workspace_id)
+
+
+@router.delete("/{workspace_id}/jobs/{job_id}", response_model=list[WorkspaceJobOut])
+async def unlink_job(workspace: OwnedWorkspace, job_id: str):
+    workspace_id = workspace["id"]
+    if not await workspaces.unlink_job(workspace_id, workspace["user_id"], job_id):
+        raise HTTPException(status_code=404, detail="Run not found in this workspace")
     return await _job_outs(workspace_id)
 
 

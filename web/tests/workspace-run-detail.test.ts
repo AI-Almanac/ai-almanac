@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import DeleteRun from '../src/lib/components/workspace/DeleteRun.svelte';
 import RunDetail from '../src/lib/components/workspace/RunDetail.svelte';
 import type { WorkspaceArtifact, WorkspaceJob } from '../src/lib/api';
 import type { Run } from '../src/lib/workspace/runs';
@@ -16,7 +17,12 @@ vi.mock('../src/lib/components/AllMetricsPanel.svelte', async () => ({
 	default: (await import('./fixtures/AllMetricsStub.svelte')).default
 }));
 
-const api = vi.hoisted(() => ({ getBlendSummary: vi.fn(), getJob: vi.fn(), cancelJob: vi.fn() }));
+const api = vi.hoisted(() => ({
+	getBlendSummary: vi.fn(),
+	getJob: vi.fn(),
+	getJobLogs: vi.fn(),
+	cancelJob: vi.fn()
+}));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return { ...actual, ...api };
@@ -189,6 +195,39 @@ describe('RunDetail for a finished benchmark', () => {
 		expect(progress.textContent).toContain('AIFS');
 		expect(progress.textContent).toContain('The observations could not be read.');
 		expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Edit settings & retry' })).toBeNull();
+	});
+
+	it('offers Edit settings & retry when onRetryRun is passed and toggles the fetched run log', async () => {
+		api.getJobLogs.mockReset().mockResolvedValue({ logs: 'Traceback: missing obs file\n' });
+		const onRetryRun = vi.fn();
+		const failedRun: Run = {
+			...finished,
+			jobs: [
+				benchmark({
+					id: 'bench-fail',
+					status: 'failed',
+					error: 'The observations could not be read.'
+				})
+			]
+		};
+		render(RunDetail, {
+			run: failedRun,
+			workspaceId: 'ws-1',
+			onOpenFile: vi.fn(),
+			onDownload: vi.fn(),
+			onRetryRun
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit settings & retry' }));
+		expect(onRetryRun).toHaveBeenCalledWith(failedRun);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show run log' }));
+		await waitFor(() => expect(api.getJobLogs).toHaveBeenCalledWith('bench-fail'));
+		expect(await screen.findByText(/Traceback: missing obs file/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Hide run log' }));
+		expect(screen.queryByText(/Traceback: missing obs file/)).toBeNull();
 	});
 });
 
@@ -244,5 +283,63 @@ describe('RunDetail when another run opens in its place', () => {
 		finishLoading({ id: 'bench-b', status: 'complete' });
 		expect(await screen.findByRole('tab', { name: 'Models and map' })).toBeTruthy();
 		expect(screen.queryByTestId('all-metrics')).toBeNull();
+	});
+});
+
+describe('DeleteRun', () => {
+	it('offers non-destructive Remove from workspace even when a stopped run cannot be deleted', async () => {
+		const onRemoveFromWorkspace = vi.fn().mockResolvedValue(undefined);
+		const sharedRun: Run = {
+			key: 'run-shared',
+			files: [],
+			jobs: [benchmark({ id: 'shared-1', status: 'complete', deletable: false })]
+		};
+		render(DeleteRun, {
+			run: sharedRun,
+			onDelete: vi.fn(),
+			onRemoveFromWorkspace
+		});
+
+		expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove from workspace' }));
+		expect(
+			screen.getByText(
+				'Remove this benchmark from this workspace? The run itself stays in your account.'
+			)
+		).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
+		expect(onRemoveFromWorkspace).toHaveBeenCalledWith(['shared-1']);
+	});
+
+	it('shows an inline error when removing from workspace fails and hides remove while running', async () => {
+		const onRemoveFromWorkspace = vi.fn().mockRejectedValue(new Error('network down'));
+		const stoppedRun: Run = {
+			key: 'run-owned',
+			files: [],
+			jobs: [benchmark({ id: 'owned-1', status: 'complete', deletable: true })]
+		};
+		const view = render(DeleteRun, {
+			run: stoppedRun,
+			onDelete: vi.fn(),
+			onRemoveFromWorkspace
+		});
+
+		expect(screen.getByRole('button', { name: 'Delete benchmark' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove from workspace' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
+
+		expect((await screen.findByRole('alert')).textContent).toContain('network down');
+
+		await view.rerender({
+			run: {
+				key: 'run-running',
+				files: [],
+				jobs: [benchmark({ id: 'running-1', status: 'running', deletable: true })]
+			},
+			onDelete: vi.fn(),
+			onRemoveFromWorkspace
+		});
+		expect(screen.queryByRole('button', { name: 'Remove from workspace' })).toBeNull();
 	});
 });

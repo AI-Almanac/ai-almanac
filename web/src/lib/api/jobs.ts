@@ -6,8 +6,22 @@ import { BASE_URL, request } from './core';
 export type JobStatus =
 	'queued' | 'starting' | 'running' | 'canceling' | 'canceled' | 'complete' | 'failed';
 
+export type JobBlendParams = {
+	forecast_years?: string | null;
+	obs_years?: string | null;
+	training_years?: string;
+	cv_holdout_years?: string;
+	true_holdout_years?: string | null;
+	formula_text?: string | null;
+	threshold_mm?: number | null;
+	cutoff_month_day?: string | null;
+	ref_onset_month_day?: string | null;
+	focus_area?: FocusAreaValue | null;
+};
+
 export type Job = {
 	id: string;
+	job_type?: 'benchmark' | 'blend' | 'forecast' | string;
 	status: JobStatus;
 	dataset_id: string;
 	model_name: string;
@@ -16,6 +30,13 @@ export type Job = {
 	model_dir?: string;
 	obs_dir?: string;
 	params?: JobParams;
+	blend_name?: string | null;
+	model_source_ids?: string[] | null;
+	blend_params?: JobBlendParams | null;
+	blend_id?: string | null;
+	forecast_model_ids?: string[] | null;
+	init_source?: string | null;
+	season_year?: number | null;
 	region_id?: string | null;
 	region_name?: string | null;
 	romp_region?: string | null;

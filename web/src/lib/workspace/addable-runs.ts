@@ -41,3 +41,20 @@ export function addableRunDetail(item: AddableRun): string {
 	const status = item.status.tone === 'complete' ? null : item.status.label;
 	return [item.kind, status, day].filter(Boolean).join(' · ');
 }
+
+/** The run's place from its jobs' scope, or null when none is set. */
+export function runPlace(run: Run): string | null {
+	for (const job of run.jobs) {
+		const place = job.scope?.place?.trim();
+		if (place) return place;
+	}
+	return null;
+}
+
+/** True when both the workspace place and the run's scope.place are non-empty and differ case-insensitively. */
+export function isDifferentPlace(run: Run, workspacePlace: string | null | undefined): boolean {
+	const target = workspacePlace?.trim();
+	const place = runPlace(run);
+	if (!target || !place) return false;
+	return place.toLowerCase() !== target.toLowerCase();
+}

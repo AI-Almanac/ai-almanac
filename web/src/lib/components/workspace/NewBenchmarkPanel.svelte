@@ -24,10 +24,11 @@
 	import {
 		attachFailure,
 		benchmarkStart,
-		benchmarkStartFromDraft,
-		latestBenchmarkJobIds
+		benchmarkStartNote,
+		latestBenchmarkJobIds,
+		resolveBenchmarkStart,
+		type BenchmarkStartSource
 	} from '$lib/workspace/setup-start';
-	import { draftIn } from '$lib/workspace/study-area';
 	import SetupPanel from './SetupPanel.svelte';
 
 	interface Props {
@@ -56,17 +57,12 @@
 	let parameterDefaults = $state<RompDefaults | null>(null);
 	let guardrails = $state<GuardrailThresholds | null>(null);
 	let startFrom = $state<BenchmarkStart | null>(null);
+	let startSource = $state<BenchmarkStartSource | null>(null);
 	let dataLoaded = $state(false);
 	let loadFailure = $state<string | null>(null);
 	let error = $state<string | null>(null);
 
-	const note = $derived(
-		draft
-			? 'Filled in by the assistant. Check it over and change anything before you run it.'
-			: startFrom
-				? 'Starts from this workspace’s most recent benchmark: its region, observations, models, area of interest and onset definition. Change anything before you run it.'
-				: null
-	);
+	const note = $derived(benchmarkStartNote(draft ? 'draft' : startSource));
 
 	/** The last benchmark's setup; a workspace without one, or one that cannot be read, starts blank. */
 	async function previousSetup(jobIds: string[]): Promise<BenchmarkStart | null> {
@@ -89,11 +85,14 @@
 		datasets = settled(fetchedDatasets, []);
 		parameterDefaults = settled(fetchedDefaults, null);
 		guardrails = settled(fetchedGuardrails, null);
-		const inWorkspaceArea = draftIn(area);
-		startFrom = draft
-			? benchmarkStartFromDraft(draft, datasets)
-			: (settled(previous, null) ??
-				(inWorkspaceArea ? benchmarkStartFromDraft(inWorkspaceArea, datasets) : null));
+		const resolved = resolveBenchmarkStart({
+			draft,
+			previous: settled(previous, null),
+			area,
+			datasets
+		});
+		startFrom = resolved?.start ?? null;
+		startSource = resolved?.source ?? null;
 		loadFailure = failureOf(fetchedRegions, fetchedDatasets);
 		dataLoaded = true;
 	}
@@ -102,6 +101,7 @@
 		// The form mounts again only once the retried choices are in, so it starts from them.
 		dataLoaded = false;
 		startFrom = null;
+		startSource = null;
 		loadFailure = null;
 		void loadChoices(latestBenchmarkJobIds(jobs));
 	}

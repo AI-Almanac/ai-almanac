@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Blend, ForecastModel } from '../src/lib/api';
+import ForecastForm from '../src/lib/components/forecast-setup/ForecastForm.svelte';
 import {
 	canSubmit,
 	forecastRequest,

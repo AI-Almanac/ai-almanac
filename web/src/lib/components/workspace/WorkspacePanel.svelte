@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { FocusAreaValue } from '$lib/api/jobs';
+	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import type { WorkspaceJob } from '$lib/api/workspaces';
 	import { overlay } from '$lib/workspace/overlay';
 	import { panelTitle, type OpenPanel } from '$lib/workspace/panels';
@@ -15,6 +16,10 @@
 		jobs: WorkspaceJob[];
 		/** Where the workspace works; a new run with nothing else to start from starts there. */
 		area?: FocusAreaValue | null;
+		/** The workspace's season; seeds onset dates for a new blend. */
+		season?: SeasonWindow | null;
+		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
+		workspacePlace?: string | null;
 		/** Runs were started from a panel; resolves once they are in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
 		loadAddableJobs: () => Promise<WorkspaceJob[]>;
@@ -26,6 +31,8 @@
 		open,
 		jobs,
 		area = null,
+		season = null,
+		workspacePlace = null,
 		onStarted,
 		loadAddableJobs,
 		onAddExisting,
@@ -41,11 +48,11 @@
 		{#if request.panel === 'benchmark_setup'}
 			<NewBenchmarkPanel {jobs} {area} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'blend_setup'}
-			<NewBlendPanel draft={request.draft} {area} {onStarted} onCancel={onClose} />
+			<NewBlendPanel {jobs} {area} {season} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'forecast_setup'}
 			<NewForecastPanel {jobs} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else}
-			<RunPicker load={loadAddableJobs} onAdd={onAddExisting} {onClose} />
+			<RunPicker load={loadAddableJobs} {workspacePlace} onAdd={onAddExisting} {onClose} />
 		{/if}
 	</div>
 {/key}

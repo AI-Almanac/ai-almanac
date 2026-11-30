@@ -1,9 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { WorkspaceJob } from '../src/lib/api';
 import RunPicker from '../src/lib/components/workspace/RunPicker.svelte';
-import { addableRunDetail, addableRuns, findAddableRuns } from '../src/lib/workspace/addable-runs';
+import {
+	addableRunDetail,
+	addableRuns,
+	findAddableRuns,
+	isDifferentPlace
+} from '../src/lib/workspace/addable-runs';
 import { workspaceJob } from './fixtures/workspace';
 
 function job(overrides: Partial<WorkspaceJob>): WorkspaceJob {
@@ -47,6 +52,25 @@ describe('runs that can be added', () => {
 		expect(findAddableRuns(runs, ' kiremt ').map((item) => item.run.key)).toEqual(['run-1']);
 		expect(findAddableRuns(runs, 'blend').map((item) => item.run.key)).toEqual(['blend-1']);
 		expect(findAddableRuns(runs, '')).toHaveLength(2);
+	});
+
+	it('flags a run whose place differs case-insensitively from the workspace place', () => {
+		const [ethiopia] = addableRuns([
+			job({ id: 'e-1', run_id: 'r-e', scope: { place: 'Ethiopia', years: null, lead_days: null } })
+		]);
+		const [india] = addableRuns([
+			job({ id: 'i-1', run_id: 'r-i', scope: { place: 'India', years: null, lead_days: null } })
+		]);
+		const [unscoped] = addableRuns([
+			job({ id: 'u-1', run_id: 'r-u', scope: { place: null, years: null, lead_days: null } })
+		]);
+
+		expect(isDifferentPlace(india.run, 'Ethiopia')).toBe(true);
+		expect(isDifferentPlace(ethiopia.run, 'ethiopia')).toBe(false);
+		expect(isDifferentPlace(ethiopia.run, '  ETHIOPIA  ')).toBe(false);
+		expect(isDifferentPlace(unscoped.run, 'Ethiopia')).toBe(false);
+		expect(isDifferentPlace(india.run, null)).toBe(false);
+		expect(isDifferentPlace(india.run, '   ')).toBe(false);
 	});
 });
 
@@ -104,5 +128,41 @@ describe('RunPicker', () => {
 
 		expect(onClose).toHaveBeenCalled();
 		expect(onAdd).not.toHaveBeenCalled();
+	});
+
+	it('marks runs from a different region with a badge and omits it for matching or unset places', async () => {
+		const mixed = [
+			job({
+				id: 'eth-1',
+				run_id: 'run-eth',
+				scope: { place: 'Ethiopia', years: null, lead_days: null }
+			}),
+			job({
+				id: 'ind-1',
+				run_id: 'run-ind',
+				scope: { place: 'India', years: null, lead_days: null }
+			}),
+			job({
+				id: 'any-1',
+				run_id: 'run-any',
+				model_name: 'graphcast',
+				scope: { place: null, years: null, lead_days: null }
+			})
+		];
+		render(RunPicker, {
+			load: async () => mixed,
+			onAdd: vi.fn(),
+			onClose: vi.fn(),
+			workspacePlace: 'Ethiopia'
+		});
+
+		const indiaRow = await screen.findByRole('button', { name: /India/ });
+		const ethiopiaRow = screen.getByRole('button', { name: /Ethiopia/ });
+		const unscopedRow = screen.getByRole('button', { name: /GraphCast/ });
+
+		const badge = within(indiaRow).getByText('Different region');
+		expect(badge.getAttribute('title')).toBe('This run is for India, outside Ethiopia');
+		expect(within(ethiopiaRow).queryByText('Different region')).toBeNull();
+		expect(within(unscopedRow).queryByText('Different region')).toBeNull();
 	});
 });

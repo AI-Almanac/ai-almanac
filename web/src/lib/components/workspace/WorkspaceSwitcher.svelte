@@ -10,12 +10,15 @@
 		onDescribe: (change: WorkspaceDescription) => Promise<void>;
 		/** Opens a workspace with nothing in it yet. */
 		onStartBlank: () => Promise<void>;
+		/** Deletes this workspace container; its runs and files stay in the user's account. */
+		onDelete?: () => Promise<void>;
 	}
 
-	let { workspace, onDescribe, onStartBlank }: Props = $props();
+	let { workspace, onDescribe, onStartBlank, onDelete }: Props = $props();
 
 	let open = $state(false);
 	let editing = $state(false);
+	let confirmingDelete = $state(false);
 	let opener = $state<HTMLButtonElement | null>(null);
 	let listed = $state<Workspace[] | null>(null);
 	let query = $state('');
@@ -29,6 +32,7 @@
 	function close() {
 		open = false;
 		editing = false;
+		confirmingDelete = false;
 	}
 
 	async function toggle() {
@@ -151,19 +155,56 @@
 					</ul>
 				{/if}
 				{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-				<div class="actions">
-					<button
-						type="button"
-						class="primary"
-						disabled={busy}
-						onclick={() => void run(onStartBlank)}
-					>
-						New workspace
-					</button>
-					<button type="button" class="quiet" onclick={startEditing}>
-						Rename this workspace
-					</button>
-				</div>
+				{#if confirmingDelete && onDelete}
+					<div class="confirm-delete">
+						<p class="muted">Delete this workspace? Its runs and files stay in your account.</p>
+						<div class="actions">
+							<button
+								type="button"
+								class="danger"
+								disabled={busy}
+								onclick={() => void run(onDelete)}
+							>
+								{busy ? 'Deleting…' : 'Yes, delete'}
+							</button>
+							<button
+								type="button"
+								class="quiet"
+								disabled={busy}
+								onclick={() => (confirmingDelete = false)}
+							>
+								Keep it
+							</button>
+						</div>
+					</div>
+				{:else}
+					<div class="actions">
+						<button
+							type="button"
+							class="primary"
+							disabled={busy}
+							onclick={() => void run(onStartBlank)}
+						>
+							New workspace
+						</button>
+						<button type="button" class="quiet" onclick={startEditing}>
+							Rename this workspace
+						</button>
+						{#if onDelete}
+							<button
+								type="button"
+								class="quiet danger-link"
+								disabled={busy}
+								onclick={() => {
+									problem = null;
+									confirmingDelete = true;
+								}}
+							>
+								Delete workspace
+							</button>
+						{/if}
+					</div>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -318,5 +359,29 @@
 		color: var(--color-accent);
 		font: inherit;
 		cursor: pointer;
+	}
+	.danger-link {
+		color: var(--color-danger);
+	}
+	.confirm-delete {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--color-border-subtle);
+	}
+	.danger {
+		padding: var(--space-1) var(--space-3);
+		border: 1px solid var(--color-danger);
+		border-radius: 0.4rem;
+		background: var(--color-surface);
+		color: var(--color-danger);
+		font: inherit;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.danger:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 </style>

@@ -42,6 +42,11 @@ export async function describeWorkspace(
 	});
 }
 
+/** Deletes the workspace container; its runs, files and provenance stay in the account. */
+export async function deleteWorkspace(id: string): Promise<void> {
+	await request<void>(`/workspaces/${id}`, { method: 'DELETE' });
+}
+
 export async function getWorkspace(id: string): Promise<WorkspaceDetail> {
 	return request<WorkspaceDetail>(`/workspaces/${id}`);
 }
@@ -63,6 +68,11 @@ export async function linkWorkspaceJob(
 		method: 'POST',
 		body: JSON.stringify({ job_id: jobId, origin })
 	});
+}
+
+/** Removes a job and its unshared files from this workspace; the job itself stays in the account. */
+export async function unlinkWorkspaceJob(id: string, jobId: string): Promise<WorkspaceJob[]> {
+	return request<WorkspaceJob[]>(`/workspaces/${id}/jobs/${jobId}`, { method: 'DELETE' });
 }
 
 /** The user's own benchmarks, blends and forecasts that are not in the workspace yet. */

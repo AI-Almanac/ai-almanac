@@ -210,6 +210,76 @@ async def touch(workspace_id: str) -> None:
         )
 
 
+async def delete_workspace(workspace_id: str, user_id: str) -> None:
+    """Delete a workspace and its conversation, follow-ups and item links.
+
+    Jobs, artifacts and provenance steps belong to the owner's account and append-only
+    ledger rather than any single workspace, so deleting a workspace leaves them intact.
+    """
+    from .chat_artifacts import delete_chat_figure_artifact
+
+    await require_workspace(workspace_id, user_id)
+    artifact_keys: list[str] = []
+    async with get_db() as conn:
+        await conn.execute(
+            tables.workspace_items.delete().where(
+                tables.workspace_items.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.workspace_analyses.delete().where(
+                tables.workspace_analyses.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.workspace_hidden_analyses.delete().where(
+                tables.workspace_hidden_analyses.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.follow_ups.delete().where(tables.follow_ups.c.workspace_id == workspace_id)
+        )
+        session_ids = list(
+            (
+                await conn.execute(
+                    sa.text(
+                        "SELECT id FROM chat_sessions"
+                        " WHERE user_id = :uid AND scope->>'kind' = :kind AND scope->>'key' = :key"
+                    ),
+                    {"uid": user_id, "kind": WORKSPACE_KIND, "key": workspace_id},
+                )
+            ).scalars()
+        )
+        if session_ids:
+            key_rows = await conn.execute(
+                sa.text(
+                    "SELECT storage_key FROM chat_artifacts WHERE session_id IN :sids"
+                ).bindparams(sa.bindparam("sids", expanding=True)),
+                {"sids": session_ids},
+            )
+            artifact_keys = [key for key in key_rows.scalars() if key]
+            await conn.execute(
+                sa.text("DELETE FROM chat_artifacts WHERE session_id IN :sids").bindparams(
+                    sa.bindparam("sids", expanding=True)
+                ),
+                {"sids": session_ids},
+            )
+            await conn.execute(
+                sa.text(
+                    "DELETE FROM chat_sessions WHERE id IN :sids AND user_id = :uid"
+                ).bindparams(sa.bindparam("sids", expanding=True)),
+                {"sids": session_ids, "uid": user_id},
+            )
+        await conn.execute(
+            tables.workspaces.delete().where(
+                tables.workspaces.c.id == workspace_id,
+                tables.workspaces.c.user_id == user_id,
+            )
+        )
+    for storage_key in artifact_keys:
+        await delete_chat_figure_artifact(storage_key)
+
+
 # --- artifact items -----------------------------------------------------------
 
 
@@ -522,6 +592,42 @@ async def link_job(workspace_id: str, job_id: str, *, added_by: str | None = Non
                 )
             )
     await _add_job_outputs(workspace_id, await ledger.complete_job_step(job_id))
+
+
+async def unlink_job(workspace_id: str, owner_id: str, job_id: str) -> bool:
+    """Take one job, and the files only it brought here, out of this workspace.
+
+    The job itself, its stored outputs and the provenance ledger stay intact, and
+    another linked run that produced the same file keeps that file in the workspace.
+    """
+    items = tables.workspace_items
+    async with get_db() as conn:
+        unlinked = await conn.execute(
+            items.delete().where(
+                items.c.workspace_id == workspace_id,
+                items.c.item_kind == JOB_ITEM,
+                items.c.job_id == job_id,
+            )
+        )
+        if unlinked.rowcount == 0:
+            return False
+        made = await _files_made_by(conn, job_id)
+        kept = await _files_made_by_other_readable_jobs(conn, workspace_id, owner_id, job_id)
+        removable = made - kept
+        if removable:
+            await conn.execute(
+                items.delete().where(
+                    items.c.workspace_id == workspace_id,
+                    items.c.item_kind == ARTIFACT_ITEM,
+                    items.c.artifact_id.in_(removable),
+                )
+            )
+        await conn.execute(
+            tables.workspaces.update()
+            .where(tables.workspaces.c.id == workspace_id)
+            .values(updated_at=_now())
+        )
+    return True
 
 
 async def added_runs(workspace_id: str) -> dict[str, dict]:

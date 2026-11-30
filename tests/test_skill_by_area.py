@@ -228,6 +228,29 @@ async def test_a_run_that_is_unknown_unfinished_or_someone_elses_is_refused(
     assert unknown_level.status_code == 422
 
 
+@pytest.mark.asyncio
+async def test_unreachable_boundaries_report_502_instead_of_an_unhandled_500(
+    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services import boundaries
+
+    wid, run = await workspace_with_zone_run(client, as_new_user, user_id)
+
+    async def offline(iso: str, level: str) -> dict:
+        raise boundaries.BoundaryUnreachable(
+            "The boundary service at www.geoboundaries.org could not be reached. Try again."
+        )
+
+    monkeypatch.setattr(boundaries, "load_boundary", offline)
+
+    response = await client.get(
+        f"/workspaces/{wid}/runs/{run}/skill-by-area?level=adm1", headers=as_new_user
+    )
+
+    assert response.status_code == 502
+    assert "could not be reached" in response.json()["detail"]
+
+
 # --- files that cannot be read, and models that are missing -----------------------
 
 

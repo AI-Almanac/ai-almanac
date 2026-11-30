@@ -96,12 +96,17 @@ describe('starting a benchmark from the workspace', () => {
 		expect(screen.getByText(/Filled in by the assistant/)).toBeTruthy();
 	});
 
-	it('starts a first benchmark in the workspace’s area', async () => {
+	it('starts a first benchmark in the workspace’s area and shows the area banner copy', async () => {
 		const area: FocusAreaValue = { level: 'adm1', units: ['Amhara'] };
 		render(NewBenchmarkPanel, { jobs: [], area, onStarted: vi.fn(), onCancel: vi.fn() });
 
 		expect(await formStart()).toMatchObject({ sharedParams: { focus_area: area } });
 		expect(api.getJob).not.toHaveBeenCalled();
+		expect(
+			screen.getByText(
+				'Starts in this workspace’s study area. Choose observations and models to run it.'
+			)
+		).toBeTruthy();
 	});
 
 	it('puts the submitted run’s jobs into the workspace', async () => {
