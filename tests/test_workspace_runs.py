@@ -245,9 +245,8 @@ async def test_unlinking_a_run_keeps_shared_files_the_ledger_and_other_workspace
     await workspaces.link_job(other_wid, first_job)
 
     someone_else = {"X-Forwarded-User": f"pytest-{uuid.uuid4()}"}
-    assert (
-        await client.delete(f"/workspaces/{wid}/jobs/{first_job}", headers=someone_else)
-    ).status_code == 404
+    other_unlink = await client.delete(f"/workspaces/{wid}/jobs/{first_job}", headers=someone_else)
+    assert other_unlink.status_code == 404
 
     unlinked = await client.delete(f"/workspaces/{wid}/jobs/{first_job}", headers=as_new_user)
     assert unlinked.status_code == 200, unlinked.text
@@ -311,12 +310,15 @@ async def test_deleting_a_workspace_clears_its_state_without_touching_jobs_or_le
     assert len(artifacts_before) == 2 and len(steps_before) >= 1
 
     someone_else = {"X-Forwarded-User": f"pytest-{uuid.uuid4()}"}
-    assert (await client.delete(f"/workspaces/{wid}", headers=someone_else)).status_code == 404
+    other_delete = await client.delete(f"/workspaces/{wid}", headers=someone_else)
+    assert other_delete.status_code == 404
 
     deleted = await client.delete(f"/workspaces/{wid}", headers=as_new_user)
     assert deleted.status_code == 204
-    assert (await client.get(f"/workspaces/{wid}", headers=as_new_user)).status_code == 404
-    assert (await client.delete(f"/workspaces/{wid}", headers=as_new_user)).status_code == 404
+    after_get = await client.get(f"/workspaces/{wid}", headers=as_new_user)
+    assert after_get.status_code == 404
+    second_delete = await client.delete(f"/workspaces/{wid}", headers=as_new_user)
+    assert second_delete.status_code == 404
 
     remaining_ids = [w["id"] for w in (await client.get("/workspaces", headers=as_new_user)).json()]
     assert wid not in remaining_ids and sibling["id"] in remaining_ids

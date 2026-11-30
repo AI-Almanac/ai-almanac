@@ -277,7 +277,10 @@ async def delete_workspace(workspace_id: str, user_id: str) -> None:
             )
         )
     for storage_key in artifact_keys:
-        await delete_chat_figure_artifact(storage_key)
+        try:
+            await delete_chat_figure_artifact(storage_key)
+        except Exception:  # noqa: BLE001 — best-effort cleanup after DB delete commits
+            logger.warning("Could not delete chat figure %s for deleted workspace", storage_key)
 
 
 # --- artifact items -----------------------------------------------------------

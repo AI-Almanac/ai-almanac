@@ -75,3 +75,19 @@ describe('the request a forecast is submitted with', () => {
 		expect(forecastRequest({ ...fields, seasonYear: NaN })).not.toHaveProperty('season_year');
 	});
 });
+
+describe('ForecastForm unlinked archive link', () => {
+	it('links directly to data source settings when a blend member is not linked yet', () => {
+		render(ForecastForm, {
+			blends: [blend],
+			forecastModels: models,
+			initSources: [{ id: 'gfs', display_name: 'GFS (NOAA)' }],
+			startBlendId: blend.id,
+			onSubmitted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		const link = screen.getByRole('link', { name: 'data source settings' });
+		expect(link.getAttribute('href')).toBe('/data-sources');
+	});
+});
