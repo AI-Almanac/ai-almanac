@@ -230,23 +230,31 @@ function composeMapImage(mapImage: HTMLCanvasElement, text: MapImageText) {
 	return image;
 }
 
-function downloadImage(image: HTMLCanvasElement, fileName: string): Promise<void> {
+function canvasToPngBlob(image: HTMLCanvasElement): Promise<Blob> {
 	return new Promise((resolve, reject) => {
 		image.toBlob((blob) => {
 			if (!blob) return reject(new Error('The map could not be turned into an image'));
-			const url = URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = fileName;
-			link.click();
-			// Revoked later: some browsers start the download after this task ends.
-			setTimeout(() => URL.revokeObjectURL(url), 60_000);
-			resolve();
+			resolve(blob);
 		}, 'image/png');
 	});
 }
 
+function downloadBlob(blob: Blob, fileName: string): void {
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = fileName;
+	link.click();
+	// Revoked later: some browsers start the download after this task ends.
+	setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Render the map as a titled PNG blob without triggering a download. */
+export async function renderMapImageBlob(map: CapturableMap, text: MapImageText): Promise<Blob> {
+	return canvasToPngBlob(composeMapImage(await captureMap(map), text));
+}
+
 /** Download the map as it is drawn now, under its title, colour scale and credits. */
 export async function exportMapImage(map: CapturableMap, text: MapImageText): Promise<void> {
-	await downloadImage(composeMapImage(await captureMap(map), text), mapFileName(text));
+	downloadBlob(await renderMapImageBlob(map, text), mapFileName(text));
 }

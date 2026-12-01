@@ -60,7 +60,7 @@
 		LIGHT_TILE_BOUNDARY_STYLES
 	} from '$lib/components/metric-map/constants';
 	import type { BoundaryLevel, BoundaryStyleDef } from '$lib/components/metric-map/types';
-	import type { MapImageText } from '$lib/components/metric-map/exportImage';
+	import { renderMapImageBlob, type MapImageText } from '$lib/components/metric-map/exportImage';
 	import MapExportButton from '$lib/components/metric-map/MapExportButton.svelte';
 	import type { AreaExportContext } from '$lib/components/metric-map/exportTitle';
 	import { forecastLegend, forecastMapTitle } from '$lib/components/metric-map/forecastExport';
@@ -69,6 +69,11 @@
 		downloadForecastCsv,
 		forecastBriefingFilename
 	} from '$lib/components/metric-map/forecastBriefingCsv';
+	import {
+		buildBriefingPackZip,
+		downloadBriefingPackZip,
+		forecastBriefingPackFilename
+	} from '$lib/components/metric-map/forecastBriefingPack';
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
 
 	type Props = {
@@ -793,6 +798,66 @@
 		);
 	}
 
+	let packingBriefing = $state(false);
+	let briefingError = $state<string | null>(null);
+
+	$effect(() => {
+		void jobId;
+		void selectedDate;
+		void view.model;
+		void view.resolution;
+		untrack(() => {
+			briefingError = null;
+		});
+	});
+
+	async function exportBriefingPack() {
+		if (!map || !data || !selectedDate || packingBriefing) return;
+		// Snapshot reactive inputs before awaiting map capture so mid-export view
+		// changes cannot mix map.png from one state with CSV/HTML from another.
+		const snapshotData = data;
+		const snapshotBins = bins;
+		const snapshotDate = selectedDate;
+		const snapshotBin = selectedBin;
+		const snapshotConsensus = cellConsensus;
+		const snapshotResolution = view.resolution;
+		const snapshotModel = view.model;
+		const snapshotColorMode = effectiveColorMode;
+		const snapshotArea = exportContext?.area ?? snapshotData.region_name ?? regionId;
+		const { title, subtitle } = exportTitle();
+		const text = exportText(snapshotDate);
+
+		packingBriefing = true;
+		briefingError = null;
+		try {
+			const pngBlob = await renderMapImageBlob(map, text);
+			const mapPngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+			const zipBytes = buildBriefingPackZip({
+				data: snapshotData,
+				bins: snapshotBins,
+				selectedDate: snapshotDate,
+				selectedBin: snapshotBin,
+				cellConsensus: snapshotConsensus,
+				title,
+				subtitle,
+				area: snapshotArea,
+				resolution: snapshotResolution,
+				blendModel: snapshotModel,
+				colorMode: snapshotColorMode,
+				mapPngBytes
+			});
+			downloadBriefingPackZip(
+				forecastBriefingPackFilename(snapshotArea, snapshotDate, snapshotResolution),
+				zipBytes
+			);
+		} catch {
+			briefingError =
+				'Could not build the briefing pack. Try again once the map has finished drawing.';
+		} finally {
+			packingBriefing = false;
+		}
+	}
+
 	// "in Week 2 (Jun 9–Jun 15)", "on Jun 12", or "after Jun 29" for the shown forecast.
 	function binPhrase(idx: number): string {
 		if (!selectedDate) {
@@ -1057,7 +1122,19 @@
 				>
 					Export CSV
 				</button>
+				<button
+					type="button"
+					class="csv-export-btn"
+					disabled={!data || !selectedDate || !mapReady || packingBriefing}
+					title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
+					onclick={exportBriefingPack}
+				>
+					{packingBriefing ? 'Building…' : 'Briefing pack'}
+				</button>
 			</div>
+			{#if briefingError}
+				<p class="briefing-error" role="alert">{briefingError}</p>
+			{/if}
 		</div>
 
 		{#if regionId}
@@ -2022,6 +2099,13 @@
 	.csv-export-btn:disabled {
 		cursor: default;
 		opacity: 0.6;
+	}
+
+	.briefing-error {
+		margin: 0;
+		font-size: 0.62rem;
+		line-height: 1.4;
+		color: var(--color-danger);
 	}
 
 	.week-buttons {

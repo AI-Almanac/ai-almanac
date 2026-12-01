@@ -286,7 +286,7 @@ describe('BlendForecastMap inline map legend', () => {
 		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
 	});
 
-	it('renders Export CSV alongside Export map and enables it once data loads', async () => {
+	it('renders Export CSV and Briefing pack alongside Export map when exportContext is present', async () => {
 		serve([ALL_VIEWS[0]]);
 		render(BlendForecastMap, {
 			jobId: 'job-1',
@@ -297,9 +297,12 @@ describe('BlendForecastMap inline map legend', () => {
 			name: 'Export CSV'
 		})) as HTMLButtonElement;
 		const mapBtn = screen.getByRole('button', { name: 'Export map' }) as HTMLButtonElement;
+		const briefingBtn = screen.getByRole('button', { name: 'Briefing pack' }) as HTMLButtonElement;
 		await waitFor(() => {
 			expect(csvBtn.disabled).toBe(false);
 			expect(mapBtn.disabled).toBe(false);
 		});
+		expect(briefingBtn).toBeTruthy();
+		expect(briefingBtn.disabled).toBe(true);
 	});
 });
