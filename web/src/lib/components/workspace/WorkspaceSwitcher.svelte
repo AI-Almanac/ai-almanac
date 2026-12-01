@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { failureMessage, listWorkspaces, type Workspace } from '$lib/api';
-	import type { WorkspaceDescription } from '$lib/api/workspaces';
+	import type { WorkspaceDescription, WorkspaceListItem } from '$lib/api/workspaces';
 	import { overlay } from '$lib/workspace/overlay';
 	import { FILTER_FROM, matchingWorkspaces } from '$lib/workspace/workspace-switcher';
 
@@ -20,7 +20,7 @@
 	let editing = $state(false);
 	let confirmingDelete = $state(false);
 	let opener = $state<HTMLButtonElement | null>(null);
-	let listed = $state<Workspace[] | null>(null);
+	let listed = $state<WorkspaceListItem[] | null>(null);
 	let query = $state('');
 	let problem = $state<string | null>(null);
 	let busy = $state(false);
@@ -77,7 +77,7 @@
 		node.focus();
 	}
 
-	function hasMeta(ws: Workspace): boolean {
+	function hasMeta(ws: WorkspaceListItem): boolean {
 		return Boolean(
 			ws.study_area || ws.season_badge || (ws.run_count ?? 0) > 0 || (ws.failed_run_count ?? 0) > 0
 		);

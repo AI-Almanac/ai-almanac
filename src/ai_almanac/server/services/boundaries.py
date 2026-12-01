@@ -148,6 +148,15 @@ def known_country_names() -> dict[str, str]:
     }
 
 
+async def cached_country_names() -> dict[str, str]:
+    """ISO -> display name from memory, local/bucket copy, and packaged regions (no live network)."""
+    listed = _COUNTRIES or await _read_copied_countries()
+    return {
+        country["iso"]: country["name"]
+        for country in with_region_countries(listed, get_packaged_regions())
+    }
+
+
 async def list_countries() -> list[dict[str, str]]:
     """Every country a place can be picked in."""
     if _COUNTRIES:

@@ -347,14 +347,13 @@ async def test_list_countries_falls_back_to_packaged_regions_when_offline_and_fe
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     online = False
-    fetches = 0
+    fetch_calls: list[int] = []
 
     async def no_copy():
         return []
 
     async def fetch():
-        nonlocal fetches
-        fetches += 1
+        fetch_calls.append(1)
         if not online:
             raise boundaries.BoundaryUnreachable("offline")
         return [{"iso": "KEN", "name": "Kenya"}, {"iso": "UGA", "name": "Uganda"}]
@@ -368,7 +367,7 @@ async def test_list_countries_falls_back_to_packaged_regions_when_offline_and_fe
     assert any(country["iso"] == "IND" for country in fallback)
     assert not any(country["iso"] == "KEN" for country in fallback)
     assert boundaries._COUNTRIES == [], "offline fallback must not be cached in memory"
-    assert fetches == 1
+    assert len(fetch_calls) == 1
 
     online = True
     full = await boundaries.list_countries()
@@ -376,11 +375,11 @@ async def test_list_countries_falls_back_to_packaged_regions_when_offline_and_fe
     assert any(country["iso"] == "UGA" for country in full)
     assert any(country["iso"] == "IND" for country in full)
     assert full == boundaries._COUNTRIES
-    assert fetches == 2
+    assert len(fetch_calls) == 2
 
     # Subsequent call uses the cached full list without refetching.
     assert await boundaries.list_countries() == full
-    assert fetches == 2
+    assert len(fetch_calls) == 2
 
 
 @pytest.mark.asyncio

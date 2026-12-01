@@ -82,6 +82,11 @@ class WorkspaceOut(BaseModel):
     updated_at: str
     # Still under the name a blank workspace is made with, so not yet named by its owner.
     untitled: bool
+
+
+class WorkspaceListItem(WorkspaceOut):
+    """A workspace row in the directory/switcher, enriched with operational triage fields."""
+
     study_area: str | None = None
     season_badge: str | None = None
     season_phase: SeasonPhase | None = None
@@ -296,7 +301,7 @@ def _triage_fields(
     }
 
 
-def _out(row: dict, triage: Mapping[str, Any] | None = None) -> WorkspaceOut:
+def _out(row: dict) -> WorkspaceOut:
     return WorkspaceOut(
         id=row["id"],
         name=row["name"],
@@ -304,7 +309,18 @@ def _out(row: dict, triage: Mapping[str, Any] | None = None) -> WorkspaceOut:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         untitled=row["name"] == workspaces.UNTITLED_NAME,
-        **(triage or {}),
+    )
+
+
+def _list_item(row: dict, triage: Mapping[str, Any]) -> WorkspaceListItem:
+    return WorkspaceListItem(
+        id=row["id"],
+        name=row["name"],
+        description=row["description"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        untitled=row["name"] == workspaces.UNTITLED_NAME,
+        **triage,
     )
 
 
@@ -344,14 +360,14 @@ async def start_blank_workspace(user: CurrentUser):
     return _out(await workspaces.blank_workspace(user.id))
 
 
-@router.get("", response_model=list[WorkspaceOut])
+@router.get("", response_model=list[WorkspaceListItem])
 async def list_workspaces(user: CurrentUser):
     rows = await workspaces.list_workspaces(user.id)
     counts = await workspaces.workspace_run_counts([row["id"] for row in rows])
     today = date.today()
-    country_names = boundaries.known_country_names()
+    country_names = await boundaries.cached_country_names()
     return [
-        _out(row, _triage_fields(row, today, counts.get(row["id"], (0, 0)), country_names))
+        _list_item(row, _triage_fields(row, today, counts.get(row["id"], (0, 0)), country_names))
         for row in rows
     ]
 

@@ -6016,22 +6016,6 @@ export interface components {
             updated_at: string;
             /** Untitled */
             untitled: boolean;
-            /** Study Area */
-            study_area?: string | null;
-            /** Season Badge */
-            season_badge?: string | null;
-            /** Season Phase */
-            season_phase?: ("ended" | "in_season" | "upcoming") | null;
-            /**
-             * Run Count
-             * @default 0
-             */
-            run_count: number;
-            /**
-             * Failed Run Count
-             * @default 0
-             */
-            failed_run_count: number;
             settings: components["schemas"]["WorkspaceSettings"];
             /** Jobs */
             jobs: components["schemas"]["WorkspaceJobOut"][];
@@ -6093,8 +6077,11 @@ export interface components {
             /** Headline */
             headline?: components["schemas"]["BlendSkill"] | components["schemas"]["BenchmarkSkill"] | components["schemas"]["ForecastSummary"] | null;
         };
-        /** WorkspaceOut */
-        WorkspaceOut: {
+        /**
+         * WorkspaceListItem
+         * @description A workspace row in the directory/switcher, enriched with operational triage fields.
+         */
+        WorkspaceListItem: {
             /** Id */
             id: string;
             /** Name */
@@ -6123,6 +6110,21 @@ export interface components {
              * @default 0
              */
             failed_run_count: number;
+        };
+        /** WorkspaceOut */
+        WorkspaceOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Untitled */
+            untitled: boolean;
         };
         /**
          * WorkspaceSettings
@@ -10517,7 +10519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceOut"][];
+                    "application/json": components["schemas"]["WorkspaceListItem"][];
                 };
             };
         };

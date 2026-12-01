@@ -7,6 +7,7 @@ import { sseEvents } from './chat';
 import { BASE_URL, request } from './core';
 
 export type Workspace = components['schemas']['WorkspaceOut'];
+export type WorkspaceListItem = components['schemas']['WorkspaceListItem'];
 export type WorkspaceDetail = components['schemas']['WorkspaceDetail'];
 export type WorkspaceJob = components['schemas']['WorkspaceJobOut'];
 export type WorkspaceArtifact =
@@ -20,8 +21,8 @@ export type ForecastSummary = components['schemas']['ForecastSummary'];
 export type SetupSummary = components['schemas']['SetupSummary'];
 export type WorkspaceSkill = NonNullable<WorkspaceSummary['skill']>;
 
-export async function listWorkspaces(): Promise<Workspace[]> {
-	return request<Workspace[]>('/workspaces');
+export async function listWorkspaces(): Promise<WorkspaceListItem[]> {
+	return request<WorkspaceListItem[]>('/workspaces');
 }
 
 /** A workspace with nothing in it yet; an untouched one the user already has is reused. */
