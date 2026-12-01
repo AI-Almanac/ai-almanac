@@ -85,3 +85,192 @@ async def test_approval_times_says_when_each_approval_was_given(user_id) -> None
     times = await workspaces.approval_times({approval_id, "unknown"})
     assert times == {approval_id: (await ledger_reads.get_approval(approval_id))["created_at"]}
     assert await workspaces.approval_times(set()) == {}
+
+
+def test_triage_fields_format_study_areas_and_season_phases() -> None:
+    from datetime import date
+
+    from ai_almanac.server.routers.workspaces import _triage_fields
+    from ai_almanac.server.services import workspace_settings
+    from ai_almanac.server.services.focus_area import FocusBox, FocusUnits
+    from ai_almanac.server.services.seasons import SeasonWindow
+
+    kiremt = SeasonWindow(
+        name="Kiremt",
+        onset_search_start="05-01",
+        reference_onset="06-01",
+        last_issue_date="07-31",
+    )
+
+    # Upcoming, single sub-national area
+    upcoming = _triage_fields(
+        {
+            "settings_json": workspace_settings.serialize(
+                workspace_settings.WorkspaceSettings(
+                    season=kiremt,
+                    season_year=2026,
+                    study_area=FocusUnits(level="adm1", iso="KEN", units=["Kitui"]),
+                )
+            )
+        },
+        today=date(2026, 4, 10),
+        counts=(2, 1),
+        country_names={"KEN": "Kenya"},
+    )
+    assert upcoming == {
+        "study_area": "Kenya · Kitui",
+        "season_badge": "Kiremt 2026 · Upcoming",
+        "season_phase": "upcoming",
+        "run_count": 2,
+        "failed_run_count": 1,
+    }
+
+    # In season, multiple areas
+    in_season = _triage_fields(
+        {
+            "settings_json": workspace_settings.serialize(
+                workspace_settings.WorkspaceSettings(
+                    season=kiremt,
+                    season_year=2026,
+                    study_area=FocusUnits(
+                        level="adm1", iso="KEN", units=["Kitui", "Machakos", "Makueni"]
+                    ),
+                )
+            )
+        },
+        today=date(2026, 6, 15),
+        counts=(0, 0),
+        country_names={"KEN": "Kenya"},
+    )
+    assert in_season["study_area"] == "Kenya · 3 areas"
+    assert in_season["season_badge"] == "Kiremt 2026 · In season"
+    assert in_season["season_phase"] == "in_season"
+
+    # Ended, whole country (adm0)
+    ended = _triage_fields(
+        {
+            "settings_json": workspace_settings.serialize(
+                workspace_settings.WorkspaceSettings(
+                    season=kiremt,
+                    season_year=2026,
+                    study_area=FocusUnits(level="adm0", iso="KEN", units=["Kenya"]),
+                )
+            )
+        },
+        today=date(2026, 9, 1),
+        counts=(1, 0),
+        country_names={"KEN": "Kenya"},
+    )
+    assert ended["study_area"] == "Kenya"
+    assert ended["season_badge"] == "Kiremt 2026 · Ended"
+    assert ended["season_phase"] == "ended"
+
+    # FocusBox with no explicit season
+    box_only = _triage_fields(
+        {
+            "settings_json": workspace_settings.serialize(
+                workspace_settings.WorkspaceSettings(
+                    study_area=FocusBox(lat_min=3.0, lat_max=15.0, lon_min=33.0, lon_max=48.0)
+                )
+            )
+        },
+        today=date(2026, 6, 15),
+        counts=(0, 0),
+    )
+    assert box_only == {
+        "study_area": "3°N–15°N, 33°E–48°E",
+        "season_badge": None,
+        "season_phase": None,
+        "run_count": 0,
+        "failed_run_count": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_workspaces_returns_triage_metadata_and_groups_runs_by_run_id(
+    client, as_new_user, user_id
+) -> None:
+    from tests.helpers.records import BENCHMARK_CONFIG, insert_job
+
+    ws_a = (
+        await client.post(
+            "/workspaces",
+            headers=as_new_user,
+            json={
+                "name": "Ethiopia Kiremt",
+                "settings": {
+                    "season": {
+                        "name": "Kiremt",
+                        "onset_search_start": "05-01",
+                        "reference_onset": "06-01",
+                        "last_issue_date": "07-31",
+                    },
+                    "season_year": 2020,
+                    "study_area": {
+                        "level": "adm1",
+                        "iso": "ETH",
+                        "units": ["Amhara", "Oromia", "Tigray"],
+                    },
+                },
+            },
+        )
+    ).json()
+
+    ws_b = (
+        await client.post(
+            "/workspaces",
+            headers=as_new_user,
+            json={
+                "name": "Box workspace",
+                "settings": {
+                    "study_area": {
+                        "lat_min": 3.0,
+                        "lat_max": 15.0,
+                        "lon_min": 33.0,
+                        "lon_max": 48.0,
+                    }
+                },
+            },
+        )
+    ).json()
+
+    # Two multi-model benchmark jobs sharing one run_id (one failed, one complete) -> 1 run, 1 failed.
+    j1 = insert_job(user_id, BENCHMARK_CONFIG, status="complete", run_id="multi-run-1")
+    j2 = insert_job(user_id, BENCHMARK_CONFIG, status="failed", run_id="multi-run-1")
+    # One standalone blend job (no run_id) -> 1 additional run.
+    j3 = insert_job(user_id, {"blend_name": "Kiremt blend"}, job_type="blend", status="complete")
+    for jid in (j1, j2, j3):
+        await workspaces.link_job(ws_a["id"], jid)
+
+    response = await client.get("/workspaces", headers=as_new_user)
+    assert response.status_code == 200, response.text
+    by_id = {ws["id"]: ws for ws in response.json()}
+
+    assert by_id[ws_a["id"]]["study_area"] == "Ethiopia · 3 areas"
+    assert by_id[ws_a["id"]]["season_badge"] == "Kiremt 2020 · Ended"
+    assert by_id[ws_a["id"]]["season_phase"] == "ended"
+    assert by_id[ws_a["id"]]["run_count"] == 2
+    assert by_id[ws_a["id"]]["failed_run_count"] == 1
+
+    assert by_id[ws_b["id"]]["study_area"] == "3°N–15°N, 33°E–48°E"
+    assert by_id[ws_b["id"]]["season_badge"] is None
+    assert by_id[ws_b["id"]]["season_phase"] is None
+    assert by_id[ws_b["id"]]["run_count"] == 0
+    assert by_id[ws_b["id"]]["failed_run_count"] == 0
+
+
+def test_triage_fields_degrade_gracefully_on_corrupt_or_incompatible_settings():
+    from datetime import date
+
+    from ai_almanac.server.routers.workspaces import _triage_fields
+
+    today = date(2026, 6, 15)
+    for bad_settings in ("{not valid json", "[]", '{"season": {"name": 123}}'):
+        triage = _triage_fields({"id": "ws-bad", "settings_json": bad_settings}, today, (2, 1), {})
+        assert triage == {
+            "study_area": None,
+            "season_badge": None,
+            "season_phase": None,
+            "run_count": 2,
+            "failed_run_count": 1,
+        }

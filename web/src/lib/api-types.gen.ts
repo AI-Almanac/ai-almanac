@@ -6016,6 +6016,22 @@ export interface components {
             updated_at: string;
             /** Untitled */
             untitled: boolean;
+            /** Study Area */
+            study_area?: string | null;
+            /** Season Badge */
+            season_badge?: string | null;
+            /** Season Phase */
+            season_phase?: ("ended" | "in_season" | "upcoming") | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /**
+             * Failed Run Count
+             * @default 0
+             */
+            failed_run_count: number;
             settings: components["schemas"]["WorkspaceSettings"];
             /** Jobs */
             jobs: components["schemas"]["WorkspaceJobOut"][];
@@ -6091,6 +6107,22 @@ export interface components {
             updated_at: string;
             /** Untitled */
             untitled: boolean;
+            /** Study Area */
+            study_area?: string | null;
+            /** Season Badge */
+            season_badge?: string | null;
+            /** Season Phase */
+            season_phase?: ("ended" | "in_season" | "upcoming") | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /**
+             * Failed Run Count
+             * @default 0
+             */
+            failed_run_count: number;
         };
         /**
          * WorkspaceSettings

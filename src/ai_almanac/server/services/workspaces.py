@@ -183,6 +183,41 @@ async def list_workspaces(user_id: str) -> list[dict]:
         return _rows(result)
 
 
+def _count_workspace_runs(
+    rows: Sequence[tuple[str, str, str | None, str]],
+) -> dict[str, tuple[int, int]]:
+    runs_by_ws: dict[str, set[str]] = {}
+    failed_by_ws: dict[str, set[str]] = {}
+    for workspace_id, job_id, run_id, status in rows:
+        run_key = run_id or job_id
+        runs_by_ws.setdefault(workspace_id, set()).add(run_key)
+        if status == "failed":
+            failed_by_ws.setdefault(workspace_id, set()).add(run_key)
+    return {
+        ws_id: (len(run_keys), len(failed_by_ws.get(ws_id, ())))
+        for ws_id, run_keys in runs_by_ws.items()
+    }
+
+
+async def workspace_run_counts(workspace_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+    """workspace id → (run_count, failed_run_count) in one query, grouping jobs by run_id."""
+    if not workspace_ids:
+        return {}
+    items, jobs = tables.workspace_items, tables.jobs
+    async with get_db() as conn:
+        rows = (
+            await conn.execute(
+                sa.select(items.c.workspace_id, jobs.c.id, jobs.c.run_id, jobs.c.status)
+                .join(jobs, items.c.job_id == jobs.c.id)
+                .where(
+                    items.c.workspace_id.in_(workspace_ids),
+                    items.c.item_kind == JOB_ITEM,
+                )
+            )
+        ).fetchall()
+    return _count_workspace_runs(rows)
+
+
 async def get_workspace(workspace_id: str, user_id: str) -> dict | None:
     async with get_db() as conn:
         result = await conn.execute(

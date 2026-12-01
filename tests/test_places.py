@@ -340,3 +340,62 @@ async def test_unwritable_local_cache_does_not_fail_live_boundary_fetches(
 
     listed = await boundaries.list_countries()
     assert any(country["iso"] == "ETH" for country in listed)
+
+
+@pytest.mark.asyncio
+async def test_list_countries_falls_back_to_packaged_regions_when_offline_and_fetches_when_online(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    online = False
+    fetches = 0
+
+    async def no_copy():
+        return []
+
+    async def fetch():
+        nonlocal fetches
+        fetches += 1
+        if not online:
+            raise boundaries.BoundaryUnreachable("offline")
+        return [{"iso": "KEN", "name": "Kenya"}, {"iso": "UGA", "name": "Uganda"}]
+
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+    monkeypatch.setattr(boundaries, "_read_copied_countries", no_copy)
+    monkeypatch.setattr(boundaries, "fetch_countries", fetch)
+
+    fallback = await boundaries.list_countries()
+    assert any(country["iso"] == "ETH" for country in fallback)
+    assert any(country["iso"] == "IND" for country in fallback)
+    assert not any(country["iso"] == "KEN" for country in fallback)
+    assert boundaries._COUNTRIES == [], "offline fallback must not be cached in memory"
+    assert fetches == 1
+
+    online = True
+    full = await boundaries.list_countries()
+    assert any(country["iso"] == "KEN" for country in full)
+    assert any(country["iso"] == "UGA" for country in full)
+    assert any(country["iso"] == "IND" for country in full)
+    assert full == boundaries._COUNTRIES
+    assert fetches == 2
+
+    # Subsequent call uses the cached full list without refetching.
+    assert await boundaries.list_countries() == full
+    assert fetches == 2
+
+
+@pytest.mark.asyncio
+async def test_list_countries_propagates_non_network_boundary_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_copy():
+        return []
+
+    async def bad_upstream():
+        raise boundaries.BoundaryUnavailable("Boundary upstream response was not JSON")
+
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+    monkeypatch.setattr(boundaries, "_read_copied_countries", no_copy)
+    monkeypatch.setattr(boundaries, "fetch_countries", bad_upstream)
+
+    with pytest.raises(boundaries.BoundaryUnavailable):
+        await boundaries.list_countries()

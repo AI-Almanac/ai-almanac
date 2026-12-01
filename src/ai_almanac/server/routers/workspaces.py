@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -52,10 +54,14 @@ from ..services import (
     workspaces,
 )
 from ..services.boundaries import AreaLevel
+from ..services.focus_area import FocusArea, FocusUnits, area_label
 from ..services.run_summaries import OnsetDefinition
+from ..services.seasons import SeasonPhase, resolve_season
 from ..services.skill_area_summaries import SkillByArea
 from ..services.workspace_settings import WorkspaceSettings
 from ..services.workspace_summary import JobHeadline, WorkspaceSummary
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/workspaces", tags=["workspaces"], dependencies=[Depends(require_workspaces)]
@@ -76,6 +82,11 @@ class WorkspaceOut(BaseModel):
     updated_at: str
     # Still under the name a blank workspace is made with, so not yet named by its owner.
     untitled: bool
+    study_area: str | None = None
+    season_badge: str | None = None
+    season_phase: SeasonPhase | None = None
+    run_count: int = 0
+    failed_run_count: int = 0
 
 
 class WorkspaceDescriptionIn(BaseModel):
@@ -233,7 +244,59 @@ class ProvenanceOut(BaseModel):
     lineage: str
 
 
-def _out(row: dict) -> WorkspaceOut:
+_SEASON_PHASE_LABELS: dict[SeasonPhase, str] = {
+    "in_season": "In season",
+    "upcoming": "Upcoming",
+    "ended": "Ended",
+}
+
+
+def _format_study_area(area: FocusArea, country_names: Mapping[str, str]) -> str:
+    if not isinstance(area, FocusUnits):
+        return area_label(area)
+    if area.level == "adm0":
+        return area_label(area)
+    country = country_names.get(area.iso, area.iso) if area.iso else None
+    unit_summary = area.units[0] if len(area.units) == 1 else f"{len(area.units)} areas"
+    return f"{country} · {unit_summary}" if country else unit_summary
+
+
+def _triage_fields(
+    row: dict,
+    today: date,
+    counts: tuple[int, int],
+    country_names: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    try:
+        settings = workspace_settings.parse_settings(row.get("settings_json"))
+    except (ValueError, TypeError, AttributeError) as exc:
+        logger.warning(
+            "Ignoring unreadable settings_json for workspace %s: %s",
+            row.get("id"),
+            type(exc).__name__,
+        )
+        settings = WorkspaceSettings()
+    names = boundaries.known_country_names() if country_names is None else country_names
+    study_area = (
+        _format_study_area(settings.study_area, names) if settings.study_area is not None else None
+    )
+    season_badge: str | None = None
+    season_phase: SeasonPhase | None = None
+    if settings.season is not None:
+        state = resolve_season(settings.season, today, settings.season_year)
+        season_phase = state.phase
+        season_badge = f"{settings.season.name} {state.year} · {_SEASON_PHASE_LABELS[state.phase]}"
+    run_count, failed_run_count = counts
+    return {
+        "study_area": study_area,
+        "season_badge": season_badge,
+        "season_phase": season_phase,
+        "run_count": run_count,
+        "failed_run_count": failed_run_count,
+    }
+
+
+def _out(row: dict, triage: Mapping[str, Any] | None = None) -> WorkspaceOut:
     return WorkspaceOut(
         id=row["id"],
         name=row["name"],
@@ -241,6 +304,7 @@ def _out(row: dict) -> WorkspaceOut:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         untitled=row["name"] == workspaces.UNTITLED_NAME,
+        **(triage or {}),
     )
 
 
@@ -282,7 +346,14 @@ async def start_blank_workspace(user: CurrentUser):
 
 @router.get("", response_model=list[WorkspaceOut])
 async def list_workspaces(user: CurrentUser):
-    return [_out(row) for row in await workspaces.list_workspaces(user.id)]
+    rows = await workspaces.list_workspaces(user.id)
+    counts = await workspaces.workspace_run_counts([row["id"] for row in rows])
+    today = date.today()
+    country_names = boundaries.known_country_names()
+    return [
+        _out(row, _triage_fields(row, today, counts.get(row["id"], (0, 0)), country_names))
+        for row in rows
+    ]
 
 
 @router.post("/promote", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)

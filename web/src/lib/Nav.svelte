@@ -283,7 +283,7 @@
 	.compact .nav-inner {
 		flex-flow: row wrap;
 		align-items: center;
-		gap: var(--space-1) var(--space-4);
+		gap: var(--space-1) var(--space-3);
 		width: min(100% - 2rem, 120rem);
 		padding: var(--space-1) 0;
 	}
@@ -312,7 +312,7 @@
 	.compact .links {
 		flex: 1 1 auto;
 		flex-wrap: wrap;
-		row-gap: 0;
+		gap: 0.125rem;
 		overflow-x: visible;
 	}
 
@@ -322,7 +322,7 @@
 
 	.compact .links a {
 		flex: none;
-		padding: var(--space-1) var(--space-2);
+		padding: var(--space-1) 0.45rem;
 		font-size: var(--text-size-label);
 		white-space: nowrap;
 	}

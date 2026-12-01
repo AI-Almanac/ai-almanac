@@ -64,10 +64,10 @@
 	.summary {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
-		gap: var(--space-1) 0;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
 		margin: 0;
-		padding: var(--space-1) var(--space-3);
+		padding: var(--space-1) var(--space-2);
 		border: 1px solid var(--color-border-subtle);
 		border-radius: 0.4rem;
 		background: var(--color-surface-muted);
@@ -80,16 +80,11 @@
 		align-items: baseline;
 		gap: var(--space-1);
 		min-width: 0;
+		padding: 0.1rem var(--space-2);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 0.35rem;
+		background: var(--color-surface);
 		white-space: nowrap;
-	}
-	/* A hairline between facts, dropped where a wrap puts one first on its line. */
-	.item + .item::before {
-		content: '';
-		align-self: center;
-		width: 1px;
-		height: 0.9em;
-		margin: 0 var(--space-3);
-		background: var(--color-border);
 	}
 	.dim {
 		color: var(--color-text-muted);

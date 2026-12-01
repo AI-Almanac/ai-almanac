@@ -76,6 +76,12 @@
 	function focusFirst(node: HTMLElement) {
 		node.focus();
 	}
+
+	function hasMeta(ws: Workspace): boolean {
+		return Boolean(
+			ws.study_area || ws.season_badge || (ws.run_count ?? 0) > 0 || (ws.failed_run_count ?? 0) > 0
+		);
+	}
 </script>
 
 <span class="switcher">
@@ -146,6 +152,32 @@
 									onclick={close}
 								>
 									<span class="ws-name">{ws.name}</span>
+									{#if hasMeta(ws)}
+										<span class="ws-meta">
+											{#if ws.study_area}
+												<span class="meta-chip">{ws.study_area}</span>
+											{/if}
+											{#if ws.season_badge}
+												<span
+													class="meta-chip"
+													class:phase-in_season={ws.season_phase === 'in_season'}
+													class:phase-upcoming={ws.season_phase === 'upcoming'}
+													class:phase-ended={ws.season_phase === 'ended'}
+												>
+													{ws.season_badge}
+												</span>
+											{/if}
+											{#if (ws.run_count ?? 0) > 0}
+												<span class="meta-count">
+													{ws.run_count}
+													{ws.run_count === 1 ? 'run' : 'runs'}
+												</span>
+											{/if}
+											{#if (ws.failed_run_count ?? 0) > 0}
+												<span class="meta-chip failed">{ws.failed_run_count} failed</span>
+											{/if}
+										</span>
+									{/if}
 									{#if ws.description}<span class="muted">{ws.description}</span>{/if}
 								</a>
 							</li>
@@ -276,7 +308,7 @@
 	.list a {
 		display: flex;
 		flex-direction: column;
-		gap: 0.1rem;
+		gap: var(--space-1);
 		padding: var(--space-2);
 		border-radius: 0.35rem;
 		color: inherit;
@@ -291,6 +323,48 @@
 	}
 	.ws-name {
 		font-weight: 600;
+	}
+	.ws-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1);
+		font-size: var(--text-size-caption);
+		line-height: 1.3;
+	}
+	.meta-chip {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.05rem 0.4rem;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 999px;
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+		font-weight: 500;
+	}
+	.meta-chip.phase-in_season {
+		border-color: var(--color-accent-border);
+		background: var(--color-accent-light);
+		color: var(--color-accent);
+	}
+	.meta-chip.phase-upcoming {
+		border-color: var(--color-border);
+		background: var(--color-surface);
+		color: var(--color-text);
+	}
+	.meta-chip.phase-ended {
+		border-color: var(--color-border-subtle);
+		background: var(--color-surface-muted);
+		color: var(--color-text-dim);
+	}
+	.meta-chip.failed {
+		border-color: var(--color-danger-border);
+		background: var(--color-danger-bg);
+		color: var(--color-danger);
+		font-weight: 600;
+	}
+	.meta-count {
+		color: var(--color-text-muted);
 	}
 	.list .muted {
 		overflow: hidden;
