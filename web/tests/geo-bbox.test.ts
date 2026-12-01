@@ -110,10 +110,10 @@ describe('formatting a box for numeric fields', () => {
 		expect(boxToFields(null)).toEqual({ latMin: '', latMax: '', lonMin: '', lonMax: '' });
 	});
 
-	it('formats finite edges cleanly to up to 2 decimal places', () => {
-		expect(boxToFields({ lat_min: -0.001, lat_max: 9.987, lon_min: 35.5, lon_max: 48.0 })).toEqual({
+	it('preserves full finite precision without silent rounding and normalizes -0', () => {
+		expect(boxToFields({ lat_min: -0, lat_max: 9.123, lon_min: 35.5, lon_max: 48.0 })).toEqual({
 			latMin: '0',
-			latMax: '9.99',
+			latMax: '9.123',
 			lonMin: '35.5',
 			lonMax: '48'
 		});

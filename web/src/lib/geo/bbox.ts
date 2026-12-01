@@ -106,11 +106,10 @@ export function overlaps(a: Bounds, b: Bounds): boolean {
 
 function formatEdge(value: number): string {
 	if (!Number.isFinite(value)) return '';
-	const rounded = roundToHundredth(value);
-	return String(rounded === 0 ? 0 : rounded);
+	return String(value === 0 ? 0 : value);
 }
 
-/** Format a bounding box for the four numeric coordinate fields, to up to 2 decimal places. */
+/** Format a bounding box for the four numeric coordinate fields without rounding. */
 export function boxToFields(box: Bounds | null): BoxFields {
 	if (!box) return { latMin: '', latMax: '', lonMin: '', lonMax: '' };
 	return {
