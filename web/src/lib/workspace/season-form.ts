@@ -15,10 +15,22 @@ export type MonthDay = { month: number; day: number };
 export type SeasonDateField = 'onset_search_start' | 'reference_onset' | 'last_issue_date';
 export type SeasonField = 'name' | SeasonDateField;
 
-export const SEASON_DATE_FIELDS: { field: SeasonDateField; label: string }[] = [
-	{ field: 'onset_search_start', label: 'Onset search starts' },
-	{ field: 'reference_onset', label: 'Reference onset' },
-	{ field: 'last_issue_date', label: 'Last issue date' }
+export const SEASON_DATE_FIELDS: { field: SeasonDateField; label: string; hint: string }[] = [
+	{
+		field: 'onset_search_start',
+		label: 'Onset search starts',
+		hint: 'First forecast issue date and start of the onset scan.'
+	},
+	{
+		field: 'reference_onset',
+		label: 'Reference onset',
+		hint: 'Typical climatological onset date scored against.'
+	},
+	{
+		field: 'last_issue_date',
+		label: 'Last issue date',
+		hint: 'Final forecast issue date; each rollout still runs 45 days ahead.'
+	}
 ];
 
 export type SeasonDraft = { name: string } & Record<SeasonDateField, MonthDay>;

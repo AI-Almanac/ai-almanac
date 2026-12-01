@@ -43,8 +43,16 @@
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
 		/** Deletes the open run's jobs; without it, runs cannot be deleted here. */
 		onDeleteRun?: (jobIds: string[]) => Promise<void>;
+		/** Removes the open run from this workspace without deleting the underlying jobs. */
+		onRemoveRun?: (jobIds: string[]) => Promise<void>;
+		/** Reopens setup with a failed run's settings so the user can edit and retry it. */
+		onRetryRun?: (run: Run) => void | Promise<void>;
 		/** The forecast that can be brought up to date, and how to ask for it; its run offers the update. */
-		forecastUpdate?: { jobId: string; request: () => void };
+		forecastUpdate?: {
+			jobId: string;
+			request: () => Promise<{ up_to_date: boolean } | void> | void;
+			onAskChanged?: () => void;
+		};
 	}
 
 	let {
@@ -56,6 +64,8 @@
 		onOpenTurn,
 		onRenameFile,
 		onDeleteRun,
+		onRemoveRun,
+		onRetryRun,
 		forecastUpdate
 	}: Props = $props();
 
@@ -66,6 +76,32 @@
 	type StageView = StageTarget & KeptView;
 
 	let downloadError = $state<string | null>(null);
+	let updatingForecast = $state(false);
+	let updateNotice = $state<string | null>(null);
+	let updateError = $state<string | null>(null);
+
+	$effect(() => {
+		void openRun?.key;
+		updateNotice = null;
+		updateError = null;
+	});
+
+	async function runForecastUpdate() {
+		if (!updatable || updatingForecast) return;
+		updatingForecast = true;
+		updateNotice = null;
+		updateError = null;
+		try {
+			const outcome = await updatable.request();
+			if (outcome && outcome.up_to_date) {
+				updateNotice = 'Already up to date — no new issue dates yet.';
+			}
+		} catch (e) {
+			updateError = `Could not update forecast: ${failureMessage(e)}`;
+		} finally {
+			updatingForecast = false;
+		}
+	}
 
 	// The stage lands on the newest run until one is chosen.
 	const openRun = $derived(
@@ -169,15 +205,28 @@
 				<RunStatusIndicator run={openRun} />
 				<div class="run-actions">
 					{#if updatable}
-						<button type="button" class="update" onclick={updatable.request}>Update forecast</button
+						<button
+							type="button"
+							class="update"
+							disabled={updatingForecast}
+							onclick={runForecastUpdate}
 						>
+							{updatingForecast ? 'Checking…' : 'Update forecast'}
+						</button>
+						{#if updatable.onAskChanged}
+							<button type="button" class="link" onclick={updatable.onAskChanged}>
+								Ask what changed
+							</button>
+						{/if}
 					{/if}
-					{#if onDeleteRun}
+					{#if onDeleteRun || onRemoveRun}
 						{#key openRun.key}
-							<DeleteRun run={openRun} onDelete={onDeleteRun} />
+							<DeleteRun run={openRun} onDelete={onDeleteRun} onRemoveFromWorkspace={onRemoveRun} />
 						{/key}
 					{/if}
 				</div>
+				{#if updateNotice}<p class="muted update-feedback" role="status">{updateNotice}</p>{/if}
+				{#if updateError}<p class="error update-feedback" role="alert">{updateError}</p>{/if}
 			</div>
 		</header>
 	{/if}
@@ -200,6 +249,7 @@
 							onOpenFile={(file) => showFile(file, run)}
 							onDownload={download}
 							{onRenameFile}
+							{onRetryRun}
 						/>
 					{/if}
 				{:else}
@@ -345,5 +395,9 @@
 		margin: 0;
 		color: var(--color-danger);
 		font-size: 0.84rem;
+	}
+	.update-feedback {
+		flex: 1 1 100%;
+		text-align: right;
 	}
 </style>

@@ -4,7 +4,9 @@
 	import { page } from '$app/stores';
 	import {
 		getCapabilities,
+		getJob,
 		listAddableJobs,
+		refreshForecast,
 		startBlankWorkspace,
 		type ChatMessage,
 		type RunOrigin,
@@ -55,6 +57,7 @@
 	import { rememberOpenedWorkspace } from '$lib/workspace/last-opened';
 	import { jobStatusMap, type Run } from '$lib/workspace/runs';
 	import { seasonLabel } from '$lib/workspace/season-form';
+	import { retryPanelForJobs } from '$lib/workspace/setup-start';
 	import { checkArrivals, fileView, jobsView, targetView } from '$lib/workspace/stage-follow';
 	import { starterQuestions } from '$lib/workspace/starter-prompts';
 	import { canUpdateForecast, updateForecastPrompt } from '$lib/workspace/summary';
@@ -210,11 +213,19 @@
 		layout.setAssistantOpen(true);
 	}
 
-	/** The latest forecast, offered for an update when the assistant is there to make it. */
+	/** The latest forecast, offered for a direct UI refresh whenever forecasting is enabled. */
 	const forecastUpdate = $derived.by(() => {
 		const forecast = summary?.latest_forecast ?? null;
-		if (!chatAvailable || !forecast || !canUpdateForecast(forecast)) return undefined;
-		return { jobId: forecast.job_id, request: () => ask(updateForecastPrompt(forecast)) };
+		if (!account.canUseForecasting || !forecast || !canUpdateForecast(forecast)) return undefined;
+		return {
+			jobId: forecast.job_id,
+			request: async () => {
+				const outcome = await refreshForecast(forecast.job_id);
+				if (!outcome.up_to_date) await attachRun([outcome.forecast.id], 'started');
+				return outcome;
+			},
+			onAskChanged: chatAvailable ? () => ask(updateForecastPrompt(forecast)) : undefined
+		};
 	});
 
 	/** Opening something by hand: it is recorded in the URL and the stage stops following. */
@@ -249,6 +260,31 @@
 		await session.deleteJobs(jobIds);
 		if (view.kind === 'overview') followed = null;
 		else navigate(OVERVIEW);
+	}
+
+	/** Removes a run from this workspace only; the underlying jobs stay in the user's account. */
+	async function removeRun(jobIds: string[]) {
+		await session.removeJobs(jobIds);
+		if (view.kind === 'overview') followed = null;
+		else navigate(OVERVIEW);
+	}
+
+	/** Reopens setup pre-filled with a failed run's settings so the user can adjust and retry it. */
+	async function retryRun(run: Run) {
+		const loaded = await Promise.allSettled(run.jobs.map((job) => getJob(job.id)));
+		const fullJobs = loaded.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : []));
+		if (fullJobs.length === 0) {
+			const failed = loaded.find((item) => item.status === 'rejected');
+			throw failed ? failed.reason : new Error('Could not load this run’s settings.');
+		}
+		const request = retryPanelForJobs(fullJobs);
+		if (request) openPanel(request);
+	}
+
+	/** Deletes this workspace container and returns to the Workspaces switcher route. */
+	async function deleteCurrentWorkspace() {
+		await session.remove();
+		await goto('/workspaces', { replaceState: true });
 	}
 
 	function showJob(jobId: string) {
@@ -313,6 +349,7 @@
 						{workspace}
 						onDescribe={(change) => session.describe(change)}
 						onStartBlank={openBlankWorkspace}
+						onDelete={deleteCurrentWorkspace}
 					/>
 					{#if workspace.settings.season && !summary}
 						<span class="muted ws-season">{seasonLabel(workspace.settings.season)}</span>
@@ -427,6 +464,8 @@
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameFile={(file, title) => session.renameFile(file, title)}
 								onDeleteRun={deleteRun}
+								onRemoveRun={removeRun}
+								onRetryRun={retryRun}
 								{forecastUpdate}
 							/>
 						{/if}
@@ -436,6 +475,8 @@
 							open={stagePanel}
 							jobs={workspace.jobs}
 							area={workspace.settings.study_area ?? null}
+							season={workspace.settings.season ?? null}
+							workspacePlace={summary?.setup.region ?? null}
 							onStarted={(jobIds) => attachRun(jobIds, 'started')}
 							loadAddableJobs={() => listAddableJobs(id)}
 							onAddExisting={addExistingRun}

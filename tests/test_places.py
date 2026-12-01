@@ -273,3 +273,70 @@ async def test_a_service_that_cannot_be_reached_is_not_asked_again_for_another_r
         await boundaries._fetch_metadata(None, "ETH", "ADM1")
     assert len({url.split("/api/current/")[1].split("/")[0] for url in calls}) == 1
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_local_disk_cache_serves_countries_and_outlines_when_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ai_almanac import paths
+
+    calls: list[str] = []
+
+    async def live_json(session, url: str):
+        calls.append(url)
+        if url.endswith("/gbOpen/ALL/ADM0/"):
+            return LISTING
+        if "/ETH/ADM1/" in url:
+            return {
+                "boundaryID": "ETH-ADM1",
+                "boundaryName": "Ethiopia",
+                "boundaryType": "ADM1",
+                "simplifiedGeometryGeoJSON": "https://example.test/eth-adm1.geojson",
+            }
+        if url == "https://example.test/eth-adm1.geojson":
+            return REGIONS
+        raise AssertionError(f"unexpected url {url}")
+
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+    monkeypatch.setattr(boundaries, "_CACHE", {})
+    monkeypatch.setattr(boundaries, "_fetch_json", live_json)
+
+    countries = await boundaries.list_countries()
+    outline = await boundaries.load_boundary("ETH", "adm1")
+
+    countries_cache = paths.cache_dir() / "boundaries" / "countries.json"
+    outline_cache = paths.cache_dir() / "boundaries" / "ETH" / "ADM1.json"
+    assert countries_cache.is_file()
+    assert outline_cache.is_file()
+    assert len(calls) == 3
+
+    async def offline(session, url: str):
+        raise boundaries.BoundaryUnreachable("offline")
+
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+    monkeypatch.setattr(boundaries, "_CACHE", {})
+    monkeypatch.setattr(boundaries, "_fetch_json", offline)
+
+    assert await boundaries.list_countries() == countries
+    assert await boundaries.load_boundary("ETH", "adm1") == outline
+
+
+@pytest.mark.asyncio
+async def test_unwritable_local_cache_does_not_fail_live_boundary_fetches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ai_almanac.server.services import boundary_copies
+
+    def read_only(target, value) -> None:
+        raise PermissionError("read-only filesystem")
+
+    async def live_json(session, url: str):
+        return LISTING
+
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+    monkeypatch.setattr(boundaries, "_fetch_json", live_json)
+    monkeypatch.setattr(boundary_copies, "_write_local_atomic", read_only)
+
+    listed = await boundaries.list_countries()
+    assert any(country["iso"] == "ETH" for country in listed)

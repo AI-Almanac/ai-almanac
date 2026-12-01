@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Blend, ForecastModel } from '../src/lib/api';
+import ForecastForm from '../src/lib/components/forecast-setup/ForecastForm.svelte';
 import {
 	canSubmit,
 	forecastRequest,
@@ -71,5 +73,21 @@ describe('the request a forecast is submitted with', () => {
 	it('names a season year only when one was chosen, to forecast an ended season again', () => {
 		expect(forecastRequest({ ...fields, seasonYear: 2026 }).season_year).toBe(2026);
 		expect(forecastRequest({ ...fields, seasonYear: NaN })).not.toHaveProperty('season_year');
+	});
+});
+
+describe('ForecastForm unlinked archive link', () => {
+	it('links directly to data source settings when a blend member is not linked yet', () => {
+		render(ForecastForm, {
+			blends: [blend],
+			forecastModels: models,
+			initSources: [{ id: 'gfs', display_name: 'GFS (NOAA)' }],
+			startBlendId: blend.id,
+			onSubmitted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		const link = screen.getByRole('link', { name: 'data source settings' });
+		expect(link.getAttribute('href')).toBe('/data-sources');
 	});
 });

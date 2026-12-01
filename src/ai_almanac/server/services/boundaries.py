@@ -144,7 +144,10 @@ async def list_countries() -> list[dict[str, str]]:
     """Every country a place can be picked in."""
     if _COUNTRIES:
         return _COUNTRIES
-    listed = await _read_copied_countries() or await fetch_countries()
+    listed = await _read_copied_countries()
+    if not listed:
+        listed = await fetch_countries()
+        await _cache_countries_locally(listed)
     # Replaced, not extended: two first requests may both have fetched the listing.
     _COUNTRIES[:] = with_region_countries(listed, get_packaged_regions())
     return _COUNTRIES
@@ -174,9 +177,10 @@ async def load_boundary(iso: str, level: str) -> dict[str, Any]:
     cached = _CACHE.get(cache_key)
     if cached:
         return cached
-    boundary = await _read_copied_boundary(iso, boundary_type) or await fetch_boundary(
-        iso, boundary_type
-    )
+    boundary = await _read_copied_boundary(iso, boundary_type)
+    if boundary is None:
+        boundary = await fetch_boundary(iso, boundary_type)
+        await _cache_boundary_locally(iso, boundary_type, boundary)
     _CACHE[cache_key] = boundary
     return boundary
 
@@ -328,19 +332,37 @@ async def attach_unit_outlines(area: FocusArea, region_def: dict | None) -> Focu
     return area.model_copy(update={"geometry": outlines})
 
 
+def _copy_root() -> str:
+    return boundary_copies.deployment_root() or boundary_copies.local_root()
+
+
 async def _read_copied_countries() -> list[dict[str, str]]:
-    root = boundary_copies.deployment_root()
-    if root is None:
-        return []
-    return copied_countries(await boundary_copies.read(boundary_copies.countries_path(root)))
+    return copied_countries(
+        await boundary_copies.read(boundary_copies.countries_path(_copy_root()))
+    )
+
+
+async def _cache_countries_locally(countries: list[dict[str, str]]) -> None:
+    if boundary_copies.deployment_root() is None:
+        path = boundary_copies.countries_path(boundary_copies.local_root())
+        await boundary_copies.write_cached(path, countries)
 
 
 async def _read_copied_boundary(iso: str, boundary_type: str) -> dict[str, Any] | None:
-    root = boundary_copies.deployment_root()
-    if root is None or not _is_country_code(iso):
+    if not _is_country_code(iso):
         return None
-    copy = await boundary_copies.read(boundary_copies.boundary_path(root, iso, boundary_type))
-    return copied_boundary(copy)
+    path = boundary_copies.boundary_path(_copy_root(), iso, boundary_type)
+    return copied_boundary(await boundary_copies.read(path))
+
+
+async def _cache_boundary_locally(iso: str, boundary_type: str, boundary: dict[str, Any]) -> None:
+    if (
+        boundary_copies.deployment_root() is None
+        and _is_country_code(iso)
+        and copied_boundary(boundary) is not None
+    ):
+        path = boundary_copies.boundary_path(boundary_copies.local_root(), iso, boundary_type)
+        await boundary_copies.write_cached(path, boundary)
 
 
 def _is_country_code(iso: str) -> bool:

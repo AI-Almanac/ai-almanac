@@ -138,8 +138,27 @@ describe('the season in the workspace header', () => {
 		await fireEvent.click(await form.findByRole('button', { name: 'Save' }));
 
 		const problem = await form.findByText(/The last issue date 30 April must come after/);
-		expect(problem.closest('fieldset')?.textContent).toContain('Last issue date');
+		const fieldset = problem.closest('fieldset');
+		expect(fieldset?.textContent).toContain('Last issue date');
+		const describedBy = fieldset?.getAttribute('aria-describedby') ?? '';
+		expect(describedBy).toContain(problem.id);
+		expect(
+			form.getByText('Final forecast issue date; each rollout still runs 45 days ahead.').id
+		).toSatisfy((hintId: string) => describedBy.includes(hintId));
 		expect(screen.getByRole('dialog', { name: 'Season' })).toBeTruthy();
+	});
+
+	it('explains what each season date does beneath its picker', async () => {
+		const form = await openForm({ load: async () => inForce, save: vi.fn() });
+
+		for (const hint of [
+			'First forecast issue date and start of the onset scan.',
+			'Typical climatological onset date scored against.',
+			'Final forecast issue date; each rollout still runs 45 days ahead.'
+		]) {
+			const caption = await form.findByText(hint);
+			expect(caption.closest('fieldset')?.getAttribute('aria-describedby')).toBe(caption.id);
+		}
 	});
 
 	it('starts from the season year in force and saves the one chosen', async () => {

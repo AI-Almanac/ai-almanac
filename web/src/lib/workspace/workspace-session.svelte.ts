@@ -5,6 +5,7 @@
 import {
 	cancelFollowUp,
 	deleteJob,
+	deleteWorkspace,
 	describeWorkspace,
 	failureMessage,
 	getWorkspace,
@@ -14,6 +15,7 @@ import {
 	renameWorkspaceAnalysis,
 	renameWorkspaceArtifact,
 	unhideWorkspaceAnalysis,
+	unlinkWorkspaceJob,
 	watchWorkspace,
 	type FollowUp,
 	type RunOrigin,
@@ -118,6 +120,22 @@ export class WorkspaceSession {
 		void this.refreshSummary();
 		const refused = outcomes.find((outcome) => outcome.status === 'rejected');
 		if (refused) throw refused.reason;
+	}
+
+	/** Removes jobs from this workspace only; the runs themselves stay in the user's account. */
+	async removeJobs(jobIds: string[]) {
+		const outcomes = await Promise.allSettled(
+			jobIds.map((jobId) => unlinkWorkspaceJob(this.id, jobId))
+		);
+		await this.refresh();
+		void this.refreshSummary();
+		const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+		if (refused) throw refused.reason;
+	}
+
+	/** Deletes this workspace container without touching its underlying runs or ledger records. */
+	async remove() {
+		await deleteWorkspace(this.id);
 	}
 
 	/** The season in force: the workspace's own, else the platform default. */

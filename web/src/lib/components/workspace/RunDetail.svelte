@@ -40,11 +40,14 @@
 		onOpenFile: (file: WorkspaceArtifact) => void;
 		onDownload: (file: WorkspaceArtifact) => void;
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
+		/** Reopens the run's setup panel pre-filled so a failed run can be adjusted and retried. */
+		onRetryRun?: (run: Run) => void | Promise<void>;
 		/** The lead-time window the skill maps open on, e.g. from a metrics file. */
 		initialWindow?: string;
 	}
 
-	let { run, workspaceId, onOpenFile, onDownload, onRenameFile, initialWindow }: Props = $props();
+	let { run, workspaceId, onOpenFile, onDownload, onRenameFile, onRetryRun, initialWindow }: Props =
+		$props();
 
 	let benchmarkView = $state('models');
 	// Skill by zone is worked out for a workspace, so a run shown outside one has no such view.
@@ -115,7 +118,7 @@
 {#key run.key}
 	<div class="run-detail">
 		{#if showProgress}
-			<RunProgress {run} />
+			<RunProgress {run} onRetry={onRetryRun} />
 		{/if}
 
 		{#if loadError}

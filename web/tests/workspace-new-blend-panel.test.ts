@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Blend, BlendRunSpec, DataSource } from '../src/lib/api';
+import type { Blend, BlendRunSpec, DataSource, Job } from '../src/lib/api';
+import { workspaceJob } from './fixtures/workspace';
 
 const api = vi.hoisted(() => ({
 	listDataSources: vi.fn(),
 	getCapabilities: vi.fn(),
 	getGuardrailThresholds: vi.fn(),
+	getJob: vi.fn(),
 	createBlend: vi.fn()
 }));
 
@@ -150,6 +152,104 @@ describe('starting a blend from the workspace', () => {
 		expect(alert.textContent).toBe(
 			'The blend started, but it could not be added to this workspace. Add it with New → Add an existing run.'
 		);
+	});
+
+	it('carries over workspace season dates when starting from workspace defaults', async () => {
+		render(NewBlendPanel, {
+			season: {
+				name: 'Kiremt',
+				onset_search_start: '05-01',
+				reference_onset: '06-01',
+				last_issue_date: '07-31'
+			},
+			onStarted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		expect(await screen.findByText(/Starts with this workspace’s season onset dates/)).toBeTruthy();
+		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
+		expect((screen.getByDisplayValue('06-01') as HTMLInputElement).value).toBe('06-01');
+	});
+
+	it('carries over the workspace’s most recent blend settings', async () => {
+		api.getJob.mockResolvedValue({
+			id: 'prev-blend',
+			status: 'complete',
+			job_type: 'blend',
+			dataset_id: 'chirps',
+			model_name: 'Earlier blend',
+			model_display_name: 'Earlier blend',
+			model_source_ids: ['aifs', 'graphcast'],
+			blend_params: {
+				training_years: '2010:2018',
+				cv_holdout_years: '2010:2018'
+			}
+		} as Job);
+
+		render(NewBlendPanel, {
+			jobs: [
+				workspaceJob({ id: 'prev-blend', job_type: 'blend', created_at: '2026-10-01T00:00:00Z' })
+			],
+			onStarted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		expect(await screen.findByText(/Starts from this workspace’s most recent blend/)).toBeTruthy();
+		expect(api.getJob).toHaveBeenCalledWith('prev-blend');
+		await waitFor(() =>
+			expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps')
+		);
+		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
+		expect((screen.getByRole('checkbox', { name: /GraphCast/ }) as HTMLInputElement).checked).toBe(
+			true
+		);
+		expect((screen.getAllByPlaceholderText('2015:2020')[0] as HTMLInputElement).value).toBe(
+			'2010:2018'
+		);
+	});
+
+	it('carries over observations, models, and season from the workspace’s most recent benchmark', async () => {
+		api.getJob.mockResolvedValue({
+			id: 'prev-bench',
+			status: 'complete',
+			job_type: 'benchmark',
+			region_id: 'ethiopia',
+			dataset_id: 'chirps',
+			model_name: 'aifs',
+			model_display_name: 'AIFS',
+			model_source_id: 'aifs'
+		} as Job);
+
+		render(NewBlendPanel, {
+			jobs: [
+				workspaceJob({
+					id: 'prev-bench',
+					run_id: 'run-bench',
+					job_type: 'benchmark',
+					created_at: '2026-10-01T00:00:00Z'
+				})
+			],
+			season: {
+				name: 'Kiremt',
+				onset_search_start: '05-01',
+				reference_onset: '06-01',
+				last_issue_date: '07-31'
+			},
+			onStarted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		expect(
+			await screen.findByText(
+				/Starts from this workspace’s most recent benchmark.*season onset dates/
+			)
+		).toBeTruthy();
+		expect(api.getJob).toHaveBeenCalledWith('prev-bench');
+		await waitFor(() =>
+			expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps')
+		);
+		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
+		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
 	});
 });
 

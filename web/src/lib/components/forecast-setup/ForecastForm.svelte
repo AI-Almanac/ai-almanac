@@ -122,7 +122,8 @@
 			{#if unlinked.length > 0}
 				<p class="muted">
 					Every model in a blend needs a live forecast model before the blend can forecast. Not
-					linked yet: {unlinked.join(', ')}. Choose one for each in its data source settings.
+					linked yet: {unlinked.join(', ')}. Choose one for each in its
+					<a href="/data-sources">data source settings</a>.
 				</p>
 			{/if}
 			{#if runnable.length > 0}
@@ -198,6 +199,13 @@
 		margin: 0;
 		color: var(--color-text-muted);
 		font-size: 0.9rem;
+	}
+	.muted a {
+		color: var(--color-accent);
+		text-decoration: underline;
+	}
+	.muted a:hover {
+		color: var(--color-accent-hover);
 	}
 	.field {
 		display: flex;

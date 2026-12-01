@@ -105,4 +105,22 @@ describe('updating the latest forecast', () => {
 
 		expect(screen.queryByRole('button', { name: 'Update forecast' })).toBeNull();
 	});
+
+	it('reports when the forecast is already up to date and offers asking what changed', async () => {
+		const request = vi.fn().mockResolvedValue({ up_to_date: true });
+		const onAskChanged = vi.fn();
+		render(WorkspaceCanvas, {
+			workspace,
+			results,
+			view: { kind: 'run', runKey: 'run-1' },
+			onNavigate,
+			forecastUpdate: { jobId: 'job-run-1', request, onAskChanged }
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Update forecast' }));
+		expect(await screen.findByText(/Already up to date/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Ask what changed' }));
+		expect(onAskChanged).toHaveBeenCalledOnce();
+	});
 });

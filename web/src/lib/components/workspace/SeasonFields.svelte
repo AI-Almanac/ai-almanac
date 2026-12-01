@@ -34,9 +34,13 @@
 		{/if}
 	</label>
 
-	{#each SEASON_DATE_FIELDS as { field, label } (field)}
+	{#each SEASON_DATE_FIELDS as { field, label, hint } (field)}
 		{@const problem = problems.fields[field]}
-		<fieldset class="field" aria-describedby={problem ? `${id}-${field}-problem` : undefined}>
+		{@const hintId = `${id}-${field}-hint`}
+		<fieldset
+			class="field"
+			aria-describedby={problem ? `${hintId} ${id}-${field}-problem` : hintId}
+		>
 			<legend class="label">{label}</legend>
 			<div class="date">
 				<select aria-label="{label}: day" bind:value={draft[field].day}>
@@ -55,6 +59,7 @@
 					{/each}
 				</select>
 			</div>
+			<span class="hint" id={hintId}>{hint}</span>
 			{#if problem}<span class="problem" id="{id}-{field}-problem">{problem}</span>{/if}
 		</fieldset>
 	{/each}
@@ -100,6 +105,11 @@
 	}
 	input[aria-invalid='true'] {
 		border-color: var(--color-danger);
+	}
+	.hint {
+		margin: 0;
+		color: var(--color-text-muted);
+		font-size: var(--text-size-caption);
 	}
 	.problem {
 		margin: 0;
