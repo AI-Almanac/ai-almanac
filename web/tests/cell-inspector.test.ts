@@ -23,11 +23,14 @@ const PROBS = [
 	[1, 0, 0, 0, 0]
 ];
 
-function renderInspector(selectedDate: string) {
+function renderInspector(
+	selectedDate: string,
+	overrides?: { issueDates?: string[]; probs?: number[][] }
+) {
 	return render(CellInspector, {
-		point: { lat: 9, lon: 38, probs: PROBS },
+		point: { lat: 9, lon: 38, probs: overrides?.probs ?? PROBS },
 		bins: WEEKLY_BINS,
-		issueDates: ISSUE_DATES,
+		issueDates: overrides?.issueDates ?? ISSUE_DATES,
 		onsetName: 'Rainy season onset',
 		selectedDate,
 		soonestColor: 'yellow',
@@ -59,5 +62,43 @@ describe('CellInspector', () => {
 
 		expect(screen.getByText('Jun 12')).toBeTruthy();
 		expect(screen.getByText('Jul 10')).toBeTruthy();
+	});
+
+	it('shows the calendar-matched shift vs previous issue date (Week 1 vs prior Week 2)', () => {
+		// 7 days apart: Week 1 of May 8 (May 9–May 15) matches Week 2 of May 1 (May 9–May 15).
+		renderInspector('2025-05-08', {
+			issueDates: ['2025-05-01', '2025-05-08'],
+			probs: [
+				[0.1, 0.25, 0.3, 0.2, 0.15],
+				[0.6, 0.15, 0.1, 0.1, 0.05]
+			]
+		});
+		const summary = screen.getByRole('region', { name: 'Selected forecast' });
+		const shift = summary.querySelector('.summary-shift');
+		expect(shift).not.toBeNull();
+		expect(shift?.textContent).toContain('Shift vs May 1:');
+		expect(shift?.textContent).toContain('+35%');
+		expect(shift?.textContent).toContain('(25% → 60%)');
+		expect(shift?.querySelector('.shift-delta')?.classList.contains('positive')).toBe(true);
+	});
+
+	it('notes when the peak window newly entered the 4-week horizon', () => {
+		// May 1 horizon ends May 29; Week 4 of May 15 (Jun 6–Jun 12) was beyond it.
+		renderInspector('2025-05-15', {
+			issueDates: ['2025-05-01', '2025-05-15'],
+			probs: [
+				[0, 0, 0, 0, 1],
+				[0.05, 0.05, 0.1, 0.7, 0.1]
+			]
+		});
+		const summary = screen.getByRole('region', { name: 'Selected forecast' });
+		expect(within(summary).getByText('New to 4-week horizon since May 1')).toBeTruthy();
+	});
+
+	it('omits the shift line on the earliest issue date', () => {
+		renderInspector('2025-05-01');
+		const summary = screen.getByRole('region', { name: 'Selected forecast' });
+		expect(summary.querySelector('.summary-shift')).toBeNull();
+		expect(within(summary).queryByText(/Shift vs|New to 4-week horizon/i)).toBeNull();
 	});
 });

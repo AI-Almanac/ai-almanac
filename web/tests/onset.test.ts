@@ -3,14 +3,20 @@ import {
 	DAILY_BINS,
 	WEEKLY_BINS,
 	binDateLabel,
+	calendarMatchedProb,
 	consensusOnsetDay,
 	dayToIso,
+	deltaColor,
+	deltaGradient,
+	deltaScaleMax,
+	fmtDelta,
 	isoToDay,
 	laterStartDay,
 	onsetHasPassed,
 	probScaleMax,
 	rampColor,
 	windowColor,
+	windowDelta,
 	windowGradient
 } from '../src/lib/onset';
 
@@ -150,5 +156,91 @@ describe('windowGradient', () => {
 			expect(left).toEqual(rgb(windowColor(DAILY_BINS, 0, reversed)));
 			expect(right).toEqual(rgb(windowColor(DAILY_BINS, DAILY_BINS.laterIndex, reversed)));
 		}
+	});
+});
+
+describe('calendar-matched probability delta (ΔP)', () => {
+	it('matches Week 1 of a forecast to Week 2 of an issue 7 days earlier', () => {
+		const prevDate = '2025-05-01';
+		const currDate = '2025-05-08';
+		// On May 1, May 9–May 15 is Week 2 (index 1, prob 0.35).
+		// On May 8, May 9–May 15 is Week 1 (index 0, prob 0.55).
+		const result = windowDelta(
+			WEEKLY_BINS,
+			currDate,
+			[0.55, 0.2, 0.1, 0.05, 0.1],
+			prevDate,
+			[0.1, 0.35, 0.25, 0.15, 0.15],
+			0
+		);
+		expect(result.current).toBeCloseTo(0.55);
+		expect(result.previous).toBeCloseTo(0.35);
+		expect(result.delta).toBeCloseTo(0.2);
+	});
+
+	it('proportionally interpolates when issue dates are offset by fewer than 7 days', () => {
+		const prevDate = '2025-05-01';
+		const currDate = '2025-05-04'; // 3 days later
+		// Curr Week 1 = May 5–May 11 (4 days in prev Week 1 [May 2–8], 3 days in prev Week 2 [May 9–15])
+		const target = WEEKLY_BINS.dayRange(currDate, 0);
+		const matched = calendarMatchedProb(WEEKLY_BINS, prevDate, [0.7, 0.0, 0, 0, 0.3], target);
+		expect(matched).toBeCloseTo((4 / 7) * 0.7);
+	});
+
+	it('returns null delta when the target window was beyond the previous issue horizon', () => {
+		const prevDate = '2025-05-01';
+		const currDate = '2025-05-08';
+		// Curr Week 4 (May 30–Jun 5) was past May 1's 28-day horizon (ends May 29).
+		const result = windowDelta(
+			WEEKLY_BINS,
+			currDate,
+			[0.1, 0.1, 0.2, 0.4, 0.2],
+			prevDate,
+			[0.1, 0.2, 0.2, 0.2, 0.3],
+			3
+		);
+		expect(result.previous).toBeNull();
+		expect(result.delta).toBeNull();
+	});
+
+	it('compares the open-ended "After 4 weeks" tail directly', () => {
+		const result = windowDelta(
+			WEEKLY_BINS,
+			'2025-05-08',
+			[0.2, 0.2, 0.2, 0.1, 0.3],
+			'2025-05-01',
+			[0.1, 0.1, 0.1, 0.2, 0.5],
+			WEEKLY_BINS.laterIndex
+		);
+		expect(result.delta).toBeCloseTo(-0.2);
+	});
+
+	it('matches exact calendar days in daily resolution', () => {
+		const prevRow = Array(29).fill(0);
+		prevRow[9] = 0.08; // May 1 + 10 = May 11
+		const currRow = Array(29).fill(0);
+		currRow[2] = 0.14; // May 8 + 3 = May 11
+		const result = windowDelta(DAILY_BINS, '2025-05-08', currRow, '2025-05-01', prevRow, 2);
+		expect(result.previous).toBeCloseTo(0.08);
+		expect(result.delta).toBeCloseTo(0.06);
+	});
+
+	it('formats signed percentage deltas without -0%', () => {
+		expect(fmtDelta(0.184)).toBe('+18%');
+		expect(fmtDelta(-0.124)).toBe('-12%');
+		expect(fmtDelta(-0.002)).toBe('0%');
+		expect(fmtDelta(0)).toBe('0%');
+	});
+
+	it('computes symmetric delta scale caps with a 15% floor and 5% steps', () => {
+		expect(deltaScaleMax([null, 0.04, -0.09])).toBe(0.15);
+		expect(deltaScaleMax([0.21, -0.18])).toBeCloseTo(0.25);
+		expect(deltaScaleMax([1.2])).toBe(1);
+	});
+
+	it('runs deltaGradient from negative extreme to positive extreme', () => {
+		const [left, right] = gradientEnds(deltaGradient());
+		expect(left).toEqual(rgb(deltaColor(-0.25, 0.25)));
+		expect(right).toEqual(rgb(deltaColor(0.25, 0.25)));
 	});
 });

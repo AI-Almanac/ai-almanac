@@ -240,4 +240,66 @@ describe('BlendForecastMap inline map legend', () => {
 		const legend = await screen.findByRole('region', { name: 'Map legend' });
 		expect(within(legend).getByText('Peak onset window passed (2 of 3 cells)')).toBeTruthy();
 	});
+
+	it('enables Shift vs prev when multiple issue dates exist, disables it on the first date, and shows diverging legend', async () => {
+		api.getBlendForecast.mockResolvedValue({
+			issue_dates: ['2025-06-01', '2025-06-08'],
+			points: [
+				{
+					id: '9.0_39.0',
+					lat: 9,
+					lon: 39,
+					// Jun 1 Week 2 (Jun 9–15) = 0.20; Jun 8 Week 1 (Jun 9–15) = 0.45 -> delta = +0.25.
+					probs: [
+						[0.1, 0.2, 0.2, 0.2, 0.3],
+						[0.45, 0.2, 0.15, 0.1, 0.1]
+					]
+				}
+			],
+			onset_threshold: 20,
+			region_id: null,
+			region_name: null,
+			onset_definition: null,
+			available_views: [ALL_VIEWS[0]]
+		});
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		const legend = await screen.findByRole('region', { name: 'Map legend' });
+		const shiftBtn = screen.getByRole('button', {
+			name: 'Shift vs prev'
+		}) as HTMLButtonElement;
+		expect(shiftBtn.disabled).toBe(false);
+
+		await fireEvent.click(shiftBtn);
+		expect(within(legend).getByText('Shift in Week 1 (Jun 9–Jun 15) vs Jun 1')).toBeTruthy();
+		expect(within(legend).getByText('-25%')).toBeTruthy();
+		expect(within(legend).getByText('0%')).toBeTruthy();
+		expect(within(legend).getByText('+25%')).toBeTruthy();
+
+		// Onset window picker remains visible in change mode; Week 4 is new to the 4-week horizon.
+		await fireEvent.click(screen.getByRole('button', { name: 'Week 4' }));
+		expect(within(legend).getByText('New to 4-week horizon')).toBeTruthy();
+
+		// Scrubbing back to the earliest issue date disables Shift vs prev and falls back to window legend.
+		await fireEvent.click(screen.getByRole('button', { name: 'Jun 1' }));
+		expect(shiftBtn.disabled).toBe(true);
+		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
+	});
+
+	it('renders Export CSV alongside Export map and enables it once data loads', async () => {
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, {
+			jobId: 'job-1',
+			exportContext: { area: 'West Gojjam' }
+		});
+
+		const csvBtn = (await screen.findByRole('button', {
+			name: 'Export CSV'
+		})) as HTMLButtonElement;
+		const mapBtn = screen.getByRole('button', { name: 'Export map' }) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(csvBtn.disabled).toBe(false);
+			expect(mapBtn.disabled).toBe(false);
+		});
+	});
 });
