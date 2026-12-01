@@ -17,7 +17,12 @@
 	 * doubles as the metric picker.
 	 */
 	import type { Portrait, PortraitRow } from '$lib/metric-portrait';
-	import { windowLabel } from '$lib/metric-metadata';
+	import {
+		displayMetricUnit,
+		isPercentageMetric,
+		metricDomain,
+		windowLabel
+	} from '$lib/metric-metadata';
 	import { formatSkillValue } from '$lib/skill-series';
 
 	type Props = {
@@ -31,14 +36,29 @@
 	let hoveredColumn = $state<string | null>(null);
 
 	const GROUPS = [
-		{ key: 'spatial' as const, label: 'Spatial — averaged over the region' },
-		{ key: 'probabilistic' as const, label: 'Probabilistic — pooled over the region' }
+		{
+			key: 'onset' as const,
+			label: 'Onset timing — averaged over the region',
+			matches: (row: PortraitRow) =>
+				row.group === 'spatial' && metricDomain(row.metric, row.unit) === 'onset'
+		},
+		{
+			key: 'rainfall' as const,
+			label: 'Daily rainfall — averaged over the region',
+			matches: (row: PortraitRow) =>
+				row.group === 'spatial' && metricDomain(row.metric, row.unit) === 'rainfall'
+		},
+		{
+			key: 'probabilistic' as const,
+			label: 'Probabilistic onset — pooled over the region',
+			matches: (row: PortraitRow) => row.group === 'probabilistic'
+		}
 	];
 
 	const disagreeing = $derived(portrait.rows.filter((row) => row.disagrees));
 
-	function rowsFor(group: 'spatial' | 'probabilistic'): PortraitRow[] {
-		return portrait.rows.filter((row) => row.group === group);
+	function rowsFor(group: (typeof GROUPS)[number]): PortraitRow[] {
+		return portrait.rows.filter(group.matches);
 	}
 
 	/**
@@ -66,8 +86,10 @@
 
 	function formatValue(row: PortraitRow, value: number | null): string {
 		if (value == null) return '—';
-		// Days read naturally with one decimal; scores and fractions want three.
-		return row.unit === 'days' ? value.toFixed(1) : formatSkillValue(value);
+		if (isPercentageMetric(row.metric, row.unit)) return `${(value * 100).toFixed(1)}%`;
+		if (row.unit === 'days') return value.toFixed(1);
+		if (row.unit === 'mm' || row.unit === 'mm/day') return value.toFixed(2);
+		return formatSkillValue(value);
 	}
 
 	function dimmed(key: string): boolean {
@@ -118,7 +140,7 @@
 					</tr>
 				</thead>
 				{#each GROUPS as group (group.key)}
-					{@const rows = rowsFor(group.key)}
+					{@const rows = rowsFor(group)}
 					{#if rows.length > 0}
 						<tbody>
 							<tr class="grouprow">
@@ -127,6 +149,7 @@
 								</td>
 							</tr>
 							{#each rows as row (row.metric)}
+								{@const unitLabel = displayMetricUnit(row.metric, row.unit)}
 								<tr
 									class="datarow"
 									class:selected={row.metric === selectedMetric}
@@ -143,8 +166,8 @@
 										>
 											{row.label}
 										</button>
-										{#if row.unit && row.unit !== 'dimensionless'}
-											<span class="unit">{row.unit}</span>
+										{#if unitLabel}
+											<span class="unit">{unitLabel}</span>
 										{/if}
 									</th>
 									{#each portrait.windows as window (window)}

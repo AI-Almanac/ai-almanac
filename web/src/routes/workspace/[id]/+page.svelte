@@ -19,6 +19,7 @@
 	import NewRunMenu from '$lib/components/workspace/NewRunMenu.svelte';
 	import PaneResizer from '$lib/components/workspace/PaneResizer.svelte';
 	import ProductsList from '$lib/components/workspace/ProductsList.svelte';
+	import ProductsQuickSwitcher from '$lib/components/workspace/ProductsQuickSwitcher.svelte';
 	import ProductsStrip from '$lib/components/workspace/ProductsStrip.svelte';
 	import WorkspacePanel from '$lib/components/workspace/WorkspacePanel.svelte';
 	import WorkspaceCanvas from '$lib/components/workspace/WorkspaceCanvas.svelte';
@@ -428,6 +429,9 @@
 				<section class="zone stage">
 					<!-- Out of reach of the keyboard while a panel is open over it. -->
 					<div class="stage-content" inert={stagePanel !== null}>
+						{#if products.length > 0}
+							<ProductsQuickSwitcher {groups} {shownKey} onOpen={openProduct} {newRun} />
+						{/if}
 						{#if products.length === 0 && shown.kind === 'overview'}
 							<WorkspaceStart
 								entries={newEntries}

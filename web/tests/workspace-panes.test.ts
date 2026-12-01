@@ -43,7 +43,7 @@ describe('workspace zones', () => {
 		const open = { productsOpen: true, assistantOpen: true };
 		const collapsed = { productsOpen: false, assistantOpen: false };
 
-		expect(zoneWidths(open, unchosen, false)).toEqual({ products: '14rem', assistant: '28rem' });
+		expect(zoneWidths(open, unchosen, false)).toEqual({ products: '13.5rem', assistant: '22rem' });
 		expect(zoneWidths(collapsed, { products: 300, assistant: 500 }, false)).toEqual({
 			products: '3rem',
 			assistant: '3rem'

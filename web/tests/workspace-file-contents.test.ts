@@ -1,6 +1,8 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
 import type { ArtifactProvenance, ProvenanceStep } from '../src/lib/api';
+import CsvTable from '../src/lib/components/workspace/CsvTable.svelte';
 import { numericColumns, parseCsv, previewKind } from '../src/lib/workspace/file-preview';
 import { griddedFile } from '../src/lib/workspace/gridded-file';
 import { lineageRows } from '../src/lib/workspace/lineage';
@@ -96,6 +98,75 @@ describe('reading a CSV', () => {
 	it('right-aligns only columns that hold numbers', () => {
 		const table = parseCsv('zone,mean_doy,spread\nBorena,77,14.6\nGuji,79,\n');
 		expect(numericColumns(table)).toEqual([false, true, true]);
+	});
+});
+
+describe('CsvTable sorting', () => {
+	const csv = [
+		'zone,score,note',
+		'Guji,12.5,mid',
+		'borena,,empty',
+		'Afar,3.2,low',
+		'Tigray,25,high'
+	].join('\n');
+
+	function bodyColumn(container: HTMLElement, colIndex: number): string[] {
+		return [...container.querySelectorAll('tbody tr')].map(
+			(tr) => tr.querySelectorAll('td')[colIndex]?.textContent?.trim() ?? ''
+		);
+	}
+
+	it('sorts numeric columns descending first, ascending second, and restores original order on third click', async () => {
+		const { container } = render(CsvTable, { props: { text: csv } });
+		const scoreBtn = screen.getByRole('button', { name: /score/i });
+		const scoreHeader = scoreBtn.closest('th')!;
+
+		expect(scoreHeader.getAttribute('aria-sort')).toBe('none');
+		expect(bodyColumn(container, 1)).toEqual(['12.5', '', '3.2', '25']);
+
+		await fireEvent.click(scoreBtn);
+		expect(scoreHeader.getAttribute('aria-sort')).toBe('descending');
+		expect(bodyColumn(container, 1)).toEqual(['25', '12.5', '3.2', '']);
+
+		await fireEvent.click(scoreBtn);
+		expect(scoreHeader.getAttribute('aria-sort')).toBe('ascending');
+		expect(bodyColumn(container, 1)).toEqual(['3.2', '12.5', '25', '']);
+
+		await fireEvent.click(scoreBtn);
+		expect(scoreHeader.getAttribute('aria-sort')).toBe('none');
+		expect(bodyColumn(container, 1)).toEqual(['12.5', '', '3.2', '25']);
+	});
+
+	it('sorts text columns ascending case-insensitively first, then descending, then restores original order', async () => {
+		const { container } = render(CsvTable, { props: { text: csv } });
+		const zoneBtn = screen.getByRole('button', { name: /zone/i });
+		const zoneHeader = zoneBtn.closest('th')!;
+
+		await fireEvent.click(zoneBtn);
+		expect(zoneHeader.getAttribute('aria-sort')).toBe('ascending');
+		expect(bodyColumn(container, 0)).toEqual(['Afar', 'borena', 'Guji', 'Tigray']);
+
+		await fireEvent.click(zoneBtn);
+		expect(zoneHeader.getAttribute('aria-sort')).toBe('descending');
+		expect(bodyColumn(container, 0)).toEqual(['Tigray', 'Guji', 'borena', 'Afar']);
+
+		await fireEvent.click(zoneBtn);
+		expect(zoneHeader.getAttribute('aria-sort')).toBe('none');
+		expect(bodyColumn(container, 0)).toEqual(['Guji', 'borena', 'Afar', 'Tigray']);
+	});
+
+	it('resets sort state when the CSV text changes', async () => {
+		const { container, rerender } = render(CsvTable, { props: { text: csv } });
+		const scoreBtn = screen.getByRole('button', { name: /score/i });
+
+		await fireEvent.click(scoreBtn);
+		expect(scoreBtn.closest('th')!.getAttribute('aria-sort')).toBe('descending');
+
+		await rerender({ text: 'zone,score\nOromia,5\nAmhara,10\n' });
+		expect(
+			screen.getByRole('button', { name: /score/i }).closest('th')!.getAttribute('aria-sort')
+		).toBe('none');
+		expect(bodyColumn(container, 0)).toEqual(['Oromia', 'Amhara']);
 	});
 });
 

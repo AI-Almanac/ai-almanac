@@ -383,7 +383,8 @@ describe('workspace page', () => {
 
 	it('heads an analysis with its name once the assistant names it', async () => {
 		render(WorkspacePage);
-		expect(await screen.findByText(/^Analysis from /)).toBeTruthy();
+		await screen.findByRole('navigation', { name: 'Products' });
+		expect(within(productsList()).getByText(/^Analysis from /)).toBeTruthy();
 
 		workspaceEvents.send({
 			type: 'analyses',
@@ -391,8 +392,8 @@ describe('workspace page', () => {
 			hidden_analyses: []
 		});
 
-		expect(await screen.findByText('AIFS false alarms')).toBeTruthy();
-		expect(screen.queryByText(/^Analysis from /)).toBeNull();
+		expect(await within(productsList()).findByText('AIFS false alarms')).toBeTruthy();
+		expect(within(productsList()).queryByText(/^Analysis from /)).toBeNull();
 	});
 
 	it('opens an analysis on the stage, with its other files a press away there', async () => {
@@ -916,7 +917,8 @@ describe('workspace page', () => {
 			)
 			.mockResolvedValueOnce({ turn_id: 'turn-abcdef12', title: 'FAR map', named_by: 'user' });
 		render(WorkspacePage);
-		const heading = (await screen.findByText(/^Analysis from /)).textContent!;
+		await screen.findByRole('navigation', { name: 'Products' });
+		const heading = within(productsList()).getByText(/^Analysis from /).textContent!;
 
 		await enterName(heading, 'x'.repeat(90));
 		expect(await screen.findByRole('alert')).toHaveProperty(
@@ -933,6 +935,54 @@ describe('workspace page', () => {
 			'turn-abcdef12',
 			'FAR map'
 		);
-		expect(await screen.findByText('FAR map')).toBeTruthy();
+		expect(await within(productsList()).findByText('FAR map')).toBeTruthy();
+	});
+
+	it('lists products in the quick switcher and switches the active stage product when changed', async () => {
+		window.innerWidth = 900;
+		render(WorkspacePage);
+
+		const switcher = (await screen.findByRole('combobox', {
+			name: 'Switch product'
+		})) as HTMLSelectElement;
+		const groups = Array.from(switcher.querySelectorAll('optgroup')).map((group) => ({
+			label: group.label,
+			options: Array.from(group.querySelectorAll('option')).map((option) => ({
+				value: option.value,
+				text: option.textContent
+			}))
+		}));
+
+		expect(groups).toEqual([
+			{
+				label: 'Benchmarks',
+				options: [{ value: 'run:run-1', text: 'Ethiopia Kiremt onset · AIFS, FuXi' }]
+			},
+			{
+				label: 'Analyses',
+				options: [
+					{
+						value: 'analysis:turn-abcdef12',
+						text: expect.stringMatching(/^Analysis from /)
+					}
+				]
+			}
+		]);
+		expect(switcher.value).toBe('run:run-1');
+
+		await fireEvent.change(switcher, { target: { value: 'analysis:turn-abcdef12' } });
+
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?artifact=art-2', expect.anything());
+		expect(await screen.findByRole('heading', { name: 'False alarm rate map' })).toBeTruthy();
+		expect(switcher.value).toBe('analysis:turn-abcdef12');
+	});
+
+	it('omits the product quick switcher while the workspace has no products', async () => {
+		window.innerWidth = 900;
+		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
+		render(WorkspacePage);
+
+		expect(await screen.findByRole('heading', { name: 'Starting points' })).toBeTruthy();
+		expect(screen.queryByRole('combobox', { name: 'Switch product' })).toBeNull();
 	});
 });

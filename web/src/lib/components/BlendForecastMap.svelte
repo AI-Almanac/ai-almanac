@@ -520,6 +520,33 @@
 			: 1
 	);
 
+	const passedCellCount = $derived.by(() => {
+		if (!data || dateIndex < 0) return 0;
+		let count = 0;
+		for (let i = 0; i < data.points.length; i++) {
+			if (onsetHasPassed(selectedDate, cellConsensus[i] ?? null)) count++;
+		}
+		return count;
+	});
+
+	const passedLegendLabel = $derived.by(() => {
+		const total = data?.points.length ?? 0;
+		if (passedCellCount <= 0 || total <= 0) return null;
+		if (passedCellCount === total) return 'Peak onset window passed for all cells';
+		if (passedCellCount * 2 >= total) {
+			return `Peak onset window passed (${passedCellCount} of ${total} cells)`;
+		}
+		return 'Peak onset window passed';
+	});
+
+	const inlineLegendTitle = $derived.by(() => {
+		if (colorMode === 'expected') return 'Most likely onset';
+		if (view.resolution === 'daily' && selectedDate && selectedBin < bins.laterIndex) {
+			return `${binDateLabel(bins, selectedDate, selectedBin)} probability`;
+		}
+		return `${bins.labels[selectedBin]} probability`;
+	});
+
 	function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 		const { [key]: _removed, ...rest } = record;
 		return rest;
@@ -977,6 +1004,39 @@
 		</button>
 		<div class="map-host" bind:this={mapHost}></div>
 
+		{#if data && data.points.length > 0 && selectedDate}
+			<div
+				class="map-legend"
+				class:dark={isDark}
+				class:rail-collapsed={collapsed}
+				role="region"
+				aria-label="Map legend"
+			>
+				<div class="map-legend-row">
+					<span class="map-legend-title">{inlineLegendTitle}</span>
+					{#if colorMode === 'window'}
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">0%</span>
+							<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
+							<span class="map-legend-end">{fmtProb(scaleMax)}</span>
+						</div>
+					{:else}
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">Soonest</span>
+							<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
+							<span class="map-legend-end">Later</span>
+						</div>
+					{/if}
+				</div>
+				{#if passedLegendLabel}
+					<div class="map-legend-passed">
+						<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+						<span>{passedLegendLabel}</span>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
 		{#if selectedCell && data}
 			<CellInspector
 				point={selectedCell}
@@ -1329,6 +1389,108 @@
 	.map-host {
 		position: absolute;
 		inset: 0;
+	}
+
+	.map-legend {
+		position: absolute;
+		top: 0.7rem;
+		left: 0.75rem;
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		max-width: calc(100% - 8rem);
+		padding: 0.45rem 0.65rem;
+		border: 1px solid rgba(31, 43, 52, 0.14);
+		border-radius: 0.4rem;
+		background: rgba(255, 255, 255, 0.88);
+		backdrop-filter: blur(8px);
+		box-shadow: 0 0.15rem 0.65rem rgba(3, 14, 25, 0.14);
+		color: #1f2b34;
+		pointer-events: none;
+		transition: left 0.22s ease;
+	}
+
+	.map-legend.rail-collapsed {
+		left: 3.4rem;
+		max-width: calc(100% - 9.5rem);
+	}
+
+	.map-legend.dark {
+		border-color: rgba(255, 255, 255, 0.14);
+		background: rgba(15, 20, 28, 0.82);
+		box-shadow: 0 0.15rem 0.65rem rgba(0, 0, 0, 0.35);
+		color: #eef2f6;
+	}
+
+	.map-legend-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.35rem 0.6rem;
+	}
+
+	.map-legend-title {
+		font-size: 0.66rem;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+
+	.map-legend-ramp {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.map-legend-bar {
+		width: 5.5rem;
+		height: 0.4rem;
+		border-radius: 999px;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+		flex: none;
+	}
+
+	.map-legend.dark .map-legend-bar {
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+	}
+
+	.map-legend-end {
+		font-size: 0.64rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+		color: #46555c;
+		white-space: nowrap;
+	}
+
+	.map-legend.dark .map-legend-end {
+		color: rgba(238, 242, 246, 0.8);
+	}
+
+	.map-legend-passed {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding-top: 0.3rem;
+		border-top: 1px solid rgba(31, 43, 52, 0.1);
+		font-size: 0.65rem;
+		font-weight: 700;
+		line-height: 1.25;
+	}
+
+	.map-legend.dark .map-legend-passed {
+		border-top-color: rgba(255, 255, 255, 0.12);
+	}
+
+	.map-legend-swatch {
+		width: 0.7rem;
+		height: 0.7rem;
+		border-radius: 0.18rem;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+		flex: none;
+	}
+
+	.map-legend.dark .map-legend-swatch {
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 	}
 
 	:global(.blend-map-wrap .maplibregl-canvas-container),
