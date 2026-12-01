@@ -3,6 +3,10 @@ import type { FeatureCollection, Position } from 'geojson';
 
 export type Bounds = { lat_min: number; lat_max: number; lon_min: number; lon_max: number };
 
+export type BoxFields = { latMin: string; latMax: string; lonMin: string; lonMax: string };
+
+export type BoxFieldResult = { box: Bounds; error: null } | { box: null; error: string };
+
 export type LngLat = { lng: number; lat: number };
 
 const EDGES = ['lat_min', 'lat_max', 'lon_min', 'lon_max'] as const;
@@ -98,4 +102,61 @@ function longitudesMeet(a: Bounds, b: Bounds): boolean {
 /** Whether two boxes share any point, edges included, in either longitude convention. */
 export function overlaps(a: Bounds, b: Bounds): boolean {
 	return Math.max(a.lat_min, b.lat_min) <= Math.min(a.lat_max, b.lat_max) && longitudesMeet(a, b);
+}
+
+function formatEdge(value: number): string {
+	if (!Number.isFinite(value)) return '';
+	const rounded = roundToHundredth(value);
+	return String(rounded === 0 ? 0 : rounded);
+}
+
+/** Format a bounding box for the four numeric coordinate fields, to up to 2 decimal places. */
+export function boxToFields(box: Bounds | null): BoxFields {
+	if (!box) return { latMin: '', latMax: '', lonMin: '', lonMax: '' };
+	return {
+		latMin: formatEdge(box.lat_min),
+		latMax: formatEdge(box.lat_max),
+		lonMin: formatEdge(box.lon_min),
+		lonMax: formatEdge(box.lon_max)
+	};
+}
+
+function parseFinite(raw: string): number | null {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	const value = Number(trimmed);
+	return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Parse and validate four coordinate inputs against backend FocusBox rules:
+ * finite numbers, -90 <= lat_min < lat_max <= 90, -180 <= lon_min < lon_max <= 360, non-degenerate.
+ */
+export function parseBoxFields(fields: BoxFields): BoxFieldResult {
+	const lat_min = parseFinite(fields.latMin);
+	const lat_max = parseFinite(fields.latMax);
+	const lon_min = parseFinite(fields.lonMin);
+	const lon_max = parseFinite(fields.lonMax);
+
+	if (lat_min === null || lat_max === null || lon_min === null || lon_max === null) {
+		return { box: null, error: 'Enter all four coordinates as numbers.' };
+	}
+	if (lat_min < -90 || lat_min > 90 || lat_max < -90 || lat_max > 90) {
+		return { box: null, error: 'Latitude must be between -90° and 90°.' };
+	}
+	if (lon_min < -180 || lon_min > 360 || lon_max < -180 || lon_max > 360) {
+		return { box: null, error: 'Longitude must be between -180° and 360°.' };
+	}
+	if (lat_min >= lat_max) {
+		return { box: null, error: 'South latitude must be less than north latitude.' };
+	}
+	if (lon_min >= lon_max) {
+		return { box: null, error: 'West longitude must be less than east longitude.' };
+	}
+
+	const box: Bounds = { lat_min, lat_max, lon_min, lon_max };
+	if (isDegenerate(box)) {
+		return { box: null, error: 'Box must cover a non-zero area.' };
+	}
+	return { box, error: null };
 }

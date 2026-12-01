@@ -181,6 +181,79 @@ describe('AllMetricsPanel', () => {
 			expect(screen.getByText(/Failed to load metrics: boom/)).toBeTruthy();
 		});
 	});
+
+	it('renders false alarm and miss rates as percentages and separates onset timing from daily rainfall', async () => {
+		const stat = (mean: number, unit: string) => ({
+			mean,
+			min: mean,
+			max: mean,
+			p25: mean,
+			p50: mean,
+			p75: mean,
+			p90: mean,
+			unit
+		});
+		api.getJobMetrics.mockResolvedValue({
+			job_id: 'p-rates',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'aifsens2',
+					tolerance_days: 3,
+					metrics: {
+						false_alarm_rate: stat(0.328, 'fraction'),
+						miss_rate: stat(0.142, 'fraction'),
+						mean_mae: stat(6.0, 'days'),
+						rmse: stat(7.3, 'mm')
+					}
+				}
+			]
+		} as JobMetrics);
+		api.getJobSkillScores.mockResolvedValue({ job_id: 'p-rates', windows: [] });
+		api.getMetricDefinitions.mockResolvedValue([
+			...DEFINITIONS,
+			{
+				id: 'false_alarm_rate',
+				label: 'False Alarm Rate',
+				abbreviation: 'FAR',
+				unit: 'fraction',
+				lower_is_better: true
+			},
+			{
+				id: 'miss_rate',
+				label: 'Miss Rate',
+				abbreviation: 'MR',
+				unit: 'fraction',
+				lower_is_better: true
+			},
+			{
+				id: 'mean_mae',
+				label: 'Mean Absolute Error',
+				abbreviation: 'MAE',
+				unit: 'days',
+				lower_is_better: true
+			},
+			{
+				id: 'rmse',
+				label: 'Root Mean Squared Error',
+				abbreviation: 'RMSE',
+				unit: 'mm',
+				lower_is_better: true
+			}
+		]);
+
+		render(AllMetricsPanel, { props: { jobs: [job('p-rates')] } });
+
+		await waitFor(() => {
+			expect(screen.getByText('32.8%')).toBeTruthy();
+		});
+		expect(screen.getByText('14.2%')).toBeTruthy();
+		expect(screen.queryByText('fraction')).toBeNull();
+		expect(screen.getByText('Onset timing — averaged over the region')).toBeTruthy();
+		expect(screen.getByText('Daily rainfall — averaged over the region')).toBeTruthy();
+	});
 });
 
 describe('ResultsViewer tabs', () => {

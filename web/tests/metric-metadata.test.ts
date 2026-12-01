@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { MetricDefinition } from '../src/lib/api';
 import {
+	displayMetricUnit,
 	formatMetricDelta,
 	formatMetricValue,
+	isPercentageMetric,
 	lowerIsBetter,
+	metricDomain,
 	metricMap,
 	metricOptions,
 	metricUnit
@@ -71,5 +74,29 @@ describe('metric metadata helpers', () => {
 		expect(metricUnit('mae', 'days', byId)).toBe('mm');
 		expect(lowerIsBetter('acc', byId)).toBe(false);
 		expect(lowerIsBetter('bias', byId)).toBeNull();
+	});
+
+	it('standardizes rate units to % while keeping AUC as a dimensionless score', () => {
+		expect(isPercentageMetric('false_alarm_rate', 'fraction')).toBe(true);
+		expect(isPercentageMetric('miss_rate', 'fraction')).toBe(true);
+		expect(isPercentageMetric('auc', 'fraction')).toBe(false);
+		expect(displayMetricUnit('false_alarm_rate', 'fraction')).toBe('%');
+		expect(displayMetricUnit('miss_rate', 'fraction')).toBe('%');
+		expect(displayMetricUnit('auc', 'fraction')).toBeNull();
+		expect(displayMetricUnit('mean_mae', 'days')).toBe('days');
+		expect(displayMetricUnit('rmse', 'mm')).toBe('mm');
+		expect(displayMetricUnit('acc', 'dimensionless')).toBeNull();
+		expect(formatMetricValue(0.328, '%')).toBe('32.8%');
+	});
+
+	it('separates onset timing metrics from daily rainfall metrics', () => {
+		expect(metricDomain('false_alarm_rate', 'fraction')).toBe('onset');
+		expect(metricDomain('miss_rate', 'fraction')).toBe('onset');
+		expect(metricDomain('mean_mae', 'days')).toBe('onset');
+		expect(metricDomain('mae_2024', 'days')).toBe('onset');
+		expect(metricDomain('rmse', 'mm')).toBe('rainfall');
+		expect(metricDomain('mae', 'mm')).toBe('rainfall');
+		expect(metricDomain('bias', 'mm')).toBe('rainfall');
+		expect(metricDomain('acc', 'dimensionless')).toBe('rainfall');
 	});
 });

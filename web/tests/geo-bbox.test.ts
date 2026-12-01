@@ -4,9 +4,11 @@ import type { FeatureCollection } from 'geojson';
 import {
 	boxBetween,
 	boxOutline,
+	boxToFields,
 	isDegenerate,
 	overlaps,
 	parseBounds,
+	parseBoxFields,
 	shapeBounds
 } from '../src/lib/geo/bbox';
 
@@ -100,5 +102,91 @@ describe('bounds read from detected metadata', () => {
 		expect(parseBounds({ ...ethiopia, extra: 'kept out' })).toEqual(ethiopia);
 		expect(parseBounds({ ...ethiopia, lat_max: '15' })).toBeNull();
 		expect(parseBounds(null)).toBeNull();
+	});
+});
+
+describe('formatting a box for numeric fields', () => {
+	it('returns empty strings when there is no box', () => {
+		expect(boxToFields(null)).toEqual({ latMin: '', latMax: '', lonMin: '', lonMax: '' });
+	});
+
+	it('formats finite edges cleanly to up to 2 decimal places', () => {
+		expect(boxToFields({ lat_min: -0.001, lat_max: 9.987, lon_min: 35.5, lon_max: 48.0 })).toEqual({
+			latMin: '0',
+			latMax: '9.99',
+			lonMin: '35.5',
+			lonMax: '48'
+		});
+	});
+
+	it('leaves non-finite edges blank', () => {
+		expect(
+			boxToFields({ lat_min: Number.NaN, lat_max: 15, lon_min: 33, lon_max: Infinity })
+		).toEqual({
+			latMin: '',
+			latMax: '15',
+			lonMin: '33',
+			lonMax: ''
+		});
+	});
+});
+
+describe('parsing and validating numeric box fields', () => {
+	it('accepts valid boxes including decimals, negatives, whitespace, and 0–360 longitudes', () => {
+		expect(
+			parseBoxFields({ latMin: ' 3 ', latMax: '15.25', lonMin: '33', lonMax: '48.5' })
+		).toEqual({
+			box: { lat_min: 3, lat_max: 15.25, lon_min: 33, lon_max: 48.5 },
+			error: null
+		});
+
+		expect(parseBoxFields({ latMin: '-10', latMax: '30', lonMin: '260', lonMax: '300' })).toEqual({
+			box: { lat_min: -10, lat_max: 30, lon_min: 260, lon_max: 300 },
+			error: null
+		});
+
+		expect(parseBoxFields({ latMin: '-90', latMax: '90', lonMin: '-180', lonMax: '360' })).toEqual({
+			box: { lat_min: -90, lat_max: 90, lon_min: -180, lon_max: 360 },
+			error: null
+		});
+	});
+
+	it('rejects empty, whitespace, or non-finite values', () => {
+		for (const bad of ['', '   ', 'abc', 'NaN', 'Infinity', '-Infinity']) {
+			const res = parseBoxFields({ latMin: bad, latMax: '15', lonMin: '33', lonMax: '48' });
+			expect(res.box).toBeNull();
+			expect(res.error).toMatch(/numbers/i);
+		}
+	});
+
+	it('rejects out-of-range latitudes and longitudes', () => {
+		expect(
+			parseBoxFields({ latMin: '-90.1', latMax: '15', lonMin: '33', lonMax: '48' }).box
+		).toBeNull();
+		expect(
+			parseBoxFields({ latMin: '3', latMax: '90.1', lonMin: '33', lonMax: '48' }).box
+		).toBeNull();
+		expect(
+			parseBoxFields({ latMin: '3', latMax: '15', lonMin: '-180.1', lonMax: '48' }).box
+		).toBeNull();
+		expect(
+			parseBoxFields({ latMin: '3', latMax: '15', lonMin: '33', lonMax: '360.1' }).box
+		).toBeNull();
+	});
+
+	it('rejects inverted or degenerate boxes', () => {
+		const invertedLat = parseBoxFields({ latMin: '15', latMax: '3', lonMin: '33', lonMax: '48' });
+		expect(invertedLat.box).toBeNull();
+		expect(invertedLat.error).toMatch(/south.*north/i);
+
+		const equalLat = parseBoxFields({ latMin: '10', latMax: '10', lonMin: '33', lonMax: '48' });
+		expect(equalLat.box).toBeNull();
+
+		const invertedLon = parseBoxFields({ latMin: '3', latMax: '15', lonMin: '48', lonMax: '33' });
+		expect(invertedLon.box).toBeNull();
+		expect(invertedLon.error).toMatch(/west.*east/i);
+
+		const equalLon = parseBoxFields({ latMin: '3', latMax: '15', lonMin: '40', lonMax: '40' });
+		expect(equalLon.box).toBeNull();
 	});
 });

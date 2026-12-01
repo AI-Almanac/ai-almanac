@@ -9,8 +9,8 @@ export type Zones = { productsOpen: boolean; assistantOpen: boolean };
 /** Narrower than this, an open list leaves the stage too little room to start with. */
 const PRODUCTS_OPEN_MIN_WIDTH = 1280;
 
-const PRODUCTS_WIDTH = '14rem';
-const ASSISTANT_WIDTH = '28rem';
+const PRODUCTS_WIDTH = '13.5rem';
+const ASSISTANT_WIDTH = '22rem';
 const STRIP_WIDTH = '3rem';
 
 const OPEN = 'open';

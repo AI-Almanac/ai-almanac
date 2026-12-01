@@ -12,7 +12,15 @@
 		type FocusUnitLevel
 	} from '$lib/api/jobs';
 	import { getCountries, getPlaceBoundary, type Country } from '$lib/api/places';
-	import { boxBetween, boxOutline, isDegenerate, shapeBounds } from '$lib/geo/bbox';
+	import {
+		boxBetween,
+		boxOutline,
+		boxToFields,
+		isDegenerate,
+		parseBoxFields,
+		shapeBounds,
+		type BoxFields
+	} from '$lib/geo/bbox';
 	import {
 		afterToggling,
 		countryNamed,
@@ -68,6 +76,8 @@
 	let countries = $state<Country[]>([]);
 	let countryText = $state('');
 	let placeQuery = $state('');
+	let boxFields = $state<BoxFields>(boxToFields(null));
+	let boxError = $state<string | null>(null);
 
 	const box = $derived(value && !isFocusUnits(value) ? value : null);
 	const chosenIso = $derived(isFocusUnits(value) ? (value.iso ?? suggestedIso) : null);
@@ -129,8 +139,27 @@
 	/** A box and places are different kinds of area, so moving between them starts over. */
 	function showView(next: View) {
 		stopDrawing();
+		boxError = null;
 		view = next;
 		if (value) onchange(null);
+	}
+
+	function applyBoxFields() {
+		const parsed = parseBoxFields(boxFields);
+		if (parsed.error !== null) {
+			boxError = parsed.error;
+			return;
+		}
+		boxError = null;
+		stopDrawing();
+		onchange(parsed.box);
+		fitTo(parsed.box);
+	}
+
+	function onCoordKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Enter') return;
+		event.preventDefault();
+		applyBoxFields();
 	}
 
 	function chooseCountry(country: Country) {
@@ -371,6 +400,14 @@
 	}
 
 	$effect(() => {
+		const next = boxToFields(box);
+		untrack(() => {
+			boxFields = next;
+			boxError = null;
+		});
+	});
+
+	$effect(() => {
 		if (mapReady) setData(SOURCE, boxOutline(box));
 	});
 
@@ -426,7 +463,7 @@
 				{/if}
 			</div>
 		{:else}
-			<span class="box-title">Draw a box on the map</span>
+			<span class="box-title">Draw or enter a box</span>
 		{/if}
 		<button
 			type="button"
@@ -497,6 +534,61 @@
 			{/if}
 		</div>
 	</div>
+
+	{#if view === 'box'}
+		<div class="box-coords">
+			<div class="coord-grid">
+				<label class="coord-field">
+					<span>South (°N)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-90..90"
+						bind:value={boxFields.latMin}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>North (°N)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-90..90"
+						bind:value={boxFields.latMax}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>West (°E)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-180..360"
+						bind:value={boxFields.lonMin}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>East (°E)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-180..360"
+						bind:value={boxFields.lonMax}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+			</div>
+			<button type="button" class="coord-apply" onclick={applyBoxFields}>Apply</button>
+		</div>
+		{#if boxError}
+			<p class="coord-error" role="alert">{boxError}</p>
+		{/if}
+	{/if}
 
 	<div class="controls">
 		{#if view === 'box'}
@@ -755,5 +847,65 @@
 		border: 1px solid var(--color-border);
 		background: var(--color-bg);
 		color: var(--color-text);
+	}
+
+	.box-coords {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 0.45rem;
+	}
+
+	.coord-grid {
+		display: grid;
+		flex: 1 1 20rem;
+		grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+		gap: 0.45rem;
+		min-inline-size: 0;
+	}
+
+	.coord-field {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-inline-size: 0;
+		font-size: 0.78rem;
+		color: var(--color-text-muted);
+	}
+
+	.coord-field input {
+		inline-size: 100%;
+		min-inline-size: 0;
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		padding: 0.3rem 0.5rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.85rem;
+	}
+
+	.coord-apply {
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		padding: 0.3rem 0.75rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.coord-apply:hover {
+		border-color: var(--color-accent);
+		color: var(--color-accent);
+	}
+
+	.coord-error {
+		margin: 0;
+		color: var(--color-danger);
+		font-size: 0.82rem;
 	}
 </style>
