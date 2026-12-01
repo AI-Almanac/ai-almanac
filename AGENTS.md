@@ -25,6 +25,28 @@ Repository guidance for coding agents working in `ai-almanac`.
 
 - `pixi run install-hooks` (once per clone) enables staged-file lint/format checks on commit and `check` + `test` on push.
 
+## Agents in a delete-protected sandbox (Cowork)
+
+Delete-protected sandboxes allow file creation and modification in the repo mount but never `unlink`, so native mutating `git` commands strand `.lock` files that block git for everyone. When running inside such a sandbox, use the repo helpers instead of native mutating `git`:
+
+- **Worktree setup (host-only)**: Ask the human to run `scripts/agent-worktree.sh <name>` (`--base <ref>` to override `develop`, `--repair <path>` to fix sandbox-written gitdir pointers, `--list`, `--remove <name>`). It creates `../ai-almanac-<name>`, copies `.env`, and writes `.env.agent` with isolated ports and `AI_ALMANAC_DATA_DIR`. Start the dev server with:
+
+  ```bash
+  set -a && . ./.env.agent && set +a && pixi run dev
+  ```
+
+- **Stage, commit, and inspect**:
+
+  ```bash
+  scripts/cowork-git.sh add <paths...>
+  scripts/cowork-git.sh commit -m "<message>"
+  scripts/cowork-git.sh status | diff | log | show | branch
+  ```
+
+  `checkout`, `merge`, `rebase`, `pull`, and `push` must run natively on the host.
+- **Verify**: `scripts/agent-verify.sh` (`--python`, `--web`, `--quiet`) runs the real `pixi` gate when available and falls back to running every reachable check, exiting non-zero on failure and listing anything that requires a host run.
+- **Hand off**: When host-side `git push` / `gh pr create` are unreachable from the sandbox, leave a runnable script and a PR body rather than prose instructions.
+
 ## Development and tooling
 
 - **Pixi** manages Python environments and tasks in this repository. Never use `uv` to run or add packages here.
@@ -35,6 +57,20 @@ Repository guidance for coding agents working in `ai-almanac`.
 - **Generated API types**: `web/src/lib/api-types.gen.ts` is generated from the OpenAPI schema. Never edit it by hand — after changing backend routes or schemas, run `pixi run generate-api-types` and commit the updated file.
 - **Lockfiles** (`pixi.lock`, `uv.lock`, `web/package-lock.json`) are tool-owned; never edit them manually.
 
+## Repository layout
+
+- `src/ai_almanac/`: local-first Python package and CLI
+- `src/ai_almanac/server/`: FastAPI API, SQLite/Postgres persistence, job supervision, workspace ledger
+- `src/ai_almanac/server/config/`: packaged model, region, season, onset-rule, and assistant ruleset defaults
+- `src/ai_almanac/envs/`: managed local Pixi runtimes (benchmark, blending, forecast, sandbox)
+- `packages/ai-almanac-tools/`: shared data-source and sandbox helper package bundled into the wheel
+- `web/`: SvelteKit frontend
+- `modal/`: Modal apps (benchmark, blending, seasonal forecasts)
+- `terraform/`: OpenTofu configuration for the GCP deployment
+- `deploy/`, `compose*.yaml`: container deployment and local compose variants
+- `testdata/`: compact NetCDF and JSON test fixtures
+- `docs/`, `DEVELOPMENT.md`: design and contributor documentation
+
 ## Architecture and correctness invariants
 
 - **One-version rollback compatibility**: Deploys run migrations before routing traffic, and Modal apps (`modal/`) plus OpenTofu (`terraform/`) deploy separately from the Cloud Run image. Database migrations, stored job-config JSON, DB settings keys, container entrypoints/env vars, and built-in region retirements (remove from `regions.yaml` first; delete DB rows in a later release — see `docs/sdlc/rollback.md`) must work with both the previous and new code.
@@ -42,7 +78,7 @@ Repository guidance for coding agents working in `ai-almanac`.
 - **Validate at the boundary, keep internal errors opaque**:
   - Parse and validate all job configurations at the UI and submit boundary so a job reaching Modal never fails due to bad user config.
   - Bare `ValueError` or `ValidationError` must never escape a router as a `500`; return a `422` with a clear message.
-  - Internal runner crashes (OOMs, engine errors, bugs) must store one plain user-facing sentence while keeping stack traces/details inside the collapsible run log (`server/services/failure_reports.py`).
+  - Internal runner crashes (OOMs, engine errors, bugs) must store one plain user-facing sentence while keeping stack traces and details inside the collapsible run log.
 - **Data sources and authorization**:
   - `data_sources` is a pointer-only registry (`gs://` prefix or local directory, validated at registration). Do not introduce upload machinery or YAML/env-var dataset seeding.
   - Forecast archives link explicitly to live models via `metadata.forecast_model_id` (`forecast_models.yaml` IDs are stored contracts — never rename or delete linked IDs).

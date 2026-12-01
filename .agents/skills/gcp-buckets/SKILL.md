@@ -9,7 +9,7 @@ description: >-
 
 All buckets live in GCP project `ai-almanac` (`gcloud config set project ai-almanac`):
 
-- `almanac-data-ai-almanac` — shared datasets registered in the app as `gs://` data-source pointers
+- `almanac-data-ai-almanac` — shared datasets registered in the app as `gs://` data-source pointers. Its `boundaries/` folder holds the copies of geoBoundaries outlines that deployments read first; refresh them with `pixi run python scripts/copy_boundaries.py almanac-data-ai-almanac [ISO...]`
 - `almanac-uploads-ai-almanac` / `almanac-job-outputs-ai-almanac` — `prod` uploads and job/workspace artifacts
 - `almanac-uploads-staging-ai-almanac` / `almanac-job-outputs-staging-ai-almanac` — `staging` uploads and job/workspace artifacts
 - `ai-almanac-tf-state` — OpenTofu remote state
