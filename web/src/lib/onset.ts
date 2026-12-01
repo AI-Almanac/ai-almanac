@@ -275,3 +275,100 @@ export const ONSET_PASSED_GRACE_DAYS = 3;
 export function onsetHasPassed(issueIso: string, consensusDay: number | null): boolean {
 	return consensusDay != null && isoToDay(issueIso) > consensusDay + ONSET_PASSED_GRACE_DAYS;
 }
+
+// ---- "Shift since previous issue" (ΔP) -------------------------------------
+//
+// Diverging ramp for probability shifts between consecutive issue dates:
+// amber-red = lower chance than previous issue, neutral = unchanged,
+// teal = higher chance than previous issue.
+export const DELTA_RAMP: [number, string][] = [
+	[0, '#c23b22'],
+	[0.25, '#e7a48a'],
+	[0.5, '#e5e7eb'],
+	[0.75, '#6fb8b2'],
+	[1, '#0f766e']
+];
+
+export const NO_DELTA_COLOR = '#6b7280';
+
+export function deltaColor(delta: number, maxAbs: number): string {
+	const span = Math.max(0.01, maxAbs);
+	const t = 0.5 + delta / (2 * span);
+	return interpRamp(DELTA_RAMP, t);
+}
+
+export function deltaGradient(): string {
+	return `linear-gradient(to right, ${DELTA_RAMP.map(([v, c]) => `${c} ${v * 100}%`).join(', ')})`;
+}
+
+export function fmtDelta(delta: number): string {
+	const pct = Math.round(delta * 100);
+	if (pct === 0) return '0%';
+	return pct > 0 ? `+${pct}%` : `${pct}%`;
+}
+
+// Probability mass placed by an earlier forecast in the exact same calendar
+// range [target.start, target.end], summing proportional day overlap across its
+// bounded bins. Returns null if any day of `target` fell outside the earlier
+// forecast's 28-day horizon so newly entered weeks are never fabricated.
+export function calendarMatchedProb(
+	bins: OnsetBins,
+	prevIssueIso: string,
+	prevRow: number[],
+	target: DayRange
+): number | null {
+	const prevHorizonStart = isoToDay(prevIssueIso) + 1;
+	const prevHorizonEnd = laterStartDay(prevIssueIso) - 1;
+	if (target.start < prevHorizonStart || target.end > prevHorizonEnd) return null;
+
+	let sum = 0;
+	for (let b = 0; b < bins.laterIndex; b++) {
+		const r = bins.dayRange(prevIssueIso, b);
+		const overlapStart = Math.max(target.start, r.start);
+		const overlapEnd = Math.min(target.end, r.end);
+		if (overlapEnd < overlapStart) continue;
+		const overlapDays = overlapEnd - overlapStart + 1;
+		sum += (overlapDays / bins.binDays) * (prevRow[b] ?? 0);
+	}
+	return sum;
+}
+
+export type WindowDelta = {
+	current: number;
+	previous: number | null;
+	delta: number | null;
+};
+
+// Calendar-matched probability shift for one bin between `selectedDate` and
+// `prevDate`. Returns null for "After 4 weeks" (its start date shifts forward
+// with the horizon, so subtracting tails compares two different events) and
+// for bounded bins that extend past the previous issue's 28-day horizon.
+export function windowDelta(
+	bins: OnsetBins,
+	selectedDate: string,
+	selectedRow: number[],
+	prevDate: string | null,
+	prevRow: number[] | null,
+	binIdx: number
+): WindowDelta {
+	const current = selectedRow[binIdx] ?? 0;
+	if (!prevDate || !prevRow) return { current, previous: null, delta: null };
+	if (binIdx >= bins.laterIndex) {
+		return { current, previous: null, delta: null };
+	}
+	const target = bins.dayRange(selectedDate, binIdx);
+	const previous = calendarMatchedProb(bins, prevDate, prevRow, target);
+	if (previous === null) return { current, previous: null, delta: null };
+	return { current, previous, delta: current - previous };
+}
+
+// Symmetric diverging scale cap rounded up to a 5% step, floored so small
+// run-to-run noise does not saturate the color ramp.
+export function deltaScaleMax(deltas: (number | null)[], floor = 0.15): number {
+	let peak = 0;
+	for (const d of deltas) {
+		if (d != null && Math.abs(d) > peak) peak = Math.abs(d);
+	}
+	if (peak <= floor) return floor;
+	return Math.min(1, Math.ceil((peak * 100 - 1e-9) / 5) * 0.05);
+}

@@ -8,7 +8,7 @@ import {
 } from '../src/lib/components/metric-map/exportImage';
 import { mapFileName, mapTitle, titledMap } from '../src/lib/components/metric-map/exportTitle';
 import { forecastLegend, forecastMapTitle } from '../src/lib/components/metric-map/forecastExport';
-import { ONSET_PASSED_COLOR, binsFor } from '../src/lib/onset';
+import { DELTA_RAMP, ONSET_PASSED_COLOR, binsFor } from '../src/lib/onset';
 
 describe('the words on an exported skill map', () => {
 	it('says what, which model, which lead window, which area and which years', () => {
@@ -111,6 +111,25 @@ describe('the words on an exported forecast map', () => {
 			'Onset likely began'
 		]);
 		expect(legend.swatches?.at(-1)?.color).toBe(ONSET_PASSED_COLOR);
+	});
+
+	it('gives a shift map a symmetric diverging legend around zero', () => {
+		const legend = forecastLegend({
+			colorMode: 'change',
+			daily: false,
+			reversed: false,
+			bins: binsFor('weekly'),
+			scaleMax: 1,
+			deltaMax: 0.25,
+			soonest: 'Jun 9'
+		});
+
+		expect(legend).toEqual({
+			stops: DELTA_RAMP.map(([, c]) => c),
+			low: '-25%',
+			high: '+25%',
+			note: 'Neutral: little change · grey: past onset or new to horizon'
+		});
 	});
 });
 
