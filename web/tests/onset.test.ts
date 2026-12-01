@@ -203,7 +203,7 @@ describe('calendar-matched probability delta (ΔP)', () => {
 		expect(result.delta).toBeNull();
 	});
 
-	it('compares the open-ended "After 4 weeks" tail directly', () => {
+	it('returns null delta for the open-ended "After 4 weeks" tail because its start date shifts with the horizon', () => {
 		const result = windowDelta(
 			WEEKLY_BINS,
 			'2025-05-08',
@@ -212,7 +212,9 @@ describe('calendar-matched probability delta (ΔP)', () => {
 			[0.1, 0.1, 0.1, 0.2, 0.5],
 			WEEKLY_BINS.laterIndex
 		);
-		expect(result.delta).toBeCloseTo(-0.2);
+		expect(result.current).toBeCloseTo(0.3);
+		expect(result.previous).toBeNull();
+		expect(result.delta).toBeNull();
 	});
 
 	it('matches exact calendar days in daily resolution', () => {

@@ -282,7 +282,7 @@
 	) {
 		const dateIdx = d.issue_dates.indexOf(date);
 		const row = dateIdx >= 0 ? (pt.probs[dateIdx] ?? EMPTY_PROBS) : EMPTY_PROBS;
-		const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? EMPTY_PROBS) : null;
+		const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? null) : null;
 		const passed = dateIdx >= 0 && onsetHasPassed(date, cellConsensus[idx] ?? null);
 		return featureStyle(row, bin, passed, prevRow, date);
 	}
@@ -299,7 +299,7 @@
 			type: 'FeatureCollection' as const,
 			features: d.points.map((pt, i) => {
 				const row = dateIdx >= 0 ? (pt.probs[dateIdx] ?? EMPTY_PROBS) : EMPTY_PROBS;
-				const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? EMPTY_PROBS) : null;
+				const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? null) : null;
 				const passed = dateIdx >= 0 && onsetHasPassed(date, cellConsensus[i] ?? null);
 				const { color, opacity } = featureStyle(row, bin, passed, prevRow, date);
 				// A square covering the point's grid cell, so cells tile the grid
@@ -583,7 +583,7 @@
 		return data.points.map((pt, i) => {
 			if (onsetHasPassed(selectedDate, cellConsensus[i] ?? null)) return null;
 			const row = pt.probs[dateIndex] ?? EMPTY_PROBS;
-			const prevRow = pt.probs[prevIdx] ?? EMPTY_PROBS;
+			const prevRow = pt.probs[prevIdx] ?? null;
 			return windowDelta(bins, selectedDate, row, prevDate, prevRow, selectedBin).delta;
 		});
 	});
@@ -1197,7 +1197,11 @@
 				{#if effectiveColorMode === 'change' && hasNewToHorizon}
 					<div class="map-legend-passed">
 						<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
-						<span>New to 4-week horizon</span>
+						<span
+							>{selectedBin >= bins.laterIndex
+								? 'Horizon shifted — not comparable'
+								: 'New to 4-week horizon'}</span
+						>
 					</div>
 				{/if}
 				{#if passedLegendLabel}

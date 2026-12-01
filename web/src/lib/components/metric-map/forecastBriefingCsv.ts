@@ -72,7 +72,7 @@ export function buildForecastBriefingCsv(args: ForecastBriefingCsvArgs): string 
 
 	for (const { point, idx } of sorted) {
 		const row = dateIdx >= 0 ? (point.probs[dateIdx] ?? []) : [];
-		const prevRow = prevDate ? (point.probs[dateIdx - 1] ?? []) : null;
+		const prevRow = prevDate ? (point.probs[dateIdx - 1] ?? null) : null;
 		const passed = onsetHasPassed(selectedDate, cellConsensus[idx] ?? null);
 		const binProbs = bins.labels.map((_, b) => row[b] ?? 0);
 		const bestIdx = argmax(binProbs);

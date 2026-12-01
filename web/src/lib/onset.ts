@@ -340,7 +340,9 @@ export type WindowDelta = {
 };
 
 // Calendar-matched probability shift for one bin between `selectedDate` and
-// `prevDate`. For "After 4 weeks", compares the open-ended tail directly.
+// `prevDate`. Returns null for "After 4 weeks" (its start date shifts forward
+// with the horizon, so subtracting tails compares two different events) and
+// for bounded bins that extend past the previous issue's 28-day horizon.
 export function windowDelta(
 	bins: OnsetBins,
 	selectedDate: string,
@@ -352,8 +354,7 @@ export function windowDelta(
 	const current = selectedRow[binIdx] ?? 0;
 	if (!prevDate || !prevRow) return { current, previous: null, delta: null };
 	if (binIdx >= bins.laterIndex) {
-		const previous = prevRow[bins.laterIndex] ?? 0;
-		return { current, previous, delta: current - previous };
+		return { current, previous: null, delta: null };
 	}
 	const target = bins.dayRange(selectedDate, binIdx);
 	const previous = calendarMatchedProb(bins, prevDate, prevRow, target);

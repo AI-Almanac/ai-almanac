@@ -76,7 +76,7 @@
 	const prevDate = $derived(prevIndex >= 0 ? issueDates[prevIndex] : null);
 	const prevRow = $derived(prevIndex >= 0 ? (point.probs[prevIndex] ?? null) : null);
 	const peakShift = $derived(
-		outlook?.kind === 'forecast' && prevDate && prevRow
+		outlook?.kind === 'forecast' && prevDate && prevRow && outlook.mostLikely < bins.laterIndex
 			? windowDelta(bins, selectedDate, selectedRow, prevDate, prevRow, outlook.mostLikely)
 			: null
 	);
@@ -160,9 +160,7 @@
 				{#if peakShift && prevDate}
 					<p class="summary-shift">
 						{#if peakShift.delta !== null && peakShift.previous !== null}
-							{outlook.mostLikely >= bins.laterIndex
-								? `Beyond-4-week tail shift vs ${fmtDate(prevDate)}:`
-								: `Shift vs ${fmtDate(prevDate)}:`}
+							Shift vs {fmtDate(prevDate)}:
 							<span class="shift-delta {deltaDirection(peakShift.delta)}"
 								>{fmtDelta(peakShift.delta)}</span
 							>
