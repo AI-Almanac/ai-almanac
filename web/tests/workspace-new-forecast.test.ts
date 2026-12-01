@@ -105,4 +105,46 @@ describe('NewForecastPanel', () => {
 		expect(onCancel).toHaveBeenCalled();
 		expect(api.createForecast).not.toHaveBeenCalled();
 	});
+
+	it('refreshes model links in place without flashing the loading state', async () => {
+		api.listBlends.mockResolvedValueOnce([
+			{
+				id: 'blend-2',
+				name: 'Kiremt blend',
+				status: 'complete',
+				model_names: ['aifs_eth', 'fuxi_eth'],
+				forecast_models: { aifs_eth: 'aifs' }
+			}
+		]);
+		api.getForecastModels.mockResolvedValue([
+			{ id: 'aifs', display_name: 'AIFS' },
+			{ id: 'fuxi', display_name: 'FuXi' }
+		]);
+
+		renderPanel();
+
+		const refreshBtn = await screen.findByRole('button', { name: 'Refresh models' });
+		expect(screen.getByRole('link', { name: 'data source settings' }).getAttribute('target')).toBe(
+			'_blank'
+		);
+
+		api.listBlends.mockResolvedValueOnce([
+			{
+				id: 'blend-2',
+				name: 'Kiremt blend',
+				status: 'complete',
+				model_names: ['aifs_eth', 'fuxi_eth'],
+				forecast_models: { aifs_eth: 'aifs', fuxi_eth: 'fuxi' }
+			}
+		]);
+
+		await fireEvent.click(refreshBtn);
+
+		expect(screen.queryByText('Loading…')).toBeNull();
+		expect(await screen.findByLabelText('FuXi')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Refresh models' })).toBeNull();
+		expect(api.listBlends).toHaveBeenCalledTimes(2);
+		expect(api.getForecastModels).toHaveBeenCalledTimes(2);
+		expect(api.getInitSources).toHaveBeenCalledTimes(2);
+	});
 });

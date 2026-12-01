@@ -140,13 +140,39 @@ def with_region_countries(
     )
 
 
+def known_country_names() -> dict[str, str]:
+    """ISO -> display name from already-cached countries and packaged regions (no I/O)."""
+    return {
+        country["iso"]: country["name"]
+        for country in with_region_countries(_COUNTRIES, get_packaged_regions())
+    }
+
+
+async def cached_country_names() -> dict[str, str]:
+    """ISO -> display name from memory, local/bucket copy, and packaged regions (no live network)."""
+    listed = _COUNTRIES or await _read_copied_countries()
+    return {
+        country["iso"]: country["name"]
+        for country in with_region_countries(listed, get_packaged_regions())
+    }
+
+
 async def list_countries() -> list[dict[str, str]]:
     """Every country a place can be picked in."""
     if _COUNTRIES:
         return _COUNTRIES
     listed = await _read_copied_countries()
     if not listed:
-        listed = await fetch_countries()
+        try:
+            listed = await fetch_countries()
+        except BoundaryUnreachable:
+            fallback = with_region_countries([], get_packaged_regions())
+            if not fallback:
+                raise
+            logger.warning(
+                "Boundary service unreachable; falling back to packaged region countries"
+            )
+            return fallback
         await _cache_countries_locally(listed)
     # Replaced, not extended: two first requests may both have fetched the listing.
     _COUNTRIES[:] = with_region_countries(listed, get_packaged_regions())

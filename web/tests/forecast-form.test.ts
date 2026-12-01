@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Blend, ForecastModel } from '../src/lib/api';
@@ -77,7 +77,7 @@ describe('the request a forecast is submitted with', () => {
 });
 
 describe('ForecastForm unlinked archive link', () => {
-	it('links directly to data source settings when a blend member is not linked yet', () => {
+	it('links directly to data source settings in a new tab when a blend member is not linked yet', () => {
 		render(ForecastForm, {
 			blends: [blend],
 			forecastModels: models,
@@ -89,5 +89,42 @@ describe('ForecastForm unlinked archive link', () => {
 
 		const link = screen.getByRole('link', { name: 'data source settings' });
 		expect(link.getAttribute('href')).toBe('/data-sources');
+		expect(link.getAttribute('target')).toBe('_blank');
+		expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+		expect(screen.queryByRole('button', { name: 'Refresh models' })).toBeNull();
+	});
+
+	it('offers a Refresh models button when onRefresh is provided and disables it while busy', async () => {
+		let finishRefresh!: () => void;
+		const onRefresh = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishRefresh = resolve;
+				})
+		);
+
+		render(ForecastForm, {
+			blends: [blend],
+			forecastModels: models,
+			initSources: [{ id: 'gfs', display_name: 'GFS (NOAA)' }],
+			startBlendId: blend.id,
+			onSubmitted: vi.fn(),
+			onCancel: vi.fn(),
+			onRefresh
+		});
+
+		const button = screen.getByRole('button', { name: 'Refresh models' }) as HTMLButtonElement;
+		expect(button.disabled).toBe(false);
+
+		await fireEvent.click(button);
+
+		expect(onRefresh).toHaveBeenCalledTimes(1);
+		expect(button.disabled).toBe(true);
+		expect(button.textContent?.trim()).toBe('Refreshing…');
+
+		finishRefresh();
+
+		await waitFor(() => expect(button.disabled).toBe(false));
+		expect(button.textContent?.trim()).toBe('Refresh models');
 	});
 });
