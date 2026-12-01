@@ -561,7 +561,10 @@
 		const prevRow = pt.probs[dateIndex - 1] ?? null;
 		if (!prevRow) return null;
 		const targetBin = effectiveColorMode === 'expected' ? argmax(row) : selectedBin;
-		return windowDelta(bins, selectedDate, row, prevDate, prevRow, targetBin);
+		return {
+			...windowDelta(bins, selectedDate, row, prevDate, prevRow, targetBin),
+			isTail: targetBin >= bins.laterIndex
+		};
 	});
 
 	// Top of the colour ramp for the shown issue date: 100% for weeks, the peak
@@ -598,6 +601,10 @@
 		}
 		return false;
 	});
+
+	const noDeltaLabel = $derived(
+		selectedBin >= bins.laterIndex ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'
+	);
 
 	const passedCellCount = $derived.by(() => {
 		if (!data || dateIndex < 0) return 0;
@@ -1093,7 +1100,7 @@
 				{#if hasNewToHorizon}
 					<div class="swatch-item passed-note">
 						<span class="swatch" style="background: {NO_DELTA_COLOR}"></span>
-						<span>New to 4-week horizon</span>
+						<span>{noDeltaLabel}</span>
 					</div>
 				{/if}
 			{:else if effectiveColorMode === 'window'}
@@ -1197,11 +1204,7 @@
 				{#if effectiveColorMode === 'change' && hasNewToHorizon}
 					<div class="map-legend-passed">
 						<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
-						<span
-							>{selectedBin >= bins.laterIndex
-								? 'Horizon shifted — not comparable'
-								: 'New to 4-week horizon'}</span
-						>
+						<span>{noDeltaLabel}</span>
 					</div>
 				{/if}
 				{#if passedLegendLabel}
@@ -1296,7 +1299,7 @@
 				{#if tooltipShift && prevDate}
 					<span class="tt-shift">
 						{#if tooltipShift.delta === null}
-							New to 4-week horizon
+							{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
 						{:else}
 							Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
 						{/if}
