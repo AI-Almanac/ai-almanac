@@ -17,7 +17,9 @@ import xarray as xr
 from sqlalchemy import text
 
 from ai_almanac.server.services.season_rainfall import (
+    MAX_MAP_CELLS,
     UnknownIssueDate,
+    coarsened_for_map,
     season_model_id,
     season_rainfall,
     weekly_totals,
@@ -87,6 +89,24 @@ def test_a_model_not_issued_on_the_date_is_left_out() -> None:
 def test_an_issue_date_outside_the_forecast_is_refused() -> None:
     with pytest.raises(UnknownIssueDate):
         season_rainfall({"fuxi": _season()}, dt.date(2026, 7, 1))
+
+
+def test_a_regional_grid_keeps_every_cell() -> None:
+    field = _season()["tp"].isel(time=0, day=1)
+
+    assert coarsened_for_map(field, "lat", "lon").shape == field.shape
+
+
+def test_a_global_grid_is_averaged_into_blocks_that_fit_the_map() -> None:
+    lats, lons = np.arange(-90, 90.25, 0.25), np.arange(0, 360, 0.25)
+    field = xr.DataArray(
+        np.ones((len(lats), len(lons))), coords={"lat": lats, "lon": lons}, dims=("lat", "lon")
+    )
+
+    coarse = coarsened_for_map(field, "lat", "lon")
+
+    assert coarse.size <= MAX_MAP_CELLS
+    assert float(coarse.mean()) == 1.0
 
 
 async def _insert_job(user_id: str, job_type: str = "forecast") -> str:
@@ -184,6 +204,21 @@ async def test_season_rainfall_refuses_an_unreadable_file(
     resp = await client.get(f"/jobs/{job_id}/season-rainfall", headers=as_new_user)
 
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_season_rainfall_refuses_a_listed_file_that_is_gone(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    from ai_almanac.server.services.storage import get_storage
+
+    job_id = await _raw_forecast(user_id)
+    get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc").unlink()
+
+    resp = await client.get(f"/jobs/{job_id}/season-rainfall", headers=as_new_user)
+
+    assert resp.status_code == 422
+    assert "missing" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio

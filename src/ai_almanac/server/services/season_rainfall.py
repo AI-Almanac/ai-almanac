@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, BinaryIO
@@ -26,6 +27,9 @@ LEAD_WEEKS: tuple[tuple[int, int], ...] = ((1, 7), (8, 14), (15, 21), (22, 28))
 _DAYS_PER_WEEK = 7
 _MM_DECIMALS = 1
 _SEASON_SUFFIX = season_output_name("")
+# Room for any regional grid at 0.25°; a bigger (global) grid is averaged into
+# blocks so the payload and the map's cells stay small enough to draw.
+MAX_MAP_CELLS = 40_000
 
 
 class LeadWeek(BaseModel):
@@ -54,7 +58,7 @@ class UnknownIssueDate(ValueError):
 
 
 class UnreadableSeasonFile(ValueError):
-    """A season file is missing the rainfall variable or its coordinates."""
+    """A season file is missing, or lacks the rainfall variable or its coordinates."""
 
 
 EMPTY = SeasonRainfallOut(issue_dates=[], issue_date=None, lead_weeks=[], models=[])
@@ -96,6 +100,16 @@ def weekly_totals(daily: xr.DataArray) -> xr.DataArray:
     return xr.concat(weeks, dim="week")
 
 
+def coarsened_for_map(field: xr.DataArray, lat: str, lon: str) -> xr.DataArray:
+    """The field as is when its grid fits on the map, else averaged over square
+    blocks of cells until it does."""
+    factor = math.ceil(math.sqrt(field.sizes[lat] * field.sizes[lon] / MAX_MAP_CELLS))
+    if factor <= 1:
+        return field
+    blocks = {lat: min(factor, field.sizes[lat]), lon: min(factor, field.sizes[lon])}
+    return field.coarsen(blocks, boundary="trim").mean()
+
+
 def _grid_values(field: xr.DataArray) -> list:
     import numpy as np
 
@@ -108,7 +122,8 @@ def _model_rainfall(model_id: str, tp: xr.DataArray, issue_index: int) -> ModelR
         lat, lon = lat_lon_names(tp)
     except KeyError as exc:
         raise UnreadableSeasonFile(str(exc)) from exc
-    totals = weekly_totals(tp.isel(time=issue_index)).transpose("week", lat, lon)
+    totals = coarsened_for_map(weekly_totals(tp.isel(time=issue_index)), lat, lon)
+    totals = totals.transpose("week", lat, lon)
     return ModelRainfall(
         model_id=model_id,
         lats=[float(v) for v in totals[lat].values],
@@ -158,8 +173,9 @@ def build_season_rainfall(
         datasets = {}
         for model_id, open_file in season_files:
             handle = open_file()
+            # Listed among the outputs but gone: refuse rather than store a map without it.
             if handle is None:
-                continue
+                raise UnreadableSeasonFile("The forecast's rainfall file is missing")
             stack.enter_context(handle)
             try:
                 datasets[model_id] = stack.enter_context(
