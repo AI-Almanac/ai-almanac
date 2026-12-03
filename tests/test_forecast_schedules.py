@@ -310,11 +310,10 @@ async def test_other_users_schedules_are_not_found(
     url = f"/forecast-schedules/{sid}"
 
     assert (await client.get(url, headers=_OTHER)).status_code == 404
-    assert (await client.patch(url, json={"name": "Mine"}, headers=_OTHER)).status_code == 404
-    assert (
-        await client.post(f"{url}/run-now", json={"force": True}, headers=_OTHER)
-    ).status_code == 404
-    assert (await client.delete(url, headers=_OTHER)).status_code == 404
+    renamed = await client.patch(url, json={"name": "Mine"}, headers=_OTHER)
+    fired = await client.post(f"{url}/run-now", json={"force": True}, headers=_OTHER)
+    deleted = await client.delete(url, headers=_OTHER)
+    assert [renamed.status_code, fired.status_code, deleted.status_code] == [404, 404, 404]
     assert (await client.get("/forecast-schedules", headers=_OTHER)).json() == []
     assert (await client.get(url, headers=_REGULAR)).json()["name"] == "Daily FuXi"
 
@@ -327,12 +326,17 @@ async def test_internal_tick_endpoint_auth(
     monkeypatch.setattr(settings, "scheduler_tick_token", "secret-cron-token")
     tick = "/internal/scheduler/tick"
 
-    assert (await client.post(tick)).status_code == 401
-    assert (await client.post(tick, headers=_REGULAR)).status_code == 403
-    assert (await client.post(tick, headers={"Authorization": "Bearer wrong"})).status_code == 401
+    response = await client.post(tick)
+
+    assert response.status_code == 401
+    response = await client.post(tick, headers=_REGULAR)
+    assert response.status_code == 403
+    response = await client.post(tick, headers={"Authorization": "Bearer wrong"})
+    assert response.status_code == 401
     ok = await client.post(tick, headers={"Authorization": "Bearer secret-cron-token"})
     assert ok.status_code == 200 and ok.json()["checked"] == 0
-    assert (await client.post(tick, headers=_ADMIN)).status_code == 200
+    response = await client.post(tick, headers=_ADMIN)
+    assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +385,8 @@ async def test_preview_and_crud_lifecycle(
     cleared = await client.patch(f"/forecast-schedules/{sid}", json={"end_date": None})
     assert cleared.json()["end_date"] is None
 
-    assert (await client.delete(f"/forecast-schedules/{sid}")).status_code == 204
+    deleted = await client.delete(f"/forecast-schedules/{sid}")
+    assert deleted.status_code == 204
     assert (await client.get(f"/forecast-schedules/{sid}")).status_code == 404
 
 
@@ -403,7 +408,8 @@ async def test_invalid_schedule_settings_are_unprocessable(
     client: httpx.AsyncClient, submitted: list[str], overrides: dict
 ) -> None:
     body = {"models": ["src-fuxi"], "cadence_kind": "daily", **overrides}
-    assert (await client.post("/forecast-schedules", json=body)).status_code == 422
+    response = await client.post("/forecast-schedules", json=body)
+    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -447,8 +453,10 @@ async def test_create_schedule_from_source_forecast_and_blend_lock(
 
     url = f"/forecast-schedules/{sched['id']}"
     for change in ({"cadence_kind": "daily"}, {"lead_day": 15}, {"end_date": None}):
-        assert (await client.patch(url, json=change)).status_code == 422
-    assert (await client.patch(url, json={"name": "Kiremt"})).status_code == 200
+        response = await client.patch(url, json=change)
+        assert response.status_code == 422
+    response = await client.patch(url, json={"name": "Kiremt"})
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -518,9 +526,13 @@ async def test_updating_a_scheduled_forecast_fires_its_schedule(
     first = (await client.post(f"/forecast-schedules/{sid}/run-now")).json()["forecast"]["id"]
     await _set_job(first, status="complete")
 
+    same_day = await client.post(f"/forecasts/{first}/refresh")
+    assert same_day.status_code == 200
+    assert same_day.json()["up_to_date"] is True
+
+    _freeze(monkeypatch, datetime(2026, 5, 15, 6, 0, tzinfo=UTC))
     upstream.available = False
     waiting = await client.post(f"/forecasts/{first}/refresh")
-    assert waiting.status_code == 200
     assert waiting.json()["up_to_date"] is True
     assert submitted == [first]
 

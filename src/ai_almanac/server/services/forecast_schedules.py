@@ -708,24 +708,31 @@ async def _claim(schedule_id: str, now: datetime, *, only_active: bool) -> bool:
 
 async def _record_fired(row: dict, target: date, job_id: str, stamp: str) -> None:
     """Record the submitted run and advance past its slot, unless an edit moved
-    the schedule's next slot meanwhile."""
-    held = forecast_schedules.c.claimed_at == stamp
-    await _update(
-        row["id"],
-        {
-            "claimed_at": None,
-            "active_job_id": job_id,
-            "last_job_id": job_id,
-            "last_run_issue_date": target.isoformat(),
-            "last_checked_at": stamp,
-            "waiting_since": None,
-            "waiting_reason": None,
-            "last_error": None,
-            "updated_at": stamp,
-        },
-        held,
-    )
-    await _update(row["id"], _advance(row, target), _still_targets(row))
+    the schedule's next slot meanwhile. One transaction, so a failure between
+    the two writes cannot leave the slot to fire again."""
+    schedule = forecast_schedules.c.id == row["id"]
+    recorded = {
+        "claimed_at": None,
+        "active_job_id": job_id,
+        "last_job_id": job_id,
+        "last_run_issue_date": target.isoformat(),
+        "last_checked_at": stamp,
+        "waiting_since": None,
+        "waiting_reason": None,
+        "last_error": None,
+        "updated_at": stamp,
+    }
+    async with get_db() as conn:
+        await conn.execute(
+            sa.update(forecast_schedules)
+            .where(schedule, forecast_schedules.c.claimed_at == stamp)
+            .values(**recorded)
+        )
+        await conn.execute(
+            sa.update(forecast_schedules)
+            .where(schedule, _still_targets(row))
+            .values(**_advance(row, target))
+        )
 
 
 async def _fire(
@@ -989,9 +996,9 @@ async def update_forecast(
     force: bool = False,
     attribution: ledger.Attribution,
 ) -> job_submission.ForecastRefreshOut:
-    """ "Update forecast", wherever it is asked for. A forecast whose schedule is
-    running fires that schedule, so the schedule records the run and does not
-    repeat it; any other forecast replays its saved settings."""
+    """The one "Update forecast", wherever it is asked for. A forecast whose
+    schedule is running fires that schedule, so the schedule records the run and
+    does not repeat it; any other forecast replays its saved settings."""
     forecast = await job_submission.readable_forecast(forecast_id, user_id)
     clock = _now_utc()
     schedule = await _schedule_for_forecast(forecast) if forecast["user_id"] == user_id else None
@@ -1000,12 +1007,26 @@ async def update_forecast(
             forecast_id, user_id, force=force, attribution=attribution
         )
     target = _run_now_target(schedule, clock.date(), force=force)
+    latest = None if force else await _completed_run_for(schedule, target)
+    if latest is not None:
+        return job_submission.ForecastRefreshOut(
+            forecast=forecast_row_to_out(latest, user_id), up_to_date=True
+        )
     updated = await _run_now(schedule, target, clock, force=force, attribution=attribution)
     if updated is None:
         return job_submission.ForecastRefreshOut(
             forecast=forecast_row_to_out(forecast, user_id), up_to_date=True
         )
     return job_submission.ForecastRefreshOut(forecast=updated, up_to_date=False)
+
+
+async def _completed_run_for(schedule: dict, target: date) -> dict | None:
+    """The schedule's last run when it already covers ``target`` and finished well."""
+    ran_through = schedule["last_run_issue_date"]
+    if not schedule["last_job_id"] or not ran_through or date.fromisoformat(ran_through) < target:
+        return None
+    job = await job_access.fetch_job(schedule["last_job_id"])
+    return job if job is not None and job["status"] == "complete" else None
 
 
 # ---------------------------------------------------------------------------
