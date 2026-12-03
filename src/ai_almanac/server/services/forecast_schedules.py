@@ -59,16 +59,28 @@ _CLAIM_PREFIX = "claiming:"
 _STALE_CLAIM_SECONDS = 600
 
 
-async def _claim_schedule_for_submission(schedule_id: str, now_iso: str) -> str | None:
+def _is_stale_claim(updated_at: str | None, now_iso: str) -> bool:
+    if not updated_at:
+        return False
+    age = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(updated_at)).total_seconds()
+    return age >= _STALE_CLAIM_SECONDS
+
+
+async def _claim_schedule_for_submission(
+    schedule_id: str, now_iso: str, *, require_active: bool = False
+) -> str | None:
     """Atomically claim a schedule row across processes before submitting a job."""
     token = f"{_CLAIM_PREFIX}{uuid.uuid4()}"
+    conditions = [
+        forecast_schedules.c.id == schedule_id,
+        forecast_schedules.c.active_job_id.is_(None),
+    ]
+    if require_active:
+        conditions.append(forecast_schedules.c.status == "active")
     async with get_db() as conn:
         result = await conn.execute(
             sa.update(forecast_schedules)
-            .where(
-                forecast_schedules.c.id == schedule_id,
-                forecast_schedules.c.active_job_id.is_(None),
-            )
+            .where(*conditions)
             .values(active_job_id=token, updated_at=now_iso)
         )
     return token if result.rowcount and result.rowcount > 0 else None
@@ -742,7 +754,6 @@ async def update_schedule(
     old_cadence = _cadence_from_row(row)
     cadence = old_cadence
     old_lead_day = row["lead_day"]
-    lead_day = old_lead_day
     cadence_requested = (
         body.cadence_kind is not None
         or body.cadence_weekdays is not None
@@ -898,29 +909,33 @@ async def run_schedule_now(
     if row.get("active_job_id"):
         active_id = str(row["active_job_id"])
         if active_id.startswith(_CLAIM_PREFIX):
-            raise HTTPException(
-                status_code=409,
-                detail="A forecast job for this schedule is already in progress.",
-            )
-        async with get_db() as conn:
-            active_status = (
-                await conn.execute(sa.select(jobs.c.status).where(jobs.c.id == active_id))
-            ).scalar()
-        if active_status in ACTIVE_STATUSES:
-            raise HTTPException(
-                status_code=409,
-                detail="A forecast job for this schedule is already in progress.",
-            )
-        # Active job finished before reconciliation ran; clear so claim can proceed.
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(forecast_schedules)
-                .where(
-                    forecast_schedules.c.id == schedule_id,
-                    forecast_schedules.c.active_job_id == active_id,
+            if _is_stale_claim(row.get("updated_at"), clock.isoformat()):
+                await _release_schedule_claim(schedule_id, active_id, clock.isoformat())
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A forecast job for this schedule is already in progress.",
                 )
-                .values(active_job_id=None, updated_at=clock.isoformat())
-            )
+        else:
+            async with get_db() as conn:
+                active_status = (
+                    await conn.execute(sa.select(jobs.c.status).where(jobs.c.id == active_id))
+                ).scalar()
+            if active_status in ACTIVE_STATUSES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A forecast job for this schedule is already in progress.",
+                )
+            # Active job finished before reconciliation ran; clear so claim can proceed.
+            async with get_db() as conn:
+                await conn.execute(
+                    sa.update(forecast_schedules)
+                    .where(
+                        forecast_schedules.c.id == schedule_id,
+                        forecast_schedules.c.active_job_id == active_id,
+                    )
+                    .values(active_job_id=None, updated_at=clock.isoformat())
+                )
 
     start_d = date.fromisoformat(row["start_date"])
     end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
@@ -1026,13 +1041,8 @@ async def _reconcile_active_jobs(now_iso: str, summary: SchedulerTickOut) -> Non
         job_id = str(row["active_job_id"])
         if job_id.startswith(_CLAIM_PREFIX):
             # Another process is mid-submission; only clear if the claim went stale.
-            updated_at = row.get("updated_at")
-            if updated_at:
-                age = (
-                    datetime.fromisoformat(now_iso) - datetime.fromisoformat(updated_at)
-                ).total_seconds()
-                if age >= _STALE_CLAIM_SECONDS:
-                    await _release_schedule_claim(row["id"], job_id, now_iso)
+            if _is_stale_claim(row.get("updated_at"), now_iso):
+                await _release_schedule_claim(row["id"], job_id, now_iso)
             continue
         async with get_db() as conn:
             job_row = (
@@ -1114,7 +1124,7 @@ async def _process_due_schedule(
     target_date = catchup.target_date
     result = await probe.check(row["init_source"], target_date, row["init_time"], cache=probe_cache)
     if result.available:
-        claim_token = await _claim_schedule_for_submission(row["id"], now_iso)
+        claim_token = await _claim_schedule_for_submission(row["id"], now_iso, require_active=True)
         if claim_token is None:
             return
         try:
