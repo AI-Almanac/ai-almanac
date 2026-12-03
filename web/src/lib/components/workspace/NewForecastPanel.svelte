@@ -74,6 +74,28 @@
 	}
 	void loadChoices();
 
+	async function refreshChoices() {
+		error = null;
+		const [fetchedBlends, fetchedModels, fetchedSources] = await Promise.allSettled([
+			listBlends(),
+			getForecastModels(),
+			getInitSources()
+		]);
+		if (fetchedBlends.status === 'fulfilled') {
+			blends = fetchedBlends.value.filter((blend) => blend.status === 'complete');
+		}
+		if (fetchedModels.status === 'fulfilled') {
+			forecastModels = fetchedModels.value;
+		}
+		if (fetchedSources.status === 'fulfilled') {
+			initSources = fetchedSources.value;
+		}
+		const failure = failureOf(fetchedBlends, fetchedModels, fetchedSources);
+		if (failure) {
+			error = `Could not refresh models: ${failure}`;
+		}
+	}
+
 	function retry() {
 		loaded = false;
 		loadFailure = null;
@@ -109,6 +131,7 @@
 		defaultSeasonWindow={seasonWindow}
 		onSubmitted={submitted}
 		{onScheduleCreated}
+		onRefresh={refreshChoices}
 		{onCancel}
 	/>
 </SetupPanel>

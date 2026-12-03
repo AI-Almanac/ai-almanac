@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import uuid
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -24,9 +25,21 @@ import sqlalchemy as sa
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
-from . import job_access, job_history, ledger, provenance, run_summaries, workspace_display
+from . import (
+    job_access,
+    job_history,
+    ledger,
+    provenance,
+    run_summaries,
+    workspace_display,
+    workspace_settings,
+)
+
+logger = logging.getLogger(__name__)
 
 WORKSPACE_KIND = "workspace"
+# What a workspace is called until its owner names it.
+UNTITLED_NAME = "Untitled workspace"
 NOT_IN_CONVERSATION = "This workspace is not available in this conversation."
 
 # The most runs offered for adding to a workspace at once, newest first.
@@ -68,7 +81,13 @@ def job_file_label(filename: str) -> str:
 # --- workspaces ---------------------------------------------------------------
 
 
-async def create_workspace(user_id: str, name: str, description: str = "") -> dict:
+async def create_workspace(
+    user_id: str,
+    name: str,
+    description: str = "",
+    settings: workspace_settings.WorkspaceSettings | None = None,
+) -> dict:
+    """A new workspace, with the area and season chosen for it when there are any."""
     name = name.strip()
     if not name:
         raise WorkspaceError("Workspace name is required")
@@ -77,12 +96,81 @@ async def create_workspace(user_id: str, name: str, description: str = "") -> di
         "user_id": user_id,
         "name": name[:120],
         "description": description.strip()[:2000],
+        "settings_json": workspace_settings.serialize(settings) if settings else None,
         "created_at": _now(),
         "updated_at": _now(),
     }
     async with get_db() as conn:
         await conn.execute(tables.workspaces.insert().values(**row))
     return row
+
+
+async def blank_workspace(user_id: str) -> dict:
+    """A workspace to start afresh in: the user's untouched untitled one when they have
+    one, so starting over and walking away does not leave a trail of empty workspaces."""
+    for candidate in await _untouched_untitled(user_id):
+        if not await _holds_anything(candidate["id"]):
+            return candidate
+    return await create_workspace(user_id, UNTITLED_NAME)
+
+
+async def _untouched_untitled(user_id: str) -> list[dict]:
+    """The user's workspaces still as a blank one is made: untitled, undescribed, unset."""
+    ws = tables.workspaces
+    async with get_db() as conn:
+        result = await conn.execute(
+            sa.select(ws)
+            .where(
+                ws.c.user_id == user_id,
+                ws.c.name == UNTITLED_NAME,
+                ws.c.description == "",
+                ws.c.settings_json.is_(None),
+            )
+            .order_by(ws.c.updated_at.desc())
+        )
+        return _rows(result)
+
+
+async def _holds_anything(workspace_id: str) -> bool:
+    """Whether the workspace has a run, a file, or a word said in its conversation."""
+    items = tables.workspace_items
+    async with get_db() as conn:
+        item = await conn.execute(
+            sa.select(items.c.workspace_id).where(items.c.workspace_id == workspace_id).limit(1)
+        )
+        if item.first() is not None:
+            return True
+        transcripts = await conn.execute(
+            sa.text(
+                "SELECT transcript FROM chat_sessions"
+                " WHERE scope->>'kind' = :kind AND scope->>'key' = :key"
+            ),
+            {"kind": WORKSPACE_KIND, "key": workspace_id},
+        )
+        return any(tables.json_col(row[0], []) for row in transcripts.fetchall())
+
+
+async def describe_workspace(
+    workspace_id: str, name: str | None = None, description: str | None = None
+) -> dict:
+    """Renames the workspace or rewrites its description; a field left out keeps its value."""
+    changes: dict[str, str] = {}
+    if name is not None:
+        if not name.strip():
+            raise WorkspaceError("Workspace name is required")
+        changes["name"] = name.strip()[:120]
+    if description is not None:
+        changes["description"] = description.strip()[:2000]
+    async with get_db() as conn:
+        await conn.execute(
+            tables.workspaces.update()
+            .where(tables.workspaces.c.id == workspace_id)
+            .values(**changes, updated_at=_now())
+        )
+        result = await conn.execute(
+            sa.select(tables.workspaces).where(tables.workspaces.c.id == workspace_id)
+        )
+        return _rows(result)[0]
 
 
 async def list_workspaces(user_id: str) -> list[dict]:
@@ -93,6 +181,41 @@ async def list_workspaces(user_id: str) -> list[dict]:
             .order_by(tables.workspaces.c.updated_at.desc())
         )
         return _rows(result)
+
+
+def _count_workspace_runs(
+    rows: Sequence[tuple[str, str, str | None, str]],
+) -> dict[str, tuple[int, int]]:
+    runs_by_ws: dict[str, set[str]] = {}
+    failed_by_ws: dict[str, set[str]] = {}
+    for workspace_id, job_id, run_id, status in rows:
+        run_key = run_id or job_id
+        runs_by_ws.setdefault(workspace_id, set()).add(run_key)
+        if status == "failed":
+            failed_by_ws.setdefault(workspace_id, set()).add(run_key)
+    return {
+        ws_id: (len(run_keys), len(failed_by_ws.get(ws_id, ())))
+        for ws_id, run_keys in runs_by_ws.items()
+    }
+
+
+async def workspace_run_counts(workspace_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+    """workspace id → (run_count, failed_run_count) in one query, grouping jobs by run_id."""
+    if not workspace_ids:
+        return {}
+    items, jobs = tables.workspace_items, tables.jobs
+    async with get_db() as conn:
+        rows = (
+            await conn.execute(
+                sa.select(items.c.workspace_id, jobs.c.id, jobs.c.run_id, jobs.c.status)
+                .join(jobs, items.c.job_id == jobs.c.id)
+                .where(
+                    items.c.workspace_id.in_(workspace_ids),
+                    items.c.item_kind == JOB_ITEM,
+                )
+            )
+        ).fetchall()
+    return _count_workspace_runs(rows)
 
 
 async def get_workspace(workspace_id: str, user_id: str) -> dict | None:
@@ -120,6 +243,79 @@ async def touch(workspace_id: str) -> None:
             .where(tables.workspaces.c.id == workspace_id)
             .values(updated_at=_now())
         )
+
+
+async def delete_workspace(workspace_id: str, user_id: str) -> None:
+    """Delete a workspace and its conversation, follow-ups and item links.
+
+    Jobs, artifacts and provenance steps belong to the owner's account and append-only
+    ledger rather than any single workspace, so deleting a workspace leaves them intact.
+    """
+    from .chat_artifacts import delete_chat_figure_artifact
+
+    await require_workspace(workspace_id, user_id)
+    artifact_keys: list[str] = []
+    async with get_db() as conn:
+        await conn.execute(
+            tables.workspace_items.delete().where(
+                tables.workspace_items.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.workspace_analyses.delete().where(
+                tables.workspace_analyses.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.workspace_hidden_analyses.delete().where(
+                tables.workspace_hidden_analyses.c.workspace_id == workspace_id
+            )
+        )
+        await conn.execute(
+            tables.follow_ups.delete().where(tables.follow_ups.c.workspace_id == workspace_id)
+        )
+        session_ids = list(
+            (
+                await conn.execute(
+                    sa.text(
+                        "SELECT id FROM chat_sessions"
+                        " WHERE user_id = :uid AND scope->>'kind' = :kind AND scope->>'key' = :key"
+                    ),
+                    {"uid": user_id, "kind": WORKSPACE_KIND, "key": workspace_id},
+                )
+            ).scalars()
+        )
+        if session_ids:
+            key_rows = await conn.execute(
+                sa.text(
+                    "SELECT storage_key FROM chat_artifacts WHERE session_id IN :sids"
+                ).bindparams(sa.bindparam("sids", expanding=True)),
+                {"sids": session_ids},
+            )
+            artifact_keys = [key for key in key_rows.scalars() if key]
+            await conn.execute(
+                sa.text("DELETE FROM chat_artifacts WHERE session_id IN :sids").bindparams(
+                    sa.bindparam("sids", expanding=True)
+                ),
+                {"sids": session_ids},
+            )
+            await conn.execute(
+                sa.text(
+                    "DELETE FROM chat_sessions WHERE id IN :sids AND user_id = :uid"
+                ).bindparams(sa.bindparam("sids", expanding=True)),
+                {"sids": session_ids, "uid": user_id},
+            )
+        await conn.execute(
+            tables.workspaces.delete().where(
+                tables.workspaces.c.id == workspace_id,
+                tables.workspaces.c.user_id == user_id,
+            )
+        )
+    for storage_key in artifact_keys:
+        try:
+            await delete_chat_figure_artifact(storage_key)
+        except Exception:  # noqa: BLE001 — best-effort cleanup after DB delete commits
+            logger.warning("Could not delete chat figure %s for deleted workspace", storage_key)
 
 
 # --- artifact items -----------------------------------------------------------
@@ -265,6 +461,42 @@ async def name_analysis(
     return {key: row[key] for key in ("turn_id", "title", "named_by")}
 
 
+async def hidden_analyses(workspace_id: str) -> list[str]:
+    """The turns whose analyses the user hid from the products list, oldest first."""
+    hidden = tables.workspace_hidden_analyses
+    async with get_db() as conn:
+        result = await conn.execute(
+            sa.select(hidden.c.turn_id)
+            .where(hidden.c.workspace_id == workspace_id)
+            .order_by(hidden.c.hidden_at, hidden.c.turn_id)
+        )
+        return list(result.scalars())
+
+
+async def hide_analysis(workspace_id: str, turn_id: str) -> None:
+    """Leave an analysis out of the products list. Its files stay in the workspace."""
+    async with get_db() as conn:
+        # An upsert, so hiding twice at once stays idempotent (valid on SQLite and Postgres).
+        await conn.execute(
+            sa.text(
+                "INSERT INTO workspace_hidden_analyses (workspace_id, turn_id, hidden_at) "
+                "VALUES (:workspace_id, :turn_id, :now) "
+                "ON CONFLICT (workspace_id, turn_id) DO NOTHING"
+            ),
+            {"workspace_id": workspace_id, "turn_id": turn_id, "now": _now()},
+        )
+
+
+async def unhide_analysis(workspace_id: str, turn_id: str) -> None:
+    hidden = tables.workspace_hidden_analyses
+    async with get_db() as conn:
+        await conn.execute(
+            hidden.delete().where(
+                hidden.c.workspace_id == workspace_id, hidden.c.turn_id == turn_id
+            )
+        )
+
+
 async def turn_file_titles(workspace_id: str, turn_id: str) -> list[str]:
     """Names of the results (not supporting files) a turn added to the workspace."""
     return [
@@ -338,11 +570,24 @@ def _may_hold(job: dict, owner_id: str) -> bool:
     return job_access.can_read(job, _WorkspaceOwner(owner_id))
 
 
-async def _require_holdable(conn, workspace_id: str, job_id: str) -> None:
-    workspaces, jobs = tables.workspaces, tables.jobs
-    owner_id = (
+def _may_delete(job: dict, owner_id: str | None) -> bool:
+    """Whether the owner of the workspace holding ``job`` may delete it: their own run,
+    not an example everyone shares, which a delete would only hide from them."""
+    if owner_id is None or (job.get("visibility") or "private") == "example":
+        return False
+    return job_access.can_modify(job, _WorkspaceOwner(owner_id))
+
+
+async def _owner_id(conn, workspace_id: str) -> str | None:
+    workspaces = tables.workspaces
+    return (
         await conn.execute(sa.select(workspaces.c.user_id).where(workspaces.c.id == workspace_id))
     ).scalar()
+
+
+async def _require_holdable(conn, workspace_id: str, job_id: str) -> None:
+    jobs = tables.jobs
+    owner_id = await _owner_id(conn, workspace_id)
     job = (
         (
             await conn.execute(
@@ -387,6 +632,42 @@ async def link_job(workspace_id: str, job_id: str, *, added_by: str | None = Non
     await _add_job_outputs(workspace_id, await ledger.complete_job_step(job_id))
 
 
+async def unlink_job(workspace_id: str, owner_id: str, job_id: str) -> bool:
+    """Take one job, and the files only it brought here, out of this workspace.
+
+    The job itself, its stored outputs and the provenance ledger stay intact, and
+    another linked run that produced the same file keeps that file in the workspace.
+    """
+    items = tables.workspace_items
+    async with get_db() as conn:
+        unlinked = await conn.execute(
+            items.delete().where(
+                items.c.workspace_id == workspace_id,
+                items.c.item_kind == JOB_ITEM,
+                items.c.job_id == job_id,
+            )
+        )
+        if unlinked.rowcount == 0:
+            return False
+        made = await _files_made_by(conn, job_id)
+        kept = await _files_made_by_other_readable_jobs(conn, workspace_id, owner_id, job_id)
+        removable = made - kept
+        if removable:
+            await conn.execute(
+                items.delete().where(
+                    items.c.workspace_id == workspace_id,
+                    items.c.item_kind == ARTIFACT_ITEM,
+                    items.c.artifact_id.in_(removable),
+                )
+            )
+        await conn.execute(
+            tables.workspaces.update()
+            .where(tables.workspaces.c.id == workspace_id)
+            .values(updated_at=_now())
+        )
+    return True
+
+
 async def added_runs(workspace_id: str) -> dict[str, dict]:
     """job id → when an existing run was added to the workspace and by whom (``user``
     or ``assistant``). A run made in the workspace is not among them."""
@@ -427,6 +708,83 @@ async def on_job_published(job_id: str) -> None:
         workspace_ids = list(workspace_ids)
     for workspace_id in workspace_ids:
         await _add_job_outputs(workspace_id, outputs)
+
+
+# How long an instance may take to record a job's files before another takes over,
+# as when the instance stops partway; a recording that failed is tried again sooner.
+RECORDING_LEASE_SECONDS = 900.0
+RECORDING_RETRY_SECONDS = 60.0
+
+
+async def _unrecorded_job_ids() -> list[str]:
+    """Published jobs whose files have not yet reached the ledger and every workspace
+    linking them, as when recording them failed or stopped partway."""
+    jobs = tables.jobs
+    async with get_db() as conn:
+        result = await conn.execute(
+            sa.select(jobs.c.id).where(
+                jobs.c.status == "complete",
+                jobs.c.artifacts_published_at.is_not(None),
+                jobs.c.outputs_recorded_at.is_(None),
+            )
+        )
+        return list(result.scalars())
+
+
+async def _claim_recording(job_id: str) -> bool:
+    """Take the lease on recording a job's files; False when another instance holds it."""
+    jobs = tables.jobs
+    now = datetime.now(UTC)
+    stale = (now - timedelta(seconds=RECORDING_LEASE_SECONDS)).isoformat()
+    async with get_db() as conn:
+        claimed = await conn.execute(
+            sa.update(jobs)
+            .where(
+                jobs.c.id == job_id,
+                jobs.c.outputs_recorded_at.is_(None),
+                sa.or_(jobs.c.outputs_recording_at.is_(None), jobs.c.outputs_recording_at < stale),
+            )
+            .values(outputs_recording_at=now.isoformat())
+        )
+        return claimed.rowcount == 1
+
+
+async def _retry_recording_soon(job_id: str) -> None:
+    """Hand back a lease whose recording failed, so it is taken again after the retry
+    wait rather than the whole lease."""
+    stale_from = datetime.now(UTC) + timedelta(
+        seconds=RECORDING_RETRY_SECONDS - RECORDING_LEASE_SECONDS
+    )
+    async with get_db() as conn:
+        await conn.execute(
+            sa.update(tables.jobs)
+            .where(tables.jobs.c.id == job_id)
+            .values(outputs_recording_at=stale_from.isoformat())
+        )
+
+
+async def _mark_recorded(job_id: str) -> None:
+    async with get_db() as conn:
+        await conn.execute(
+            sa.update(tables.jobs)
+            .where(tables.jobs.c.id == job_id)
+            .values(outputs_recorded_at=_now())
+        )
+
+
+async def record_published_outputs() -> None:
+    """Attach each published job's files to its step and show them in its workspaces.
+    One instance records a job at a time; one that fails is tried again later."""
+    for job_id in await _unrecorded_job_ids():
+        if not await _claim_recording(job_id):
+            continue
+        try:
+            await on_job_published(job_id)
+        except Exception:
+            logger.exception("Recording the files of job %s failed; it will be tried again", job_id)
+            await _retry_recording_soon(job_id)
+            continue
+        await _mark_recorded(job_id)
 
 
 async def release_unreadable_job(job: dict) -> None:
@@ -555,7 +913,9 @@ async def job_rows(
 
 
 async def list_jobs(workspace_id: str) -> list[dict]:
-    return await _listed_jobs(in_workspace(workspace_id))
+    async with get_db() as conn:
+        owner_id = await _owner_id(conn, workspace_id)
+    return await _listed_jobs(in_workspace(workspace_id), owner_id)
 
 
 async def list_addable_jobs(workspace_id: str, user_id: str) -> list[dict]:
@@ -569,16 +929,20 @@ async def list_addable_jobs(workspace_id: str, user_id: str) -> list[dict]:
             jobs.c.job_type.in_(RUN_JOB_TYPES),
             jobs.c.id.not_in(linked_job_ids_query(sa.literal(workspace_id))),
         ),
+        user_id,
         limit=ADDABLE_JOBS_LIMIT,
     )
 
 
-async def _listed_jobs(where: sa.ColumnElement[bool], limit: int | None = None) -> list[dict]:
-    rows = await job_rows(where, limit=limit)
+async def _listed_jobs(
+    where: sa.ColumnElement[bool], owner_id: str | None, limit: int | None = None
+) -> list[dict]:
+    """Jobs as a workspace owned by ``owner_id`` lists them."""
+    rows = await job_rows(where, extra=(tables.jobs.c.visibility,), limit=limit)
     history = await job_history.finished_jobs_of(
         _history_owner(row) for row in rows if _is_waiting(row)
     )
-    return [_job_listing(row, history.get(_history_owner(row), [])) for row in rows]
+    return [_job_listing(row, history.get(_history_owner(row), []), owner_id) for row in rows]
 
 
 def _history_owner(job: dict) -> job_history.Owner:
@@ -589,13 +953,16 @@ def _is_waiting(job: dict) -> bool:
     return job["status"] in run_summaries.WAITING_STATUSES
 
 
-def _job_listing(row: dict, history: list[dict]) -> dict:
-    """A job as a workspace lists it: what it is, what tells it from its neighbours, and
-    for one still to finish, how long a run like it has taken this user before."""
+def _job_listing(row: dict, history: list[dict], owner_id: str | None) -> dict:
+    """A job as a workspace lists it: what it is, what tells it from its neighbours,
+    whether its owner may delete it, and for one still to finish, how long a run like it
+    has taken this user before."""
     config = row["config"]
-    listed = {key: value for key, value in row.items() if key not in ("config", "user_id")}
+    unlisted = ("config", "user_id", "visibility")
+    listed = {key: value for key, value in row.items() if key not in unlisted}
     return {
         **listed,
+        "deletable": _may_delete(row, owner_id),
         "model_name": workspace_display.job_name(config),
         "scope": workspace_display.run_scope(config),
         "region_id": config.get("region_id"),
@@ -790,13 +1157,29 @@ DIGEST_RECENT_ITEMS = 20
 DIGEST_RECENT_TURNS = 3
 
 
-def prompt_listing(items: list[dict], referenced: set[str] | None = None) -> str:
+HIDDEN_BY_USER_NOTE = (
+    "Items marked (hidden by the user) belong to analyses the user removed from their "
+    "results list; do not present them as current results unless the user asks about them."
+)
+
+
+def _digest_line(item: dict, hidden_turns: set[str]) -> str:
+    crumbs = " → ".join(item["breadcrumb"]) or "unknown"
+    line = f"- {item['label']} — {item['title']} — {item['kind']} — {crumbs}"
+    return line + " (hidden by the user)" if item.get("turn_id") in hidden_turns else line
+
+
+def prompt_listing(
+    items: list[dict], referenced: set[str] | None = None, hidden_turns: set[str] | None = None
+) -> str:
     """The per-turn artifact digest, capped so the prompt does not grow with the
     workspace (D-R9): counts per group, the most recent items and anything recent
-    turns read, then a pointer to ``list_artifacts`` for the rest."""
+    turns read, then a pointer to ``list_artifacts`` for the rest. Files of analyses
+    the user hid stay listed, since later work may build on them, but are marked."""
     if not items:
         return "\n\nThe workspace has no artifacts yet."
     referenced = referenced or set()
+    hidden_turns = hidden_turns or set()
     newest = sorted(items, key=lambda item: item["created_at"])[-DIGEST_RECENT_ITEMS:]
     keep = {item["id"] for item in newest} | referenced
     shown = [item for item in items if item["id"] in keep]
@@ -807,11 +1190,11 @@ def prompt_listing(items: list[dict], referenced: set[str] | None = None) -> str
         + "). The most recent, and those read in the last few turns "
         "(label — title — kind — how it was made):"
     ]
-    for item in shown:
-        crumbs = " → ".join(item["breadcrumb"]) or "unknown"
-        lines.append(f"- {item['label']} — {item['title']} — {item['kind']} — {crumbs}")
-    if hidden := len(items) - len(shown):
-        lines.append(f"- {hidden} more — call list_artifacts to see them all.")
+    lines.extend(_digest_line(item, hidden_turns) for item in shown)
+    if rest := len(items) - len(shown):
+        lines.append(f"- {rest} more — call list_artifacts to see them all.")
+    if any(item.get("turn_id") in hidden_turns for item in shown):
+        lines.append(HIDDEN_BY_USER_NOTE)
     return "\n".join(lines)
 
 
@@ -839,6 +1222,7 @@ class Activity:
     artifact_created: dict[str, str]
     follow_up_statuses: dict[str, str] = field(default_factory=dict)
     analysis_titles: dict[str, str] = field(default_factory=dict)
+    hidden_analyses: frozenset[str] = frozenset()
 
 
 async def activity(workspace_id: str) -> Activity:
@@ -863,11 +1247,17 @@ async def activity(workspace_id: str) -> Activity:
                 tables.workspace_analyses.c.workspace_id == workspace_id
             )
         )
+        hidden_rows = await conn.execute(
+            sa.select(tables.workspace_hidden_analyses.c.turn_id).where(
+                tables.workspace_hidden_analyses.c.workspace_id == workspace_id
+            )
+        )
         return Activity(
             dict(job_statuses.fetchall()),
             dict(artifact_rows.fetchall()),
             follow_up_statuses,
             dict(analysis_rows.fetchall()),
+            frozenset(hidden_rows.scalars()),
         )
 
 
@@ -902,7 +1292,8 @@ def activity_changes(previous: Activity, current: Activity) -> ActivityChanges:
         jobs=previous.job_statuses != current.job_statuses,
         new_artifacts=set(current.artifact_created) - set(previous.artifact_created),
         follow_ups=previous.follow_up_statuses != current.follow_up_statuses,
-        analyses=previous.analysis_titles != current.analysis_titles,
+        analyses=previous.analysis_titles != current.analysis_titles
+        or previous.hidden_analyses != current.hidden_analyses,
     )
 
 

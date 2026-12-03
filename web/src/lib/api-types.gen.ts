@@ -2048,6 +2048,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/blank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Blank Workspace
+         * @description A workspace with nothing in it yet, made only when the user has no untouched one.
+         */
+        post: operations["start_blank_workspace_workspaces_blank_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/promote": {
         parameters: {
             query?: never;
@@ -2076,10 +2096,12 @@ export interface paths {
         get: operations["get_workspace_workspaces__workspace_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Workspace */
+        delete: operations["delete_workspace_workspaces__workspace_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Describe Workspace */
+        patch: operations["describe_workspace_workspaces__workspace_id__patch"];
         trace?: never;
     };
     "/workspaces/{workspace_id}/summary": {
@@ -2161,6 +2183,30 @@ export interface paths {
         patch: operations["rename_analysis_workspaces__workspace_id__analyses__turn_id__patch"];
         trace?: never;
     };
+    "/workspaces/{workspace_id}/analyses/{turn_id}/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide Analysis
+         * @description Leave an analysis out of the products list; its files stay in the workspace.
+         */
+        put: operations["hide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_put"];
+        post?: never;
+        /**
+         * Unhide Analysis
+         * @description Show a hidden analysis in the products list again.
+         */
+        delete: operations["unhide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{workspace_id}/settings": {
         parameters: {
             query?: never;
@@ -2228,6 +2274,23 @@ export interface paths {
         /** Link Job */
         post: operations["link_job_workspaces__workspace_id__jobs_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink Job */
+        delete: operations["unlink_job_workspaces__workspace_id__jobs__job_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4132,6 +4195,11 @@ export interface components {
         JobOut: {
             /** Id */
             id: string;
+            /**
+             * Job Type
+             * @default benchmark
+             */
+            job_type: string;
             /** Dataset Id */
             dataset_id: string;
             /** Status */
@@ -4150,6 +4218,22 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Blend Name */
+            blend_name?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            /** Blend Params */
+            blend_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Season Year */
+            season_year?: number | null;
             /** Region Id */
             region_id?: string | null;
             /** Region Name */
@@ -4497,6 +4581,8 @@ export interface components {
             value: boolean | number | null;
             /** Unit */
             unit: string | null;
+            /** Default */
+            default: boolean | number | null;
         };
         /**
          * Point
@@ -5208,8 +5294,6 @@ export interface components {
             issued_through: string | null;
             /** Days Until Start */
             days_until_start: number | null;
-            /** Next Season Start */
-            next_season_start: string | null;
             /** Is Default */
             is_default: boolean;
         };
@@ -5908,6 +5992,16 @@ export interface components {
             /** Bins */
             bins: components["schemas"]["SkillBin"][];
         };
+        /**
+         * WorkspaceDescriptionIn
+         * @description A new name or description for a workspace; a field left out keeps its value.
+         */
+        WorkspaceDescriptionIn: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** WorkspaceDetail */
         WorkspaceDetail: {
             /** Id */
@@ -5920,6 +6014,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+            /** Untitled */
+            untitled: boolean;
             settings: components["schemas"]["WorkspaceSettings"];
             /** Jobs */
             jobs: components["schemas"]["WorkspaceJobOut"][];
@@ -5927,6 +6023,11 @@ export interface components {
             artifacts: components["schemas"]["ai_almanac__server__routers__workspaces__ArtifactOut"][];
             /** Analyses */
             analyses: components["schemas"]["AnalysisOut"][];
+            /**
+             * Hidden Analyses
+             * @description Turn ids of the analyses the user hid from the products list
+             */
+            hidden_analyses: string[];
         };
         /** WorkspaceIn */
         WorkspaceIn: {
@@ -5937,6 +6038,7 @@ export interface components {
              * @default
              */
             description: string;
+            settings?: components["schemas"]["WorkspaceSettings"] | null;
         };
         /** WorkspaceJobOut */
         WorkspaceJobOut: {
@@ -5961,6 +6063,8 @@ export interface components {
             completed_at: string | null;
             /** Error */
             error: string | null;
+            /** Deletable */
+            deletable: boolean;
             /** Region Id */
             region_id: string | null;
             /** Blended */
@@ -5972,6 +6076,40 @@ export interface components {
             expected_seconds: number | null;
             /** Headline */
             headline?: components["schemas"]["BlendSkill"] | components["schemas"]["BenchmarkSkill"] | components["schemas"]["ForecastSummary"] | null;
+        };
+        /**
+         * WorkspaceListItem
+         * @description A workspace row in the directory/switcher, enriched with operational triage fields.
+         */
+        WorkspaceListItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Untitled */
+            untitled: boolean;
+            /** Study Area */
+            study_area?: string | null;
+            /** Season Badge */
+            season_badge?: string | null;
+            /** Season Phase */
+            season_phase?: ("ended" | "in_season" | "upcoming") | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /**
+             * Failed Run Count
+             * @default 0
+             */
+            failed_run_count: number;
         };
         /** WorkspaceOut */
         WorkspaceOut: {
@@ -5985,6 +6123,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+            /** Untitled */
+            untitled: boolean;
         };
         /**
          * WorkspaceSettings
@@ -5992,6 +6132,8 @@ export interface components {
          */
         WorkspaceSettings: {
             season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
             /** Study Area */
             study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
         };
@@ -10377,7 +10519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceOut"][];
+                    "application/json": components["schemas"]["WorkspaceListItem"][];
                 };
             };
         };
@@ -10411,6 +10553,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_blank_workspace_workspaces_blank_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
         };
@@ -10466,6 +10628,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_workspace_workspaces__workspace_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    describe_workspace_workspaces__workspace_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceDescriptionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
             /** @description Validation Error */
@@ -10606,6 +10832,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AnalysisOut"] | null;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unhide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -10763,6 +11049,38 @@ export interface operations {
                 "application/json": components["schemas"]["LinkJobIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceJobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_job_workspaces__workspace_id__jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

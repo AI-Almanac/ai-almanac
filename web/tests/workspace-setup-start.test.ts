@@ -15,7 +15,8 @@ import {
 	benchmarkStart,
 	benchmarkStartFromDraft,
 	blendSetupFromDraft,
-	latestBenchmarkJobIds
+	latestBenchmarkJobIds,
+	retryPanelForJobs
 } from '../src/lib/workspace/setup-start';
 import { workspaceJob } from './fixtures/workspace';
 
@@ -192,5 +193,92 @@ describe('a benchmark form started from an earlier setup', () => {
 
 		expect(setup.selectedDatasetId).toBe('');
 		expect(setup.canRun).toBe(false);
+	});
+});
+
+describe('retrying a failed run', () => {
+	it('returns null when there are no jobs', () => {
+		expect(retryPanelForJobs([])).toBeNull();
+	});
+
+	it('rebuilds a benchmark_setup request from failed benchmark jobs', () => {
+		const area = { level: 'adm1', units: ['Amhara'] } as unknown as NonNullable<
+			NonNullable<Job['params']>['focus_area']
+		>;
+		const request = retryPanelForJobs([
+			job({
+				job_type: 'benchmark',
+				region_id: 'ethiopia',
+				dataset_id: 'chirps',
+				model_source_id: 'src-aifs',
+				params: { focus_area: area }
+			}),
+			job({
+				id: 'job-2',
+				job_type: 'benchmark',
+				region_id: 'ethiopia',
+				dataset_id: 'chirps',
+				model_name: 'fuxi',
+				model_source_id: 'src-fuxi'
+			})
+		]);
+
+		expect(request).toEqual({
+			panel: 'benchmark_setup',
+			draft: {
+				region_id: 'ethiopia',
+				dataset_id: 'chirps',
+				model_ids: ['src-aifs', 'src-fuxi'],
+				focus_area: area
+			}
+		});
+	});
+
+	it('rebuilds a blend_setup request from a failed blend job', () => {
+		const request = retryPanelForJobs([
+			job({
+				job_type: 'blend',
+				blend_name: 'Kiremt blend',
+				dataset_id: 'chirps',
+				model_source_ids: ['aifs', 'graphcast'],
+				blend_params: {
+					training_years: '2010:2018',
+					cv_holdout_years: '2019:2020',
+					cutoff_month_day: '05-01',
+					ref_onset_month_day: '06-01'
+				}
+			})
+		]);
+
+		expect(request).toEqual({
+			panel: 'blend_setup',
+			draft: {
+				name: 'Kiremt blend',
+				obs_dataset_id: 'chirps',
+				model_ids: ['aifs', 'graphcast'],
+				training_years: '2010:2018',
+				cv_holdout_years: '2019:2020',
+				cutoff_month_day: '05-01',
+				ref_onset_month_day: '06-01'
+			}
+		});
+	});
+
+	it('rebuilds a forecast_setup request from a failed forecast job', () => {
+		const request = retryPanelForJobs([
+			job({
+				job_type: 'forecast',
+				blend_id: 'blend-1',
+				forecast_model_ids: ['aifs_live', 'fuxi_live']
+			})
+		]);
+
+		expect(request).toEqual({
+			panel: 'forecast_setup',
+			draft: {
+				blend_id: 'blend-1',
+				models: ['aifs_live', 'fuxi_live']
+			}
+		});
 	});
 });

@@ -1,10 +1,33 @@
 <script lang="ts">
 	import { numericColumns, parseCsv } from '$lib/workspace/file-preview';
+	import { nextSort, sortRows, sortState, type TableSort } from '$lib/workspace/table-sort';
+	import SortButton from './SortButton.svelte';
 
 	let { text }: { text: string } = $props();
 
 	const table = $derived(parseCsv(text));
 	const numeric = $derived(numericColumns(table));
+	let sortEntry = $state<{ text: string; value: TableSort<number> } | null>(null);
+	const sort = $derived(sortEntry?.text === text ? sortEntry.value : null);
+
+	function cellValue(row: string[], index: number): number | string | null {
+		const trimmed = (row[index] ?? '').trim();
+		if (!trimmed) return null;
+		if (numeric[index]) {
+			const parsed = Number(trimmed.endsWith('%') ? trimmed.slice(0, -1) : trimmed);
+			return Number.isFinite(parsed) ? parsed : null;
+		}
+		return trimmed.toLowerCase();
+	}
+
+	const sortedRows = $derived(sortRows(table.rows, sort, cellValue));
+
+	function sortBy(index: number) {
+		sortEntry = {
+			text,
+			value: nextSort(sort, index, numeric[index] ? 'descending' : 'ascending')
+		};
+	}
 </script>
 
 {#if table.columns.length === 0}
@@ -16,12 +39,18 @@
 				<thead>
 					<tr>
 						{#each table.columns as column, index (index)}
-							<th scope="col" class:num={numeric[index]}>{column}</th>
+							<th scope="col" class:num={numeric[index]} aria-sort={sortState(sort, index)}>
+								<SortButton
+									label={column}
+									state={sortState(sort, index)}
+									onSort={() => sortBy(index)}
+								/>
+							</th>
 						{/each}
 					</tr>
 				</thead>
 				<tbody>
-					{#each table.rows as row, rowIndex (rowIndex)}
+					{#each sortedRows as row, rowIndex (rowIndex)}
 						<tr>
 							{#each table.columns as _, index (index)}
 								<td class:num={numeric[index]}>{row[index] ?? ''}</td>

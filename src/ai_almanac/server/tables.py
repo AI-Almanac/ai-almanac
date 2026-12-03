@@ -84,6 +84,10 @@ jobs = sa.Table(
     sa.Column("day_level_error", sa.Text()),
     sa.Column("day_level_completed_at", sa.Text()),
     sa.Column("day_level_published_at", sa.Text()),
+    # Recording a finished job's files into the ledger and its workspaces (migration
+    # 0032): a lease one instance holds while it records, and when it was done.
+    sa.Column("outputs_recording_at", sa.Text()),
+    sa.Column("outputs_recorded_at", sa.Text()),
 )
 
 # Per-user hiding of example jobs: "deleting" a visibility='example' job
@@ -199,6 +203,16 @@ workspace_analyses = sa.Table(
     sa.Column("title", sa.Text(), nullable=False),
     sa.Column("named_by", sa.Text(), nullable=False),  # assistant | user
     sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+# Analyses the user hid from the products list (migration 0033). A table of its
+# own, since an analysis can be hidden without having a name.
+workspace_hidden_analyses = sa.Table(
+    "workspace_hidden_analyses",
+    metadata,
+    sa.Column("workspace_id", sa.Text(), primary_key=True),
+    sa.Column("turn_id", sa.Text(), primary_key=True),
+    sa.Column("hidden_at", sa.Text(), nullable=False),
 )
 
 provenance_steps = sa.Table(

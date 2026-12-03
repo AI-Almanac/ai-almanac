@@ -3,6 +3,7 @@
 POST /workspaces                                   create
 GET  /workspaces                                   list mine
 GET  /workspaces/{id}                              detail: settings, jobs + artifacts
+DELETE /workspaces/{id}                            delete workspace, keep jobs + ledger
 GET  /workspaces/{id}/summary                      season state, setup, latest forecast, headline skill
 GET  /workspaces/{id}/runs/{run}/skill-by-area     a benchmark run's skill per area, model, window
 GET  /workspaces/{id}/settings                     the workspace's defaults, e.g. its season
@@ -10,7 +11,10 @@ GET  /workspaces/{id}/settings/effective           the same, unset ones filled w
 PATCH /workspaces/{id}/settings                    change named settings; null clears one
 PATCH /workspaces/{id}/artifacts/{aid}             rename a file; null restores its default name
 PATCH /workspaces/{id}/analyses/{turn_id}          rename an analysis; null clears its name
+PUT  /workspaces/{id}/analyses/{turn_id}/hidden    hide an analysis from the products list
+DELETE /workspaces/{id}/analyses/{turn_id}/hidden  show it again
 POST /workspaces/{id}/jobs                         link a job
+DELETE /workspaces/{id}/jobs/{job_id}              unlink a job from this workspace
 GET  /workspaces/{id}/addable-jobs                 the user's runs not in the workspace yet
 GET  /workspaces/{id}/artifacts                    artifacts with breadcrumbs
 GET  /workspaces/{id}/artifacts/{aid}/download     the file
@@ -23,10 +27,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -38,6 +44,7 @@ from starlette.background import BackgroundTask
 from ai_almanac.server.auth import CurrentUser, require_workspaces
 
 from ..services import (
+    boundaries,
     follow_ups,
     ledger,
     skill_area_summaries,
@@ -47,10 +54,14 @@ from ..services import (
     workspaces,
 )
 from ..services.boundaries import AreaLevel
+from ..services.focus_area import FocusArea, FocusUnits, area_label
 from ..services.run_summaries import OnsetDefinition
+from ..services.seasons import SeasonPhase, resolve_season
 from ..services.skill_area_summaries import SkillByArea
 from ..services.workspace_settings import WorkspaceSettings
 from ..services.workspace_summary import JobHeadline, WorkspaceSummary
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/workspaces", tags=["workspaces"], dependencies=[Depends(require_workspaces)]
@@ -60,6 +71,7 @@ router = APIRouter(
 class WorkspaceIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
+    settings: WorkspaceSettings | None = None
 
 
 class WorkspaceOut(BaseModel):
@@ -68,6 +80,25 @@ class WorkspaceOut(BaseModel):
     description: str
     created_at: str
     updated_at: str
+    # Still under the name a blank workspace is made with, so not yet named by its owner.
+    untitled: bool
+
+
+class WorkspaceListItem(WorkspaceOut):
+    """A workspace row in the directory/switcher, enriched with operational triage fields."""
+
+    study_area: str | None = None
+    season_badge: str | None = None
+    season_phase: SeasonPhase | None = None
+    run_count: int = 0
+    failed_run_count: int = 0
+
+
+class WorkspaceDescriptionIn(BaseModel):
+    """A new name or description for a workspace; a field left out keeps its value."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
 
 
 class Span(BaseModel):
@@ -95,6 +126,8 @@ class WorkspaceJobOut(BaseModel):
     started_at: str | None
     completed_at: str | None
     error: str | None
+    # The workspace's owner may delete it: their own run, not a shared example.
+    deletable: bool
     region_id: str | None
     blended: bool  # a forecast scored with a blend's weights, so it has an onset map
     # The areas the run was limited to, by name (or one lat/lon box in words); null
@@ -138,6 +171,9 @@ class WorkspaceDetail(WorkspaceOut):
     jobs: list[WorkspaceJobOut]
     artifacts: list[ArtifactOut]
     analyses: list[AnalysisOut]
+    hidden_analyses: list[str] = Field(
+        description="Turn ids of the analyses the user hid from the products list"
+    )
 
 
 class RenameIn(BaseModel):
@@ -213,8 +249,79 @@ class ProvenanceOut(BaseModel):
     lineage: str
 
 
+_SEASON_PHASE_LABELS: dict[SeasonPhase, str] = {
+    "in_season": "In season",
+    "upcoming": "Upcoming",
+    "ended": "Ended",
+}
+
+
+def _format_study_area(area: FocusArea, country_names: Mapping[str, str]) -> str:
+    if not isinstance(area, FocusUnits):
+        return area_label(area)
+    if area.level == "adm0":
+        return area_label(area)
+    country = country_names.get(area.iso, area.iso) if area.iso else None
+    unit_summary = area.units[0] if len(area.units) == 1 else f"{len(area.units)} areas"
+    return f"{country} · {unit_summary}" if country else unit_summary
+
+
+def _triage_fields(
+    row: dict,
+    today: date,
+    counts: tuple[int, int],
+    country_names: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    try:
+        settings = workspace_settings.parse_settings(row.get("settings_json"))
+    except (ValueError, TypeError, AttributeError) as exc:
+        logger.warning(
+            "Ignoring unreadable settings_json for workspace %s: %s",
+            row.get("id"),
+            type(exc).__name__,
+        )
+        settings = WorkspaceSettings()
+    names = boundaries.known_country_names() if country_names is None else country_names
+    study_area = (
+        _format_study_area(settings.study_area, names) if settings.study_area is not None else None
+    )
+    season_badge: str | None = None
+    season_phase: SeasonPhase | None = None
+    if settings.season is not None:
+        state = resolve_season(settings.season, today, settings.season_year)
+        season_phase = state.phase
+        season_badge = f"{settings.season.name} {state.year} · {_SEASON_PHASE_LABELS[state.phase]}"
+    run_count, failed_run_count = counts
+    return {
+        "study_area": study_area,
+        "season_badge": season_badge,
+        "season_phase": season_phase,
+        "run_count": run_count,
+        "failed_run_count": failed_run_count,
+    }
+
+
 def _out(row: dict) -> WorkspaceOut:
-    return WorkspaceOut(**{key: row[key] for key in WorkspaceOut.model_fields})
+    return WorkspaceOut(
+        id=row["id"],
+        name=row["name"],
+        description=row["description"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        untitled=row["name"] == workspaces.UNTITLED_NAME,
+    )
+
+
+def _list_item(row: dict, triage: Mapping[str, Any]) -> WorkspaceListItem:
+    return WorkspaceListItem(
+        id=row["id"],
+        name=row["name"],
+        description=row["description"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        untitled=row["name"] == workspaces.UNTITLED_NAME,
+        **triage,
+    )
 
 
 async def _job_outs(workspace_id: str) -> list[WorkspaceJobOut]:
@@ -239,14 +346,30 @@ OwnedWorkspace = Annotated[dict, Depends(owned_workspace)]
 @router.post("", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
 async def create_workspace(body: WorkspaceIn, user: CurrentUser):
     try:
-        return _out(await workspaces.create_workspace(user.id, body.name, body.description))
+        made = await workspaces.create_workspace(
+            user.id, body.name, body.description, body.settings
+        )
+        return _out(made)
     except workspaces.WorkspaceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("", response_model=list[WorkspaceOut])
+@router.post("/blank", response_model=WorkspaceOut)
+async def start_blank_workspace(user: CurrentUser):
+    """A workspace with nothing in it yet, made only when the user has no untouched one."""
+    return _out(await workspaces.blank_workspace(user.id))
+
+
+@router.get("", response_model=list[WorkspaceListItem])
 async def list_workspaces(user: CurrentUser):
-    return [_out(row) for row in await workspaces.list_workspaces(user.id)]
+    rows = await workspaces.list_workspaces(user.id)
+    counts = await workspaces.workspace_run_counts([row["id"] for row in rows])
+    today = date.today()
+    country_names = await boundaries.cached_country_names()
+    return [
+        _list_item(row, _triage_fields(row, today, counts.get(row["id"], (0, 0)), country_names))
+        for row in rows
+    ]
 
 
 @router.post("/promote", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
@@ -266,7 +389,24 @@ async def get_workspace(workspace: OwnedWorkspace):
         jobs=await _job_outs(workspace_id),
         artifacts=[ArtifactOut(**item) for item in await workspaces.listing(workspace_id)],
         analyses=[AnalysisOut(**row) for row in await workspaces.list_analyses(workspace_id)],
+        hidden_analyses=await workspaces.hidden_analyses(workspace_id),
     )
+
+
+@router.patch("/{workspace_id}", response_model=WorkspaceOut)
+async def describe_workspace(workspace: OwnedWorkspace, body: WorkspaceDescriptionIn):
+    try:
+        described = await workspaces.describe_workspace(
+            workspace["id"], name=body.name, description=body.description
+        )
+    except workspaces.WorkspaceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _out(described)
+
+
+@router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workspace(workspace: OwnedWorkspace) -> None:
+    await workspaces.delete_workspace(workspace["id"], workspace["user_id"])
 
 
 @router.get("/{workspace_id}/summary", response_model=WorkspaceSummary)
@@ -296,6 +436,8 @@ async def get_run_skill_by_area(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except skill_area_summaries.SkillByAreaError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except boundaries.BoundaryUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except skill_area_summaries.SkillMapsUnreadable as exc:
         raise HTTPException(
             status_code=500, detail=skill_area_summaries.SKILL_MAPS_UNREADABLE
@@ -329,6 +471,23 @@ async def rename_analysis(workspace: OwnedWorkspace, turn_id: str, body: RenameI
     except workspaces.WorkspaceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return AnalysisOut(**named) if named else None
+
+
+@router.put("/{workspace_id}/analyses/{turn_id}/hidden", status_code=204)
+async def hide_analysis(workspace: OwnedWorkspace, turn_id: str) -> None:
+    """Leave an analysis out of the products list; its files stay in the workspace."""
+    workspace_id = workspace["id"]
+    if not await workspaces.turn_file_titles(workspace_id, turn_id):
+        raise HTTPException(
+            status_code=404, detail="No analysis in this workspace came from that turn"
+        )
+    await workspaces.hide_analysis(workspace_id, turn_id)
+
+
+@router.delete("/{workspace_id}/analyses/{turn_id}/hidden", status_code=204)
+async def unhide_analysis(workspace: OwnedWorkspace, turn_id: str) -> None:
+    """Show a hidden analysis in the products list again."""
+    await workspaces.unhide_analysis(workspace["id"], turn_id)
 
 
 @router.get("/{workspace_id}/settings", response_model=WorkspaceSettings)
@@ -375,28 +534,37 @@ EVENTS_POLL_SECONDS = 3.0
 EVENTS_LIFETIME_SECONDS = 240.0
 
 
-def _sse(event_type: str, **payload: object) -> str:
-    return f"data: {json.dumps({'type': event_type, **payload})}\n\n"
+def _jsonable(item: BaseModel | str) -> Any:
+    return item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+
+
+def _sse(event_type: str, **payload: Sequence[BaseModel | str]) -> str:
+    """One event: each payload list as the same JSON the REST routes send, dates as strings."""
+    body = {key: [_jsonable(item) for item in items] for key, items in payload.items()}
+    return f"data: {json.dumps({'type': event_type, **body})}\n\n"
 
 
 async def _jobs_event(workspace_id: str) -> str:
-    jobs = await _job_outs(workspace_id)
-    return _sse("jobs", jobs=[job.model_dump() for job in jobs])
+    return _sse("jobs", jobs=await _job_outs(workspace_id))
 
 
 async def _artifacts_event(workspace_id: str, ids: set[str]) -> str:
     items = await workspaces.listing(workspace_id, only=ids)
-    return _sse("artifacts", artifacts=[ArtifactOut(**item).model_dump() for item in items])
+    return _sse("artifacts", artifacts=[ArtifactOut(**item) for item in items])
 
 
 async def _analyses_event(workspace_id: str) -> str:
     rows = await workspaces.list_analyses(workspace_id)
-    return _sse("analyses", analyses=[AnalysisOut(**row).model_dump() for row in rows])
+    return _sse(
+        "analyses",
+        analyses=[AnalysisOut(**row) for row in rows],
+        hidden_analyses=await workspaces.hidden_analyses(workspace_id),
+    )
 
 
 async def _follow_ups_event(workspace_id: str) -> str:
     items = await follow_ups.list_for_workspace(workspace_id)
-    return _sse("follow_ups", follow_ups=[FollowUpOut(**item).model_dump() for item in items])
+    return _sse("follow_ups", follow_ups=[FollowUpOut(**item) for item in items])
 
 
 async def _activity_events(
@@ -453,6 +621,14 @@ async def link_job(workspace: OwnedWorkspace, body: LinkJobIn):
         await workspaces.link_job(workspace_id, body.job_id, added_by=added_by)
     except workspaces.UnreadableJob as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await _job_outs(workspace_id)
+
+
+@router.delete("/{workspace_id}/jobs/{job_id}", response_model=list[WorkspaceJobOut])
+async def unlink_job(workspace: OwnedWorkspace, job_id: str):
+    workspace_id = workspace["id"]
+    if not await workspaces.unlink_job(workspace_id, workspace["user_id"], job_id):
+        raise HTTPException(status_code=404, detail="Run not found in this workspace")
     return await _job_outs(workspace_id)
 
 

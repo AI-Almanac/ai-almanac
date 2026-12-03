@@ -4,18 +4,25 @@
  */
 import {
 	cancelFollowUp,
+	deleteJob,
+	deleteWorkspace,
+	describeWorkspace,
 	failureMessage,
 	getWorkspace,
 	getWorkspaceSummary,
+	hideWorkspaceAnalysis,
 	linkWorkspaceJob,
 	listForecastSchedules,
 	renameWorkspaceAnalysis,
 	renameWorkspaceArtifact,
+	unhideWorkspaceAnalysis,
+	unlinkWorkspaceJob,
 	watchWorkspace,
 	type FollowUp,
 	type ForecastScheduleOut,
 	type RunOrigin,
 	type WorkspaceArtifact,
+	type WorkspaceDescription,
 	type WorkspaceDetail,
 	type WorkspaceEvent,
 	type WorkspaceSummary
@@ -26,7 +33,7 @@ import {
 	type SeasonWindow,
 	type WorkspaceSettings
 } from '$lib/api/workspace-settings';
-import { withAnalysisName } from './analyses';
+import { byVisibility, withAnalysisName, withHidden, type Analysis } from './analyses';
 import { applyWorkspaceEvent, newestArtifactAt } from './live-updates';
 import { groupByRun, type WorkspaceResults } from './runs';
 
@@ -45,9 +52,18 @@ export class WorkspaceSession {
 	/** Why the workspace could not be loaded. */
 	error = $state<string | null>(null);
 
-	readonly results = $derived(
+	readonly #grouped = $derived(
 		this.workspace ? groupByRun(this.workspace.jobs, this.workspace.artifacts) : NO_RESULTS
 	);
+	readonly #analyses = $derived(
+		byVisibility(this.#grouped.analyses, this.workspace?.hidden_analyses ?? [])
+	);
+	/** What the products list and the stage show: everything but the analyses the user hid. */
+	readonly results: WorkspaceResults = $derived({
+		...this.#grouped,
+		analyses: this.#analyses.shown
+	});
+	readonly hiddenAnalyses: Analysis[] = $derived(this.#analyses.hidden);
 
 	// Updates applied from the event stream, so a snapshot fetched before one of
 	// them landed is not laid over it.
@@ -105,6 +121,34 @@ export class WorkspaceSession {
 		void this.refreshSummary();
 	}
 
+	/**
+	 * Deletes jobs outright, so they leave every workspace that holds them. The workspace
+	 * is reread either way: when some are refused, the rest are still gone.
+	 */
+	async deleteJobs(jobIds: string[]) {
+		const outcomes = await Promise.allSettled(jobIds.map((jobId) => deleteJob(jobId)));
+		await this.refresh();
+		void this.refreshSummary();
+		const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+		if (refused) throw refused.reason;
+	}
+
+	/** Removes jobs from this workspace only; the runs themselves stay in the user's account. */
+	async removeJobs(jobIds: string[]) {
+		const outcomes = await Promise.allSettled(
+			jobIds.map((jobId) => unlinkWorkspaceJob(this.id, jobId))
+		);
+		await this.refresh();
+		void this.refreshSummary();
+		const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+		if (refused) throw refused.reason;
+	}
+
+	/** Deletes this workspace container without touching its underlying runs or ledger records. */
+	async remove() {
+		await deleteWorkspace(this.id);
+	}
+
 	/** The season in force: the workspace's own, else the platform default. */
 	async seasonInForce(): Promise<SeasonWindow> {
 		const season =
@@ -113,11 +157,25 @@ export class WorkspaceSession {
 		return season;
 	}
 
+	/** The year of the season the workspace works on: its own choice, else the year the
+	 * summary is about, which is this calendar year. */
+	yearInForce(): number {
+		return (
+			this.workspace?.settings.season_year ?? this.summary?.season.year ?? new Date().getFullYear()
+		);
+	}
+
 	/** Changes the settings the patch names; `null` returns one to the platform default. */
 	async saveSettings(patch: WorkspaceSettings) {
 		const settings = await updateWorkspaceSettings(this.id, patch);
 		if (this.workspace) this.workspace = { ...this.workspace, settings };
 		await this.refreshSummary();
+	}
+
+	/** Renames the workspace or rewrites what it is for. */
+	async describe(change: WorkspaceDescription) {
+		const described = await describeWorkspace(this.id, change);
+		if (this.workspace) this.workspace = { ...this.workspace, ...described };
 	}
 
 	async renameFile(file: WorkspaceArtifact, title: string | null) {
@@ -135,6 +193,15 @@ export class WorkspaceSession {
 		if (this.workspace) {
 			const analyses = withAnalysisName(this.workspace.analyses, turnId, named);
 			this.workspace = { ...this.workspace, analyses };
+		}
+	}
+
+	/** Hides an analysis from the products list, or (`hide` false) shows it again. */
+	async setAnalysisHidden(turnId: string, hide: boolean) {
+		await (hide ? hideWorkspaceAnalysis : unhideWorkspaceAnalysis)(this.id, turnId);
+		if (this.workspace) {
+			const hidden_analyses = withHidden(this.workspace.hidden_analyses, turnId, hide);
+			this.workspace = { ...this.workspace, hidden_analyses };
 		}
 	}
 

@@ -4,6 +4,8 @@
 		addableRunDetail,
 		addableRuns,
 		findAddableRuns,
+		isDifferentPlace,
+		runPlace,
 		type AddableRun
 	} from '$lib/workspace/addable-runs';
 	import type { Run } from '$lib/workspace/runs';
@@ -13,9 +15,11 @@
 		load: () => Promise<WorkspaceJob[]>;
 		onAdd: (run: Run) => Promise<void>;
 		onClose: () => void;
+		/** The workspace's region/place name, used to flag runs from another region. */
+		workspacePlace?: string | null;
 	}
 
-	let { load, onAdd, onClose }: Props = $props();
+	let { load, onAdd, onClose, workspacePlace = null }: Props = $props();
 
 	let runs = $state<AddableRun[] | null>(null);
 	let query = $state('');
@@ -72,9 +76,21 @@
 	{:else}
 		<ul class="runs">
 			{#each found as item (item.run.key)}
+				{@const differentPlace = isDifferentPlace(item.run, workspacePlace)}
+				{@const place = differentPlace ? runPlace(item.run) : null}
 				<li>
 					<button type="button" class="run" disabled={adding !== null} onclick={() => add(item)}>
-						<span class="title">{item.title}</span>
+						<span class="title-row">
+							<span class="title">{item.title}</span>
+							{#if differentPlace}
+								<span
+									class="place-mismatch"
+									title={`This run is for ${place}, outside ${workspacePlace}`}
+								>
+									Different region
+								</span>
+							{/if}
+						</span>
 						<span class="detail">
 							{adding === item.run.key ? 'Adding…' : addableRunDetail(item)}
 						</span>
@@ -159,10 +175,28 @@
 	.run:disabled {
 		cursor: progress;
 	}
+	.title-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-1) var(--space-2);
+	}
 	.title {
 		font-size: var(--text-size-body);
 		font-weight: 600;
 		overflow-wrap: anywhere;
+	}
+	.place-mismatch {
+		flex: none;
+		padding: 0.05rem var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 999px;
+		background: var(--color-surface-muted);
+		color: var(--color-text-muted);
+		font-size: var(--text-size-caption);
+		font-weight: 500;
+		white-space: nowrap;
 	}
 	.detail {
 		color: var(--color-text-muted);

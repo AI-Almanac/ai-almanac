@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WorkspacePage from '../src/routes/workspace/[id]/+page.svelte';
+import { account } from '../src/lib/account.svelte';
+import { lastOpenedWorkspace } from '../src/lib/workspace/last-opened';
 import {
 	ApiError,
 	type ArtifactProvenance,
@@ -80,7 +82,13 @@ const api = vi.hoisted(() => ({
 	getMetricDefinitions: vi.fn(),
 	watchWorkspace: vi.fn(),
 	renameWorkspaceArtifact: vi.fn(),
-	renameWorkspaceAnalysis: vi.fn()
+	renameWorkspaceAnalysis: vi.fn(),
+	hideWorkspaceAnalysis: vi.fn(),
+	unhideWorkspaceAnalysis: vi.fn(),
+	listWorkspaces: vi.fn(),
+	startBlankWorkspace: vi.fn(),
+	describeWorkspace: vi.fn(),
+	deleteJob: vi.fn()
 }));
 
 vi.mock('../src/lib/api', async () => {
@@ -101,6 +109,7 @@ const workspace: WorkspaceDetail = {
 	description: '',
 	created_at: '2026-09-22T00:00:00Z',
 	updated_at: '2026-09-22T00:00:00Z',
+	untitled: false,
 	settings: {},
 	jobs: [
 		workspaceJob({ id: 'job-1', run_id: 'run-1', completed_at: '2026-09-22T00:00:00Z' }),
@@ -134,7 +143,8 @@ const workspace: WorkspaceDetail = {
 			breadcrumb: ['benchmark.job', 'figure.plot_map']
 		})
 	],
-	analyses: []
+	analyses: [],
+	hidden_analyses: []
 };
 
 const areaOutlines: WorkspaceArtifact = {
@@ -216,6 +226,24 @@ beforeEach(() => {
 	);
 });
 
+/** A signed-in user who may use workspaces. */
+const signedIn = (id: string): NonNullable<typeof account.account> => ({
+	id,
+	subject: 'user',
+	email: null,
+	display_name: null,
+	role: 'user',
+	deployment_mode: 'shared',
+	capabilities: {
+		can_admin: false,
+		can_browse_fs: false,
+		can_manage_data: false,
+		can_use_forecasting: false,
+		can_use_workspaces: true,
+		can_run_code: false
+	}
+});
+
 const workspaceEvents: { send: (event: WorkspaceEvent) => void } = { send: () => {} };
 
 /** The products list; the stage beside it repeats the shown run's title and lists its files. */
@@ -294,7 +322,7 @@ describe('workspace page', () => {
 		await screen.findByRole('navigation', { name: 'Products' });
 		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
 
-		expect(nav.goto).toHaveBeenCalledWith('?run=run-1', {
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-1?run=run-1', {
 			replaceState: true,
 			keepFocus: true,
 			noScroll: true
@@ -350,20 +378,22 @@ describe('workspace page', () => {
 		expect(await screen.findByText('False alarm rate')).toBeTruthy();
 		expect(screen.getByText('Variables (1)')).toBeTruthy();
 		await fireEvent.click(screen.getByText('← Back to run'));
-		expect(nav.goto).toHaveBeenLastCalledWith('?run=run-1', expect.anything());
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?run=run-1', expect.anything());
 	});
 
 	it('heads an analysis with its name once the assistant names it', async () => {
 		render(WorkspacePage);
-		expect(await screen.findByText(/^Analysis from /)).toBeTruthy();
+		await screen.findByRole('navigation', { name: 'Products' });
+		expect(within(productsList()).getByText(/^Analysis from /)).toBeTruthy();
 
 		workspaceEvents.send({
 			type: 'analyses',
-			analyses: [{ turn_id: 'turn-abcdef12', title: 'AIFS false alarms', named_by: 'assistant' }]
+			analyses: [{ turn_id: 'turn-abcdef12', title: 'AIFS false alarms', named_by: 'assistant' }],
+			hidden_analyses: []
 		});
 
-		expect(await screen.findByText('AIFS false alarms')).toBeTruthy();
-		expect(screen.queryByText(/^Analysis from /)).toBeNull();
+		expect(await within(productsList()).findByText('AIFS false alarms')).toBeTruthy();
+		expect(within(productsList()).queryByText(/^Analysis from /)).toBeNull();
 	});
 
 	it('opens an analysis on the stage, with its other files a press away there', async () => {
@@ -378,7 +408,7 @@ describe('workspace page', () => {
 		expect(within(productsList()).getByText('2 files')).toBeTruthy();
 		await fireEvent.click(entry);
 
-		expect(nav.goto).toHaveBeenLastCalledWith('?artifact=art-2', expect.anything());
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?artifact=art-2', expect.anything());
 		expect(await screen.findByRole('heading', { name: 'False alarm rate map' })).toBeTruthy();
 		expect(within(productsList()).getByRole('button', { current: true }).textContent).toContain(
 			'Analysis from'
@@ -386,8 +416,67 @@ describe('workspace page', () => {
 
 		const files = within(screen.getByRole('navigation', { name: 'Files in this analysis' }));
 		await fireEvent.click(files.getByRole('button', { name: 'Region outlines' }));
-		expect(nav.goto).toHaveBeenLastCalledWith('?artifact=art-3', expect.anything());
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?artifact=art-3', expect.anything());
 		expect(await screen.findByRole('heading', { name: 'Region outlines' })).toBeTruthy();
+	});
+
+	it('hides an analysis on the stage from the list, keeping it a press away to show again', async () => {
+		nav.url = 'http://localhost/workspace/ws-1?artifact=art-2';
+		render(WorkspacePage);
+		await screen.findByRole('navigation', { name: 'Products' });
+		const analysisName = within(productsList()).getByText(/^Analysis from /).textContent ?? '';
+
+		await fireEvent.click(
+			within(productsList()).getByRole('button', { name: `Hide ${analysisName} from this list` })
+		);
+
+		expect(api.hideWorkspaceAnalysis).toHaveBeenCalledWith('ws-1', 'turn-abcdef12');
+		expect(nav.goto).toHaveBeenLastCalledWith(
+			expect.not.stringContaining('artifact'),
+			expect.anything()
+		);
+		expect(within(productsList()).queryByRole('button', { name: analysisName })).toBeNull();
+
+		await fireEvent.click(
+			within(productsList()).getByRole('button', { name: 'Hidden analyses (1)' })
+		);
+		await fireEvent.click(
+			within(productsList()).getByRole('button', {
+				name: `Show ${analysisName} in the list again`
+			})
+		);
+
+		expect(api.unhideWorkspaceAnalysis).toHaveBeenCalledWith('ws-1', 'turn-abcdef12');
+		expect(await within(productsList()).findByText(analysisName)).toBeTruthy();
+		expect(within(productsList()).queryByText(/Hidden analyses/)).toBeNull();
+		expect(within(productsList()).getByRole('button', { current: true }).textContent).not.toContain(
+			analysisName
+		);
+	});
+
+	it('names a script from a hidden analysis by what it made, opened from an old link', async () => {
+		const script = {
+			...workspace.artifacts[1],
+			id: 'art-4',
+			label: 'code_ab12cd34',
+			title: 'Script',
+			kind: 'document',
+			format: 'python',
+			run_job_ids: [],
+			supporting: true
+		} as WorkspaceArtifact;
+		api.getWorkspace.mockResolvedValue({
+			...workspace,
+			artifacts: [...workspace.artifacts, script],
+			hidden_analyses: ['turn-abcdef12']
+		});
+		nav.url = 'http://localhost/workspace/ws-1?artifact=art-4';
+		render(WorkspacePage);
+
+		expect(
+			await screen.findByRole('heading', { name: 'Script 1 · made False alarm rate map' })
+		).toBeTruthy();
+		expect(screen.getByRole('navigation', { name: 'Files in this analysis' })).toBeTruthy();
 	});
 
 	it('moves the stage to a product that arrives while nothing has been opened', async () => {
@@ -455,6 +544,70 @@ describe('workspace page', () => {
 		expect(screen.getByRole('button', { name: 'Train a blend' })).toBeTruthy();
 		expect(screen.queryByRole('link', { name: /Train a blend/ })).toBeNull();
 		expect(screen.queryByRole('button', { name: /assistant/i })).toBeNull();
+	});
+
+	it('remembers the workspace for its user once the account has loaded', async () => {
+		account.loaded = false;
+		account.account = null;
+		render(WorkspacePage);
+		await screen.findByRole('button', { name: /Ethiopia 2026/ });
+		expect(lastOpenedWorkspace(localStorage, null)).toBeNull();
+
+		try {
+			account.account = signedIn('u1');
+			account.loaded = true;
+
+			await waitFor(() => expect(lastOpenedWorkspace(localStorage, 'u1')).toBe('ws-1'));
+			expect(lastOpenedWorkspace(localStorage, null)).toBeNull();
+		} finally {
+			account.account = null;
+			account.loaded = false;
+		}
+	});
+
+	it('asks for a name while the workspace is untitled, and shows it once given', async () => {
+		const blank = { ...workspace, name: 'Untitled workspace', untitled: true };
+		api.getWorkspace.mockResolvedValue({ ...blank, jobs: [], artifacts: [] });
+		api.describeWorkspace.mockResolvedValue({ ...blank, name: 'Kiremt 2026', untitled: false });
+		render(WorkspacePage);
+
+		const name = await screen.findByRole('textbox', { name: 'Name it' });
+		await fireEvent.input(name, { target: { value: 'Kiremt 2026' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(api.describeWorkspace).toHaveBeenCalledWith('ws-1', { name: 'Kiremt 2026' });
+		expect(await screen.findByRole('heading', { level: 1, name: /Kiremt 2026/ })).toBeTruthy();
+		expect(screen.queryByRole('textbox', { name: 'Name it' })).toBeNull();
+	});
+
+	it('switches to another workspace from its name in the header', async () => {
+		api.listWorkspaces.mockResolvedValue([
+			workspace,
+			{ ...workspace, id: 'ws-2', name: 'India 2026', description: 'Monsoon onset' }
+		]);
+		render(WorkspacePage);
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Ethiopia 2026/ }));
+		const switcher = await screen.findByRole('dialog', { name: 'Workspaces' });
+
+		const other = await within(switcher).findByRole('link', { name: /India 2026/ });
+		expect(other.getAttribute('href')).toBe('/workspace/ws-2');
+		expect(
+			within(switcher)
+				.getByRole('link', { name: /Ethiopia 2026/ })
+				.getAttribute('aria-current')
+		).toBe('page');
+	});
+
+	it('starts a new workspace from the header without a form', async () => {
+		api.listWorkspaces.mockResolvedValue([workspace]);
+		api.startBlankWorkspace.mockResolvedValue({ ...workspace, id: 'ws-new', untitled: true });
+		render(WorkspacePage);
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Ethiopia 2026/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'New workspace' }));
+
+		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-new'));
 	});
 
 	it.each([
@@ -536,6 +689,37 @@ describe('workspace page', () => {
 		expect(screen.getByRole('dialog', { name: 'Add an existing run' })).toBeTruthy();
 	});
 
+	it('deletes a failed run from the stage and goes back to the overview', async () => {
+		const failed = workspaceJob({
+			id: 'job-7',
+			run_id: 'run-7',
+			status: 'failed',
+			error: 'ROMP exited with status 1',
+			created_at: '2026-09-23T00:00:00Z',
+			scope: { place: 'Kenya long rains onset', years: null, lead_days: null }
+		});
+		nav.url = 'http://localhost/workspace/ws-1?run=run-7';
+		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [...workspace.jobs, failed] });
+		render(WorkspacePage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Delete benchmark' }));
+
+		api.getWorkspace.mockResolvedValue(workspace);
+		await fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }));
+
+		expect(api.deleteJob).toHaveBeenCalledWith('job-7');
+		await waitFor(() =>
+			expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1', expect.anything())
+		);
+		expect(within(productsList()).queryByText(/Kenya long rains onset/)).toBeNull();
+	});
+
+	it('offers no delete for a run that is still going', async () => {
+		render(WorkspacePage);
+
+		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
+		expect(screen.queryByRole('button', { name: 'Delete benchmark' })).toBeNull();
+	});
+
 	it('adds an existing run picked by name and shows it on the stage', async () => {
 		const kenya = {
 			...workspace.jobs[0],
@@ -554,7 +738,9 @@ describe('workspace page', () => {
 		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [...workspace.jobs, kenya] });
 		await fireEvent.click(await picker.findByRole('button', { name: /Kenya long rains onset/ }));
 
-		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('?run=run-9', expect.anything()));
+		await waitFor(() =>
+			expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-1?run=run-9', expect.anything())
+		);
 		expect(api.linkWorkspaceJob).toHaveBeenCalledWith('ws-1', 'job-9', 'added');
 		expect(screen.queryByRole('dialog', { name: 'Add an existing run' })).toBeNull();
 		expect(within(productsList()).getByText(/Kenya long rains onset/)).toBeTruthy();
@@ -598,7 +784,6 @@ describe('workspace page', () => {
 				last_issue_date: '2026-07-31',
 				issued_through: null,
 				days_until_start: null,
-				next_season_start: null,
 				is_default: true
 			},
 			setup: { region: null, observations: null, models: [] },
@@ -732,7 +917,8 @@ describe('workspace page', () => {
 			)
 			.mockResolvedValueOnce({ turn_id: 'turn-abcdef12', title: 'FAR map', named_by: 'user' });
 		render(WorkspacePage);
-		const heading = (await screen.findByText(/^Analysis from /)).textContent!;
+		await screen.findByRole('navigation', { name: 'Products' });
+		const heading = within(productsList()).getByText(/^Analysis from /).textContent!;
 
 		await enterName(heading, 'x'.repeat(90));
 		expect(await screen.findByRole('alert')).toHaveProperty(
@@ -749,6 +935,54 @@ describe('workspace page', () => {
 			'turn-abcdef12',
 			'FAR map'
 		);
-		expect(await screen.findByText('FAR map')).toBeTruthy();
+		expect(await within(productsList()).findByText('FAR map')).toBeTruthy();
+	});
+
+	it('lists products in the quick switcher and switches the active stage product when changed', async () => {
+		window.innerWidth = 900;
+		render(WorkspacePage);
+
+		const switcher = (await screen.findByRole('combobox', {
+			name: 'Switch product'
+		})) as HTMLSelectElement;
+		const groups = Array.from(switcher.querySelectorAll('optgroup')).map((group) => ({
+			label: group.label,
+			options: Array.from(group.querySelectorAll('option')).map((option) => ({
+				value: option.value,
+				text: option.textContent
+			}))
+		}));
+
+		expect(groups).toEqual([
+			{
+				label: 'Benchmarks',
+				options: [{ value: 'run:run-1', text: 'Ethiopia Kiremt onset · AIFS, FuXi' }]
+			},
+			{
+				label: 'Analyses',
+				options: [
+					{
+						value: 'analysis:turn-abcdef12',
+						text: expect.stringMatching(/^Analysis from /)
+					}
+				]
+			}
+		]);
+		expect(switcher.value).toBe('run:run-1');
+
+		await fireEvent.change(switcher, { target: { value: 'analysis:turn-abcdef12' } });
+
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?artifact=art-2', expect.anything());
+		expect(await screen.findByRole('heading', { name: 'False alarm rate map' })).toBeTruthy();
+		expect(switcher.value).toBe('analysis:turn-abcdef12');
+	});
+
+	it('omits the product quick switcher while the workspace has no products', async () => {
+		window.innerWidth = 900;
+		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
+		render(WorkspacePage);
+
+		expect(await screen.findByRole('heading', { name: 'Starting points' })).toBeTruthy();
+		expect(screen.queryByRole('combobox', { name: 'Switch product' })).toBeNull();
 	});
 });

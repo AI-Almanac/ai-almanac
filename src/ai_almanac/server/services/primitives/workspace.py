@@ -9,7 +9,7 @@ from pydantic_ai import RunContext
 
 from ai_almanac.server import tables
 
-from .. import workspace_display, workspace_settings, workspaces
+from .. import run_summaries, workspace_display, workspace_settings, workspaces
 from ..focus_area import FocusArea
 from ..seasons import SeasonWindow
 from ..workspace_settings import WorkspaceSettings
@@ -57,12 +57,18 @@ def _found_run(row: dict, in_workspace: bool) -> dict:
         "models": config.get("model_names") or [m for m in [config.get("model_name")] if m],
         "training_years": params.get("training_years"),
         "cv_holdout_years": params.get("cv_holdout_years"),
+        "onset_definition": _onset_definition_of(config),
         "status": row["status"],
         "submitted": row["created_at"],
         "finished": row["completed_at"],
         "in_workspace": in_workspace,
         "job_id": row["id"],
     }
+
+
+def _onset_definition_of(config: dict) -> dict | None:
+    definition = run_summaries.onset_definition(config)
+    return None if definition is None else definition.model_dump()
 
 
 def _run_matches(
@@ -128,6 +134,21 @@ async def set_workspace_season(ctx: RunContext, season: SeasonWindow | None) -> 
     when the user names their season or its dates, then tell them in a sentence what
     changed and that later runs will use it."""
     return await _updated_settings(ctx, WorkspaceSettings(season=season))
+
+
+@primitive("workspace.set_workspace_season_year", "1.0.0")
+async def set_workspace_season_year(ctx: RunContext, year: int | None) -> dict:
+    """Set the year of the season this workspace works on, e.g. 2026; null clears it,
+    and the current calendar year applies.
+
+    Later forecasts here plan this year's season unless the user names another; runs
+    already made keep theirs. Call this when the user names the season year they work
+    on, then tell them in a sentence what changed."""
+    try:
+        patch = workspace_settings.parse_patch({"season_year": year})
+    except workspace_settings.InvalidWorkspaceSettings as exc:
+        raise Refusal(str(exc)) from exc
+    return await _updated_settings(ctx, patch)
 
 
 @primitive("workspace.set_workspace_area", "1.0.0")

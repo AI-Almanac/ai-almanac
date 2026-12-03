@@ -48,6 +48,8 @@
 		onSubmitted: (forecast: Forecast) => void | Promise<void>;
 		onScheduleCreated?: (schedule: ForecastScheduleOut) => void | Promise<void>;
 		onCancel: () => void;
+		/** Re-fetches blend and live-model links in place after linking in data source settings. */
+		onRefresh?: () => void | Promise<void>;
 	}
 
 	let {
@@ -61,7 +63,8 @@
 		defaultSeasonWindow = null,
 		onSubmitted,
 		onScheduleCreated,
-		onCancel
+		onCancel,
+		onRefresh
 	}: Props = $props();
 
 	// Where the form opens is only a starting point, so later changes to it are not followed.
@@ -76,6 +79,7 @@
 	let seasonYear = $state<number | undefined>(undefined);
 	let submitting = $state(false);
 	let submitError = $state<string | null>(null);
+	let refreshing = $state(false);
 
 	// Schedule mode state
 	let mode = $state<'once' | 'schedule'>('once');
@@ -203,6 +207,19 @@
 			cadenceWeekdays = [cadenceWeekdays[0] ?? 0];
 		} else if (next === 'weekdays' && cadenceWeekdays.length === 0) {
 			cadenceWeekdays = [0, 3];
+		}
+	}
+
+	async function refresh() {
+		if (!onRefresh || refreshing) return;
+		refreshing = true;
+		submitError = null;
+		try {
+			await onRefresh();
+		} catch (err) {
+			submitError = failureMessage(err);
+		} finally {
+			refreshing = false;
 		}
 	}
 
@@ -371,7 +388,13 @@
 			{#if unlinked.length > 0}
 				<p class="muted">
 					Every model in a blend needs a live forecast model before the blend can forecast. Not
-					linked yet: {unlinked.join(', ')}. Choose one for each in its data source settings.
+					linked yet: {unlinked.join(', ')}. Choose one for each in its
+					<a href="/data-sources" target="_blank" rel="noopener noreferrer">data source settings</a
+					>.{#if onRefresh}
+						<button type="button" class="inline-refresh" disabled={refreshing} onclick={refresh}>
+							{refreshing ? 'Refreshing…' : 'Refresh models'}
+						</button>
+					{/if}
 				</p>
 			{/if}
 			{#if runnable.length > 0}
@@ -618,6 +641,33 @@
 		margin: 0;
 		color: var(--color-text-muted);
 		font-size: 0.78rem;
+	}
+	.muted a {
+		color: var(--color-accent);
+		text-decoration: underline;
+	}
+	.muted a:hover {
+		color: var(--color-accent-hover);
+	}
+	.inline-refresh {
+		margin-left: 0.4rem;
+		padding: 0.15rem 0.55rem;
+		border: 1px solid var(--color-border);
+		border-radius: 0.35rem;
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.8rem;
+		font-weight: 650;
+		cursor: pointer;
+	}
+	.inline-refresh:hover:not(:disabled) {
+		border-color: var(--color-accent-border);
+		color: var(--color-accent);
+	}
+	.inline-refresh:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
 	.field {
 		display: flex;

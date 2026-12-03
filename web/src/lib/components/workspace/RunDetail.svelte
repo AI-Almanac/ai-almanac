@@ -19,7 +19,7 @@
 		BLEND_STAGE_VIEW,
 		headlineModelJobId
 	} from '$lib/components/metric-map/stage-map';
-	import { modelProgress, needsProgress } from '$lib/workspace/run-lifecycle';
+	import { modelProgress, needsProgress, noFilesWords } from '$lib/workspace/run-lifecycle';
 	import { finishedJobs, jobKind, type Run } from '$lib/workspace/runs';
 	import FileFamilies from './FileFamilies.svelte';
 	import RunProgress from './RunProgress.svelte';
@@ -54,6 +54,8 @@
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
 		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
 		onSchedulesChanged?: () => Promise<void> | void;
+		/** Reopens the run's setup panel pre-filled so a failed run can be adjusted and retried. */
+		onRetryRun?: (run: Run) => void | Promise<void>;
 		/** The lead-time window the skill maps open on, e.g. from a metrics file. */
 		initialWindow?: string;
 	}
@@ -68,6 +70,7 @@
 		onRenameFile,
 		onScheduleCreated,
 		onSchedulesChanged,
+		onRetryRun,
 		initialWindow
 	}: Props = $props();
 
@@ -170,7 +173,7 @@
 {#key run.key}
 	<div class="run-detail">
 		{#if showProgress}
-			<RunProgress {run} />
+			<RunProgress {run} onRetry={onRetryRun} />
 		{/if}
 
 		{#if loadError}
@@ -258,7 +261,7 @@
 		<section class="files">
 			<h3>Files</h3>
 			{#if run.files.length === 0}
-				<p class="muted">No files yet.</p>
+				<p class="muted">{noFilesWords(run)}</p>
 			{:else}
 				<FileFamilies files={run.files} onOpen={onOpenFile} {onDownload} onRename={onRenameFile} />
 			{/if}

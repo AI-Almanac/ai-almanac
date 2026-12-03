@@ -133,22 +133,20 @@ async def lifespan(app: FastAPI):
     await _seed_assistant_rulesets()
     await _reconcile_jobs()
     await _start_local_llm()
-    reconciler = asyncio.create_task(_job_reconciler_loop())
-    scheduler = (
-        asyncio.create_task(_forecast_scheduler_loop())
-        if settings.deployment_mode == "personal"
-        else None
-    )
+    loops = [
+        asyncio.create_task(_job_reconciler_loop()),
+        asyncio.create_task(_output_recording_loop()),
+    ]
+    if settings.deployment_mode == "personal":
+        loops.append(asyncio.create_task(_forecast_scheduler_loop()))
     try:
         yield
     finally:
-        reconciler.cancel()
-        with suppress(asyncio.CancelledError):
-            await reconciler
-        if scheduler is not None:
-            scheduler.cancel()
+        for loop in loops:
+            loop.cancel()
+        for loop in loops:
             with suppress(asyncio.CancelledError):
-                await scheduler
+                await loop
         await _finish_detached_turns()
         await _suspend_local_llm()
 
@@ -321,6 +319,16 @@ async def _forecast_scheduler_loop() -> None:
         if effective_forecast_scheduling_mode() == "off":
             continue
         await _run_background_step("forecast_scheduler", run_scheduler_tick)
+
+
+async def _output_recording_loop() -> None:
+    """Records finished jobs' files apart from the reconciler: reading a large file
+    must not hold up job status."""
+    from ai_almanac.server.services.workspaces import record_published_outputs
+
+    while True:
+        await asyncio.sleep(5)
+        await _run_background_step("output_recording", record_published_outputs)
 
 
 app = FastAPI(title="ai-almanac", lifespan=lifespan)

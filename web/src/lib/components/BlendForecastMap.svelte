@@ -19,7 +19,11 @@
 		windowColor,
 		windowGradient,
 		ONSET_PASSED_COLOR,
+		NO_DELTA_COLOR,
 		rampColor,
+		deltaColor,
+		deltaGradient,
+		deltaScaleMax,
 		consensusOnsetDay,
 		onsetHasPassed,
 		argmax,
@@ -27,9 +31,11 @@
 		binsFor,
 		probScaleMax,
 		fmtProb,
+		fmtDelta,
 		fmtDate,
 		monthLabel,
-		onsetEventName
+		onsetEventName,
+		windowDelta
 	} from '$lib/onset';
 	import { ONSET_ESTIMATE_CAVEAT } from '$lib/onset-outlook';
 	import CellInspector from './CellInspector.svelte';
@@ -54,10 +60,20 @@
 		LIGHT_TILE_BOUNDARY_STYLES
 	} from '$lib/components/metric-map/constants';
 	import type { BoundaryLevel, BoundaryStyleDef } from '$lib/components/metric-map/types';
-	import type { MapImageText } from '$lib/components/metric-map/exportImage';
+	import { renderMapImageBlob, type MapImageText } from '$lib/components/metric-map/exportImage';
 	import MapExportButton from '$lib/components/metric-map/MapExportButton.svelte';
 	import type { AreaExportContext } from '$lib/components/metric-map/exportTitle';
 	import { forecastLegend, forecastMapTitle } from '$lib/components/metric-map/forecastExport';
+	import {
+		buildForecastBriefingCsv,
+		downloadForecastCsv,
+		forecastBriefingFilename
+	} from '$lib/components/metric-map/forecastBriefingCsv';
+	import {
+		buildBriefingPackZip,
+		downloadBriefingPackZip,
+		forecastBriefingPackFilename
+	} from '$lib/components/metric-map/forecastBriefingPack';
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
 
 	type Props = {
@@ -132,8 +148,9 @@
 	let selectedBins = $state<Record<BlendForecastResolution, number>>({ weekly: 0, daily: 0 });
 	const selectedBin = $derived(selectedBins[view.resolution]);
 	// 'window' colors by the selected window's probability (magnitude); 'expected'
-	// collapses the distribution to each point's most-likely window (which window).
-	let colorMode = $state<'window' | 'expected'>('window');
+	// collapses the distribution to each point's most-likely window (which window);
+	// 'change' shows the calendar-matched probability shift vs the previous issue.
+	let colorMode = $state<'window' | 'expected' | 'change'>('window');
 
 	// Which end of the ordinal ramp is the soonest window. 'yellow' (imminent =
 	// hot) is our default; 'purple' matches the science team's static legend.
@@ -158,7 +175,7 @@
 	let tooltipY = $state(0);
 	let tooltipLat = $state(0);
 	let tooltipLon = $state(0);
-	let tooltipProbs = $state<number[] | null>(null);
+	let tooltipPointIdx = $state<number | null>(null);
 
 	// Keyed rather than held, so the inspector follows the cell across views.
 	let selectedCellKey = $state<string | null>(null);
@@ -239,12 +256,19 @@
 	function featureStyle(
 		row: number[],
 		bin: number,
-		passed: boolean
+		passed: boolean,
+		prevRow: number[] | null = null,
+		date: string = selectedDate
 	): { color: string; opacity: number } {
 		// Onset already occurred by this issue date: the forward outlook is stale,
 		// so drain the color to a dim gray rather than show a misleading dot.
 		if (passed) return { color: ONSET_PASSED_COLOR, opacity: 0.45 };
-		if (colorMode === 'expected') {
+		if (effectiveColorMode === 'change' && prevDate) {
+			const d = windowDelta(bins, date, row, prevDate, prevRow, bin).delta;
+			if (d === null) return { color: NO_DELTA_COLOR, opacity: 0.5 };
+			return { color: deltaColor(d, deltaScale), opacity: 0.9 };
+		}
+		if (effectiveColorMode === 'expected') {
 			const w = argmax(row);
 			// Fainter where the timing is uncertain — a weak plurality reads as
 			// "we don't really know when," with a visible floor so no dot vanishes.
@@ -263,8 +287,9 @@
 	) {
 		const dateIdx = d.issue_dates.indexOf(date);
 		const row = dateIdx >= 0 ? (pt.probs[dateIdx] ?? EMPTY_PROBS) : EMPTY_PROBS;
+		const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? null) : null;
 		const passed = dateIdx >= 0 && onsetHasPassed(date, cellConsensus[idx] ?? null);
-		return featureStyle(row, bin, passed);
+		return featureStyle(row, bin, passed, prevRow, date);
 	}
 
 	function buildPointGeoJson(
@@ -279,8 +304,9 @@
 			type: 'FeatureCollection' as const,
 			features: d.points.map((pt, i) => {
 				const row = dateIdx >= 0 ? (pt.probs[dateIdx] ?? EMPTY_PROBS) : EMPTY_PROBS;
+				const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? null) : null;
 				const passed = dateIdx >= 0 && onsetHasPassed(date, cellConsensus[i] ?? null);
-				const { color, opacity } = featureStyle(row, bin, passed);
+				const { color, opacity } = featureStyle(row, bin, passed, prevRow, date);
 				// A square covering the point's grid cell, so cells tile the grid
 				// and scale with zoom (geographic units) rather than overlapping.
 				const ring = [
@@ -463,8 +489,9 @@
 	$effect(() => {
 		if (mapReady && data && selectedDate) {
 			selectedBin; // track
-			colorMode; // track
+			effectiveColorMode; // track
 			soonestColor; // track
+			deltaScale; // track
 			updateSource();
 		}
 	});
@@ -506,6 +533,44 @@
 
 	const dateIndex = $derived(data ? data.issue_dates.indexOf(selectedDate) : -1);
 	const dateCount = $derived(data?.issue_dates.length ?? 0);
+	const prevDate = $derived(dateIndex > 0 && data ? data.issue_dates[dateIndex - 1] : null);
+	const effectiveColorMode = $derived<'window' | 'expected' | 'change'>(
+		colorMode === 'change' && !prevDate ? 'window' : colorMode
+	);
+
+	const tooltipProbs = $derived(
+		tooltipPointIdx != null && data && dateIndex >= 0
+			? (data.points[tooltipPointIdx]?.probs[dateIndex] ?? null)
+			: null
+	);
+	const tooltipPassed = $derived(
+		tooltipPointIdx != null && data && dateIndex >= 0
+			? onsetHasPassed(selectedDate, cellConsensus[tooltipPointIdx] ?? null)
+			: false
+	);
+	$effect(() => {
+		void data;
+		untrack(() => {
+			tooltipPointIdx = null;
+			tooltipVisible = false;
+		});
+	});
+
+	const tooltipShift = $derived.by(() => {
+		if (tooltipPointIdx == null || !data || dateIndex <= 0 || !prevDate || tooltipPassed) {
+			return null;
+		}
+		const pt = data.points[tooltipPointIdx];
+		if (!pt) return null;
+		const row = pt.probs[dateIndex] ?? EMPTY_PROBS;
+		const prevRow = pt.probs[dateIndex - 1] ?? null;
+		if (!prevRow) return null;
+		const targetBin = effectiveColorMode === 'expected' ? argmax(row) : selectedBin;
+		return {
+			...windowDelta(bins, selectedDate, row, prevDate, prevRow, targetBin),
+			isTail: targetBin >= bins.laterIndex
+		};
+	});
 
 	// Top of the colour ramp for the shown issue date: 100% for weeks, the peak
 	// daily probability for days (see probScaleMax). Expected-onset mode scales
@@ -515,10 +580,69 @@
 			? probScaleMax(
 					bins,
 					data.points.map((pt) => pt.probs[dateIndex] ?? EMPTY_PROBS),
-					colorMode === 'window' ? selectedBin : undefined
+					effectiveColorMode === 'window' ? selectedBin : undefined
 				)
 			: 1
 	);
+
+	const cellDeltas = $derived.by(() => {
+		if (!data || dateIndex < 0 || !prevDate) return [];
+		const prevIdx = dateIndex - 1;
+		return data.points.map((pt, i) => {
+			if (onsetHasPassed(selectedDate, cellConsensus[i] ?? null)) return null;
+			const row = pt.probs[dateIndex] ?? EMPTY_PROBS;
+			const prevRow = pt.probs[prevIdx] ?? null;
+			return windowDelta(bins, selectedDate, row, prevDate, prevRow, selectedBin).delta;
+		});
+	});
+
+	const deltaScale = $derived(deltaScaleMax(cellDeltas));
+
+	const hasNewToHorizon = $derived.by(() => {
+		if (!data || dateIndex < 0 || !prevDate) return false;
+		for (let i = 0; i < data.points.length; i++) {
+			if (onsetHasPassed(selectedDate, cellConsensus[i] ?? null)) continue;
+			if (cellDeltas[i] === null) return true;
+		}
+		return false;
+	});
+
+	const noDeltaLabel = $derived(
+		selectedBin >= bins.laterIndex ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'
+	);
+
+	const passedCellCount = $derived.by(() => {
+		if (!data || dateIndex < 0) return 0;
+		let count = 0;
+		for (let i = 0; i < data.points.length; i++) {
+			if (onsetHasPassed(selectedDate, cellConsensus[i] ?? null)) count++;
+		}
+		return count;
+	});
+
+	const passedLegendLabel = $derived.by(() => {
+		const total = data?.points.length ?? 0;
+		if (passedCellCount <= 0 || total <= 0) return null;
+		if (passedCellCount === total) return 'Peak onset window passed for all cells';
+		if (passedCellCount * 2 >= total) {
+			return `Peak onset window passed (${passedCellCount} of ${total} cells)`;
+		}
+		return 'Peak onset window passed';
+	});
+
+	const inlineLegendTitle = $derived.by(() => {
+		if (effectiveColorMode === 'expected') return 'Most likely onset';
+		if (effectiveColorMode === 'change' && prevDate) {
+			if (selectedBin >= bins.laterIndex) {
+				return `Shift in >4-week tail vs ${fmtDate(prevDate)}`;
+			}
+			return `Shift in ${bins.labels[selectedBin]} (${binDateLabel(bins, selectedDate, selectedBin)}) vs ${fmtDate(prevDate)}`;
+		}
+		if (view.resolution === 'daily' && selectedDate && selectedBin < bins.laterIndex) {
+			return `${binDateLabel(bins, selectedDate, selectedBin)} probability`;
+		}
+		return `${bins.labels[selectedBin]} probability`;
+	});
 
 	function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 		const { [key]: _removed, ...rest } = record;
@@ -614,9 +738,14 @@
 	// Plain-language statement of what the colors mean, tied to the current
 	// selection so the reader never has to infer the reference frame.
 	const caption = $derived.by(() => {
-		if (colorMode === 'expected') {
+		if (effectiveColorMode === 'expected') {
 			const unit = view.resolution === 'daily' ? 'day' : 'window';
 			return `Most likely onset ${unit} per location. Fainter dots mean the timing is less certain.`;
+		}
+		if (effectiveColorMode === 'change' && prevDate) {
+			const target =
+				selectedBin >= bins.laterIndex ? 'beyond the 4-week horizon' : binPhrase(selectedBin);
+			return `Change in ${onsetName.toLowerCase()} chance ${target} compared with ${fmtDate(prevDate)}.`;
 		}
 		const thr = data?.onset_threshold;
 		const onset = `${onsetName.toLowerCase()}${thr != null ? ` (rainfall ≥ ${thr} mm)` : ''}`;
@@ -626,7 +755,7 @@
 	function exportTitle() {
 		const expected = `Most likely ${view.resolution === 'daily' ? 'day' : 'week'} of ${onsetName.toLowerCase()}`;
 		return forecastMapTitle({
-			what: colorMode === 'expected' ? expected : caption,
+			what: effectiveColorMode === 'expected' ? expected : caption,
 			issued: formatIssueDate(selectedDate),
 			area: exportContext?.area ?? data?.region_name,
 			blend:
@@ -642,15 +771,91 @@
 		return {
 			...exportTitle(),
 			legend: forecastLegend({
-				colorMode,
+				colorMode: effectiveColorMode,
 				daily: view.resolution === 'daily',
 				reversed,
 				bins,
 				scaleMax,
+				deltaMax: deltaScale,
 				soonest: binDateLabel(bins, issued, 0)
 			}),
 			credit: mapCredit(selectedBasemap, boundaries.visibleLayers.length > 0)
 		};
+	}
+
+	function exportCsv() {
+		if (!data || !selectedDate) return;
+		const csv = buildForecastBriefingCsv({
+			data,
+			bins,
+			selectedDate,
+			selectedBin,
+			cellConsensus
+		});
+		downloadForecastCsv(
+			forecastBriefingFilename(exportContext?.area ?? regionId, selectedDate, view.resolution),
+			csv
+		);
+	}
+
+	let packingBriefing = $state(false);
+	let briefingError = $state<string | null>(null);
+
+	$effect(() => {
+		void jobId;
+		void selectedDate;
+		void view.model;
+		void view.resolution;
+		untrack(() => {
+			briefingError = null;
+		});
+	});
+
+	async function exportBriefingPack() {
+		if (!map || !data || !selectedDate || packingBriefing) return;
+		// Snapshot reactive inputs before awaiting map capture so mid-export view
+		// changes cannot mix map.png from one state with CSV/HTML from another.
+		const snapshotData = data;
+		const snapshotBins = bins;
+		const snapshotDate = selectedDate;
+		const snapshotBin = selectedBin;
+		const snapshotConsensus = cellConsensus;
+		const snapshotResolution = view.resolution;
+		const snapshotModel = view.model;
+		const snapshotColorMode = effectiveColorMode;
+		const snapshotArea = exportContext?.area ?? snapshotData.region_name ?? regionId;
+		const { title, subtitle } = exportTitle();
+		const text = exportText(snapshotDate);
+
+		packingBriefing = true;
+		briefingError = null;
+		try {
+			const pngBlob = await renderMapImageBlob(map, text);
+			const mapPngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+			const zipBytes = buildBriefingPackZip({
+				data: snapshotData,
+				bins: snapshotBins,
+				selectedDate: snapshotDate,
+				selectedBin: snapshotBin,
+				cellConsensus: snapshotConsensus,
+				title,
+				subtitle,
+				area: snapshotArea,
+				resolution: snapshotResolution,
+				blendModel: snapshotModel,
+				colorMode: snapshotColorMode,
+				mapPngBytes
+			});
+			downloadBriefingPackZip(
+				forecastBriefingPackFilename(snapshotArea, snapshotDate, snapshotResolution),
+				zipBytes
+			);
+		} catch {
+			briefingError =
+				'Could not build the briefing pack. Try again once the map has finished drawing.';
+		} finally {
+			packingBriefing = false;
+		}
 	}
 
 	// "in Week 2 (Jun 9–Jun 15)", "on Jun 12", or "after Jun 29" for the shown forecast.
@@ -671,31 +876,33 @@
 		return `${binDateLabel(bins, selectedDate, idx)} · ${bins.labels[idx]}`;
 	}
 
-	function nearestPoint(lng: number, lat: number) {
+	function nearestPointIndex(lng: number, lat: number): number | null {
 		if (!data) return null;
-		let best: { probs: number[][] } | null = null;
+		let bestIdx: number | null = null;
 		let bestDist = Infinity;
-		for (const pt of data.points) {
+		for (let i = 0; i < data.points.length; i++) {
+			const pt = data.points[i];
 			const d = (pt.lon - lng) ** 2 + (pt.lat - lat) ** 2;
 			if (d < bestDist) {
 				bestDist = d;
-				best = pt;
+				bestIdx = i;
 			}
 		}
-		return bestDist < 4 ? best : null; // ~2 degrees snap radius
+		return bestDist < 4 ? bestIdx : null; // ~2 degrees snap radius
 	}
 
-	function featurePoint(point: maplibregl.PointLike): BlendForecastPoint | null {
+	function featurePointIndex(point: maplibregl.PointLike): number | null {
 		if (!map || !data) return null;
 		const features = map.queryRenderedFeatures(point, {
 			layers: ['blend-cells'].filter((id) => map?.getLayer(id))
 		});
 		const idx = Number(features[0]?.properties?.idx);
-		return Number.isInteger(idx) ? (data.points[idx] ?? null) : null;
+		return Number.isInteger(idx) && data.points[idx] ? idx : null;
 	}
 
 	function selectFeatureCell(e: maplibregl.MapMouseEvent) {
-		const pt = featurePoint(e.point);
+		const idx = featurePointIndex(e.point);
+		const pt = idx != null && data ? (data.points[idx] ?? null) : null;
 		if (pt) selectedCellKey = pointKey(pt);
 	}
 
@@ -730,13 +937,11 @@
 			tooltipLat = e.lngLat.lat;
 			tooltipLon = e.lngLat.lng;
 			tooltipVisible = true;
-			const pt = featurePoint(e.point) ?? nearestPoint(e.lngLat.lng, e.lngLat.lat);
-			const dateIdx = data ? data.issue_dates.indexOf(selectedDate) : -1;
-			tooltipProbs = pt && dateIdx >= 0 ? (pt.probs[dateIdx] ?? null) : null;
+			tooltipPointIdx = featurePointIndex(e.point) ?? nearestPointIndex(e.lngLat.lng, e.lngLat.lat);
 		});
 		map.on('mouseout', () => {
 			tooltipVisible = false;
-			tooltipProbs = null;
+			tooltipPointIdx = null;
 		});
 
 		// Click a grid cell to open its season inspector.
@@ -814,28 +1019,50 @@
 		<div class="rail-group">
 			<span class="rail-label">View</span>
 			<div class="mode-toggle">
-				<button class:active={colorMode === 'window'} onclick={() => (colorMode = 'window')}>
+				<button
+					class:active={effectiveColorMode === 'window'}
+					onclick={() => (colorMode = 'window')}
+				>
 					By window
 				</button>
-				<button class:active={colorMode === 'expected'} onclick={() => (colorMode = 'expected')}>
+				<button
+					class:active={effectiveColorMode === 'expected'}
+					onclick={() => (colorMode = 'expected')}
+				>
 					Expected onset
 				</button>
-			</div>
-		</div>
-
-		<div class="rail-group">
-			<span class="rail-label">Soonest onset color</span>
-			<div class="mode-toggle">
-				<button class:active={soonestColor === 'yellow'} onclick={() => (soonestColor = 'yellow')}>
-					Yellow
-				</button>
-				<button class:active={soonestColor === 'purple'} onclick={() => (soonestColor = 'purple')}>
-					Purple
+				<button
+					class:active={effectiveColorMode === 'change'}
+					disabled={!prevDate}
+					title="Select an issue date after the first to see probability shifts"
+					onclick={() => (colorMode = 'change')}
+				>
+					Shift vs prev
 				</button>
 			</div>
 		</div>
 
-		{#if colorMode === 'window' && view.resolution === 'weekly'}
+		{#if effectiveColorMode !== 'change'}
+			<div class="rail-group">
+				<span class="rail-label">Soonest onset color</span>
+				<div class="mode-toggle">
+					<button
+						class:active={soonestColor === 'yellow'}
+						onclick={() => (soonestColor = 'yellow')}
+					>
+						Yellow
+					</button>
+					<button
+						class:active={soonestColor === 'purple'}
+						onclick={() => (soonestColor = 'purple')}
+					>
+						Purple
+					</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if (effectiveColorMode === 'window' || effectiveColorMode === 'change') && view.resolution === 'weekly'}
 			<div class="rail-group">
 				<span class="rail-label">Onset window</span>
 				<div class="week-buttons">
@@ -846,7 +1073,7 @@
 					{/each}
 				</div>
 			</div>
-		{:else if colorMode === 'window'}
+		{:else if effectiveColorMode === 'window' || effectiveColorMode === 'change'}
 			<div class="rail-group">
 				<label class="rail-label" for="onset-day">Onset day</label>
 				<span class="day-readout">{dayBinLabel(selectedBin)}</span>
@@ -877,15 +1104,38 @@
 			</select>
 		</div>
 
-		{#if exportContext}
-			<div class="rail-group">
-				<MapExportButton
-					map={() => map}
-					text={() => exportText(selectedDate ?? '')}
+		<div class="rail-group">
+			<div class="map-export-actions">
+				{#if exportContext}
+					<MapExportButton
+						map={() => map}
+						text={() => exportText(selectedDate ?? '')}
+						disabled={!data || !selectedDate}
+					/>
+				{/if}
+				<button
+					type="button"
+					class="csv-export-btn"
 					disabled={!data || !selectedDate}
-				/>
+					title="Download forecast briefing table as CSV"
+					onclick={exportCsv}
+				>
+					Export CSV
+				</button>
+				<button
+					type="button"
+					class="csv-export-btn"
+					disabled={!data || !selectedDate || !mapReady || packingBriefing}
+					title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
+					onclick={exportBriefingPack}
+				>
+					{packingBriefing ? 'Building…' : 'Briefing pack'}
+				</button>
 			</div>
-		{/if}
+			{#if briefingError}
+				<p class="briefing-error" role="alert">{briefingError}</p>
+			{/if}
+		</div>
 
 		{#if regionId}
 			<div class="rail-group">
@@ -912,7 +1162,25 @@
 		<div class="rail-group rail-legend">
 			<span class="rail-label">Legend</span>
 			<p class="legend-caption">{caption}</p>
-			{#if colorMode === 'window'}
+			{#if effectiveColorMode === 'change'}
+				<div class="legend-bar" style="background: {deltaGradient()}"></div>
+				<div class="legend-ticks">
+					<span></span>
+					<span></span>
+					<span></span>
+				</div>
+				<div class="legend-labels">
+					<span>-{fmtProb(deltaScale)}</span>
+					<span>0%</span>
+					<span>+{fmtProb(deltaScale)}</span>
+				</div>
+				{#if hasNewToHorizon}
+					<div class="swatch-item passed-note">
+						<span class="swatch" style="background: {NO_DELTA_COLOR}"></span>
+						<span>{noDeltaLabel}</span>
+					</div>
+				{/if}
+			{:else if effectiveColorMode === 'window'}
 				<div class="legend-bar" style="background: {probGradient(reversed)}"></div>
 				<div class="legend-ticks">
 					<span></span>
@@ -977,6 +1245,54 @@
 		</button>
 		<div class="map-host" bind:this={mapHost}></div>
 
+		{#if data && data.points.length > 0 && selectedDate}
+			<div
+				class="map-legend"
+				class:dark={isDark}
+				class:rail-collapsed={collapsed}
+				role="region"
+				aria-label="Map legend"
+			>
+				<div class="map-legend-row">
+					<span class="map-legend-title">{inlineLegendTitle}</span>
+					{#if effectiveColorMode === 'change'}
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
+							<div class="map-legend-bar-wrap">
+								<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
+								<span class="map-legend-mid">0%</span>
+							</div>
+							<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
+						</div>
+					{:else if effectiveColorMode === 'window'}
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">0%</span>
+							<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
+							<span class="map-legend-end">{fmtProb(scaleMax)}</span>
+						</div>
+					{:else}
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">Soonest</span>
+							<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
+							<span class="map-legend-end">Later</span>
+						</div>
+					{/if}
+				</div>
+				{#if effectiveColorMode === 'change' && hasNewToHorizon}
+					<div class="map-legend-passed">
+						<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
+						<span>{noDeltaLabel}</span>
+					</div>
+				{/if}
+				{#if passedLegendLabel}
+					<div class="map-legend-passed">
+						<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+						<span>{passedLegendLabel}</span>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
 		{#if selectedCell && data}
 			<CellInspector
 				point={selectedCell}
@@ -1012,7 +1328,7 @@
 						{#each bins.labels as label, i (label)}
 							<div
 								class="tt-day"
-								class:active={colorMode === 'window' && i === selectedBin}
+								class:active={effectiveColorMode !== 'expected' && i === selectedBin}
 								class:later={i === bins.laterIndex}
 								title="{dayBinLabel(i)}: {fmtProb(probs[i] ?? 0)}"
 							>
@@ -1029,7 +1345,7 @@
 					<span class="tt-summary"
 						>Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}</span
 					>
-					{#if colorMode === 'window' && selectedBin !== peak}
+					{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
 						<span class="tt-summary">
 							{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}
 						</span>
@@ -1038,7 +1354,10 @@
 					<span class="tt-caption">{onsetName} timing</span>
 					<div class="tt-spark">
 						{#each bins.labels as label, i (label)}
-							<div class="tt-col" class:active={colorMode === 'window' && i === selectedBin}>
+							<div
+								class="tt-col"
+								class:active={effectiveColorMode !== 'expected' && i === selectedBin}
+							>
 								<div class="tt-bar-track">
 									<div
 										class="tt-bar-fill"
@@ -1053,6 +1372,15 @@
 							</div>
 						{/each}
 					</div>
+				{/if}
+				{#if tooltipShift && prevDate}
+					<span class="tt-shift">
+						{#if tooltipShift.delta === null}
+							{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
+						{:else}
+							Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
+						{/if}
+					</span>
 				{/if}
 			</MapTooltip>
 		{/if}
@@ -1331,6 +1659,122 @@
 		inset: 0;
 	}
 
+	.map-legend {
+		position: absolute;
+		top: 0.7rem;
+		left: 0.75rem;
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		max-width: calc(100% - 8rem);
+		padding: 0.45rem 0.65rem;
+		border: 1px solid rgba(31, 43, 52, 0.14);
+		border-radius: 0.4rem;
+		background: rgba(255, 255, 255, 0.88);
+		backdrop-filter: blur(8px);
+		box-shadow: 0 0.15rem 0.65rem rgba(3, 14, 25, 0.14);
+		color: #1f2b34;
+		pointer-events: none;
+		transition: left 0.22s ease;
+	}
+
+	.map-legend.rail-collapsed {
+		left: 3.4rem;
+		max-width: calc(100% - 9.5rem);
+	}
+
+	.map-legend.dark {
+		border-color: rgba(255, 255, 255, 0.14);
+		background: rgba(15, 20, 28, 0.82);
+		box-shadow: 0 0.15rem 0.65rem rgba(0, 0, 0, 0.35);
+		color: #eef2f6;
+	}
+
+	.map-legend-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.35rem 0.6rem;
+	}
+
+	.map-legend-title {
+		font-size: 0.66rem;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+
+	.map-legend-ramp {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.map-legend-bar-wrap {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.1rem;
+	}
+
+	.map-legend-bar {
+		width: 5.5rem;
+		height: 0.4rem;
+		border-radius: 999px;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+		flex: none;
+	}
+
+	.map-legend.dark .map-legend-bar {
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+	}
+
+	.map-legend-end,
+	.map-legend-mid {
+		font-size: 0.64rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+		color: #46555c;
+		white-space: nowrap;
+	}
+
+	.map-legend-mid {
+		font-size: 0.58rem;
+		line-height: 1;
+	}
+
+	.map-legend.dark .map-legend-end,
+	.map-legend.dark .map-legend-mid {
+		color: rgba(238, 242, 246, 0.8);
+	}
+
+	.map-legend-passed {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding-top: 0.3rem;
+		border-top: 1px solid rgba(31, 43, 52, 0.1);
+		font-size: 0.65rem;
+		font-weight: 700;
+		line-height: 1.25;
+	}
+
+	.map-legend.dark .map-legend-passed {
+		border-top-color: rgba(255, 255, 255, 0.12);
+	}
+
+	.map-legend-swatch {
+		width: 0.7rem;
+		height: 0.7rem;
+		border-radius: 0.18rem;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+		flex: none;
+	}
+
+	.map-legend.dark .map-legend-swatch {
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+	}
+
 	:global(.blend-map-wrap .maplibregl-canvas-container),
 	:global(.blend-map-wrap .maplibregl-canvas) {
 		width: 100% !important;
@@ -1454,11 +1898,18 @@
 		box-shadow: 0 0 0 1.5px var(--color-accent);
 	}
 
-	.tt-summary {
+	.tt-summary,
+	.tt-shift {
 		font-size: 0.62rem;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 		color: #46555c;
+	}
+
+	.tt-shift {
+		padding-top: 0.2rem;
+		border-top: 1px solid rgba(31, 43, 52, 0.1);
+		color: #18252b;
 	}
 
 	.tt-col.active .tt-val {
@@ -1606,15 +2057,55 @@
 			border-color 0.12s;
 	}
 
-	.mode-toggle button:hover {
+	.mode-toggle button:hover:not(:disabled) {
 		color: var(--color-text);
 		border-color: var(--color-text-dim);
+	}
+
+	.mode-toggle button:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 
 	.mode-toggle button.active {
 		background: var(--color-accent);
 		border-color: var(--color-accent);
 		color: #fff;
+	}
+
+	.map-export-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 0.4rem;
+	}
+
+	.csv-export-btn {
+		padding: 0.25rem 0.7rem;
+		border: 1px solid var(--color-border);
+		border-radius: 0.3rem;
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: inherit;
+		font-size: var(--text-size-label);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.csv-export-btn:hover:not(:disabled) {
+		border-color: var(--color-text-dim);
+	}
+
+	.csv-export-btn:disabled {
+		cursor: default;
+		opacity: 0.6;
+	}
+
+	.briefing-error {
+		margin: 0;
+		font-size: 0.62rem;
+		line-height: 1.4;
+		color: var(--color-danger);
 	}
 
 	.week-buttons {

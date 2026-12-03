@@ -4,7 +4,10 @@
 	import { page } from '$app/stores';
 	import {
 		getCapabilities,
+		getJob,
 		listAddableJobs,
+		refreshForecast,
+		startBlankWorkspace,
 		type ChatMessage,
 		type RunOrigin,
 		type WorkspaceArtifact
@@ -16,10 +19,13 @@
 	import NewRunMenu from '$lib/components/workspace/NewRunMenu.svelte';
 	import PaneResizer from '$lib/components/workspace/PaneResizer.svelte';
 	import ProductsList from '$lib/components/workspace/ProductsList.svelte';
+	import ProductsQuickSwitcher from '$lib/components/workspace/ProductsQuickSwitcher.svelte';
 	import ProductsStrip from '$lib/components/workspace/ProductsStrip.svelte';
 	import WorkspacePanel from '$lib/components/workspace/WorkspacePanel.svelte';
 	import WorkspaceCanvas from '$lib/components/workspace/WorkspaceCanvas.svelte';
+	import WorkspaceSetup from '$lib/components/workspace/WorkspaceSetup.svelte';
 	import WorkspaceStart from '$lib/components/workspace/WorkspaceStart.svelte';
+	import WorkspaceSwitcher from '$lib/components/workspace/WorkspaceSwitcher.svelte';
 	import WorkspaceSummaryStrip from '$lib/components/workspace/WorkspaceSummaryStrip.svelte';
 	import ZoneToggle from '$lib/components/workspace/ZoneToggle.svelte';
 	import {
@@ -29,13 +35,19 @@
 		type InterfaceAction,
 		type WorkspaceTarget
 	} from '$lib/interface-actions/actions';
-	import { analysisHeading } from '$lib/workspace/analyses';
-	import { canvasQuery, parseCanvasView, type CanvasView } from '$lib/workspace/canvas-view';
+	import { analysisHeading, type Analysis } from '$lib/workspace/analyses';
+	import {
+		canvasQuery,
+		OVERVIEW,
+		parseCanvasView,
+		type CanvasView
+	} from '$lib/workspace/canvas-view';
 	import { newRunEntries } from '$lib/workspace/new-run-menu';
 	import { opened, type OpenPanel, type PanelRequest } from '$lib/workspace/panels';
 	import {
 		allProducts,
 		analysisOnStage,
+		analysisProducts,
 		productGroups,
 		productView,
 		shownProductKey,
@@ -43,11 +55,13 @@
 		type Product,
 		type ProductKind
 	} from '$lib/workspace/products';
+	import { rememberOpenedWorkspace } from '$lib/workspace/last-opened';
 	import { jobStatusMap, type Run } from '$lib/workspace/runs';
 	import { seasonLabel } from '$lib/workspace/season-form';
+	import { retryPanelForJobs } from '$lib/workspace/setup-start';
 	import { checkArrivals, fileView, jobsView, targetView } from '$lib/workspace/stage-follow';
 	import { starterQuestions } from '$lib/workspace/starter-prompts';
-	import { updateForecastPrompt } from '$lib/workspace/summary';
+	import { canUpdateForecast, updateForecastPrompt } from '$lib/workspace/summary';
 	import { WorkspaceLayout } from '$lib/workspace/workspace-layout.svelte';
 	import { WorkspaceSession } from '$lib/workspace/workspace-session.svelte';
 	import { assistantLimits, PRODUCTS_LIMITS } from '$lib/workspace/zones';
@@ -81,11 +95,10 @@
 
 	const newEntries = $derived(newRunEntries(account.canUseForecasting));
 	const results = $derived(session.results);
-	const groups = $derived(
-		productGroups(results, (analysis) =>
-			analysisHeading(analysis, transcript, workspace?.analyses ?? [])
-		)
-	);
+	const headingOf = (analysis: Analysis) =>
+		analysisHeading(analysis, transcript, workspace?.analyses ?? []);
+	const groups = $derived(productGroups(results, headingOf));
+	const hiddenProducts = $derived(analysisProducts(session.hiddenAnalyses, headingOf));
 	const products = $derived(allProducts(groups));
 	const starterPrompts = $derived(
 		starterQuestions({
@@ -95,7 +108,9 @@
 	);
 	const shown = $derived(stageView(view, followed, results, products));
 	const shownKey = $derived(shownProductKey(shown, results));
-	const stageAnalysis = $derived(analysisOnStage(shown, results));
+	// A file from a hidden analysis can still be opened, e.g. from an old link in the chat.
+	const allAnalyses = $derived([...results.analyses, ...session.hiddenAnalyses]);
+	const stageAnalysis = $derived(analysisOnStage(shown, { ...results, analyses: allAnalyses }));
 	const jobStatuses = $derived(jobStatusMap(workspace?.jobs ?? []));
 	const fileTitles = $derived(
 		Object.fromEntries((workspace?.artifacts ?? []).map((file) => [file.id, file.title]))
@@ -122,6 +137,20 @@
 		untrack(() => void current.open(updates.signal));
 		return () => updates.abort();
 	});
+
+	// Remembered under the user it belongs to, so it waits for the account to load.
+	$effect(() => {
+		if (account.loaded) rememberOpenedWorkspace(localStorage, account.account?.id ?? null, id);
+	});
+
+	async function openBlankWorkspace() {
+		const blank = await startBlankWorkspace();
+		await goto(`/workspace/${blank.id}`);
+	}
+
+	async function seasonInForce() {
+		return { season: await session.seasonInForce(), year: session.yearInForce() };
+	}
 
 	function forgetLastWorkspace() {
 		view = parseCanvasView($page.url.searchParams);
@@ -156,7 +185,7 @@
 	let knownProducts: Set<string> | null = null;
 	$effect(() => {
 		if (!workspace) return;
-		const check = checkArrivals(knownProducts, products);
+		const check = checkArrivals(knownProducts, products, hiddenProducts);
 		knownProducts = check.known;
 		if (check.arrived && untrack(() => view.kind === 'overview')) followed = check.arrived;
 	});
@@ -199,16 +228,28 @@
 		layout.setAssistantOpen(true);
 	}
 
-	function updateForecast() {
-		if (summary?.latest_forecast) ask(updateForecastPrompt(summary.latest_forecast));
-	}
+	/** The latest forecast, offered for a direct UI refresh whenever forecasting is enabled. */
+	const forecastUpdate = $derived.by(() => {
+		const forecast = summary?.latest_forecast ?? null;
+		if (!account.canUseForecasting || !forecast || !canUpdateForecast(forecast)) return undefined;
+		return {
+			jobId: forecast.job_id,
+			request: async () => {
+				const outcome = await refreshForecast(forecast.job_id);
+				if (!outcome.up_to_date) await attachRun([outcome.forecast.id], 'started');
+				return outcome;
+			},
+			onAskChanged: chatAvailable ? () => ask(updateForecastPrompt(forecast)) : undefined
+		};
+	});
 
 	/** Opening something by hand: it is recorded in the URL and the stage stops following. */
 	function navigate(next: CanvasView) {
 		stagePanel = null;
 		view = next;
 		followed = null;
-		goto(canvasQuery(next, $page.url.searchParams), {
+		// With the path: an empty query on its own would leave the URL as it was.
+		goto(`${$page.url.pathname}${canvasQuery(next, $page.url.searchParams)}`, {
 			replaceState: true,
 			keepFocus: true,
 			noScroll: true
@@ -218,6 +259,47 @@
 	function openProduct(product: Product) {
 		const next = productView(product);
 		if (next) navigate(next);
+	}
+
+	/** Hides an analysis from the list; a stage showing it goes back to its default. */
+	async function hideAnalysis(turnId: string) {
+		const wasOnStage = stageAnalysis?.turnId === turnId;
+		await session.setAnalysisHidden(turnId, true);
+		if (!wasOnStage) return;
+		if (view.kind === 'overview') followed = null;
+		else navigate(OVERVIEW);
+	}
+
+	/** Deletes a run; a stage showing it goes back to its default. */
+	async function deleteRun(jobIds: string[]) {
+		await session.deleteJobs(jobIds);
+		if (view.kind === 'overview') followed = null;
+		else navigate(OVERVIEW);
+	}
+
+	/** Removes a run from this workspace only; the underlying jobs stay in the user's account. */
+	async function removeRun(jobIds: string[]) {
+		await session.removeJobs(jobIds);
+		if (view.kind === 'overview') followed = null;
+		else navigate(OVERVIEW);
+	}
+
+	/** Reopens setup pre-filled with a failed run's settings so the user can adjust and retry it. */
+	async function retryRun(run: Run) {
+		const loaded = await Promise.allSettled(run.jobs.map((job) => getJob(job.id)));
+		const fullJobs = loaded.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : []));
+		if (fullJobs.length === 0) {
+			const failed = loaded.find((item) => item.status === 'rejected');
+			throw failed ? failed.reason : new Error('Could not load this run’s settings.');
+		}
+		const request = retryPanelForJobs(fullJobs);
+		if (request) openPanel(request);
+	}
+
+	/** Deletes this workspace container and returns to the Workspaces switcher route. */
+	async function deleteCurrentWorkspace() {
+		await session.remove();
+		await goto('/workspaces', { replaceState: true });
 	}
 
 	function showJob(jobId: string) {
@@ -283,8 +365,12 @@
 		{:else}
 			<header class="ws-header">
 				<div class="ws-title">
-					<a class="muted" href="/workspaces">← Workspaces</a>
-					<h1>{workspace.name}</h1>
+					<WorkspaceSwitcher
+						{workspace}
+						onDescribe={(change) => session.describe(change)}
+						onStartBlank={openBlankWorkspace}
+						onDelete={deleteCurrentWorkspace}
+					/>
 					{#if workspace.settings.season && !summary}
 						<span class="muted ws-season">{seasonLabel(workspace.settings.season)}</span>
 					{/if}
@@ -297,12 +383,9 @@
 				{#if summary}
 					<WorkspaceSummaryStrip
 						{summary}
-						canAct={chatAvailable}
-						onUpdateForecast={updateForecast}
-						onOpenJob={showJob}
 						seasonEditor={{
-							load: () => session.seasonInForce(),
-							save: (season) => session.saveSettings({ season })
+							load: seasonInForce,
+							save: (change) => session.saveSettings(change)
 						}}
 						areaEditor={{
 							area: workspace.settings.study_area ?? null,
@@ -320,7 +403,7 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0 || (forecastSchedulingEnabled && session.schedules.length > 0)}
+				{#if products.length > 0 || hiddenProducts.length > 0 || (forecastSchedulingEnabled && session.schedules.length > 0)}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList
@@ -337,6 +420,9 @@
 								onCollapse={() => toggleProducts(false)}
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameAnalysis={(turnId, title) => session.renameAnalysis(turnId, title)}
+								hiddenAnalyses={hiddenProducts}
+								onHideAnalysis={hideAnalysis}
+								onUnhideAnalysis={(turnId) => session.setAnalysisHidden(turnId, false)}
 								onRefresh={() => {
 									session.refresh();
 									session.refreshSummary();
@@ -373,13 +459,28 @@
 				<section class="zone stage">
 					<!-- Out of reach of the keyboard while a panel is open over it. -->
 					<div class="stage-content" inert={stagePanel !== null}>
+						{#if products.length > 0}
+							<ProductsQuickSwitcher {groups} {shownKey} onOpen={openProduct} {newRun} />
+						{/if}
 						{#if products.length === 0 && shown.kind === 'overview'}
 							<WorkspaceStart
 								entries={newEntries}
 								onNew={(panel) => openPanel({ panel })}
 								assistantAvailable={chatAvailable}
 								onOpenAssistant={() => toggleAssistant(true)}
-							/>
+							>
+								{#snippet setup()}
+									<WorkspaceSetup
+										untitled={workspace.untitled}
+										onName={(name) => session.describe({ name })}
+										area={workspace.settings.study_area ?? null}
+										saveArea={(study_area) => session.saveSettings({ study_area })}
+										{summary}
+										loadSeason={seasonInForce}
+										saveSeason={(change) => session.saveSettings(change)}
+									/>
+								{/snippet}
+							</WorkspaceStart>
 						{:else}
 							{#if shown.kind === 'file' && stageAnalysis && stageAnalysis.files.length > 1}
 								<AnalysisFiles
@@ -391,6 +492,7 @@
 							<WorkspaceCanvas
 								{workspace}
 								{results}
+								hiddenAnalyses={session.hiddenAnalyses}
 								view={shown}
 								{forecastSchedulingEnabled}
 								schedules={session.schedules}
@@ -399,6 +501,10 @@
 								onRenameFile={(file, title) => session.renameFile(file, title)}
 								onScheduleCreated={() => session.refreshSchedules()}
 								onSchedulesChanged={() => session.refreshSchedules()}
+								onDeleteRun={deleteRun}
+								onRemoveRun={removeRun}
+								onRetryRun={retryRun}
+								{forecastUpdate}
 							/>
 						{/if}
 					</div>
@@ -409,7 +515,8 @@
 							area={workspace.settings.study_area ?? null}
 							workspaceId={id}
 							{forecastSchedulingEnabled}
-							seasonWindow={workspace.settings.season ?? null}
+							season={workspace.settings.season ?? null}
+							workspacePlace={summary?.setup.region ?? null}
 							onStarted={(jobIds) => attachRun(jobIds, 'started')}
 							onScheduleCreated={handleScheduleCreated}
 							loadAddableJobs={() => listAddableJobs(id)}
@@ -519,16 +626,9 @@
 		min-width: 0;
 	}
 	.ws-header > :global(.summary) {
-		flex: 1 1 24rem;
+		flex: 0 1 auto;
 		min-width: 0;
 	}
-	.ws-title h1 {
-		margin: 0;
-		font-family: var(--font-display);
-		font-size: var(--text-size-title);
-		white-space: nowrap;
-	}
-	.ws-title a,
 	.ws-season {
 		flex-shrink: 0;
 		white-space: nowrap;

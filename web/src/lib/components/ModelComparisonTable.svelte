@@ -1,7 +1,18 @@
 <script lang="ts">
 	import type { JobMetrics, MetricDefinition } from '$lib/api';
-	import { compareModels, comparisonWindows, type ModelNamed } from '$lib/metric-comparison';
-	import { metricMap, windowLabel } from '$lib/metric-metadata';
+	import {
+		compareModels,
+		comparisonWindows,
+		type ComparisonColumn,
+		type ModelNamed
+	} from '$lib/metric-comparison';
+	import {
+		METRIC_DOMAIN_LABEL,
+		metricDomain,
+		metricMap,
+		windowLabel,
+		type MetricDomain
+	} from '$lib/metric-metadata';
 
 	interface Props {
 		jobs: ModelNamed[];
@@ -12,6 +23,14 @@
 		/** Mark climatology when it is the best on a metric, as the by-zone table does. */
 		baselineCompetes?: boolean;
 	}
+
+	type ColumnGroup = {
+		domain: MetricDomain;
+		label: string;
+		columns: Array<{ column: ComparisonColumn; cellIndex: number }>;
+	};
+
+	const DOMAIN_ORDER: MetricDomain[] = ['onset', 'rainfall'];
 
 	let { jobs, metrics, definitions, initialWindow, baselineCompetes = false }: Props = $props();
 
@@ -27,6 +46,16 @@
 			? compareModels(jobs, metrics, window, metricMap(definitions), { baselineCompetes })
 			: null
 	);
+	const columnGroups = $derived.by((): ColumnGroup[] => {
+		if (!comparison) return [];
+		return DOMAIN_ORDER.map((domain) => ({
+			domain,
+			label: METRIC_DOMAIN_LABEL[domain],
+			columns: comparison.columns
+				.map((column, cellIndex) => ({ column, cellIndex }))
+				.filter(({ column }) => metricDomain(column.metric, column.unit) === domain)
+		})).filter((group) => group.columns.length > 0);
+	});
 </script>
 
 {#if comparison && comparison.rows.length > 0}
@@ -47,9 +76,30 @@
 			<table>
 				<thead>
 					<tr>
-						<th scope="col">Model</th>
-						{#each comparison.columns as column (column.metric)}
-							<th scope="col" class="num" title={column.label}>{column.label}</th>
+						<th scope="col" rowspan="2">Model</th>
+						{#each columnGroups as group, groupIndex (group.domain)}
+							<th
+								scope="colgroup"
+								colspan={group.columns.length}
+								class="group-header"
+								class:group-start={groupIndex > 0}
+							>
+								{group.label}
+							</th>
+						{/each}
+					</tr>
+					<tr>
+						{#each columnGroups as group, groupIndex (group.domain)}
+							{#each group.columns as { column }, colIndex (column.metric)}
+								<th
+									scope="col"
+									class="num"
+									class:group-start={groupIndex > 0 && colIndex === 0}
+									title={column.label}
+								>
+									{column.label}
+								</th>
+							{/each}
 						{/each}
 					</tr>
 				</thead>
@@ -57,8 +107,17 @@
 					{#each comparison.rows as row (row.jobId ?? 'climatology')}
 						<tr class:climatology={row.climatology}>
 							<th scope="row">{row.model}</th>
-							{#each row.cells as cell, i (i)}
-								<td class="num" class:best={cell.best}>{cell.text}</td>
+							{#each columnGroups as group, groupIndex (group.domain)}
+								{#each group.columns as { column, cellIndex }, colIndex (column.metric)}
+									{@const cell = row.cells[cellIndex]}
+									<td
+										class="num"
+										class:best={cell.best}
+										class:group-start={groupIndex > 0 && colIndex === 0}
+									>
+										{cell.text}
+									</td>
+								{/each}
 							{/each}
 						</tr>
 					{/each}
@@ -138,6 +197,17 @@
 	thead th {
 		background: var(--color-surface-muted);
 		font-weight: 600;
+	}
+	thead th.group-header {
+		font-size: 0.68rem;
+		font-weight: 700;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--color-text-muted);
+		text-align: center;
+	}
+	.group-start {
+		border-left: 1px solid var(--color-border);
 	}
 	tbody th {
 		font-weight: 500;

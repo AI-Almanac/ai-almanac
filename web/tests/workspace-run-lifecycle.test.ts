@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { WorkspaceJob } from '../src/lib/api';
 import {
 	cancellableJobIds,
+	deletableJobIds,
 	durationWords,
 	isUnfinished,
 	modelProgress,
 	needsProgress,
+	noFilesWords,
 	runStatusWords,
 	timingWords,
 	utcMillis
@@ -108,6 +110,26 @@ describe('per-model progress', () => {
 	});
 });
 
+describe('deleting a run', () => {
+	it('takes every job of a run that has stopped, however it ended', () => {
+		expect(deletableJobIds(runOf('failed', 'complete', 'canceled'))).toEqual(['j0', 'j1', 'j2']);
+	});
+
+	it('takes nothing while any job is still going', () => {
+		for (const going of ['queued', 'running', 'canceling', 'status-from-the-future']) {
+			expect(deletableJobIds(runOf('failed', going))).toEqual([]);
+		}
+	});
+
+	it('takes nothing when any job is not the user’s to delete', () => {
+		const partlyShared = run(
+			workspaceJob({ id: 'a', status: 'failed' }),
+			workspaceJob({ id: 'b', status: 'failed', deletable: false })
+		);
+		expect(deletableJobIds(partlyShared)).toEqual([]);
+	});
+});
+
 describe('run status in words', () => {
 	it.each([
 		[['complete', 'running', 'queued'], 'Running · 1 of 3 done', 'running'],
@@ -129,5 +151,17 @@ describe('a status this page does not know yet', () => {
 		expect(runStatusWords(run)).toEqual({ label: 'Running · 1 of 2 done', tone: 'running' });
 		expect(cancellableJobIds(run)).toEqual(['j1']);
 		expect(modelProgress(run, NOW)[1].state).toBe('running');
+	});
+});
+
+describe('a run with no files to show', () => {
+	it.each([
+		[['running'], 'Files appear here when the run finishes.'],
+		[['complete', 'queued'], 'Files appear here when the run finishes.'],
+		[['complete'], 'Preparing the files…'],
+		[['complete', 'failed'], 'Preparing the files…'],
+		[['failed', 'canceled'], 'This run made no files.']
+	])('with jobs %j says "%s"', (statuses, words) => {
+		expect(noFilesWords(runOf(...statuses))).toBe(words);
 	});
 });

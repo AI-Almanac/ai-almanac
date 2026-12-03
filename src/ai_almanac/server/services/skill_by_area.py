@@ -55,8 +55,9 @@ async def summarize_skill_by_area(
 
     Raises RunNotFound when the workspace has no such benchmark run; SkillByAreaError,
     worded for the user, when the run has not finished, its areas cannot be named or
-    there are too many of them; and SkillMapsUnreadable, which says no more than that,
-    when a skill file cannot be read.
+    there are too many of them; BoundaryUnavailable when administrative outlines must be
+    fetched and the boundary service cannot supply them; and SkillMapsUnreadable, which
+    says no more than that, when a skill file cannot be read.
     """
     unavailable = skill_area_summaries.SkillByAreaError
     jobs = await _benchmark_run_jobs(workspace_id, run)
@@ -70,6 +71,8 @@ async def summarize_skill_by_area(
             finished[0]["config"], level, within, areas
         )
     except ValueError as exc:  # our own wording: an unknown region, level or area name
+        if isinstance(exc.__cause__, boundaries.BoundaryUnavailable):
+            raise exc.__cause__ from exc
         raise unavailable(str(exc)) from exc
     skill_area_summaries.check_area_count(len(picked))
     grids = await asyncio.to_thread(_run_skill_grids, finished)

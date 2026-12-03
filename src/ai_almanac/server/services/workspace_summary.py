@@ -8,11 +8,12 @@ publishes; the shell at the bottom reads those rows. A headline that cannot be r
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
 import logging
+import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date
 from typing import Literal
 
@@ -22,8 +23,8 @@ from pydantic import BaseModel, ConfigDict
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
-from . import blend_summaries, metrics, workspace_display, workspaces
-from .area_summaries import parse_forecast_table
+from . import blend_summaries, derived_outputs, metrics, workspace_display, workspaces
+from .area_summaries import WEEKLY_COLUMNS
 from .artifacts import list_job_artifacts
 from .blend_forecast import WEEKLY_PROBABILITIES_CSV
 from .focus_area import country_of
@@ -55,7 +56,6 @@ class SeasonSummary(BaseModel):
     last_issue_date: date
     issued_through: date | None
     days_until_start: int | None
-    next_season_start: date | None
     # True when no season is set on the workspace and the platform defaults frame it.
     is_default: bool
 
@@ -128,10 +128,10 @@ class WorkspaceSummary(BaseModel):
 def season_summary(
     settings: WorkspaceSettings, today: date, country: str | None = None
 ) -> SeasonSummary:
-    """Where the workspace's season stands. With no season of its own, the workspace
-    works in the one usual in ``country``."""
+    """Where the workspace's season stands, in the year it chose (else this calendar
+    year). With no season of its own, the workspace works in the one usual in ``country``."""
     window = settings.season or default_season(country)
-    state = resolve_season(window, today)
+    state = resolve_season(window, today, settings.season_year)
     return SeasonSummary(
         name=window.name,
         year=state.year,
@@ -141,7 +141,6 @@ def season_summary(
         last_issue_date=state.last_issue_date,
         issued_through=state.issued_through,
         days_until_start=state.days_until_start,
-        next_season_start=state.next_season_start,
         is_default=settings.season is None,
     )
 
@@ -174,6 +173,12 @@ def observations_name(jobs: list[dict]) -> str | None:
     return None
 
 
+def _model_key(name: str) -> str:
+    """One key for a model however a run wrote its name: its letters and digits, so
+    "Graphcast 0.25" and "graphcast_0_25" match."""
+    return re.sub(r"[^0-9a-z]", "", name.lower())
+
+
 def model_names(jobs: list[dict]) -> list[str]:
     """Every model the runs scored or blended, each once, display names winning."""
     by_key: dict[str, str] = {}
@@ -182,9 +187,9 @@ def model_names(jobs: list[dict]) -> list[str]:
         if job["job_type"] == "benchmark" and (
             name := workspace_display.model_display_name(config)
         ):
-            by_key[name.lower()] = name
+            by_key[_model_key(name)] = name
         for name in config.get("model_names") or []:
-            by_key.setdefault(str(name).lower(), str(name))
+            by_key.setdefault(_model_key(str(name)), str(name))
     return sorted(by_key.values(), key=str.lower)
 
 
@@ -194,27 +199,44 @@ def setup_summary(jobs: list[dict], region_name: str | None) -> SetupSummary:
     )
 
 
-def issue_date_span(csv_text: str) -> tuple[date | None, date | None, int]:
-    """First and last issue date in a blended probabilities table, and how many."""
+class IssueDates(BaseModel):
+    """When a forecast was issued: its first and last issue date, and how many there were."""
+
+    model_config = ConfigDict(frozen=True)
+
+    first: date | None = None
+    last: date | None = None
+    count: int = 0
+
+
+NO_ISSUE_DATES = IssueDates()
+
+
+def issue_dates_of(csv_text: str) -> IssueDates:
+    """The issue dates in a probabilities table, read from its time column alone: the
+    table has a row per cell and date, so parsing every probability would be wasted."""
+    rows = csv.reader(io.StringIO(csv_text))
+    header = next(rows, [])
+    if "time" not in header or not set(WEEKLY_COLUMNS) <= set(header):
+        return NO_ISSUE_DATES
+    column = header.index("time")
+    days = sorted({row[column] for row in rows if len(row) > column})
     try:
-        dates = parse_forecast_table(csv_text).issue_dates
-    except (KeyError, ValueError):  # no table yet, or not one of probabilities
-        return None, None, 0
-    return date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]), len(dates)
+        first, last = date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+    except (IndexError, ValueError):
+        return NO_ISSUE_DATES
+    return IssueDates(first=first, last=last, count=len(days))
 
 
-def forecast_summary(
-    job: dict, blend_name: str | None, probabilities_csv: str | None
-) -> ForecastSummary:
-    first, last, count = issue_date_span(probabilities_csv or "")
+def forecast_summary(job: dict, blend_name: str | None, issued: IssueDates) -> ForecastSummary:
     return ForecastSummary(
         job_id=job["id"],
         status=job["status"],
         blended=bool(job["config"].get("blend_id")),
         blend_name=blend_name,
-        first_issue_date=first,
-        last_issue_date=last,
-        issue_dates=count,
+        first_issue_date=issued.first,
+        last_issue_date=issued.last,
+        issue_dates=issued.count,
         created_at=job["created_at"],
     )
 
@@ -250,8 +272,21 @@ def headline_window(metrics: list[JobMetrics]) -> str | None:
     return min(windows, key=window_start) if windows else None
 
 
-def benchmark_skill(metrics_by_job: dict[str, JobMetrics]) -> BenchmarkSkill | None:
-    """The model with the lowest mean onset error over the shortest lead window."""
+def benchmark_model_names(jobs: list[dict]) -> dict[str, str]:
+    """Each benchmark job's model by the name the product gives it, keyed by job id: a
+    job's metrics name its model by the identifier ROMP was handed."""
+    return {
+        job["id"]: name
+        for job in jobs
+        if (name := workspace_display.model_display_name(job["config"]))
+    }
+
+
+def benchmark_skill(
+    metrics_by_job: dict[str, JobMetrics], model_names: Mapping[str, str] | None = None
+) -> BenchmarkSkill | None:
+    """The model with the lowest mean onset error over the shortest lead window, by its
+    display name in ``model_names`` (keyed by job id) where that has one."""
     window = headline_window(list(metrics_by_job.values()))
     if window is None:
         return None
@@ -270,7 +305,7 @@ def benchmark_skill(metrics_by_job: dict[str, JobMetrics]) -> BenchmarkSkill | N
     mae, model, job_id = min(models)
     return BenchmarkSkill(
         job_id=job_id,
-        model=model,
+        model=(model_names or {}).get(job_id, model),
         mae_days=round(mae, 1),
         climatology_mae_days=None if climatology is None else round(climatology, 1),
         window=window,
@@ -294,23 +329,33 @@ async def _job_config(job_id: str) -> dict:
     return tables.json_col(raw.scalar_one_or_none(), {})
 
 
-async def _read_output(job_id: str, filename: str) -> str | None:
+# Bump the version when IssueDates changes shape; every forecast then rebuilds it once.
+FORECAST_ISSUE_DATES = "forecast_issue_dates.v1.json"
+
+
+async def _issue_dates(job_id: str) -> IssueDates:
+    """A finished forecast's issue dates, worked out from its probabilities table on
+    first read and stored beside it: the table is large and never changes."""
     from .storage import get_storage
 
+    def build() -> bytes | None:
+        text = get_storage().read_result_text(job_id, "output", WEEKLY_PROBABILITIES_CSV)
+        return None if text is None else issue_dates_of(text).model_dump_json().encode()
+
     try:
-        return await asyncio.to_thread(get_storage().read_result_text, job_id, "output", filename)
+        stored = await derived_outputs.load_or_build(job_id, FORECAST_ISSUE_DATES, build)
     except Exception:  # a headline is never worth failing the page over
-        logger.warning("Could not read %s of job %s for the summary", filename, job_id)
-        return None
+        logger.warning("Could not read the issue dates of forecast %s", job_id)
+        return NO_ISSUE_DATES
+    return IssueDates.model_validate_json(stored) if stored else NO_ISSUE_DATES
 
 
 async def _forecast_of(job: dict) -> ForecastSummary:
     blend_id = job["config"].get("blend_id")
     blend_name = workspace_display.job_name(await _job_config(blend_id)) if blend_id else None
-    probabilities = None
-    if blend_id and job["status"] == FINISHED:
-        probabilities = await _read_output(job["id"], WEEKLY_PROBABILITIES_CSV)
-    return forecast_summary(job, blend_name, probabilities)
+    finished = blend_id and job["status"] == FINISHED
+    issued = await _issue_dates(job["id"]) if finished else NO_ISSUE_DATES
+    return forecast_summary(job, blend_name, issued)
 
 
 async def _latest_forecast(jobs: list[dict]) -> ForecastSummary | None:
@@ -359,7 +404,9 @@ async def _skill(jobs: list[dict]) -> BlendSkill | BenchmarkSkill | None:
         return None
     run = finished_benchmark_runs(jobs)[_run_key(benchmark)]
     by_job = {job["id"]: await _job_metrics(job) for job in run}
-    return benchmark_skill({job_id: m for job_id, m in by_job.items() if m is not None})
+    return benchmark_skill(
+        {job_id: m for job_id, m in by_job.items() if m is not None}, benchmark_model_names(run)
+    )
 
 
 async def job_headlines(workspace_id: str) -> dict[str, JobHeadline]:
@@ -377,7 +424,10 @@ async def job_headlines(workspace_id: str) -> dict[str, JobHeadline]:
             headlines[job["id"]] = await _forecast_of(job)
     for run in finished_benchmark_runs(jobs).values():
         cached = {job["id"]: metrics.cached_job_metrics(job.get("metrics_cache")) for job in run}
-        if best := benchmark_skill({job_id: m for job_id, m in cached.items() if m}):
+        best = benchmark_skill(
+            {job_id: m for job_id, m in cached.items() if m}, benchmark_model_names(run)
+        )
+        if best:
             headlines[best.job_id] = best
     return headlines
 

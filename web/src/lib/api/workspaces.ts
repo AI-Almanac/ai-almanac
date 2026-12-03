@@ -7,6 +7,7 @@ import { sseEvents } from './chat';
 import { BASE_URL, request } from './core';
 
 export type Workspace = components['schemas']['WorkspaceOut'];
+export type WorkspaceListItem = components['schemas']['WorkspaceListItem'];
 export type WorkspaceDetail = components['schemas']['WorkspaceDetail'];
 export type WorkspaceJob = components['schemas']['WorkspaceJobOut'];
 export type WorkspaceArtifact =
@@ -20,15 +21,31 @@ export type ForecastSummary = components['schemas']['ForecastSummary'];
 export type SetupSummary = components['schemas']['SetupSummary'];
 export type WorkspaceSkill = NonNullable<WorkspaceSummary['skill']>;
 
-export async function listWorkspaces(): Promise<Workspace[]> {
-	return request<Workspace[]>('/workspaces');
+export async function listWorkspaces(): Promise<WorkspaceListItem[]> {
+	return request<WorkspaceListItem[]>('/workspaces');
 }
 
-export async function createWorkspace(name: string, description = ''): Promise<Workspace> {
-	return request<Workspace>('/workspaces', {
-		method: 'POST',
-		body: JSON.stringify({ name, description })
+/** A workspace with nothing in it yet; an untouched one the user already has is reused. */
+export async function startBlankWorkspace(): Promise<Workspace> {
+	return request<Workspace>('/workspaces/blank', { method: 'POST' });
+}
+
+/** What a workspace is called and what it is for; a field left out keeps its value. */
+export type WorkspaceDescription = components['schemas']['WorkspaceDescriptionIn'];
+
+export async function describeWorkspace(
+	id: string,
+	change: WorkspaceDescription
+): Promise<Workspace> {
+	return request<Workspace>(`/workspaces/${id}`, {
+		method: 'PATCH',
+		body: JSON.stringify(change)
 	});
+}
+
+/** Deletes the workspace container; its runs, files and provenance stay in the account. */
+export async function deleteWorkspace(id: string): Promise<void> {
+	await request<void>(`/workspaces/${id}`, { method: 'DELETE' });
 }
 
 export async function getWorkspace(id: string): Promise<WorkspaceDetail> {
@@ -52,6 +69,11 @@ export async function linkWorkspaceJob(
 		method: 'POST',
 		body: JSON.stringify({ job_id: jobId, origin })
 	});
+}
+
+/** Removes a job and its unshared files from this workspace; the job itself stays in the account. */
+export async function unlinkWorkspaceJob(id: string, jobId: string): Promise<WorkspaceJob[]> {
+	return request<WorkspaceJob[]>(`/workspaces/${id}/jobs/${jobId}`, { method: 'DELETE' });
 }
 
 /** The user's own benchmarks, blends and forecasts that are not in the workspace yet. */
@@ -90,6 +112,18 @@ export async function renameWorkspaceAnalysis(
 	return request<AnalysisName | null>(`/workspaces/${workspaceId}/analyses/${turnId}`, {
 		method: 'PATCH',
 		body: JSON.stringify({ title })
+	});
+}
+
+/** Leave an analysis out of the products list; its files stay in the workspace. */
+export async function hideWorkspaceAnalysis(workspaceId: string, turnId: string): Promise<void> {
+	await request<void>(`/workspaces/${workspaceId}/analyses/${turnId}/hidden`, { method: 'PUT' });
+}
+
+/** Show a hidden analysis in the products list again. */
+export async function unhideWorkspaceAnalysis(workspaceId: string, turnId: string): Promise<void> {
+	await request<void>(`/workspaces/${workspaceId}/analyses/${turnId}/hidden`, {
+		method: 'DELETE'
 	});
 }
 
@@ -144,7 +178,7 @@ export type WorkspaceEvent =
 	| { type: 'jobs'; jobs: WorkspaceJob[] }
 	| { type: 'artifacts'; artifacts: WorkspaceArtifact[] }
 	| { type: 'follow_ups'; follow_ups: FollowUp[] }
-	| { type: 'analyses'; analyses: AnalysisName[] };
+	| { type: 'analyses'; analyses: AnalysisName[]; hidden_analyses: string[] };
 
 const RECONNECT_MS = { first: 1_000, max: 30_000 };
 

@@ -1,18 +1,31 @@
 /** Where a new run started from the workspace begins: an earlier run, a draft, or nothing. */
-import type { Job } from '$lib/api/jobs';
+import type { BlendRunSpec } from '$lib/api/chat';
+import type { DataSource } from '$lib/api/data-sources';
+import type { FocusAreaValue, Job } from '$lib/api/jobs';
+import type { SeasonWindow } from '$lib/api/workspace-settings';
 import type { WorkspaceJob } from '$lib/api/workspaces';
 import type {
 	BenchmarkStart,
 	SharedParamValue
 } from '$lib/components/benchmark-setup/setup-form.svelte';
-import type { BlendRunSpec } from '$lib/api/chat';
-import type { BenchmarkDraft, BlendDraft } from '$lib/interface-actions/actions';
+import type { BenchmarkDraft, BlendDraft, ForecastDraft } from '$lib/interface-actions/actions';
+import type { PanelRequest } from './panels';
 import { groupByRun, jobKind, runKind, type RunKind } from './runs';
 
 /** The workspace's most recent finished blend, which a new forecast starts from; null without one. */
 export function latestBlendId(jobs: WorkspaceJob[]): string | null {
 	const finished = jobs.filter((job) => jobKind(job) === 'blend' && job.status === 'complete');
 	const newest = finished.reduce<WorkspaceJob | null>(
+		(latest, job) => (latest && latest.created_at >= job.created_at ? latest : job),
+		null
+	);
+	return newest?.id ?? null;
+}
+
+/** The workspace's most recent blend job, finished or not, which a new blend starts from. */
+export function latestBlendJobId(jobs: WorkspaceJob[]): string | null {
+	const blends = jobs.filter((job) => jobKind(job) === 'blend');
+	const newest = blends.reduce<WorkspaceJob | null>(
 		(latest, job) => (latest && latest.created_at >= job.created_at ? latest : job),
 		null
 	);
@@ -85,8 +98,54 @@ export function benchmarkStartFromDraft(
 	};
 }
 
-/** A draft as the blend form takes a setup: every field present, blank where the draft is silent. */
-export function blendSetupFromDraft(draft: BlendDraft): BlendRunSpec {
+export type BenchmarkStartSource = 'draft' | 'previous' | 'area';
+
+export type ResolvedBenchmarkStart = {
+	start: BenchmarkStart;
+	source: BenchmarkStartSource;
+};
+
+const BENCHMARK_START_NOTES: Record<BenchmarkStartSource, string> = {
+	draft: 'Filled in by the assistant. Check it over and change anything before you run it.',
+	previous:
+		'Starts from this workspace’s most recent benchmark: its region, observations, models, area of interest and onset definition. Change anything before you run it.',
+	area: 'Starts in this workspace’s study area. Choose observations and models to run it.'
+};
+
+export function benchmarkStartNote(source: BenchmarkStartSource | null): string | null {
+	return source ? BENCHMARK_START_NOTES[source] : null;
+}
+
+/** Picks what a new benchmark starts from, recording whether it came from a draft, a past run, or the study area. */
+export function resolveBenchmarkStart(options: {
+	draft?: BenchmarkDraft;
+	previous: BenchmarkStart | null;
+	area?: FocusAreaValue | null;
+	datasets: { id: string; region?: string | null }[];
+}): ResolvedBenchmarkStart | null {
+	if (options.draft) {
+		return {
+			start: benchmarkStartFromDraft(options.draft, options.datasets),
+			source: 'draft'
+		};
+	}
+	if (options.previous) {
+		return {
+			start: options.previous,
+			source: 'previous'
+		};
+	}
+	if (options.area) {
+		return {
+			start: benchmarkStartFromDraft({ model_ids: [], focus_area: options.area }, options.datasets),
+			source: 'area'
+		};
+	}
+	return null;
+}
+
+/** A draft as the blend form takes a setup: every field present, with unset season dates filled from the workspace season. */
+export function blendSetupFromDraft(draft: BlendDraft, season?: SeasonWindow | null): BlendRunSpec {
 	return {
 		intent: '',
 		name: draft.name ?? '',
@@ -100,12 +159,307 @@ export function blendSetupFromDraft(draft: BlendDraft): BlendRunSpec {
 		formula_text: draft.formula_text ?? '',
 		focus_area: draft.focus_area ?? null,
 		threshold_mm: draft.threshold_mm ?? null,
-		cutoff_month_day: draft.cutoff_month_day ?? '',
-		ref_onset_month_day: draft.ref_onset_month_day ?? '',
+		cutoff_month_day: draft.cutoff_month_day || season?.onset_search_start || '',
+		ref_onset_month_day: draft.ref_onset_month_day || season?.reference_onset || '',
 		status: 'collecting',
 		missing_fields: [],
 		assumptions: []
 	};
+}
+
+export type MatchableSource = Pick<DataSource, 'id' | 'name'> & {
+	path?: string;
+	region?: string | null;
+	metadata?: Record<string, unknown>;
+};
+
+function trimTrailingSlash(path: string): string {
+	return path.replace(/\/+$/, '');
+}
+
+function slugKey(text: string): string {
+	return text
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/^_+|_+$/g, '');
+}
+
+function matchObsSource(job: Job, obsSources: MatchableSource[]): MatchableSource | null {
+	if (job.dataset_id) {
+		const byId = obsSources.find((source) => source.id === job.dataset_id);
+		if (byId) return byId;
+	}
+	if (job.obs_dir) {
+		const targetDir = trimTrailingSlash(job.obs_dir);
+		const byPath = obsSources.find(
+			(source) => source.path && trimTrailingSlash(source.path) === targetDir
+		);
+		if (byPath) return byPath;
+	}
+	const names = [job.dataset_id, job.params?.obs].filter((value): value is string =>
+		Boolean(value)
+	);
+	for (const candidate of names) {
+		const key = slugKey(candidate);
+		const byName = obsSources.find((source) => slugKey(source.name) === key);
+		if (byName) return byName;
+	}
+	return null;
+}
+
+function matchModelSource(
+	job: Job,
+	modelSources: MatchableSource[],
+	preferredRegion: string | null
+): string | null {
+	if (job.model_source_id) {
+		const bySourceId = modelSources.find((source) => source.id === job.model_source_id);
+		if (bySourceId) return bySourceId.id;
+	}
+	if (job.model_name) {
+		const byId = modelSources.find((source) => source.id === job.model_name);
+		if (byId) return byId.id;
+	}
+	if (job.model_dir) {
+		const targetDir = trimTrailingSlash(job.model_dir);
+		const byPath = modelSources.find(
+			(source) => source.path && trimTrailingSlash(source.path) === targetDir
+		);
+		if (byPath) return byPath.id;
+	}
+	const keys = new Set(
+		[job.model_name, job.model_display_name]
+			.filter((value): value is string => Boolean(value))
+			.map(slugKey)
+	);
+	if (keys.size === 0) return null;
+	const matching = modelSources.filter((source) => {
+		if (keys.has(slugKey(source.name))) return true;
+		const rompName = source.metadata?.romp_name;
+		return typeof rompName === 'string' && keys.has(slugKey(rompName));
+	});
+	if (matching.length === 0) return null;
+	const inRegion = preferredRegion
+		? matching.find((source) => source.region === preferredRegion)
+		: undefined;
+	return (inRegion ?? matching[0]).id;
+}
+
+/** A new blend seeded from an earlier blend job, falling back to the workspace's study area and season when unset. */
+export function blendSetupFromBlendJob(
+	job: Job,
+	defaults: { area?: FocusAreaValue | null; season?: SeasonWindow | null } = {}
+): BlendRunSpec {
+	const params = job.blend_params;
+	return blendSetupFromDraft(
+		{
+			obs_dataset_id: job.dataset_id || undefined,
+			model_ids: [...(job.model_source_ids ?? [])],
+			training_years: params?.training_years ?? undefined,
+			cv_holdout_years: params?.cv_holdout_years ?? undefined,
+			forecast_years: params?.forecast_years ?? undefined,
+			true_holdout_years: params?.true_holdout_years ?? undefined,
+			formula_text: params?.formula_text ?? undefined,
+			threshold_mm: params?.threshold_mm ?? undefined,
+			cutoff_month_day: params?.cutoff_month_day ?? undefined,
+			ref_onset_month_day: params?.ref_onset_month_day ?? undefined,
+			focus_area: params?.focus_area ?? defaults.area ?? undefined
+		},
+		defaults.season
+	);
+}
+
+/** A new blend seeded from an earlier benchmark's observations, models and study area, plus the workspace season. */
+export function blendSetupFromBenchmarkJobs(
+	jobs: Job[],
+	context: {
+		obsSources: MatchableSource[];
+		modelSources: MatchableSource[];
+		area?: FocusAreaValue | null;
+		season?: SeasonWindow | null;
+	}
+): BlendRunSpec | null {
+	const first = jobs[0];
+	if (!first) return null;
+	const matchedObs = matchObsSource(first, context.obsSources);
+	const preferredRegion = matchedObs?.region ?? first.region_id ?? first.params?.region ?? null;
+	const modelIds = [
+		...new Set(
+			jobs
+				.map((job) => matchModelSource(job, context.modelSources, preferredRegion))
+				.filter((id): id is string => id !== null)
+		)
+	];
+	if (!matchedObs && modelIds.length === 0) return null;
+	const focusArea = first.params?.focus_area ?? context.area ?? undefined;
+	return blendSetupFromDraft(
+		{
+			obs_dataset_id: matchedObs?.id,
+			model_ids: modelIds,
+			focus_area: focusArea
+		},
+		context.season
+	);
+}
+
+export type BlendStartSource =
+	'draft' | 'previous_blend' | 'previous_benchmark' | 'workspace_defaults';
+
+export type ResolvedBlendStart = {
+	spec: BlendRunSpec;
+	source: BlendStartSource;
+	note: string;
+};
+
+export function blendStartNote(
+	source: BlendStartSource | null,
+	context: { hasArea?: boolean; hasSeason?: boolean } = {}
+): string | null {
+	if (!source) return null;
+	if (source === 'draft') {
+		return 'Filled in by the assistant. Check it over and change anything before you train it.';
+	}
+	if (source === 'previous_blend') {
+		return 'Starts from this workspace’s most recent blend: its observations, models, year split, study area and onset definition. Give this blend a name and change anything before you train it.';
+	}
+	if (source === 'previous_benchmark') {
+		return context.hasSeason
+			? 'Starts from this workspace’s most recent benchmark: its observations, models and study area, with this workspace’s season onset dates. Name the blend and check the years before you train it.'
+			: 'Starts from this workspace’s most recent benchmark: its observations, models and study area. Name the blend and check the years before you train it.';
+	}
+	if (context.hasArea && context.hasSeason) {
+		return 'Starts in this workspace’s study area with its season’s onset dates. Choose observations and models to train a blend.';
+	}
+	if (context.hasSeason) {
+		return 'Starts with this workspace’s season onset dates. Choose observations and models to train a blend.';
+	}
+	return 'Starts in this workspace’s study area. Choose observations and models to train a blend.';
+}
+
+/** Picks what a new blend starts from across draft, most recent blend, most recent benchmark, and workspace settings. */
+export function resolveBlendStart(options: {
+	draft?: BlendDraft;
+	previousBlend?: Job | null;
+	previousBenchmark?: Job[];
+	obsSources: MatchableSource[];
+	modelSources: MatchableSource[];
+	area?: FocusAreaValue | null;
+	season?: SeasonWindow | null;
+}): ResolvedBlendStart | null {
+	const hasArea = Boolean(options.area);
+	const hasSeason = Boolean(options.season);
+	if (options.draft) {
+		return {
+			spec: blendSetupFromDraft(options.draft, options.season),
+			source: 'draft',
+			note: blendStartNote('draft')!
+		};
+	}
+	if (options.previousBlend) {
+		return {
+			spec: blendSetupFromBlendJob(options.previousBlend, {
+				area: options.area,
+				season: options.season
+			}),
+			source: 'previous_blend',
+			note: blendStartNote('previous_blend')!
+		};
+	}
+	if (options.previousBenchmark && options.previousBenchmark.length > 0) {
+		const fromBenchmark = blendSetupFromBenchmarkJobs(options.previousBenchmark, {
+			obsSources: options.obsSources,
+			modelSources: options.modelSources,
+			area: options.area,
+			season: options.season
+		});
+		if (fromBenchmark) {
+			return {
+				spec: fromBenchmark,
+				source: 'previous_benchmark',
+				note: blendStartNote('previous_benchmark', { hasSeason })!
+			};
+		}
+	}
+	if (hasArea || hasSeason) {
+		return {
+			spec: blendSetupFromDraft(
+				{
+					model_ids: [],
+					...(options.area ? { focus_area: options.area } : {})
+				},
+				options.season
+			),
+			source: 'workspace_defaults',
+			note: blendStartNote('workspace_defaults', { hasArea, hasSeason })!
+		};
+	}
+	return null;
+}
+
+function definedFields<T extends object>(draft: T): T {
+	return Object.fromEntries(Object.entries(draft).filter(([, value]) => value !== undefined)) as T;
+}
+
+function fullJobKind(job: Job): RunKind {
+	if (job.job_type === 'forecast' || job.job_type === 'blend') return job.job_type;
+	if (job.job_type === 'benchmark') return 'benchmark';
+	if (job.blend_id != null || job.forecast_model_ids != null) return 'forecast';
+	if (job.blend_params != null || job.blend_name != null) return 'blend';
+	return 'benchmark';
+}
+
+function retryForecastDraft(job: Job): ForecastDraft {
+	const models = job.forecast_model_ids?.length
+		? [...job.forecast_model_ids]
+		: [...(job.model_source_ids ?? [])];
+	return definedFields({
+		blend_id: job.blend_id || undefined,
+		models
+	});
+}
+
+function retryBlendDraft(job: Job): BlendDraft {
+	const params = job.blend_params;
+	return definedFields({
+		name: job.blend_name || undefined,
+		obs_dataset_id: job.dataset_id || undefined,
+		model_ids: [...(job.model_source_ids ?? [])],
+		training_years: params?.training_years || undefined,
+		cv_holdout_years: params?.cv_holdout_years || undefined,
+		forecast_years: params?.forecast_years || undefined,
+		true_holdout_years: params?.true_holdout_years || undefined,
+		formula_text: params?.formula_text || undefined,
+		focus_area: params?.focus_area ?? undefined,
+		threshold_mm: params?.threshold_mm ?? undefined,
+		cutoff_month_day: params?.cutoff_month_day || undefined,
+		ref_onset_month_day: params?.ref_onset_month_day || undefined
+	});
+}
+
+function retryBenchmarkDraft(jobs: Job[]): BenchmarkDraft {
+	const first = jobs[0];
+	const regionId = first.region_id || first.params?.region || undefined;
+	return definedFields({
+		region_id: regionId,
+		dataset_id: first.dataset_id || undefined,
+		model_ids: [...new Set(jobs.map(formModelId).filter(Boolean))],
+		focus_area: first.params?.focus_area ?? undefined
+	});
+}
+
+/** Rebuilds a setup-panel request with a draft carrying a failed run's settings, so the user can edit and retry it. */
+export function retryPanelForJobs(jobs: Job[]): PanelRequest | null {
+	const first = jobs[0];
+	if (!first) return null;
+	const kinds = jobs.map(fullJobKind);
+	if (kinds.includes('forecast')) {
+		return { panel: 'forecast_setup', draft: retryForecastDraft(first) };
+	}
+	if (kinds.includes('blend')) {
+		return { panel: 'blend_setup', draft: retryBlendDraft(first) };
+	}
+	return { panel: 'benchmark_setup', draft: retryBenchmarkDraft(jobs) };
 }
 
 /** What the setup panel says when a run started but could not be put into the workspace. */

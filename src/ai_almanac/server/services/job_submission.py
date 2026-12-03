@@ -168,6 +168,7 @@ class JobCreate(BaseModel):
 
 class JobOut(BaseModel):
     id: str
+    job_type: str = "benchmark"
     dataset_id: str
     status: str
     model_name: str
@@ -176,6 +177,13 @@ class JobOut(BaseModel):
     model_dir: str | None = None
     obs_dir: str | None = None
     params: dict | None = None
+    blend_name: str | None = None
+    model_source_ids: list[str] | None = None
+    blend_params: dict | None = None
+    blend_id: str | None = None
+    forecast_model_ids: list[str] | None = None
+    init_source: str | None = None
+    season_year: int | None = None
     region_id: str | None = None
     region_name: str | None = None
     romp_region: str | None = None
@@ -225,8 +233,12 @@ def row_to_job_out(row: dict, current_user_id: str | None, catalog: CatalogSnaps
     model_name = cfg.get("model_name", "")
     is_owner = (current_user_id is None) or (row.get("user_id") == current_user_id)
     region_metadata = job_region_metadata(cfg, catalog)
+    job_type = row.get("job_type") or cfg.get("job_type") or "benchmark"
+    source_ids = cfg.get("model_source_ids")
+    forecast_models = cfg.get("forecast_model_ids")
     return JobOut(
         id=row["id"],
+        job_type=str(job_type),
         dataset_id=row["dataset_id"],
         status=row["status"],
         model_name=model_name,
@@ -234,9 +246,16 @@ def row_to_job_out(row: dict, current_user_id: str | None, catalog: CatalogSnaps
         or model_config.get("display_name")
         or model_name,
         model_source_id=cfg.get("model_source_id") or model_config.get("id"),
-        model_dir=cfg.get("model_dir"),
-        obs_dir=cfg.get("obs_dir"),
+        model_dir=cfg.get("model_dir") if job_type == "benchmark" else None,
+        obs_dir=cfg.get("obs_dir") if job_type == "benchmark" else None,
         params=cfg.get("romp_params") or None,
+        blend_name=cfg.get("blend_name") or cfg.get("name"),
+        model_source_ids=list(source_ids) if isinstance(source_ids, list) else None,
+        blend_params=cfg.get("blend_params") or None,
+        blend_id=cfg.get("blend_id"),
+        forecast_model_ids=list(forecast_models) if isinstance(forecast_models, list) else None,
+        init_source=cfg.get("init_source"),
+        season_year=cfg.get("season_year") if isinstance(cfg.get("season_year"), int) else None,
         **region_metadata,
         created_at=row["created_at"],
         started_at=row.get("started_at"),

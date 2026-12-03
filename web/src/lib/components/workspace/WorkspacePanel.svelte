@@ -21,8 +21,10 @@
 		workspaceId?: string;
 		/** Whether forecast scheduling is enabled for the current user. */
 		forecastSchedulingEnabled?: boolean;
-		/** Workspace season window for defaulting schedule dates. */
-		seasonWindow?: SeasonWindow | null;
+		/** The workspace's season; seeds onset dates for a new blend and schedule defaults. */
+		season?: SeasonWindow | null;
+		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
+		workspacePlace?: string | null;
 		/** Runs were started from a panel; resolves once they are in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
 		/** A forecast schedule was created from the forecast panel. */
@@ -38,7 +40,8 @@
 		area = null,
 		workspaceId,
 		forecastSchedulingEnabled = false,
-		seasonWindow = null,
+		season = null,
+		workspacePlace = null,
 		onStarted,
 		onScheduleCreated,
 		loadAddableJobs,
@@ -55,20 +58,20 @@
 		{#if request.panel === 'benchmark_setup'}
 			<NewBenchmarkPanel {jobs} {area} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'blend_setup'}
-			<NewBlendPanel draft={request.draft} {area} {onStarted} onCancel={onClose} />
+			<NewBlendPanel {jobs} {area} {season} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'forecast_setup'}
 			<NewForecastPanel
 				{jobs}
 				draft={request.draft}
 				{workspaceId}
 				{forecastSchedulingEnabled}
-				{seasonWindow}
+				seasonWindow={season}
 				{onStarted}
 				{onScheduleCreated}
 				onCancel={onClose}
 			/>
 		{:else}
-			<RunPicker load={loadAddableJobs} onAdd={onAddExisting} {onClose} />
+			<RunPicker load={loadAddableJobs} {workspacePlace} onAdd={onAddExisting} {onClose} />
 		{/if}
 	</div>
 {/key}

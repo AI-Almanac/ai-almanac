@@ -2,42 +2,50 @@
 	import { ApiError } from '$lib/api/core';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import {
-		daysIn,
 		draftProblems,
 		hasProblems,
-		inMonth,
 		NO_PROBLEMS,
-		SEASON_DATE_FIELDS,
 		seasonDraft,
 		seasonFromDraft,
 		seasonProblems,
-		type SeasonProblems
+		seasonSave,
+		seasonYearProblem,
+		type SeasonProblems,
+		type SeasonSave
 	} from '$lib/workspace/season-form';
-	import { MONTH_NAMES } from '$lib/format/dates';
+	import SeasonFields from './SeasonFields.svelte';
+	import SeasonYearField from './SeasonYearField.svelte';
 
 	interface Props {
 		/** The season in force: the workspace's own, or the platform default. */
 		season: SeasonWindow;
+		/** The year of the season the workspace works on. */
+		year: number;
 		/** Whether the workspace has a season of its own to go back from. */
 		canReset: boolean;
-		/** Saves the season; `null` goes back to the platform default. */
-		onSave: (season: SeasonWindow | null) => Promise<void>;
+		/** Saves the change; a `null` season goes back to the platform dates. */
+		onSave: (change: SeasonSave) => Promise<void>;
 		onClose: () => void;
 	}
 
-	let { season, canReset, onSave, onClose }: Props = $props();
+	let { season, year, canReset, onSave, onClose }: Props = $props();
 
 	// The form edits its own copy; the season it was opened with only seeds it.
 	// svelte-ignore state_referenced_locally
 	let draft = $state(seasonDraft(season));
+	// svelte-ignore state_referenced_locally
+	let yearDraft = $state<number | null>(year);
+	let yearProblem = $state<string | null>(null);
 	let problems = $state<SeasonProblems>(NO_PROBLEMS);
 	let saving = $state(false);
 
 	async function save(next: SeasonWindow | null) {
+		yearProblem = seasonYearProblem(yearDraft);
+		if (yearProblem || yearDraft === null) return;
 		saving = true;
 		problems = NO_PROBLEMS;
 		try {
-			await onSave(next);
+			await onSave(seasonSave(next, year, yearDraft));
 			onClose();
 		} catch (e) {
 			problems = seasonProblems(e instanceof ApiError ? e.detail : String(e));
@@ -55,43 +63,8 @@
 </script>
 
 <form class="season-form" onsubmit={submit} novalidate>
-	<label class="field">
-		<span class="label">Season name</span>
-		<input
-			type="text"
-			bind:value={draft.name}
-			aria-invalid={Boolean(problems.fields.name)}
-			aria-describedby={problems.fields.name ? 'season-name-problem' : undefined}
-		/>
-		{#if problems.fields.name}
-			<span class="problem" id="season-name-problem">{problems.fields.name}</span>
-		{/if}
-	</label>
-
-	{#each SEASON_DATE_FIELDS as { field, label } (field)}
-		{@const problem = problems.fields[field]}
-		<fieldset class="field" aria-describedby={problem ? `season-${field}-problem` : undefined}>
-			<legend class="label">{label}</legend>
-			<div class="date">
-				<select aria-label="{label}: day" bind:value={draft[field].day}>
-					{#each daysIn(draft[field].month) as day (day)}
-						<option value={day}>{day}</option>
-					{/each}
-				</select>
-				<select
-					aria-label="{label}: month"
-					value={draft[field].month}
-					onchange={(event) =>
-						(draft[field] = inMonth(draft[field], Number(event.currentTarget.value)))}
-				>
-					{#each MONTH_NAMES as name, index (name)}
-						<option value={index + 1}>{name}</option>
-					{/each}
-				</select>
-			</div>
-			{#if problem}<span class="problem" id="season-{field}-problem">{problem}</span>{/if}
-		</fieldset>
-	{/each}
+	<SeasonYearField bind:year={yearDraft} problem={yearProblem} />
+	<SeasonFields bind:draft {problems} />
 
 	{#if problems.general}<p class="problem" role="alert">{problems.general}</p>{/if}
 
@@ -112,41 +85,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-	}
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-		min-width: 0;
-		margin: 0;
-		padding: 0;
-		border: 0;
-	}
-	.label {
-		padding: 0;
-		font-size: var(--text-size-label);
-		font-weight: 600;
-		color: var(--color-text);
-	}
-	.date {
-		display: flex;
-		gap: var(--space-2);
-	}
-	.date select:last-child {
-		flex: 1;
-	}
-	input,
-	select {
-		padding: var(--space-1) var(--space-2);
-		border: 1px solid var(--color-border);
-		border-radius: 0.35rem;
-		background: var(--color-surface-raised);
-		color: var(--color-text);
-		font: inherit;
-		font-size: var(--text-size-body);
-	}
-	input[aria-invalid='true'] {
-		border-color: var(--color-danger);
 	}
 	.problem {
 		margin: 0;
