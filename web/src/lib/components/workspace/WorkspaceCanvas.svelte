@@ -2,6 +2,7 @@
 	import {
 		downloadWorkspaceArtifact,
 		failureMessage,
+		type ForecastScheduleOut,
 		type WorkspaceArtifact,
 		type WorkspaceDetail
 	} from '$lib/api';
@@ -20,18 +21,34 @@
 	import ArtifactDetail from './ArtifactDetail.svelte';
 	import RunDetail from './RunDetail.svelte';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
+	import ScheduleDetail from './ScheduleDetail.svelte';
 
 	interface Props {
 		workspace: WorkspaceDetail;
 		/** The workspace's runs and analyses, grouped once by the page. */
 		results: WorkspaceResults;
 		view: CanvasView;
+		forecastSchedulingEnabled?: boolean;
+		schedules?: ForecastScheduleOut[];
 		onNavigate: (view: CanvasView) => void;
 		onOpenTurn?: (turnId: string) => void;
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
+		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
+		onSchedulesChanged?: () => Promise<void> | void;
 	}
 
-	let { workspace, results, view, onNavigate, onOpenTurn, onRenameFile }: Props = $props();
+	let {
+		workspace,
+		results,
+		view,
+		forecastSchedulingEnabled = false,
+		schedules = [],
+		onNavigate,
+		onOpenTurn,
+		onRenameFile,
+		onScheduleCreated,
+		onSchedulesChanged
+	}: Props = $props();
 
 	let downloadError = $state<string | null>(null);
 
@@ -42,6 +59,9 @@
 			: view.kind === 'overview'
 				? defaultRun(results.runs)
 				: null
+	);
+	const openSchedule = $derived(
+		view.kind === 'schedule' ? (schedules.find((s) => s.id === view.scheduleId) ?? null) : null
 	);
 	const back = $derived(backLink(view, results.runs.length > 0));
 	const openFile = $derived(
@@ -92,21 +112,42 @@
 				<RunStatusIndicator run={openRun} />
 			</div>
 		</header>
+	{:else if openSchedule}
+		<header class="canvas-head">
+			<div class="run-heading">
+				<div class="run-name">
+					<p class="eyebrow">Scheduled forecast</p>
+					<h2>{openSchedule.name}</h2>
+				</div>
+			</div>
+		</header>
 	{/if}
 
 	{#if downloadError}<p class="error">{downloadError}</p>{/if}
 
 	<div class="canvas-body">
-		{#if openRun}
+		{#if openSchedule}
+			{#key openSchedule.id}
+				<ScheduleDetail
+					schedule={openSchedule}
+					onChanged={onSchedulesChanged}
+					onDeleted={() => onNavigate({ kind: 'overview' })}
+				/>
+			{/key}
+		{:else if openRun}
 			<!-- A run's view starts afresh: nothing chosen for one run carries to the next. -->
 			{#key openRun.key}
 				<RunDetail
 					run={openRun}
 					workspaceId={workspace.id}
+					{forecastSchedulingEnabled}
+					{schedules}
 					initialWindow={view.kind === 'run' ? view.window : undefined}
 					onOpenFile={(file) => showFile(file, openRun)}
 					onDownload={download}
 					{onRenameFile}
+					{onScheduleCreated}
+					{onSchedulesChanged}
 				/>
 			{/key}
 		{:else if openFile}

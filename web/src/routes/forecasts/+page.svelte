@@ -3,7 +3,10 @@
 	import { downloadJobArtifact } from '$lib/api/jobs';
 	import { failureMessage } from '$lib/api/core';
 	import {
+		createForecastSchedule,
+		getCapabilities,
 		listForecasts,
+		listForecastSchedules,
 		refreshForecast as refreshForecastRun,
 		listBlends,
 		getForecastModels,
@@ -14,6 +17,7 @@
 		type Blend,
 		type Forecast,
 		type ForecastModel,
+		type ForecastScheduleOut,
 		type InitSource,
 		type JobArtifact,
 		type JobStatus
@@ -27,6 +31,7 @@
 	import { installTour } from '$lib/tour.svelte';
 	import { takeSetupRequest } from '$lib/setup-request';
 	import ForecastForm from '$lib/components/forecast-setup/ForecastForm.svelte';
+	import ScheduleList from '$lib/components/forecast-setup/ScheduleList.svelte';
 	import { forecastResultsSteps, forecastSetupSteps } from './tours';
 
 	$effect(() => {
@@ -34,12 +39,16 @@
 	});
 
 	let forecasts = $state<Forecast[]>([]);
+	let schedules = $state<ForecastScheduleOut[]>([]);
+	let forecastSchedulingEnabled = $state(false);
 	let blends = $state<Blend[]>([]);
 	let forecastModels = $state<ForecastModel[]>([]);
 	let initSources = $state<InitSource[]>([]);
 	let selectedId = $state<string | null>(null);
 	let creating = $state(false);
 	let loaded = $state(false);
+	let enablingSchedule = $state(false);
+	let scheduleNotice = $state<string | null>(null);
 
 	// A forecast's logical identity: same blend + models + init source is "the
 	// same forecast," just re-run. An "update" reuses this spec, so weekly
@@ -116,18 +125,34 @@
 	const completedBlends = $derived(blends.filter((b) => b.status === 'complete'));
 
 	async function load() {
-		const [f, b, m, s] = await Promise.allSettled([
+		const [f, b, m, s, c] = await Promise.allSettled([
 			listForecasts(),
 			listBlends(),
 			getForecastModels(),
-			getInitSources()
+			getInitSources(),
+			getCapabilities()
 		]);
 		if (f.status === 'fulfilled') forecasts = f.value;
 		if (!selectedId && !creating) selectedId = defaultForecast(latestForecasts)?.id ?? null;
 		if (b.status === 'fulfilled') blends = b.value;
 		if (m.status === 'fulfilled') forecastModels = m.value;
 		if (s.status === 'fulfilled') initSources = s.value;
+		if (c.status === 'fulfilled') {
+			forecastSchedulingEnabled = Boolean(c.value.forecast_scheduling);
+		}
+		if (forecastSchedulingEnabled) {
+			await refreshSchedules();
+		}
 		loaded = true;
+	}
+
+	async function refreshSchedules() {
+		if (!forecastSchedulingEnabled) return;
+		try {
+			schedules = await listForecastSchedules();
+		} catch {
+			// Leave existing schedules in place on transient error.
+		}
 	}
 
 	$effect(() => {
@@ -210,7 +235,12 @@
 	// poll is as live as the data gets. Returning the stop fn lets $effect tear
 	// the timer down on unmount.
 	$effect(() =>
-		pollWhileActive(() => forecasts.some((f) => isActiveStatus(f.status)), syncForecastStatuses)
+		pollWhileActive(
+			() =>
+				forecasts.some((f) => isActiveStatus(f.status)) ||
+				schedules.some((s) => Boolean(s.active_job_id)),
+			syncForecastStatuses
+		)
 	);
 
 	async function syncForecastStatuses() {
@@ -221,10 +251,16 @@
 			return; // transient — next tick retries
 		}
 		const byId = new Map(fresh.map((f) => [f.id, f]));
-		forecasts = forecasts.map((f) => {
-			const updated = byId.get(f.id);
-			return updated && updated.status !== f.status ? updated : f;
-		});
+		const existingIds = new Set(forecasts.map((f) => f.id));
+		const added = fresh.filter((f) => !existingIds.has(f.id));
+		forecasts = [
+			...added,
+			...forecasts.map((f) => {
+				const updated = byId.get(f.id);
+				return updated && updated.status !== f.status ? updated : f;
+			})
+		];
+		if (forecastSchedulingEnabled) void refreshSchedules();
 	}
 
 	function patchStatus(id: string, status: JobStatus) {
@@ -256,6 +292,35 @@
 		forecasts = [forecast, ...forecasts];
 		creating = false;
 		selectedId = forecast.id;
+	}
+
+	async function scheduleCreated(schedule: ForecastScheduleOut) {
+		schedules = [schedule, ...schedules.filter((s) => s.id !== schedule.id)];
+		creating = false;
+		scheduleNotice = `Automatic updates scheduled for "${schedule.name}".`;
+	}
+
+	async function enableAutoUpdates() {
+		if (!selected || enablingSchedule) return;
+		enablingSchedule = true;
+		actionError = null;
+		scheduleNotice = null;
+		try {
+			const created = await createForecastSchedule({
+				source_forecast_id: selected.id,
+				name: blendName(selected.blend_id)
+			});
+			schedules = [created, ...schedules.filter((s) => s.id !== created.id)];
+			scheduleNotice = `Automatic updates enabled for "${created.name}".`;
+		} catch (err) {
+			actionError = failureMessage(err);
+		} finally {
+			enablingSchedule = false;
+		}
+	}
+
+	async function handleSchedulesChanged() {
+		await Promise.all([refreshSchedules(), syncForecastStatuses()]);
 	}
 
 	// Re-run an existing forecast with its ORIGINAL spec (server-side replay of
@@ -349,7 +414,9 @@
 					blends={completedBlends}
 					{forecastModels}
 					{initSources}
+					{forecastSchedulingEnabled}
 					onSubmitted={forecastStarted}
+					onScheduleCreated={scheduleCreated}
 					onCancel={() => (creating = false)}
 				/>
 			</section>
@@ -394,6 +461,16 @@
 							</button>
 						{/if}
 						{#if selected.status === 'complete'}
+							{#if forecastSchedulingEnabled}
+								<button
+									type="button"
+									class="ghost"
+									disabled={enablingSchedule}
+									onclick={enableAutoUpdates}
+								>
+									{enablingSchedule ? 'Scheduling…' : 'Enable automatic updates'}
+								</button>
+							{/if}
 							<button
 								type="button"
 								class="primary"
@@ -417,6 +494,10 @@
 
 				{#if actionError}
 					<p class="error">{actionError}</p>
+				{/if}
+
+				{#if scheduleNotice}
+					<p class="schedule-notice" role="status">{scheduleNotice}</p>
 				{/if}
 
 				{#if upToDateId === selected.id}
@@ -499,6 +580,23 @@
 					Pick a forecast from the list, or run a new one against a completed blend.
 				</p>
 			</div>
+		{/if}
+
+		{#if !creating && forecastSchedulingEnabled}
+			<section class="card schedules-card" aria-label="Scheduled forecasts">
+				<header class="schedules-header">
+					<div>
+						<p class="eyebrow">Automation</p>
+						<h2>Scheduled forecasts</h2>
+					</div>
+					<button type="button" class="ghost" onclick={handleSchedulesChanged}>Refresh</button>
+				</header>
+				<ScheduleList
+					{schedules}
+					onChanged={handleSchedulesChanged}
+					onOpenJob={(jobId) => selectForecast(jobId)}
+				/>
+			</section>
 		{/if}
 	</div>
 </div>
@@ -762,6 +860,38 @@
 		font-weight: 600;
 		color: var(--color-text-muted);
 		margin: 0 0 0.5rem;
+	}
+
+	.schedules-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+		margin-top: 1.25rem;
+	}
+
+	.schedules-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+	}
+
+	.schedules-header h2 {
+		margin: 0;
+		font-family: var(--font-display);
+		font-size: 1.15rem;
+		color: var(--color-text);
+	}
+
+	.schedule-notice {
+		margin: 0;
+		padding: 0.55rem 0.75rem;
+		border-radius: 0.4rem;
+		border: 1px solid var(--color-accent-border);
+		background: var(--color-accent-light);
+		color: var(--color-accent);
+		font-size: 0.85rem;
 	}
 
 	@media (max-width: 1050px) {

@@ -184,6 +184,7 @@ function productKeyOfFile(artifactId: string, results: WorkspaceResults): string
 
 /** The product the stage is showing, for the list to highlight. */
 export function shownProductKey(view: CanvasView, results: WorkspaceResults): string | null {
+	if (view.kind === 'schedule') return null;
 	if (view.kind === 'run') return runProductKey(view.runKey);
 	if (view.kind === 'file') {
 		return view.runKey ? runProductKey(view.runKey) : productKeyOfFile(view.artifactId, results);

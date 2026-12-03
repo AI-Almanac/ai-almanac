@@ -8,10 +8,12 @@ import {
 	getWorkspace,
 	getWorkspaceSummary,
 	linkWorkspaceJob,
+	listForecastSchedules,
 	renameWorkspaceAnalysis,
 	renameWorkspaceArtifact,
 	watchWorkspace,
 	type FollowUp,
+	type ForecastScheduleOut,
 	type RunOrigin,
 	type WorkspaceArtifact,
 	type WorkspaceDetail,
@@ -39,6 +41,7 @@ export class WorkspaceSession {
 	/** The headline facts; null when they could not be read, which leaves the strip off. */
 	summary = $state<WorkspaceSummary | null>(null);
 	followUps = $state<FollowUp[]>([]);
+	schedules = $state<ForecastScheduleOut[]>([]);
 	/** Why the workspace could not be loaded. */
 	error = $state<string | null>(null);
 
@@ -84,6 +87,14 @@ export class WorkspaceSession {
 			this.summary = await getWorkspaceSummary(this.id);
 		} catch {
 			this.summary = null;
+		}
+	}
+
+	async refreshSchedules() {
+		try {
+			this.schedules = await listForecastSchedules(this.id);
+		} catch {
+			this.schedules = [];
 		}
 	}
 

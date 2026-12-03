@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { ForecastScheduleOut } from '$lib/api';
+	import ScheduleList from '$lib/components/forecast-setup/ScheduleList.svelte';
 	import {
 		findProducts,
 		type AnalysisProduct,
@@ -14,33 +16,81 @@
 
 	interface Props {
 		groups: ProductGroup[];
+		/** Workspace-scoped automatic forecast schedules, when scheduling is enabled. */
+		schedules?: ForecastScheduleOut[];
+		forecastSchedulingEnabled?: boolean;
 		/** The product the stage is showing, highlighted in the list. */
 		shownKey?: string | null;
+		/** The schedule the stage is showing, highlighted in the list. */
+		selectedScheduleId?: string | null;
 		/** The kind to bring into view when the list opens. */
 		openAt?: ProductKind | null;
 		onOpen: (product: Product) => void;
+		onOpenSchedule?: (schedule: ForecastScheduleOut) => void;
 		onCollapse: () => void;
 		onOpenTurn?: (turnId: string) => void;
 		onRenameAnalysis?: (turnId: string, title: string | null) => Promise<void>;
 		onRefresh?: () => void;
+		onSchedulesChanged?: () => void | Promise<void>;
+		onOpenJob?: (jobId: string) => void;
 		/** The "New" menu, given whether to draw it small; left out when there is nothing to offer. */
 		newRun?: Snippet<[compact: boolean]>;
 	}
 
 	let {
 		groups,
+		schedules = [],
+		forecastSchedulingEnabled = false,
 		shownKey = null,
+		selectedScheduleId = null,
 		openAt = null,
 		onOpen,
+		onOpenSchedule,
 		onCollapse,
 		onOpenTurn,
 		onRenameAnalysis,
 		onRefresh,
+		onSchedulesChanged,
+		onOpenJob,
 		newRun
 	}: Props = $props();
 
 	let query = $state('');
 	const found = $derived(findProducts(groups, query));
+
+	function scheduleMatchesProduct(schedule: ForecastScheduleOut, product: Product): boolean {
+		if (product.kind !== 'forecast') return false;
+		const jobIds = new Set(product.run.jobs.map((j) => j.id));
+		return Boolean(
+			(schedule.last_job_id && jobIds.has(schedule.last_job_id)) ||
+			(schedule.source_forecast_id && jobIds.has(schedule.source_forecast_id))
+		);
+	}
+
+	const scheduleByProductKey = $derived.by(() => {
+		const map = new Map<string, ForecastScheduleOut>();
+		for (const group of groups) {
+			if (group.kind !== 'forecast') continue;
+			for (const product of group.products) {
+				const match = schedules.find((s) => scheduleMatchesProduct(s, product));
+				if (match) map.set(product.key, match);
+			}
+		}
+		return map;
+	});
+
+	const attachedScheduleIds = $derived(
+		new Set([...scheduleByProductKey.values()].map((s) => s.id))
+	);
+
+	const unattachedSchedules = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		return schedules.filter(
+			(s) => !attachedScheduleIds.has(s.id) && (!q || s.name.toLowerCase().includes(q))
+		);
+	});
+
+	const hasForecastGroup = $derived(found.some((g) => g.kind === 'forecast'));
 
 	// Scrolls the list itself: scrollIntoView would move the page too once the zones stack.
 	function bringIntoView(section: HTMLElement, wanted: boolean) {
@@ -77,15 +127,16 @@
 	/>
 
 	<div class="groups">
-		{#if found.length === 0}
+		{#if found.length === 0 && unattachedSchedules.length === 0 && query.trim().length > 0}
 			<p class="none">No product has “{query.trim()}” in its name.</p>
 		{/if}
 		{#each found as group (group.kind)}
+			{@const pendingHere = group.kind === 'forecast' ? unattachedSchedules : []}
 			<section class="group" use:bringIntoView={group.kind === openAt}>
 				<h3>
 					<ProductKindIcon kind={group.kind} />
 					{group.title}
-					<span class="count">{group.products.length}</span>
+					<span class="count">{group.products.length + pendingHere.length}</span>
 				</h3>
 				<ul class="list">
 					{#each group.products as product (product.key)}
@@ -98,12 +149,49 @@
 								onRename={onRenameAnalysis}
 							/>
 						{:else}
-							<RunRow {product} selected={product.key === shownKey} {onOpen} />
+							<RunRow
+								{product}
+								schedule={scheduleByProductKey.get(product.key) ?? null}
+								selected={product.key === shownKey}
+								{onOpen}
+								{onSchedulesChanged}
+							/>
 						{/if}
 					{/each}
 				</ul>
+				{#if pendingHere.length > 0}
+					<div class="pending-schedules">
+						<ScheduleList
+							schedules={pendingHere}
+							compact
+							{selectedScheduleId}
+							onChanged={onSchedulesChanged}
+							{onOpenJob}
+							onSelectSchedule={onOpenSchedule}
+						/>
+					</div>
+				{/if}
 			</section>
 		{/each}
+		{#if !hasForecastGroup && unattachedSchedules.length > 0}
+			<section class="group" use:bringIntoView={openAt === 'forecast'}>
+				<h3>
+					<ProductKindIcon kind="forecast" />
+					Forecasts
+					<span class="count">{unattachedSchedules.length}</span>
+				</h3>
+				<div class="pending-schedules">
+					<ScheduleList
+						schedules={unattachedSchedules}
+						compact
+						{selectedScheduleId}
+						onChanged={onSchedulesChanged}
+						{onOpenJob}
+						onSelectSchedule={onOpenSchedule}
+					/>
+				</div>
+			</section>
+		{/if}
 	</div>
 </nav>
 
@@ -194,5 +282,8 @@
 		padding: var(--space-2);
 		color: var(--color-text-muted);
 		font-size: var(--text-size-label);
+	}
+	.pending-schedules {
+		padding: var(--space-1) 0 0;
 	}
 </style>

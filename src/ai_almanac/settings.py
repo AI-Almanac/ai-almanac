@@ -262,6 +262,11 @@ class Settings(BaseSettings):
     # still turn it off from the Settings page (e.g. an install with no
     # GPU/Modal infra configured).
     enable_forecasting: bool = True
+    # Automatic forecast scheduling access: "auto" resolves to "everyone" in
+    # personal installs and "admin" in shared deployments.
+    forecast_scheduling: Literal["auto", "off", "admin", "everyone"] = "auto"
+    forecast_scheduler_interval_seconds: int = 300
+    scheduler_tick_token: str = ""
     # The day-level blend: every blend also trains a model of onset by day, and
     # forecasts offer daily onset chances. Off by default, unlike the convention
     # above: it adds cross-validation time to every blend that has not yet been
@@ -407,6 +412,7 @@ SENSITIVE_FIELDS: frozenset[str] = frozenset(
         "db_password",
         "globus_client_secret",
         "serve_access_token",
+        "scheduler_tick_token",
     }
 )
 

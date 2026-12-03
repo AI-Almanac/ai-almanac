@@ -33,6 +33,7 @@ from ai_almanac.server.routers import (
     data_sources,
     datasets,
     feedback,
+    forecast_schedules,
     forecasts,
     fs,
     jobs,
@@ -133,12 +134,21 @@ async def lifespan(app: FastAPI):
     await _reconcile_jobs()
     await _start_local_llm()
     reconciler = asyncio.create_task(_job_reconciler_loop())
+    scheduler = (
+        asyncio.create_task(_forecast_scheduler_loop())
+        if settings.deployment_mode == "personal"
+        else None
+    )
     try:
         yield
     finally:
         reconciler.cancel()
         with suppress(asyncio.CancelledError):
             await reconciler
+        if scheduler is not None:
+            scheduler.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler
         await _finish_detached_turns()
         await _suspend_local_llm()
 
@@ -299,6 +309,18 @@ async def _job_reconciler_loop() -> None:
         await asyncio.sleep(5)
         await _reconcile_jobs()
         await _run_background_step("llm_idle_sleep", _local_llm_idle_sleep)
+
+
+async def _forecast_scheduler_loop() -> None:
+    from ai_almanac.server.auth import effective_forecast_scheduling_mode
+    from ai_almanac.server.services.forecast_schedules import run_scheduler_tick
+
+    while True:
+        interval = max(10, settings.forecast_scheduler_interval_seconds)
+        await asyncio.sleep(interval)
+        if effective_forecast_scheduling_mode() == "off":
+            continue
+        await _run_background_step("forecast_scheduler", run_scheduler_tick)
 
 
 app = FastAPI(title="ai-almanac", lifespan=lifespan)
@@ -558,6 +580,8 @@ app.include_router(config.root_router)
 app.include_router(data_sources.router)
 app.include_router(datasets.router)
 app.include_router(feedback.router)
+app.include_router(forecast_schedules.router)
+app.include_router(forecast_schedules.internal_router)
 app.include_router(forecasts.router)
 app.include_router(fs.router)
 app.include_router(jobs.router)

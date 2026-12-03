@@ -362,6 +362,42 @@ async def require_forecasting() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
 
+def effective_forecast_scheduling_mode() -> Literal["off", "admin", "everyone"]:
+    """Resolve `forecast_scheduling` taking `enable_forecasting` and `deployment_mode` into account."""
+    if not settings.enable_forecasting or settings.forecast_scheduling == "off":
+        return "off"
+    if settings.forecast_scheduling == "auto":
+        return "everyone" if settings.deployment_mode == "personal" else "admin"
+    return settings.forecast_scheduling
+
+
+def can_schedule_forecasts(user: AuthenticatedUser | None) -> bool:
+    """Whether `user` may create, modify, or trigger automatic forecast schedules."""
+    if user is None:
+        return False
+    mode = effective_forecast_scheduling_mode()
+    if mode == "off":
+        return False
+    if mode == "admin":
+        return user.is_admin
+    return True
+
+
+async def require_forecast_scheduling(
+    user: Annotated[AuthenticatedUser, Depends(require_user)],
+) -> AuthenticatedUser:
+    """Gate forecast-scheduling routes by feature flag and role."""
+    mode = effective_forecast_scheduling_mode()
+    if mode == "off":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    if mode == "admin" and not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required",
+        )
+    return user
+
+
 async def require_assistant_comparisons(
     user: Annotated[AuthenticatedUser, Depends(require_user)],
 ) -> None:

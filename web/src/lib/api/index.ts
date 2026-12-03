@@ -17,6 +17,7 @@ export * from './feedback';
 export * from './jobs';
 export * from './blends';
 export * from './forecasts';
+export * from './forecast-schedules';
 export * from './chat';
 export * from './assistant';
 export * from './workspaces';

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { FocusAreaValue } from '$lib/api/jobs';
+	import type { ForecastScheduleOut } from '$lib/api/forecast-schedules';
+	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import type { WorkspaceJob } from '$lib/api/workspaces';
 	import { overlay } from '$lib/workspace/overlay';
 	import { panelTitle, type OpenPanel } from '$lib/workspace/panels';
@@ -15,8 +17,16 @@
 		jobs: WorkspaceJob[];
 		/** Where the workspace works; a new run with nothing else to start from starts there. */
 		area?: FocusAreaValue | null;
+		/** Workspace id for attaching schedules. */
+		workspaceId?: string;
+		/** Whether forecast scheduling is enabled for the current user. */
+		forecastSchedulingEnabled?: boolean;
+		/** Workspace season window for defaulting schedule dates. */
+		seasonWindow?: SeasonWindow | null;
 		/** Runs were started from a panel; resolves once they are in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
+		/** A forecast schedule was created from the forecast panel. */
+		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
 		loadAddableJobs: () => Promise<WorkspaceJob[]>;
 		onAddExisting: (run: Run) => Promise<void>;
 		onClose: () => void;
@@ -26,7 +36,11 @@
 		open,
 		jobs,
 		area = null,
+		workspaceId,
+		forecastSchedulingEnabled = false,
+		seasonWindow = null,
 		onStarted,
+		onScheduleCreated,
 		loadAddableJobs,
 		onAddExisting,
 		onClose
@@ -43,7 +57,16 @@
 		{:else if request.panel === 'blend_setup'}
 			<NewBlendPanel draft={request.draft} {area} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'forecast_setup'}
-			<NewForecastPanel {jobs} draft={request.draft} {onStarted} onCancel={onClose} />
+			<NewForecastPanel
+				{jobs}
+				draft={request.draft}
+				{workspaceId}
+				{forecastSchedulingEnabled}
+				{seasonWindow}
+				{onStarted}
+				{onScheduleCreated}
+				onCancel={onClose}
+			/>
 		{:else}
 			<RunPicker load={loadAddableJobs} onAdd={onAddExisting} {onClose} />
 		{/if}

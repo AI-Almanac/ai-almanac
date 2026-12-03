@@ -63,6 +63,7 @@
 	let promptNonce = $state(0);
 	let transcript = $state<ChatMessage[]>([]);
 	let chatAvailable = $state(false);
+	let forecastSchedulingEnabled = $state(false);
 	let assistantWorking = $state(false);
 	let shellEl = $state<HTMLElement | null>(null);
 	let pageEl = $state<HTMLElement | null>(null);
@@ -134,8 +135,21 @@
 	onMount(() => {
 		layout.restore(localStorage, window.innerWidth);
 		getCapabilities()
-			.then((caps) => (chatAvailable = caps.chat))
-			.catch(() => (chatAvailable = false));
+			.then((caps) => {
+				chatAvailable = caps.chat;
+				forecastSchedulingEnabled = Boolean(caps.forecast_scheduling);
+			})
+			.catch(() => {
+				chatAvailable = false;
+				forecastSchedulingEnabled = false;
+			});
+	});
+
+	$effect(() => {
+		const current = session;
+		if (forecastSchedulingEnabled && id) {
+			untrack(() => void current.refreshSchedules());
+		}
 	});
 
 	// The stage follows new work until something is opened by hand.
@@ -216,6 +230,11 @@
 		await session.attach(jobIds, origin);
 		stagePanel = null;
 		if (jobIds.length > 0) showJob(jobIds[0]);
+	}
+
+	async function handleScheduleCreated() {
+		stagePanel = null;
+		await session.refreshSchedules();
 	}
 
 	const addExistingRun = (run: Run) =>
@@ -301,22 +320,33 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0}
+				{#if products.length > 0 || (forecastSchedulingEnabled && session.schedules.length > 0)}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList
 								bind:this={productsList}
 								{groups}
+								schedules={session.schedules}
+								{forecastSchedulingEnabled}
 								{shownKey}
+								selectedScheduleId={shown.kind === 'schedule' ? shown.scheduleId : null}
 								openAt={layout.productsOpenAt}
 								onOpen={openProduct}
+								onOpenSchedule={(schedule) =>
+									navigate({ kind: 'schedule', scheduleId: schedule.id })}
 								onCollapse={() => toggleProducts(false)}
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameAnalysis={(turnId, title) => session.renameAnalysis(turnId, title)}
 								onRefresh={() => {
 									session.refresh();
 									session.refreshSummary();
+									if (forecastSchedulingEnabled) void session.refreshSchedules();
 								}}
+								onSchedulesChanged={() => {
+									void session.refreshSchedules();
+									void session.refresh();
+								}}
+								onOpenJob={showJob}
 								{newRun}
 							/>
 						{:else}
@@ -362,9 +392,13 @@
 								{workspace}
 								{results}
 								view={shown}
+								{forecastSchedulingEnabled}
+								schedules={session.schedules}
 								onNavigate={navigate}
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameFile={(file, title) => session.renameFile(file, title)}
+								onScheduleCreated={() => session.refreshSchedules()}
+								onSchedulesChanged={() => session.refreshSchedules()}
 							/>
 						{/if}
 					</div>
@@ -373,7 +407,11 @@
 							open={stagePanel}
 							jobs={workspace.jobs}
 							area={workspace.settings.study_area ?? null}
+							workspaceId={id}
+							{forecastSchedulingEnabled}
+							seasonWindow={workspace.settings.season ?? null}
 							onStarted={(jobIds) => attachRun(jobIds, 'started')}
+							onScheduleCreated={handleScheduleCreated}
 							loadAddableJobs={() => listAddableJobs(id)}
 							onAddExisting={addExistingRun}
 							onClose={() => (stagePanel = null)}

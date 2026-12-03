@@ -61,8 +61,10 @@ from ai_almanac.server.services.forecast_models import (
     parse_init_source,
 )
 from ai_almanac.server.services.forecast_pipeline import (
+    CANONICAL_LEAD_DAY,
     ArchiveLayout,
     ForecastModel,
+    ModelRun,
     PlanError,
     SeasonPlan,
     plan_season,
@@ -1214,6 +1216,8 @@ def plan_live_season(
     params: ForecastParams,
     *,
     today: date,
+    lead_day: int = CANONICAL_LEAD_DAY,
+    issue_dates_override: tuple[date, ...] | None = None,
 ) -> SeasonPlan:
     """The frozen season plan a forecast job executes (see SeasonPlan).
 
@@ -1223,7 +1227,7 @@ def plan_live_season(
     search start to today, capped at its last issue date. A season that has not
     started, or has ended and was not asked for by year, is refused.
     """
-    if season.refusal:
+    if issue_dates_override is None and season.refusal:
         raise HTTPException(status_code=409, detail=season.refusal)
     try:
         inputs = {
@@ -1233,6 +1237,14 @@ def plan_live_season(
             )
             for name in members
         }
+        if issue_dates_override is not None:
+            if not issue_dates_override:
+                raise PlanError("At least one issue date is required.")
+            runs = tuple(
+                ModelRun(name, model, layout.unit_cvt, layout.spatial_bounds, issue_dates_override)
+                for name, (model, layout) in inputs.items()
+            )
+            return SeasonPlan(issue_dates_override[-1].year, params.init_source, lead_day, runs)
         return plan_season(
             inputs,
             season=season.year,
@@ -1241,6 +1253,7 @@ def plan_live_season(
             init_source=params.init_source,
             today=today,
             max_issue_dates=params.max_issue_dates,
+            lead_day=lead_day,
         )
     except PlanError as exc:
         raise HTTPException(status_code=409, detail=f"This forecast can't run: {exc}") from exc
@@ -1551,9 +1564,27 @@ def _score_through(blend_config: dict, window: SeasonWindow) -> None:
         blend_config["blend_params"] = {**params, "issue_end_month_day": window.last_issue_date}
 
 
+async def _resolve_forecast_model_source(model_id: str, user_id: str) -> dict:
+    """Resolve either a registered model data source or a packaged live forecast model id."""
+    source = await data_source_service.get_source(model_id)
+    if source is not None:
+        return await _resolve_model_source(model_id, user_id)
+    entry = forecast_model_by_id(get_packaged_forecast_models(), model_id)
+    if entry is not None:
+        return {
+            "id": entry["id"],
+            "name": entry.get("display_name") or entry["id"],
+            "kind": "model",
+            "status": "ready",
+            "metadata": {"forecast_model_id": entry["id"]},
+        }
+    raise HTTPException(status_code=400, detail=f"Unknown model: {model_id!r}")
+
+
 async def _models_basis(body: ForecastCreate, source_ids: list[str], user_id: str) -> ForecastBasis:
-    # The same owner-or-shared and readiness checks a blend applies to its members.
-    sources = [await _resolve_model_source(source_id, user_id) for source_id in source_ids]
+    # The same owner-or-shared and readiness checks a blend applies to its members,
+    # plus direct live forecast model IDs from forecast_models.yaml for raw rollouts.
+    sources = [await _resolve_forecast_model_source(source_id, user_id) for source_id in source_ids]
     names = [_blend_model_key(source["name"]) for source in sources]
     if len(set(names)) != len(names):
         raise HTTPException(status_code=400, detail="Two of these models share a name")
@@ -1575,7 +1606,15 @@ async def _models_basis(body: ForecastCreate, source_ids: list[str], user_id: st
     )
 
 
-async def build_forecast_job(body: ForecastCreate, user_id: str) -> ForecastJob:
+async def build_forecast_job(
+    body: ForecastCreate,
+    user_id: str,
+    *,
+    today: date | None = None,
+    lead_day: int | None = None,
+    issue_dates_override: tuple[date, ...] | None = None,
+    schedule_id: str | None = None,
+) -> ForecastJob:
     """The forecast job a request asks for: its blend or models checked, its
     season resolved and planned as of today, and its job config frozen."""
     basis = await resolve_forecast_basis(body, user_id)
@@ -1597,15 +1636,17 @@ async def build_forecast_job(body: ForecastCreate, user_id: str) -> ForecastJob:
         )
     lead_hours = body.params.lead_hours or list(registry.get("default_lead_hours") or [])
 
-    today = utc_today()
-    season = resolve_season(basis.window, today, body.season_year)
+    effective_today = today or utc_today()
+    season = resolve_season(basis.window, effective_today, body.season_year)
     plan = plan_live_season(
         basis.forecast_model_ids,
         basis.sources_by_name,
         registry,
         season,
         body.params,
-        today=today,
+        today=effective_today,
+        lead_day=lead_day if lead_day is not None else CANONICAL_LEAD_DAY,
+        issue_dates_override=issue_dates_override,
     )
 
     config = {
@@ -1628,6 +1669,8 @@ async def build_forecast_job(body: ForecastCreate, user_id: str) -> ForecastJob:
         "variables": variables,
         "gcs_cache_bucket": settings.gcs_data_bucket,
     }
+    if schedule_id is not None:
+        config["schedule_id"] = schedule_id
     return ForecastJob(
         dataset_id=basis.dataset_id,
         run_id=body.run_id,
