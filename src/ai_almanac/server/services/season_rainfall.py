@@ -102,12 +102,13 @@ def weekly_totals(daily: xr.DataArray) -> xr.DataArray:
 
 def coarsened_for_map(field: xr.DataArray, lat: str, lon: str) -> xr.DataArray:
     """The field as is when its grid fits on the map, else averaged over square
-    blocks of cells until it does."""
+    blocks of cells until it does, keeping the whole domain."""
     factor = math.ceil(math.sqrt(field.sizes[lat] * field.sizes[lon] / MAX_MAP_CELLS))
     if factor <= 1:
         return field
     blocks = {lat: min(factor, field.sizes[lat]), lon: min(factor, field.sizes[lon])}
-    return field.coarsen(blocks, boundary="trim").mean()
+    # Padding keeps the edge rows a block size does not divide; the mean skips the pad.
+    return field.coarsen(blocks, boundary="pad").mean()
 
 
 def _grid_values(field: xr.DataArray) -> list:

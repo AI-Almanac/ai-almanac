@@ -107,6 +107,9 @@ def test_a_global_grid_is_averaged_into_blocks_that_fit_the_map() -> None:
 
     assert coarse.size <= MAX_MAP_CELLS
     assert float(coarse.mean()) == 1.0
+    # 721 latitudes do not divide into blocks; the poles are still mapped.
+    assert (float(coarse["lat"].min()), float(coarse["lat"].max())) == (-89.375, 90.0)
+    assert not bool(coarse.isnull().any())
 
 
 async def _insert_job(user_id: str, job_type: str = "forecast") -> str:
