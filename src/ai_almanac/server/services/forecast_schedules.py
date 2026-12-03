@@ -55,6 +55,35 @@ from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_mode
 logger = logging.getLogger(__name__)
 
 _TICK_LOCK = asyncio.Lock()
+_CLAIM_PREFIX = "claiming:"
+_STALE_CLAIM_SECONDS = 600
+
+
+async def _claim_schedule_for_submission(schedule_id: str, now_iso: str) -> str | None:
+    """Atomically claim a schedule row across processes before submitting a job."""
+    token = f"{_CLAIM_PREFIX}{uuid.uuid4()}"
+    async with get_db() as conn:
+        result = await conn.execute(
+            sa.update(forecast_schedules)
+            .where(
+                forecast_schedules.c.id == schedule_id,
+                forecast_schedules.c.active_job_id.is_(None),
+            )
+            .values(active_job_id=token, updated_at=now_iso)
+        )
+    return token if result.rowcount and result.rowcount > 0 else None
+
+
+async def _release_schedule_claim(schedule_id: str, claim_token: str, now_iso: str) -> None:
+    async with get_db() as conn:
+        await conn.execute(
+            sa.update(forecast_schedules)
+            .where(
+                forecast_schedules.c.id == schedule_id,
+                forecast_schedules.c.active_job_id == claim_token,
+            )
+            .values(active_job_id=None, updated_at=now_iso)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -710,38 +739,56 @@ async def update_schedule(
             raise HTTPException(status_code=400, detail="Schedule name cannot be empty.")
         updates["name"] = cleaned[:160]
 
-    cadence = _cadence_from_row(row)
-    lead_day = row["lead_day"]
-    cadence_changed = (
+    old_cadence = _cadence_from_row(row)
+    cadence = old_cadence
+    old_lead_day = row["lead_day"]
+    lead_day = old_lead_day
+    cadence_requested = (
         body.cadence_kind is not None
         or body.cadence_weekdays is not None
         or body.lead_day is not None
     )
-    if cadence_changed:
+    cadence_changed = False
+    if cadence_requested:
         if is_blend:
-            raise HTTPException(
-                status_code=400,
-                detail="Blend-backed schedules cannot change cadence or lead_day.",
+            # Allow idempotent saves that echo the unchanged blend cadence/lead_day.
+            echoed_same = (
+                (body.cadence_kind is None or body.cadence_kind == old_cadence.kind)
+                and (
+                    body.cadence_weekdays is None
+                    or tuple(sorted(set(body.cadence_weekdays))) == old_cadence.weekdays
+                )
+                and (body.lead_day is None or body.lead_day == old_lead_day)
             )
-        try:
-            cadence, lead_day = validate_cadence_and_lead_day(
-                is_blend=False,
-                cadence_kind=body.cadence_kind or row["cadence_kind"],
-                cadence_weekdays=(
-                    body.cadence_weekdays
-                    if body.cadence_weekdays is not None
-                    else list(cadence.weekdays)
-                ),
-                lead_day=body.lead_day if body.lead_day is not None else lead_day,
-            )
-        except ScheduleValidationError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        updates["cadence_kind"] = cadence.kind
-        updates["cadence_weekdays"] = list(cadence.weekdays)
-        updates["lead_day"] = lead_day
+            if not echoed_same:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Blend-backed schedules cannot change cadence or lead_day.",
+                )
+        else:
+            try:
+                cadence, lead_day = validate_cadence_and_lead_day(
+                    is_blend=False,
+                    cadence_kind=body.cadence_kind or row["cadence_kind"],
+                    cadence_weekdays=(
+                        body.cadence_weekdays
+                        if body.cadence_weekdays is not None
+                        else list(old_cadence.weekdays)
+                    ),
+                    lead_day=body.lead_day if body.lead_day is not None else old_lead_day,
+                )
+            except ScheduleValidationError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if cadence.kind != old_cadence.kind or cadence.weekdays != old_cadence.weekdays:
+                updates["cadence_kind"] = cadence.kind
+                updates["cadence_weekdays"] = list(cadence.weekdays)
+                cadence_changed = True
+            if lead_day != old_lead_day:
+                updates["lead_day"] = lead_day
 
     start_d = date.fromisoformat(row["start_date"])
-    end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
+    old_end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
+    end_d = old_end_d
     end_changed = False
     if body.clear_end_date:
         if is_blend:
@@ -750,8 +797,9 @@ async def update_schedule(
                 detail="Blend-backed schedules require a season end_date.",
             )
         end_d = None
-        updates["end_date"] = None
-        end_changed = True
+        if old_end_d is not None:
+            updates["end_date"] = None
+            end_changed = True
     elif body.end_date is not None:
         if body.end_date < start_d:
             raise HTTPException(
@@ -759,25 +807,36 @@ async def update_schedule(
                 detail="end_date cannot be before start_date.",
             )
         end_d = body.end_date
-        updates["end_date"] = end_d.isoformat()
-        end_changed = True
+        if end_d != old_end_d:
+            updates["end_date"] = end_d.isoformat()
+            end_changed = True
 
+    resuming = body.status == "active" and row["status"] != "active"
     if body.status == "paused":
         updates["status"] = "paused"
         updates["waiting_since"] = None
         updates["waiting_reason"] = None
-    elif body.status == "active" or cadence_changed or end_changed:
-        anchor = max(start_d, clock.date())
-        if row.get("last_run_issue_date"):
-            last_d = date.fromisoformat(row["last_run_issue_date"])
-            if last_d >= anchor:
-                nxt = next_issue_date_after(last_d, cadence, end_date=end_d)
+    elif resuming or cadence_changed or end_changed:
+        existing_next = (
+            date.fromisoformat(row["next_issue_date"]) if row.get("next_issue_date") else None
+        )
+        if not resuming and not cadence_changed and end_changed and existing_next is not None:
+            nxt = existing_next if (end_d is None or existing_next <= end_d) else None
+        else:
+            if cadence_changed and existing_next is not None and not resuming:
+                anchor = max(start_d, min(existing_next, clock.date()))
+            else:
+                anchor = max(start_d, clock.date())
+            if row.get("last_run_issue_date"):
+                last_d = date.fromisoformat(row["last_run_issue_date"])
+                if last_d >= anchor:
+                    nxt = next_issue_date_after(last_d, cadence, end_date=end_d)
+                else:
+                    nxt = next_issue_date_on_or_after(anchor, cadence, end_date=end_d)
             else:
                 nxt = next_issue_date_on_or_after(anchor, cadence, end_date=end_d)
-        else:
-            nxt = next_issue_date_on_or_after(anchor, cadence, end_date=end_d)
 
-        if body.status == "active":
+        if resuming:
             if nxt is None:
                 raise HTTPException(
                     status_code=409,
@@ -837,16 +896,30 @@ async def run_schedule_now(
     row = await _get_owned_schedule(schedule_id, user)
 
     if row.get("active_job_id"):
+        active_id = str(row["active_job_id"])
+        if active_id.startswith(_CLAIM_PREFIX):
+            raise HTTPException(
+                status_code=409,
+                detail="A forecast job for this schedule is already in progress.",
+            )
         async with get_db() as conn:
             active_status = (
-                await conn.execute(
-                    sa.select(jobs.c.status).where(jobs.c.id == row["active_job_id"])
-                )
+                await conn.execute(sa.select(jobs.c.status).where(jobs.c.id == active_id))
             ).scalar()
         if active_status in ACTIVE_STATUSES:
             raise HTTPException(
                 status_code=409,
                 detail="A forecast job for this schedule is already in progress.",
+            )
+        # Active job finished before reconciliation ran; clear so claim can proceed.
+        async with get_db() as conn:
+            await conn.execute(
+                sa.update(forecast_schedules)
+                .where(
+                    forecast_schedules.c.id == schedule_id,
+                    forecast_schedules.c.active_job_id == active_id,
+                )
+                .values(active_job_id=None, updated_at=clock.isoformat())
             )
 
     start_d = date.fromisoformat(row["start_date"])
@@ -877,7 +950,19 @@ async def run_schedule_now(
                 ),
             )
 
-    forecast = await _submit_for_schedule(row, target_issue_date=target_date)
+    now_iso = clock.isoformat()
+    claim_token = await _claim_schedule_for_submission(schedule_id, now_iso)
+    if claim_token is None:
+        raise HTTPException(
+            status_code=409,
+            detail="A forecast job for this schedule is already in progress.",
+        )
+    try:
+        forecast = await _submit_for_schedule(row, target_issue_date=target_date)
+    except Exception:
+        await _release_schedule_claim(schedule_id, claim_token, now_iso)
+        raise
+
     cadence = _cadence_from_row(row)
     next_issue = next_issue_date_after(target_date, cadence, end_date=end_d)
     next_due = (
@@ -885,11 +970,13 @@ async def run_schedule_now(
         if next_issue
         else None
     )
-    now_iso = clock.isoformat()
     async with get_db() as conn:
         await conn.execute(
             sa.update(forecast_schedules)
-            .where(forecast_schedules.c.id == schedule_id)
+            .where(
+                forecast_schedules.c.id == schedule_id,
+                forecast_schedules.c.active_job_id == claim_token,
+            )
             .values(
                 active_job_id=forecast.id,
                 last_job_id=forecast.id,
@@ -936,7 +1023,17 @@ async def _reconcile_active_jobs(now_iso: str, summary: SchedulerTickOut) -> Non
         ]
 
     for row in rows:
-        job_id = row["active_job_id"]
+        job_id = str(row["active_job_id"])
+        if job_id.startswith(_CLAIM_PREFIX):
+            # Another process is mid-submission; only clear if the claim went stale.
+            updated_at = row.get("updated_at")
+            if updated_at:
+                age = (
+                    datetime.fromisoformat(now_iso) - datetime.fromisoformat(updated_at)
+                ).total_seconds()
+                if age >= _STALE_CLAIM_SECONDS:
+                    await _release_schedule_claim(row["id"], job_id, now_iso)
+            continue
         async with get_db() as conn:
             job_row = (
                 (
@@ -1017,6 +1114,9 @@ async def _process_due_schedule(
     target_date = catchup.target_date
     result = await probe.check(row["init_source"], target_date, row["init_time"], cache=probe_cache)
     if result.available:
+        claim_token = await _claim_schedule_for_submission(row["id"], now_iso)
+        if claim_token is None:
+            return
         try:
             forecast = await _submit_for_schedule(row, target_issue_date=target_date)
         except Exception as exc:  # noqa: BLE001
@@ -1033,8 +1133,12 @@ async def _process_due_schedule(
             async with get_db() as conn:
                 await conn.execute(
                     sa.update(forecast_schedules)
-                    .where(forecast_schedules.c.id == row["id"])
+                    .where(
+                        forecast_schedules.c.id == row["id"],
+                        forecast_schedules.c.active_job_id == claim_token,
+                    )
                     .values(
+                        active_job_id=None,
                         consecutive_failures=failures,
                         last_error=err_detail,
                         status=new_status,
@@ -1053,7 +1157,10 @@ async def _process_due_schedule(
         async with get_db() as conn:
             await conn.execute(
                 sa.update(forecast_schedules)
-                .where(forecast_schedules.c.id == row["id"])
+                .where(
+                    forecast_schedules.c.id == row["id"],
+                    forecast_schedules.c.active_job_id == claim_token,
+                )
                 .values(
                     active_job_id=forecast.id,
                     last_job_id=forecast.id,

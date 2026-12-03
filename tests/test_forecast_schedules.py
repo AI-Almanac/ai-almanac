@@ -905,3 +905,100 @@ async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncCl
     assert data["lead_day"] == 45
     assert data["resource_estimate"]["gpu_minutes_per_run"] > 0
     assert data["resource_estimate"]["warning"] is not None
+
+
+@pytest.mark.asyncio
+async def test_rename_preserves_pending_past_next_issue_date(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Echoing unchanged cadence/end_date on a rename must not skip a pending past issue date."""
+    _stub_basis(monkeypatch)
+    monkeypatch.setattr(
+        schedule_service, "_now_utc", lambda: datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
+    )
+    created = await client.post(
+        "/forecast-schedules",
+        json={
+            "name": "Pending Watch",
+            "models": ["src-fuxi"],
+            "cadence_kind": "daily",
+            "lead_day": 30,
+            "start_date": "2026-05-10",
+            "end_date": "2026-05-31",
+        },
+    )
+    assert created.status_code == 201
+    sched = created.json()
+    assert sched["next_issue_date"] == "2026-05-10"
+    orig_due = sched["next_due_at"]
+
+    # Advance clock to May 14 while May 10 is still pending/waiting, then rename while echoing
+    # the unchanged cadence_kind, lead_day, and end_date (as ScheduleDetail.svelte does).
+    monkeypatch.setattr(
+        schedule_service, "_now_utc", lambda: datetime(2026, 5, 14, 12, 0, tzinfo=UTC)
+    )
+    patched = await client.patch(
+        f"/forecast-schedules/{sched['id']}",
+        json={
+            "name": "Renamed Pending Watch",
+            "cadence_kind": "daily",
+            "lead_day": 30,
+            "end_date": "2026-05-31",
+        },
+    )
+    assert patched.status_code == 200
+    updated = patched.json()
+    assert updated["name"] == "Renamed Pending Watch"
+    assert updated["next_issue_date"] == "2026-05-10"
+    assert updated["next_due_at"] == orig_due
+
+
+@pytest.mark.asyncio
+async def test_concurrent_tick_and_run_now_submit_once(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Atomic DB row claiming prevents double submission across concurrent ticks / run-now."""
+    import asyncio
+
+    _stub_basis(monkeypatch)
+    submitted = _stub_forecast_submission(monkeypatch)
+
+    created = await client.post(
+        "/forecast-schedules",
+        json={
+            "name": "Race Test",
+            "models": ["src-fuxi"],
+            "cadence_kind": "daily",
+            "start_date": "2026-05-14",
+            "end_date": "2026-05-20",
+        },
+    )
+    assert created.status_code == 201
+    sid = created.json()["id"]
+
+    # Simulate two independent workers (bypassing in-process _TICK_LOCK) reading the same due row
+    # and calling _process_due_schedule concurrently.
+    async with get_db() as conn:
+        row = dict(
+            (
+                await conn.execute(
+                    sa.select(forecast_schedules).where(forecast_schedules.c.id == sid)
+                )
+            )
+            .mappings()
+            .fetchone()
+        )
+
+    clock = datetime(2026, 5, 14, 6, 0, tzinfo=UTC)
+    s1 = schedule_service.SchedulerTickOut()
+    s2 = schedule_service.SchedulerTickOut()
+    await asyncio.gather(
+        schedule_service._process_due_schedule(
+            dict(row), clock=clock, probe=_StaticProbe(available=True), probe_cache={}, summary=s1
+        ),
+        schedule_service._process_due_schedule(
+            dict(row), clock=clock, probe=_StaticProbe(available=True), probe_cache={}, summary=s2
+        ),
+    )
+    assert s1.triggered + s2.triggered == 1
+    assert len(submitted) == 1

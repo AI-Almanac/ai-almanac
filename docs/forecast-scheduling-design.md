@@ -35,7 +35,7 @@ Exposed to the SPA via `GET /config/capabilities` as `forecast_scheduling: bool`
 
 ## Data Model
 
-Migration `0032_forecast_schedules.py` (additive-only, `down_revision = "0031"`):
+Migration `0034_forecast_schedules.py` (additive-only, `down_revision = "0033"`):
 
 ### Table: `forecast_schedules`
 
@@ -114,7 +114,7 @@ Executed every **5 minutes** (configurable via `forecast_scheduler_interval_seco
 
 ### Deployment Wiring
 - **Personal / DGX Spark**: An `asyncio` loop started in FastAPI's `lifespan` alongside `_job_reconciler_loop` (when scheduling is enabled).
-- **Shared / Cloud Run**: `POST /api/internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user, invoked by Cloud Scheduler.
+- **Shared / Cloud Run**: `POST /internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user, invoked by Cloud Scheduler (Terraform Cloud Scheduler wiring is a follow-up for shared deploys).
 
 ---
 

@@ -870,6 +870,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/forecast-schedules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Forecast Schedule */
+        post: operations["preview_forecast_schedule_forecast_schedules_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/forecast-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Forecast Schedules */
+        get: operations["list_forecast_schedules_forecast_schedules_get"];
+        put?: never;
+        /** Create Forecast Schedule */
+        post: operations["create_forecast_schedule_forecast_schedules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/forecast-schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Forecast Schedule */
+        get: operations["get_forecast_schedule_forecast_schedules__schedule_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Forecast Schedule */
+        delete: operations["delete_forecast_schedule_forecast_schedules__schedule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Forecast Schedule */
+        patch: operations["update_forecast_schedule_forecast_schedules__schedule_id__patch"];
+        trace?: never;
+    };
+    "/forecast-schedules/{schedule_id}/run-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Forecast Schedule Now */
+        post: operations["run_forecast_schedule_now_forecast_schedules__schedule_id__run_now_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/scheduler/tick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Scheduler Tick */
+        post: operations["trigger_scheduler_tick_internal_scheduler_tick_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/forecasts": {
         parameters: {
             query?: never;
@@ -5017,6 +5105,29 @@ export interface components {
              */
             title: string | null;
         };
+        /**
+         * ResourceEstimate
+         * @description Upfront GPU resource estimate and warning for a schedule.
+         */
+        ResourceEstimate: {
+            /** Gpu Minutes Per Run */
+            gpu_minutes_per_run: number;
+            /** Runs Per Week */
+            runs_per_week: number;
+            /** Gpu Hours Per Week */
+            gpu_hours_per_week: number;
+            /** Remaining Runs */
+            remaining_runs?: number | null;
+            /** Total Gpu Hours */
+            total_gpu_hours?: number | null;
+            /**
+             * Is Heavy
+             * @default false
+             */
+            is_heavy: boolean;
+            /** Warning */
+            warning?: string | null;
+        };
         /** ResultFile */
         ResultFile: {
             /** Name */
@@ -5257,6 +5368,19 @@ export interface components {
             /** Model */
             model: string | null;
         };
+        /** RunNowOut */
+        RunNowOut: {
+            schedule: components["schemas"]["ScheduleOut"];
+            forecast: components["schemas"]["ForecastOut"];
+        };
+        /** RunNowRequest */
+        RunNowRequest: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
         /**
          * RunScope
          * @description What tells a run from its neighbours; each part is null when its settings do not say.
@@ -5266,6 +5390,329 @@ export interface components {
             place: string | null;
             years: components["schemas"]["Span"] | null;
             lead_days: components["schemas"]["Span"] | null;
+        };
+        /** ScheduleCreateRequest */
+        ScheduleCreateRequest: {
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Init Time */
+            init_time?: string | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            params?: components["schemas"]["ForecastParams"] | null;
+            /** Name */
+            name?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+        };
+        /** ScheduleDetailOut */
+        ScheduleDetailOut: {
+            /** Id */
+            id: string;
+            /** User Id */
+            user_id: string;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "completed" | "failed" | "paused";
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            /** Init Source */
+            init_source: string;
+            /** Init Time */
+            init_time: string;
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Season Window */
+            season_window?: {
+                [key: string]: unknown;
+            } | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Next Issue Date */
+            next_issue_date?: string | null;
+            /** Next Due At */
+            next_due_at?: string | null;
+            /** Active Job Id */
+            active_job_id?: string | null;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            /** Last Run Issue Date */
+            last_run_issue_date?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Waiting Reason */
+            waiting_reason?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            resource_estimate?: components["schemas"]["ResourceEstimate"] | null;
+            /**
+             * Recent Runs
+             * @default []
+             */
+            recent_runs: components["schemas"]["ScheduleRunSummary"][];
+        };
+        /** ScheduleOut */
+        ScheduleOut: {
+            /** Id */
+            id: string;
+            /** User Id */
+            user_id: string;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "completed" | "failed" | "paused";
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            /** Init Source */
+            init_source: string;
+            /** Init Time */
+            init_time: string;
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Season Window */
+            season_window?: {
+                [key: string]: unknown;
+            } | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Next Issue Date */
+            next_issue_date?: string | null;
+            /** Next Due At */
+            next_due_at?: string | null;
+            /** Active Job Id */
+            active_job_id?: string | null;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            /** Last Run Issue Date */
+            last_run_issue_date?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Waiting Reason */
+            waiting_reason?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            resource_estimate?: components["schemas"]["ResourceEstimate"] | null;
+        };
+        /** SchedulePreviewOut */
+        SchedulePreviewOut: {
+            /** Is Blend */
+            is_blend: boolean;
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /**
+             * Init Time
+             * @enum {string}
+             */
+            init_time: "00" | "12";
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** First Issue Date */
+            first_issue_date?: string | null;
+            /** First Due At */
+            first_due_at?: string | null;
+            resource_estimate: components["schemas"]["ResourceEstimate"];
+        };
+        /** SchedulePreviewRequest */
+        SchedulePreviewRequest: {
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Init Time */
+            init_time?: string | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            params?: components["schemas"]["ForecastParams"] | null;
+        };
+        /** ScheduleRunSummary */
+        ScheduleRunSummary: {
+            /** Job Id */
+            job_id: string;
+            /** Status */
+            status: string;
+            /** Created At */
+            created_at: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** ScheduleUpdateRequest */
+        ScheduleUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Status */
+            status?: ("active" | "paused") | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            /** End Date */
+            end_date?: string | null;
+            /**
+             * Clear End Date
+             * @default false
+             */
+            clear_end_date: boolean;
+        };
+        /** SchedulerTickOut */
+        SchedulerTickOut: {
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Triggered
+             * @default 0
+             */
+            triggered: number;
+            /**
+             * Waiting
+             * @default 0
+             */
+            waiting: number;
+            /**
+             * Completed
+             * @default 0
+             */
+            completed: number;
+            /**
+             * Paused
+             * @default 0
+             */
+            paused: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
         };
         /** SeasonSummary */
         SeasonSummary: {
@@ -7822,6 +8269,253 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_forecast_schedule_forecast_schedules_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_forecast_schedules_forecast_schedules_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_forecast_schedule_forecast_schedules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_forecast_schedule_forecast_schedules__schedule_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_forecast_schedule_forecast_schedules__schedule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_forecast_schedule_forecast_schedules__schedule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_forecast_schedule_now_forecast_schedules__schedule_id__run_now_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunNowRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunNowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_scheduler_tick_internal_scheduler_tick_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulerTickOut"];
                 };
             };
         };

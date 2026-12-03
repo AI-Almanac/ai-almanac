@@ -288,7 +288,7 @@ follow_ups = sa.Table(
     sa.Column("completed_at", sa.Text()),
 )
 
-# Automatic, season-aware forecast schedules (migration 0032).
+# Automatic, season-aware forecast schedules (migration 0034).
 forecast_schedules = sa.Table(
     "forecast_schedules",
     metadata,
