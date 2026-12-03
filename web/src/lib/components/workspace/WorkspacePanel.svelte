@@ -16,7 +16,7 @@
 		jobs: WorkspaceJob[];
 		/** Where the workspace works; a new run with nothing else to start from starts there. */
 		area?: FocusAreaValue | null;
-		/** The workspace's season; seeds onset dates for a new blend. */
+		/** The workspace's season; seeds onset dates for a new blend and schedule dates. */
 		season?: SeasonWindow | null;
 		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
 		workspacePlace?: string | null;
@@ -50,7 +50,13 @@
 		{:else if request.panel === 'blend_setup'}
 			<NewBlendPanel {jobs} {area} {season} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'forecast_setup'}
-			<NewForecastPanel {jobs} draft={request.draft} {onStarted} onCancel={onClose} />
+			<NewForecastPanel
+				{jobs}
+				draft={request.draft}
+				seasonWindow={season}
+				{onStarted}
+				onCancel={onClose}
+			/>
 		{:else}
 			<RunPicker load={loadAddableJobs} {workspacePlace} onAdd={onAddExisting} {onClose} />
 		{/if}

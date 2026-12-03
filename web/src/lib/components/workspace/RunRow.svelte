@@ -1,16 +1,20 @@
 <script lang="ts">
+	import type { ForecastScheduleOut } from '$lib/api';
+	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
 	import type { RunProduct } from '$lib/workspace/products';
 	import { runHeadline, runView } from '$lib/workspace/runs';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
 
 	interface Props {
 		product: RunProduct;
+		/** The schedule keeping this forecast up to date, shown in place of the plain row. */
+		schedule?: ForecastScheduleOut | null;
 		onOpen: (product: RunProduct) => void;
 		/** Whether the stage is showing this run. */
 		selected?: boolean;
 	}
 
-	let { product, onOpen, selected = false }: Props = $props();
+	let { product, schedule = null, onOpen, selected = false }: Props = $props();
 
 	const view = $derived(runView(product.run));
 	const headline = $derived(runHeadline(product.run));
@@ -19,22 +23,33 @@
 	);
 </script>
 
-<li class="run" class:selected>
-	<button
-		type="button"
-		class="open"
-		title={openLabel}
-		aria-current={selected ? 'true' : undefined}
-		onclick={() => onOpen(product)}
-	>
-		<span class="title">{product.label}</span>
-		{#if product.context}<span class="context">{product.context}</span>{/if}
-		{#if headline}<span class="headline">{headline}</span>{/if}
-	</button>
-	<RunStatusIndicator run={product.run} quiet />
-</li>
+{#if schedule}
+	<li class="scheduled">
+		<ScheduleCard {schedule} compact {selected} onSelect={() => onOpen(product)}>
+			{#snippet title()}{product.label}{/snippet}
+		</ScheduleCard>
+	</li>
+{:else}
+	<li class="run" class:selected>
+		<button
+			type="button"
+			class="open"
+			title={openLabel}
+			aria-current={selected ? 'true' : undefined}
+			onclick={() => onOpen(product)}
+		>
+			<span class="title">{product.label}</span>
+			{#if product.context}<span class="context">{product.context}</span>{/if}
+			{#if headline}<span class="headline">{headline}</span>{/if}
+		</button>
+		<RunStatusIndicator run={product.run} quiet />
+	</li>
+{/if}
 
 <style>
+	.scheduled {
+		padding: 0.15rem 0;
+	}
 	.run {
 		display: flex;
 		align-items: center;

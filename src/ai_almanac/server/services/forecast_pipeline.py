@@ -73,6 +73,28 @@ INIT_SOURCES: dict[str, dict[str, str]] = {
 }
 
 
+@dataclass(frozen=True)
+class InitDataFeed:
+    """Where an init source publishes a day's 00Z analysis (``{ymd}`` is the
+    issue date as YYYYMMDD), and how many hours after 00Z it usually lands."""
+
+    url_template: str
+    publish_delay_hours: int
+
+
+# Keyed like INIT_SOURCES: the file a forecast scheduler checks for before
+# starting a rollout from that source.
+INIT_DATA_FEEDS: dict[str, InitDataFeed] = {
+    "gfs": InitDataFeed(
+        "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{ymd}/00/atmos/gfs.t00z.pgrb2.0p25.f000", 4
+    ),
+    "ifs": InitDataFeed(
+        "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{ymd}/00z/ifs/0p25/oper/{ymd}000000-0h-oper-fc.grib2",
+        6,
+    ),
+}
+
+
 def resolve_data_source(init_source: str):
     """Map an init-source name to its earth2studio data source object.
 

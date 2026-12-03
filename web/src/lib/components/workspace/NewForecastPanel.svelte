@@ -8,6 +8,7 @@
 		type ForecastModel,
 		type InitSource
 	} from '$lib/api';
+	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import { failureOf, settled } from '$lib/api/core';
 	import type { WorkspaceJob } from '$lib/api/workspaces';
 	import ForecastForm from '$lib/components/forecast-setup/ForecastForm.svelte';
@@ -20,12 +21,14 @@
 		jobs: WorkspaceJob[];
 		/** A setup something supplied; its blend takes the place of the workspace's newest. */
 		draft?: ForecastDraft;
+		/** The workspace season, which a new schedule's dates start from. */
+		seasonWindow?: SeasonWindow | null;
 		/** The forecast has been submitted; resolves once it is in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
 		onCancel: () => void;
 	}
 
-	let { jobs, draft, onStarted, onCancel }: Props = $props();
+	let { jobs, draft, seasonWindow = null, onStarted, onCancel }: Props = $props();
 
 	let blends = $state<Blend[]>([]);
 	let forecastModels = $state<ForecastModel[]>([]);
@@ -92,22 +95,16 @@
 	}
 </script>
 
-<SetupPanel
-	title="New forecast"
-	note="Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights."
-	{error}
-	loading={!loaded}
-	{loadFailure}
-	onRetry={retry}
-	{onCancel}
->
+<SetupPanel title="New forecast" {error} loading={!loaded} {loadFailure} onRetry={retry} {onCancel}>
 	<ForecastForm
 		{blends}
 		{forecastModels}
 		{initSources}
 		{startBlendId}
 		startModelNames={draft?.models}
+		defaultSeasonWindow={seasonWindow}
 		onSubmitted={submitted}
+		onScheduleCreated={onCancel}
 		onRefresh={refreshChoices}
 		{onCancel}
 	/>

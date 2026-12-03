@@ -30,6 +30,8 @@
 	import DeleteRun from './DeleteRun.svelte';
 	import RunDetail from './RunDetail.svelte';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
+	import ScheduleDetail from './ScheduleDetail.svelte';
+	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 
 	interface Props {
 		workspace: WorkspaceDetail;
@@ -110,6 +112,12 @@
 			: view.kind === 'overview'
 				? defaultRun(results.runs)
 				: null
+	);
+	const scheduling = useScheduling();
+	const openSchedule = $derived(
+		view.kind === 'schedule'
+			? (scheduling.schedules.find((s) => s.id === view.scheduleId) ?? null)
+			: null
 	);
 	const updatable = $derived(
 		openRun?.jobs.some((job) => job.id === forecastUpdate?.jobId) ? forecastUpdate : undefined
@@ -229,15 +237,32 @@
 				{#if updateError}<p class="error update-feedback" role="alert">{updateError}</p>{/if}
 			</div>
 		</header>
+	{:else if openSchedule}
+		<header class="canvas-head">
+			<div class="run-heading">
+				<div class="run-name">
+					<p class="eyebrow">Scheduled forecast</p>
+					<h2>{openSchedule.name}</h2>
+				</div>
+			</div>
+		</header>
 	{/if}
 
 	{#if downloadError}<p class="error">{downloadError}</p>{/if}
 
 	<div class="canvas-body">
+		{#if openSchedule}
+			{#key openSchedule.id}
+				<ScheduleDetail
+					schedule={openSchedule}
+					onDeleted={() => onNavigate({ kind: 'overview' })}
+				/>
+			{/key}
+		{/if}
 		<!-- One view per product: nothing chosen for one run carries to the next. The views
 		     not on show stay in place, unpainted and out of reach. -->
 		{#each kept as entry (entry.key)}
-			{@const onShow = entry.key === targetKey}
+			{@const onShow = !openSchedule && entry.key === targetKey}
 			<div class="kept-view" class:away={!onShow} inert={!onShow}>
 				{#if entry.kind === 'run'}
 					{@const run = runNamed(entry.runKey)}
@@ -246,6 +271,7 @@
 							{run}
 							workspaceId={workspace.id}
 							initialWindow={entry.window}
+							headerUpdateJobId={forecastUpdate?.jobId}
 							onOpenFile={(file) => showFile(file, run)}
 							onDownload={download}
 							{onRenameFile}
@@ -268,7 +294,7 @@
 				{/if}
 			</div>
 		{/each}
-		{#if !target}
+		{#if !openSchedule && !target}
 			{#if view.kind === 'overview'}
 				<p class="empty">
 					Nothing here yet. Benchmarks, blends, forecasts and analyses show up here as they are

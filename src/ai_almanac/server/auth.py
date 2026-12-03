@@ -23,6 +23,7 @@ effectively public if the app is directly reachable.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import time
 from collections import OrderedDict
@@ -360,6 +361,25 @@ async def require_forecasting() -> None:
     from all users."""
     if not settings.enable_forecasting:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+
+async def require_forecast_scheduling(
+    user: Annotated[AuthenticatedUser, Depends(require_user)],
+) -> AuthenticatedUser:
+    """Gate forecast schedules on their audience setting, reads included: outside
+    the audience the whole surface answers 404, as if it were not there."""
+    if not settings.forecast_scheduling_allowed(user.is_admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return user
+
+
+async def require_scheduler_tick(request: Request) -> None:
+    """Admit the configured scheduler bearer token (Cloud Scheduler) or an admin."""
+    expected = settings.scheduler_tick_token.strip()
+    token = _bearer_token(request.headers)
+    if expected and token and hmac.compare_digest(token.encode(), expected.encode()):
+        return
+    await require_admin(await require_user(request))
 
 
 async def require_assistant_comparisons(

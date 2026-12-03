@@ -68,7 +68,11 @@ async def capabilities(user: CurrentUser) -> dict[str, bool]:
     else:
         chat = llm_is_configured()
     # Whether new blends train the day-level blend, so the blend form offers its settings.
-    return {"chat": chat, "day_level_blend": settings.enable_day_level_blend}
+    return {
+        "chat": chat,
+        "day_level_blend": settings.enable_day_level_blend,
+        "forecast_scheduling": settings.forecast_scheduling_allowed(user.is_admin),
+    }
 
 
 # Mounted at the root path (not under /config/) so the SPA's `<script

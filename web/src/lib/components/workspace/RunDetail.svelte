@@ -2,6 +2,10 @@
 	import { untrack } from 'svelte';
 	import { failureMessage, getJob, type Job, type WorkspaceArtifact } from '$lib/api';
 	import AllMetricsPanel from '$lib/components/AllMetricsPanel.svelte';
+	import EnableAutoUpdates from '$lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
+	import { scheduleForJobs } from '$lib/components/forecast-setup/schedule-helpers';
+	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
 	import BlendResults from '$lib/components/blend/BlendResults.svelte';
 	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
@@ -44,10 +48,22 @@
 		onRetryRun?: (run: Run) => void | Promise<void>;
 		/** The lead-time window the skill maps open on, e.g. from a metrics file. */
 		initialWindow?: string;
+		/** The forecast the stage header already offers to update, so its schedule card does not repeat it. */
+		headerUpdateJobId?: string;
 	}
 
-	let { run, workspaceId, onOpenFile, onDownload, onRenameFile, onRetryRun, initialWindow }: Props =
-		$props();
+	let {
+		run,
+		workspaceId,
+		onOpenFile,
+		onDownload,
+		onRenameFile,
+		onRetryRun,
+		initialWindow,
+		headerUpdateJobId
+	}: Props = $props();
+
+	const scheduling = useScheduling();
 
 	let benchmarkView = $state('models');
 	// Skill by zone is worked out for a workspace, so a run shown outside one has no such view.
@@ -69,7 +85,10 @@
 			.join(',')
 	);
 	const finishedBlends = $derived(finishedJobs(run, 'blend'));
-	const finishedForecasts = $derived(finishedJobs(run, 'forecast'));
+	// Raw forecasts have no onset map yet, but still show their schedule; their season files are listed below.
+	const completedForecasts = $derived(
+		run.jobs.filter((job) => jobKind(job) === 'forecast' && job.status === 'complete')
+	);
 
 	function blendSummaryReady(jobId: string): boolean {
 		return run.files.some(
@@ -160,15 +179,25 @@
 			</div>
 		{/if}
 
-		{#each finishedForecasts as job (job.id)}
-			<div class="viewer forecast-map">
-				<BlendForecastMap
-					jobId={job.id}
-					regionId={job.region_id ?? null}
-					initialView={BLEND_STAGE_VIEW}
-					exportContext={areaExport(job)}
-				/>
-			</div>
+		{#each completedForecasts as job (job.id)}
+			{@const attachedSchedule = scheduling.enabled
+				? scheduleForJobs(scheduling.schedules, [job.id])
+				: null}
+			{#if job.blended}
+				<div class="viewer forecast-map">
+					<BlendForecastMap
+						jobId={job.id}
+						regionId={job.region_id ?? null}
+						initialView={BLEND_STAGE_VIEW}
+						exportContext={areaExport(job)}
+					/>
+				</div>
+			{/if}
+			{#if attachedSchedule}
+				<ScheduleCard schedule={attachedSchedule} showUpdate={job.id !== headerUpdateJobId} />
+			{:else if scheduling.enabled}
+				<EnableAutoUpdates sourceForecastId={job.id} />
+			{/if}
 		{/each}
 
 		{#each finishedBlends as job (job.id)}

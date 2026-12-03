@@ -33,6 +33,7 @@ from ai_almanac.server.routers import (
     data_sources,
     datasets,
     feedback,
+    forecast_schedules,
     forecasts,
     fs,
     jobs,
@@ -136,6 +137,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_job_reconciler_loop()),
         asyncio.create_task(_output_recording_loop()),
     ]
+    if settings.deployment_mode == "personal":
+        loops.append(asyncio.create_task(_forecast_scheduler_loop()))
     try:
         yield
     finally:
@@ -304,6 +307,18 @@ async def _job_reconciler_loop() -> None:
         await asyncio.sleep(5)
         await _reconcile_jobs()
         await _run_background_step("llm_idle_sleep", _local_llm_idle_sleep)
+
+
+async def _forecast_scheduler_loop() -> None:
+    from ai_almanac.server.services.forecast_schedules import run_scheduler_tick
+
+    while True:
+        interval = max(10, settings.forecast_scheduler_interval_seconds)
+        await asyncio.sleep(interval)
+        # A personal install's operator is an admin, the one user it schedules for.
+        if not settings.forecast_scheduling_allowed(is_admin=True):
+            continue
+        await _run_background_step("forecast_scheduler", run_scheduler_tick)
 
 
 async def _output_recording_loop() -> None:
@@ -573,6 +588,8 @@ app.include_router(config.root_router)
 app.include_router(data_sources.router)
 app.include_router(datasets.router)
 app.include_router(feedback.router)
+app.include_router(forecast_schedules.router)
+app.include_router(forecast_schedules.internal_router)
 app.include_router(forecasts.router)
 app.include_router(fs.router)
 app.include_router(jobs.router)

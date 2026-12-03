@@ -64,6 +64,7 @@
 	import { canUpdateForecast, updateForecastPrompt } from '$lib/workspace/summary';
 	import { WorkspaceLayout } from '$lib/workspace/workspace-layout.svelte';
 	import { WorkspaceSession } from '$lib/workspace/workspace-session.svelte';
+	import { provideScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import { assistantLimits, PRODUCTS_LIMITS } from '$lib/workspace/zones';
 
 	const id = $derived($page.params.id ?? '');
@@ -165,6 +166,19 @@
 		getCapabilities()
 			.then((caps) => (chatAvailable = caps.chat))
 			.catch(() => (chatAvailable = false));
+	});
+
+	provideScheduling({
+		get enabled() {
+			return session.schedulingEnabled;
+		},
+		get schedules() {
+			return session.schedules;
+		},
+		get workspaceId() {
+			return session.id;
+		},
+		refresh: () => session.refreshSchedules()
 	});
 
 	// The stage follows new work until something is opened by hand.
@@ -384,15 +398,18 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0 || hiddenProducts.length > 0}
+				{#if products.length > 0 || hiddenProducts.length > 0 || session.schedules.length > 0}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList
 								bind:this={productsList}
 								{groups}
 								{shownKey}
+								selectedScheduleId={shown.kind === 'schedule' ? shown.scheduleId : null}
 								openAt={layout.productsOpenAt}
 								onOpen={openProduct}
+								onOpenSchedule={(schedule) =>
+									navigate({ kind: 'schedule', scheduleId: schedule.id })}
 								onCollapse={() => toggleProducts(false)}
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameAnalysis={(turnId, title) => session.renameAnalysis(turnId, title)}
@@ -402,6 +419,7 @@
 								onRefresh={() => {
 									session.refresh();
 									session.refreshSummary();
+									void session.refreshSchedules();
 								}}
 								{newRun}
 							/>

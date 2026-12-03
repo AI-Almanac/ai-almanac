@@ -212,6 +212,11 @@ _FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
                 "Workspaces",
                 "Who can open workspaces, where runs, forecasts and analyses sit together with the assistant. 'admins' keeps them to admins until they are ready for everyone",
             ),
+            (
+                "forecast_scheduling_audience",
+                "Scheduled forecasts",
+                "Who can set forecasts to update automatically as new initialization data is published. 'admins' keeps them to admins until they are ready for everyone",
+            ),
         ],
     ),
     (

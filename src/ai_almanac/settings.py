@@ -262,6 +262,12 @@ class Settings(BaseSettings):
     # still turn it off from the Settings page (e.g. an install with no
     # GPU/Modal infra configured).
     enable_forecasting: bool = True
+    # Scheduled forecasts, updated as new initialization data is published. "admins"
+    # by default like workspaces: a personal install's operator is an admin and gets
+    # them, while a shared deployment keeps them to admins. Needs enable_forecasting.
+    forecast_scheduling_audience: Audience = "admins"
+    forecast_scheduler_interval_seconds: int = 300
+    scheduler_tick_token: str = ""
     # The day-level blend: every blend also trains a model of onset by day, and
     # forecasts offer daily onset chances. Off by default, unlike the convention
     # above: it adds cross-validation time to every blend that has not yet been
@@ -310,6 +316,11 @@ class Settings(BaseSettings):
 
     def workspaces_allowed(self, is_admin: bool) -> bool:
         return audience_allows(self.workspaces_audience, is_admin)
+
+    def forecast_scheduling_allowed(self, is_admin: bool) -> bool:
+        return self.enable_forecasting and audience_allows(
+            self.forecast_scheduling_audience, is_admin
+        )
 
     def resolve_database_url(self) -> str:
         # Local import: settings is also imported inside the forecast envs
@@ -407,6 +418,7 @@ SENSITIVE_FIELDS: frozenset[str] = frozenset(
         "db_password",
         "globus_client_secret",
         "serve_access_token",
+        "scheduler_tick_token",
     }
 )
 
