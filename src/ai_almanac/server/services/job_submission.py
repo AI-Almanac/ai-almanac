@@ -978,7 +978,10 @@ def blend_row_to_out(
 
 
 async def _resolve_model_source(model_id: str, user_id: str) -> dict:
-    source = await data_source_service.get_source(model_id)
+    return _checked_model_source(await data_source_service.get_source(model_id), model_id, user_id)
+
+
+def _checked_model_source(source: dict | None, model_id: str, user_id: str) -> dict:
     if not source or source["kind"] != "model":
         raise HTTPException(status_code=400, detail=f"Unknown model: {model_id!r}")
     if not data_source_service.visible_to(source, user_id):
@@ -1251,7 +1254,7 @@ def plan_live_season(
     try:
         inputs = {
             name: (
-                _member_forecast_model(name, sources_by_name.get(name) or {}, registry),
+                member_forecast_model(name, sources_by_name.get(name) or {}, registry),
                 ArchiveLayout.parse((sources_by_name.get(name) or {}).get("metadata") or {}),
             )
             for name in members
@@ -1278,7 +1281,7 @@ def plan_live_season(
         raise HTTPException(status_code=409, detail=f"This forecast can't run: {exc}") from exc
 
 
-def _member_forecast_model(member: str, source: dict, registry: dict) -> ForecastModel:
+def member_forecast_model(member: str, source: dict, registry: dict) -> ForecastModel:
     entry = forecast_model_by_id(registry, linked_forecast_model_id(source))
     if entry is None:
         raise PlanError(f"{member} isn't linked to a live forecast model")
@@ -1584,12 +1587,11 @@ def _score_through(blend_config: dict, window: SeasonWindow) -> None:
 
 
 async def _resolve_forecast_model_source(model_id: str, user_id: str) -> dict:
-    """Resolve either a registered model data source or a packaged live forecast model id."""
+    """A registered model data source, or a packaged live model named by its id:
+    a raw rollout needs no archive."""
     source = await data_source_service.get_source(model_id)
-    if source is not None:
-        return await _resolve_model_source(model_id, user_id)
     entry = forecast_model_by_id(get_packaged_forecast_models(), model_id)
-    if entry is not None:
+    if source is None and entry is not None:
         return {
             "id": entry["id"],
             "name": entry.get("display_name") or entry["id"],
@@ -1597,7 +1599,7 @@ async def _resolve_forecast_model_source(model_id: str, user_id: str) -> dict:
             "status": "ready",
             "metadata": {"forecast_model_id": entry["id"]},
         }
-    raise HTTPException(status_code=400, detail=f"Unknown model: {model_id!r}")
+    return _checked_model_source(source, model_id, user_id)
 
 
 async def _models_basis(body: ForecastCreate, source_ids: list[str], user_id: str) -> ForecastBasis:
@@ -1630,7 +1632,7 @@ async def build_forecast_job(
     user_id: str,
     *,
     today: date | None = None,
-    lead_day: int | None = None,
+    lead_day: int = CANONICAL_LEAD_DAY,
     issue_dates_override: tuple[date, ...] | None = None,
     schedule_id: str | None = None,
 ) -> ForecastJob:
@@ -1664,7 +1666,7 @@ async def build_forecast_job(
         season,
         body.params,
         today=effective_today,
-        lead_day=lead_day if lead_day is not None else CANONICAL_LEAD_DAY,
+        lead_day=lead_day,
         issue_dates_override=issue_dates_override,
     )
 
@@ -1839,6 +1841,19 @@ async def refresh_forecast_for_user(
     anyway, for what the comparison can't see — a scoring fix in a deploy, or a
     rebuilt trajectory cache.
     """
+    row = await readable_forecast(forecast_id, user_id)
+    cfg = json.loads(row["config_json"] or "{}")
+    job = await build_forecast_job(saved_forecast_request(cfg, row["run_id"]), user_id)
+    if not force and row["status"] == "complete" and scores_same_inputs(job.config, cfg):
+        return ForecastRefreshOut(forecast=forecast_row_to_out(row, user_id), up_to_date=True)
+    return ForecastRefreshOut(
+        forecast=await submit_forecast_job(job, user_id, attribution=attribution),
+        up_to_date=False,
+    )
+
+
+async def readable_forecast(forecast_id: str, user_id: str) -> dict:
+    """A forecast job the user owns, or one shared with everyone."""
     async with get_db() as conn:
         row = (
             (
@@ -1853,18 +1868,10 @@ async def refresh_forecast_for_user(
         row["user_id"] != user_id and (row["visibility"] or "private") not in ("shared", "example")
     ):
         raise HTTPException(status_code=404, detail=f"Unknown forecast: {forecast_id!r}")
-
-    cfg = json.loads(row["config_json"] or "{}")
-    job = await build_forecast_job(_saved_forecast_request(cfg, row["run_id"]), user_id)
-    if not force and row["status"] == "complete" and scores_same_inputs(job.config, cfg):
-        return ForecastRefreshOut(forecast=forecast_row_to_out(dict(row), user_id), up_to_date=True)
-    return ForecastRefreshOut(
-        forecast=await submit_forecast_job(job, user_id, attribution=attribution),
-        up_to_date=False,
-    )
+    return dict(row)
 
 
-def _saved_forecast_request(cfg: dict, run_id: str | None) -> ForecastCreate:
+def saved_forecast_request(cfg: dict, run_id: str | None) -> ForecastCreate:
     """The request a stored forecast replays: the same blend or models, settings
     and season window, on the season _replayed_season_year picks."""
     params = _saved_forecast_params(cfg)

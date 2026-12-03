@@ -5403,8 +5403,6 @@ export interface components {
             forecast_model_ids?: string[] | null;
             /** Init Source */
             init_source?: string | null;
-            /** Init Time */
-            init_time?: string | null;
             /** Cadence Kind */
             cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
             /** Cadence Weekdays */
@@ -5426,6 +5424,23 @@ export interface components {
         };
         /** ScheduleDetailOut */
         ScheduleDetailOut: {
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
             /** Id */
             id: string;
             /** User Id */
@@ -5438,38 +5453,19 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "completed" | "failed" | "paused";
+            status: "active" | "completed" | "paused";
             /** Source Forecast Id */
             source_forecast_id?: string | null;
             /** Blend Id */
             blend_id?: string | null;
             /** Model Source Ids */
             model_source_ids?: string[] | null;
-            /** Init Source */
-            init_source: string;
-            /** Init Time */
-            init_time: string;
-            /**
-             * Cadence Kind
-             * @enum {string}
-             */
-            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
-            /** Cadence Weekdays */
-            cadence_weekdays: number[];
-            /** Cadence Description */
-            cadence_description: string;
-            /** Lead Day */
-            lead_day: number;
             /** Season Window */
             season_window?: {
                 [key: string]: unknown;
             } | null;
             /** Season Year */
             season_year?: number | null;
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date?: string | null;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -5506,10 +5502,27 @@ export interface components {
              * Recent Runs
              * @default []
              */
-            recent_runs: components["schemas"]["ScheduleRunSummary"][];
+            recent_runs: components["schemas"]["ForecastOut"][];
         };
         /** ScheduleOut */
         ScheduleOut: {
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
             /** Id */
             id: string;
             /** User Id */
@@ -5522,38 +5535,19 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "completed" | "failed" | "paused";
+            status: "active" | "completed" | "paused";
             /** Source Forecast Id */
             source_forecast_id?: string | null;
             /** Blend Id */
             blend_id?: string | null;
             /** Model Source Ids */
             model_source_ids?: string[] | null;
-            /** Init Source */
-            init_source: string;
-            /** Init Time */
-            init_time: string;
-            /**
-             * Cadence Kind
-             * @enum {string}
-             */
-            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
-            /** Cadence Weekdays */
-            cadence_weekdays: number[];
-            /** Cadence Description */
-            cadence_description: string;
-            /** Lead Day */
-            lead_day: number;
             /** Season Window */
             season_window?: {
                 [key: string]: unknown;
             } | null;
             /** Season Year */
             season_year?: number | null;
-            /** Start Date */
-            start_date: string;
-            /** End Date */
-            end_date?: string | null;
             /** Params */
             params: {
                 [key: string]: unknown;
@@ -5589,8 +5583,6 @@ export interface components {
         };
         /** SchedulePreviewOut */
         SchedulePreviewOut: {
-            /** Is Blend */
-            is_blend: boolean;
             /**
              * Cadence Kind
              * @enum {string}
@@ -5604,15 +5596,12 @@ export interface components {
             lead_day: number;
             /** Init Source */
             init_source: string;
-            /**
-             * Init Time
-             * @enum {string}
-             */
-            init_time: "00" | "12";
             /** Start Date */
             start_date: string;
             /** End Date */
             end_date?: string | null;
+            /** Is Blend */
+            is_blend: boolean;
             /** First Issue Date */
             first_issue_date?: string | null;
             /** First Due At */
@@ -5631,8 +5620,6 @@ export interface components {
             forecast_model_ids?: string[] | null;
             /** Init Source */
             init_source?: string | null;
-            /** Init Time */
-            init_time?: string | null;
             /** Cadence Kind */
             cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
             /** Cadence Weekdays */
@@ -5648,19 +5635,6 @@ export interface components {
             end_date?: string | null;
             params?: components["schemas"]["ForecastParams"] | null;
         };
-        /** ScheduleRunSummary */
-        ScheduleRunSummary: {
-            /** Job Id */
-            job_id: string;
-            /** Status */
-            status: string;
-            /** Created At */
-            created_at: string;
-            /** Completed At */
-            completed_at?: string | null;
-            /** Error */
-            error?: string | null;
-        };
         /** ScheduleUpdateRequest */
         ScheduleUpdateRequest: {
             /** Name */
@@ -5673,13 +5647,11 @@ export interface components {
             cadence_weekdays?: number[] | null;
             /** Lead Day */
             lead_day?: number | null;
-            /** End Date */
-            end_date?: string | null;
             /**
-             * Clear End Date
-             * @default false
+             * End Date
+             * @description Last issue date. An explicit null removes it (standalone schedules only).
              */
-            clear_end_date: boolean;
+            end_date?: string | null;
         };
         /** SchedulerTickOut */
         SchedulerTickOut: {

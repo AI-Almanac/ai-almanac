@@ -1,15 +1,11 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import {
-		createForecastSchedule,
-		failureMessage,
-		getJob,
-		type ForecastScheduleOut,
-		type Job,
-		type WorkspaceArtifact
-	} from '$lib/api';
+	import { failureMessage, getJob, type Job, type WorkspaceArtifact } from '$lib/api';
 	import AllMetricsPanel from '$lib/components/AllMetricsPanel.svelte';
-	import ScheduleList from '$lib/components/forecast-setup/ScheduleList.svelte';
+	import EnableAutoUpdates from '$lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
+	import { scheduleForJobs } from '$lib/components/forecast-setup/schedule-helpers';
+	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
 	import BlendResults from '$lib/components/blend/BlendResults.svelte';
 	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
@@ -45,64 +41,29 @@
 		run: Run;
 		/** The workspace the run is in; the by-zone view needs it to ask for its table. */
 		workspaceId?: string;
-		/** Whether automatic forecast scheduling is enabled for the current user. */
-		forecastSchedulingEnabled?: boolean;
-		/** Workspace forecast schedules, used to show attached automation on forecast runs. */
-		schedules?: ForecastScheduleOut[];
 		onOpenFile: (file: WorkspaceArtifact) => void;
 		onDownload: (file: WorkspaceArtifact) => void;
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
-		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
-		onSchedulesChanged?: () => Promise<void> | void;
 		/** Reopens the run's setup panel pre-filled so a failed run can be adjusted and retried. */
 		onRetryRun?: (run: Run) => void | Promise<void>;
 		/** The lead-time window the skill maps open on, e.g. from a metrics file. */
 		initialWindow?: string;
+		/** The forecast the stage header already offers to update, so its schedule card does not repeat it. */
+		headerUpdateJobId?: string;
 	}
 
 	let {
 		run,
 		workspaceId,
-		forecastSchedulingEnabled = false,
-		schedules = [],
 		onOpenFile,
 		onDownload,
 		onRenameFile,
-		onScheduleCreated,
-		onSchedulesChanged,
 		onRetryRun,
-		initialWindow
+		initialWindow,
+		headerUpdateJobId
 	}: Props = $props();
 
-	function scheduleForJob(jobId: string): ForecastScheduleOut | null {
-		return schedules.find((s) => s.last_job_id === jobId || s.source_forecast_id === jobId) ?? null;
-	}
-
-	let enablingForJob = $state<Record<string, boolean>>({});
-	let scheduleMessageForJob = $state<Record<string, { tone: 'info' | 'error'; text: string }>>({});
-
-	async function enableAutoUpdates(jobId: string) {
-		if (enablingForJob[jobId]) return;
-		enablingForJob = { ...enablingForJob, [jobId]: true };
-		try {
-			const created = await createForecastSchedule({
-				source_forecast_id: jobId,
-				...(workspaceId ? { workspace_id: workspaceId } : {})
-			});
-			scheduleMessageForJob = {
-				...scheduleMessageForJob,
-				[jobId]: { tone: 'info', text: `Automatic updates enabled ("${created.name}").` }
-			};
-			await onScheduleCreated?.(created);
-		} catch (err) {
-			scheduleMessageForJob = {
-				...scheduleMessageForJob,
-				[jobId]: { tone: 'error', text: failureMessage(err) }
-			};
-		} finally {
-			enablingForJob = { ...enablingForJob, [jobId]: false };
-		}
-	}
+	const scheduling = useScheduling();
 
 	let benchmarkView = $state('models');
 	// Skill by zone is worked out for a workspace, so a run shown outside one has no such view.
@@ -124,7 +85,10 @@
 			.join(',')
 	);
 	const finishedBlends = $derived(finishedJobs(run, 'blend'));
-	const finishedForecasts = $derived(finishedJobs(run, 'forecast'));
+	// Raw forecasts have no onset map yet, but still show their schedule; their season files are listed below.
+	const completedForecasts = $derived(
+		run.jobs.filter((job) => jobKind(job) === 'forecast' && job.status === 'complete')
+	);
 
 	function blendSummaryReady(jobId: string): boolean {
 		return run.files.some(
@@ -215,35 +179,24 @@
 			</div>
 		{/if}
 
-		{#each finishedForecasts as job (job.id)}
-			{@const msg = scheduleMessageForJob[job.id]}
-			{@const attachedSchedule = scheduleForJob(job.id)}
-			<div class="viewer forecast-map">
-				<BlendForecastMap
-					jobId={job.id}
-					regionId={job.region_id ?? null}
-					initialView={BLEND_STAGE_VIEW}
-					exportContext={areaExport(job)}
-				/>
-			</div>
-			{#if attachedSchedule}
-				<ScheduleList schedules={[attachedSchedule]} onChanged={onSchedulesChanged} />
-			{:else if forecastSchedulingEnabled}
-				<div class="forecast-schedule-bar">
-					<button
-						type="button"
-						class="schedule-btn"
-						disabled={Boolean(enablingForJob[job.id])}
-						onclick={() => enableAutoUpdates(job.id)}
-					>
-						{enablingForJob[job.id] ? 'Enabling automatic updates…' : 'Enable automatic updates'}
-					</button>
-					{#if msg}
-						<span class={msg.tone === 'error' ? 'error' : 'schedule-ok'} role="status">
-							{msg.text}
-						</span>
-					{/if}
+		{#each completedForecasts as job (job.id)}
+			{@const attachedSchedule = scheduling.enabled
+				? scheduleForJobs(scheduling.schedules, [job.id])
+				: null}
+			{#if job.blended}
+				<div class="viewer forecast-map">
+					<BlendForecastMap
+						jobId={job.id}
+						regionId={job.region_id ?? null}
+						initialView={BLEND_STAGE_VIEW}
+						exportContext={areaExport(job)}
+					/>
 				</div>
+			{/if}
+			{#if attachedSchedule}
+				<ScheduleCard schedule={attachedSchedule} showUpdate={job.id !== headerUpdateJobId} />
+			{:else if scheduling.enabled}
+				<EnableAutoUpdates sourceForecastId={job.id} />
 			{/if}
 		{/each}
 
@@ -326,29 +279,5 @@
 		margin: 0;
 		color: var(--color-danger);
 		font-size: 0.86rem;
-	}
-	.forecast-schedule-bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.6rem;
-	}
-	.schedule-btn {
-		padding: 0.35rem 0.7rem;
-		border: 1px solid var(--color-accent-border);
-		border-radius: 0.35rem;
-		background: var(--color-accent-light);
-		color: var(--color-accent);
-		font-size: var(--text-size-caption);
-		font-weight: 650;
-		cursor: pointer;
-	}
-	.schedule-btn:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
-	.schedule-ok {
-		font-size: var(--text-size-caption);
-		color: var(--color-accent);
 	}
 </style>

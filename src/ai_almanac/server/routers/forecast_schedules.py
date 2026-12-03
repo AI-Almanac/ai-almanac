@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Response, status
 
 from ai_almanac.server.auth import (
     AuthenticatedUser,
-    require_admin,
     require_forecast_scheduling,
-    require_user,
+    require_scheduler_tick,
 )
 from ai_almanac.server.services import forecast_schedules as service
 from ai_almanac.server.services.forecast_schedules import (
@@ -25,7 +23,6 @@ from ai_almanac.server.services.forecast_schedules import (
     SchedulerTickOut,
     ScheduleUpdateRequest,
 )
-from ai_almanac.settings import settings
 
 SchedulingUser = Annotated[AuthenticatedUser, Depends(require_forecast_scheduling)]
 
@@ -100,26 +97,10 @@ async def run_forecast_schedule_now(
     )
 
 
-async def _require_scheduler_tick_auth(request: Request) -> None:
-    """Allow either the configured bearer token (for Cloud Scheduler) or an admin user."""
-    expected = settings.scheduler_tick_token.strip()
-    if expected:
-        auth_header = request.headers.get("authorization") or ""
-        scheme, _, token = auth_header.partition(" ")
-        if (
-            scheme.lower() == "bearer"
-            and token.strip()
-            and hmac.compare_digest(token.strip().encode(), expected.encode())
-        ):
-            return
-    user = await require_user(request)
-    await require_admin(user)
-
-
 internal_router = APIRouter(
     prefix="/internal/scheduler",
     tags=["internal"],
-    dependencies=[Depends(_require_scheduler_tick_auth)],
+    dependencies=[Depends(require_scheduler_tick)],
 )
 
 

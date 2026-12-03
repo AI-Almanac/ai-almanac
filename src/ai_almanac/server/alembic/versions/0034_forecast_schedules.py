@@ -31,7 +31,6 @@ def upgrade() -> None:
         sa.Column("blend_id", sa.Text()),
         sa.Column("model_source_ids", sa.JSON()),
         sa.Column("init_source", sa.Text(), nullable=False, server_default="gfs"),
-        sa.Column("init_time", sa.Text(), nullable=False, server_default="00"),
         sa.Column("cadence_kind", sa.Text(), nullable=False),
         sa.Column("cadence_weekdays", sa.JSON()),
         sa.Column("lead_day", sa.Integer(), nullable=False, server_default="45"),
@@ -43,6 +42,8 @@ def upgrade() -> None:
         sa.Column("next_issue_date", sa.Text()),
         sa.Column("next_due_at", sa.Text()),
         sa.Column("active_job_id", sa.Text()),
+        # Lease a fire holds while it submits, so two processes never submit the same slot.
+        sa.Column("claimed_at", sa.Text()),
         sa.Column("last_job_id", sa.Text()),
         sa.Column("last_run_issue_date", sa.Text()),
         sa.Column("last_checked_at", sa.Text()),

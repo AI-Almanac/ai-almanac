@@ -23,6 +23,7 @@ effectively public if the app is directly reachable.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import time
 from collections import OrderedDict
@@ -362,40 +363,23 @@ async def require_forecasting() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
 
-def effective_forecast_scheduling_mode() -> Literal["off", "admin", "everyone"]:
-    """Resolve `forecast_scheduling` taking `enable_forecasting` and `deployment_mode` into account."""
-    if not settings.enable_forecasting or settings.forecast_scheduling == "off":
-        return "off"
-    if settings.forecast_scheduling == "auto":
-        return "everyone" if settings.deployment_mode == "personal" else "admin"
-    return settings.forecast_scheduling
-
-
-def can_schedule_forecasts(user: AuthenticatedUser | None) -> bool:
-    """Whether `user` may create, modify, or trigger automatic forecast schedules."""
-    if user is None:
-        return False
-    mode = effective_forecast_scheduling_mode()
-    if mode == "off":
-        return False
-    if mode == "admin":
-        return user.is_admin
-    return True
-
-
 async def require_forecast_scheduling(
     user: Annotated[AuthenticatedUser, Depends(require_user)],
 ) -> AuthenticatedUser:
-    """Gate forecast-scheduling routes by feature flag and role."""
-    mode = effective_forecast_scheduling_mode()
-    if mode == "off":
+    """Gate forecast schedules on their audience setting, reads included: outside
+    the audience the whole surface answers 404, as if it were not there."""
+    if not settings.forecast_scheduling_allowed(user.is_admin):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    if mode == "admin" and not user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrator privileges required",
-        )
     return user
+
+
+async def require_scheduler_tick(request: Request) -> None:
+    """Admit the configured scheduler bearer token (Cloud Scheduler) or an admin."""
+    expected = settings.scheduler_tick_token.strip()
+    token = _bearer_token(request.headers)
+    if expected and token and hmac.compare_digest(token.encode(), expected.encode()):
+        return
+    await require_admin(await require_user(request))
 
 
 async def require_assistant_comparisons(

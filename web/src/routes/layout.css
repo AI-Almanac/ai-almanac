@@ -23,6 +23,7 @@
 	--color-danger-bg: #f7e8e5;
 	--color-status-running: #9b6b2b;
 	--color-status-running-bg: #f4ead8;
+	--color-status-running-border: rgba(155, 107, 43, 0.32);
 	--color-status-complete: #2f6f63;
 	--color-status-complete-bg: #dcebe6;
 	--color-status-failed: #b54848;

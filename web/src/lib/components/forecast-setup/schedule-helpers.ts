@@ -5,9 +5,11 @@ import type {
 	CadenceKind,
 	ForecastScheduleCreate,
 	ForecastScheduleOut,
-	ForecastSchedulePreviewRequest
+	ForecastSchedulePreviewRequest,
+	ForecastScheduleUpdate
 } from '$lib/api/forecast-schedules';
 import type { SeasonWindow } from '$lib/api/workspace-settings';
+import { formatDay } from '$lib/format/dates';
 
 export type WeekdayOption = {
 	/** Python weekday: 0 = Mon .. 6 = Sun. */
@@ -28,65 +30,58 @@ export const WEEKDAY_OPTIONS: readonly WeekdayOption[] = [
 
 export const ROLLOUT_DAY_OPTIONS = [15, 30, 45] as const;
 
-export type ScheduleBadgeTone = 'active' | 'waiting' | 'paused' | 'completed' | 'failed';
+/** Blend schedules always roll out the blend's full horizon. */
+const BLEND_LEAD_DAY = 45;
 
-export function scheduleDisplayStatus(schedule: ForecastScheduleOut): {
+export type StandaloneCadence = Exclude<CadenceKind, 'blend'>;
+
+export type ScheduleTone = 'active' | 'waiting' | 'paused' | 'completed';
+
+export type ScheduleDisplayStatus = {
 	label: string;
-	tone: ScheduleBadgeTone;
-} {
+	/** For tight spaces such as the products list. */
+	short: string;
+	tone: ScheduleTone;
+};
+
+export function scheduleDisplayStatus(schedule: ForecastScheduleOut): ScheduleDisplayStatus {
 	if (schedule.status === 'active' && schedule.waiting_reason) {
-		return { label: 'Waiting for data', tone: 'waiting' };
+		return { label: 'Waiting for data', short: 'Waiting', tone: 'waiting' };
 	}
 	switch (schedule.status) {
 		case 'active':
-			return { label: 'Active', tone: 'active' };
+			return { label: 'Active', short: 'Active', tone: 'active' };
 		case 'paused':
-			return { label: 'Paused', tone: 'paused' };
+			return { label: 'Paused', short: 'Paused', tone: 'paused' };
 		case 'completed':
-			return { label: 'Completed', tone: 'completed' };
-		case 'failed':
-			return { label: 'Failed', tone: 'failed' };
+			return { label: 'Completed', short: 'Done', tone: 'completed' };
 	}
 }
 
-function weekdayNames(weekdays: number[] | null | undefined): string {
-	if (!weekdays || weekdays.length === 0) return '';
-	const sorted = [...new Set(weekdays)].sort((a, b) => a - b);
-	return sorted
-		.map((day) => WEEKDAY_OPTIONS.find((opt) => opt.value === day)?.short ?? String(day))
-		.join(', ');
-}
-
-export function formatCadenceSummary(
-	schedule: Pick<
-		ForecastScheduleOut,
-		'cadence_kind' | 'cadence_weekdays' | 'lead_day' | 'init_source' | 'init_time'
-	>
+/** The server's cadence wording plus where each run starts from, e.g. "Daily, 30-day rollout · GFS". */
+export function scheduleCadenceLine(
+	schedule: Pick<ForecastScheduleOut, 'cadence_description' | 'init_source'>
 ): string {
-	const days = weekdayNames(schedule.cadence_weekdays);
-	let cadence: string;
-	switch (schedule.cadence_kind) {
-		case 'blend':
-			cadence = days ? `Blend cadence (${days})` : 'Blend cadence';
-			break;
-		case 'daily':
-			cadence = 'Daily';
-			break;
-		case 'weekly':
-			cadence = days ? `Weekly (${days})` : 'Weekly';
-			break;
-		case 'weekdays':
-			cadence = days || 'Custom weekdays';
-			break;
-	}
-	const source = (schedule.init_source || 'gfs').toUpperCase();
-	const initTime = schedule.init_time ? `${schedule.init_time}Z` : '00Z';
-	return `${cadence} · ${schedule.lead_day}-day rollout · ${source} ${initTime}`;
+	return `${schedule.cadence_description} · ${schedule.init_source.toUpperCase()}`;
 }
 
-export function formatScheduleDate(iso: string | null | undefined): string {
-	if (!iso) return '—';
-	return iso.slice(0, 10);
+export function formatScheduleDay(iso: string | null | undefined): string {
+	return iso ? formatDay(iso) : '—';
+}
+
+/** The schedule that keeps one of these forecast jobs up to date, if any. */
+export function scheduleForJobs(
+	schedules: readonly ForecastScheduleOut[],
+	jobIds: readonly string[]
+): ForecastScheduleOut | null {
+	const ids = new Set(jobIds);
+	return (
+		schedules.find(
+			(s) =>
+				(s.last_job_id != null && ids.has(s.last_job_id)) ||
+				(s.source_forecast_id != null && ids.has(s.source_forecast_id))
+		) ?? null
+	);
 }
 
 /**
@@ -115,77 +110,99 @@ export function defaultSeasonDates(
 	};
 }
 
-export type ScheduleFormFields = {
+/** How often a standalone schedule runs, how far it rolls out, and until when. */
+export type ScheduleCadence = {
+	cadenceKind: StandaloneCadence;
+	cadenceWeekdays: number[];
+	leadDay: number;
+	endDate: string;
+	noEndDate: boolean;
+};
+
+function needsWeekdays(kind: StandaloneCadence): boolean {
+	return kind === 'weekly' || kind === 'weekdays';
+}
+
+/** The weekdays kept when the cadence changes: weekly runs on one day, custom on at least one. */
+export function weekdaysForCadence(kind: StandaloneCadence, weekdays: number[]): number[] {
+	if (kind === 'weekly') return [weekdays[0] ?? 0];
+	if (kind === 'weekdays' && weekdays.length === 0) return [0, 3];
+	return weekdays;
+}
+
+export function toggleWeekday(kind: StandaloneCadence, weekdays: number[], day: number): number[] {
+	if (kind === 'weekly') return [day];
+	return weekdays.includes(day)
+		? weekdays.filter((d) => d !== day)
+		: [...weekdays, day].sort((a, b) => a - b);
+}
+
+/** The end date a schedule asks for; blend schedules always keep theirs. */
+function chosenEndDate(cadence: ScheduleCadence, isBlend: boolean): string {
+	return isBlend || !cadence.noEndDate ? cadence.endDate.trim() : '';
+}
+
+export function cadenceValid(
+	cadence: ScheduleCadence,
+	startDate: string,
+	isBlend: boolean
+): boolean {
+	const endDate = chosenEndDate(cadence, isBlend);
+	if (endDate && endDate < startDate) return false;
+	if (isBlend) return true;
+	if (needsWeekdays(cadence.cadenceKind) && cadence.cadenceWeekdays.length === 0) return false;
+	return cadence.leadDay >= 1 && cadence.leadDay <= BLEND_LEAD_DAY;
+}
+
+function cadenceRequest(cadence: ScheduleCadence) {
+	return {
+		cadence_kind: cadence.cadenceKind,
+		cadence_weekdays:
+			cadence.cadenceKind === 'daily' ? null : [...cadence.cadenceWeekdays].sort((a, b) => a - b),
+		lead_day: cadence.leadDay
+	};
+}
+
+export type ScheduleFormFields = ScheduleCadence & {
 	targetKind: 'blend' | 'standalone';
 	name: string;
 	blendId: string;
 	modelNames: string[];
 	standaloneModelIds: string[];
 	initSource: string;
-	initTime: string;
-	cadenceKind: Exclude<CadenceKind, 'blend'>;
-	cadenceWeekdays: number[];
-	leadDay: number;
 	startDate: string;
-	endDate: string;
-	runUntilPaused: boolean;
 	seasonYear: number | undefined;
 	workspaceId?: string | null;
 	seasonWindow?: SeasonWindow | null;
 };
 
 export function canSubmitSchedule(fields: ScheduleFormFields, unlinkedCount: number): boolean {
-	if (!fields.startDate.trim()) return false;
-	if (!fields.runUntilPaused && fields.endDate && fields.endDate < fields.startDate) return false;
-	if (fields.targetKind === 'blend') {
-		return fields.blendId !== '' && fields.modelNames.length > 0 && unlinkedCount === 0;
-	}
-	if (fields.standaloneModelIds.length === 0) return false;
-	if (
-		(fields.cadenceKind === 'weekly' || fields.cadenceKind === 'weekdays') &&
-		fields.cadenceWeekdays.length === 0
-	) {
-		return false;
-	}
-	return fields.leadDay >= 1 && fields.leadDay <= 45;
+	const isBlend = fields.targetKind === 'blend';
+	const startDate = fields.startDate.trim();
+	if (!startDate || !cadenceValid(fields, startDate, isBlend)) return false;
+	return isBlend
+		? fields.blendId !== '' && fields.modelNames.length > 0 && unlinkedCount === 0
+		: fields.standaloneModelIds.length > 0;
 }
 
 export function buildSchedulePreviewRequest(
 	fields: ScheduleFormFields
 ): ForecastSchedulePreviewRequest {
 	const isBlend = fields.targetKind === 'blend';
-	const initTime = fields.initTime.trim() || '00';
 	const initSource = fields.initSource.trim() || 'gfs';
-	const endDate = !isBlend && fields.runUntilPaused ? null : fields.endDate.trim() || null;
 
 	return {
 		...(isBlend
-			? {
-					blend_id: fields.blendId,
-					cadence_kind: 'blend',
-					lead_day: 45
-				}
-			: {
-					models: fields.standaloneModelIds,
-					cadence_kind: fields.cadenceKind,
-					cadence_weekdays:
-						fields.cadenceKind === 'daily'
-							? null
-							: [...fields.cadenceWeekdays].sort((a, b) => a - b),
-					lead_day: fields.leadDay
-				}),
+			? { blend_id: fields.blendId, cadence_kind: 'blend', lead_day: BLEND_LEAD_DAY }
+			: { models: fields.standaloneModelIds, ...cadenceRequest(fields) }),
 		init_source: initSource,
-		init_time: initTime,
 		start_date: fields.startDate.trim(),
-		end_date: endDate,
+		end_date: chosenEndDate(fields, isBlend) || null,
 		...(fields.seasonWindow ? { season: fields.seasonWindow } : {}),
 		...(fields.seasonYear != null && !Number.isNaN(fields.seasonYear)
 			? { season_year: fields.seasonYear }
 			: {}),
-		params: {
-			init_source: initSource,
-			init_time: initTime
-		}
+		params: { init_source: initSource }
 	};
 }
 
@@ -196,5 +213,35 @@ export function buildScheduleCreateRequest(fields: ScheduleFormFields): Forecast
 		...preview,
 		...(trimmedName ? { name: trimmedName } : {}),
 		...(fields.workspaceId ? { workspace_id: fields.workspaceId } : {})
+	};
+}
+
+/** What can be changed on an existing schedule. */
+export type ScheduleSettings = ScheduleCadence & { name: string };
+
+export function scheduleSettingsOf(schedule: ForecastScheduleOut): ScheduleSettings {
+	return {
+		name: schedule.name,
+		cadenceKind: schedule.cadence_kind === 'blend' ? 'weekly' : schedule.cadence_kind,
+		cadenceWeekdays: schedule.cadence_weekdays.length > 0 ? [...schedule.cadence_weekdays] : [0],
+		leadDay: schedule.lead_day,
+		endDate: schedule.end_date ?? '',
+		noEndDate: !schedule.end_date
+	};
+}
+
+/**
+ * A blend schedule follows the blend's cadence, so only its name and end date change.
+ * A null end date clears it.
+ */
+export function buildScheduleUpdate(
+	settings: ScheduleSettings,
+	isBlend: boolean
+): ForecastScheduleUpdate {
+	const endDate = chosenEndDate(settings, isBlend);
+	return {
+		name: settings.name.trim(),
+		...(isBlend ? {} : cadenceRequest(settings)),
+		end_date: endDate || null
 	};
 }

@@ -3,7 +3,6 @@
 	import {
 		downloadWorkspaceArtifact,
 		failureMessage,
-		type ForecastScheduleOut,
 		type WorkspaceArtifact,
 		type WorkspaceDetail
 	} from '$lib/api';
@@ -32,6 +31,7 @@
 	import RunDetail from './RunDetail.svelte';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
 	import ScheduleDetail from './ScheduleDetail.svelte';
+	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 
 	interface Props {
 		workspace: WorkspaceDetail;
@@ -40,13 +40,9 @@
 		/** Analyses hidden from the list, whose files can still be opened, e.g. from the chat. */
 		hiddenAnalyses?: Analysis[];
 		view: CanvasView;
-		forecastSchedulingEnabled?: boolean;
-		schedules?: ForecastScheduleOut[];
 		onNavigate: (view: CanvasView) => void;
 		onOpenTurn?: (turnId: string) => void;
 		onRenameFile?: (file: WorkspaceArtifact, title: string | null) => Promise<void>;
-		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
-		onSchedulesChanged?: () => Promise<void> | void;
 		/** Deletes the open run's jobs; without it, runs cannot be deleted here. */
 		onDeleteRun?: (jobIds: string[]) => Promise<void>;
 		/** Removes the open run from this workspace without deleting the underlying jobs. */
@@ -66,13 +62,9 @@
 		results,
 		hiddenAnalyses = [],
 		view,
-		forecastSchedulingEnabled = false,
-		schedules = [],
 		onNavigate,
 		onOpenTurn,
 		onRenameFile,
-		onScheduleCreated,
-		onSchedulesChanged,
 		onDeleteRun,
 		onRemoveRun,
 		onRetryRun,
@@ -121,8 +113,11 @@
 				? defaultRun(results.runs)
 				: null
 	);
+	const scheduling = useScheduling();
 	const openSchedule = $derived(
-		view.kind === 'schedule' ? (schedules.find((s) => s.id === view.scheduleId) ?? null) : null
+		view.kind === 'schedule'
+			? (scheduling.schedules.find((s) => s.id === view.scheduleId) ?? null)
+			: null
 	);
 	const updatable = $derived(
 		openRun?.jobs.some((job) => job.id === forecastUpdate?.jobId) ? forecastUpdate : undefined
@@ -260,7 +255,6 @@
 			{#key openSchedule.id}
 				<ScheduleDetail
 					schedule={openSchedule}
-					onChanged={onSchedulesChanged}
 					onDeleted={() => onNavigate({ kind: 'overview' })}
 				/>
 			{/key}
@@ -276,14 +270,11 @@
 						<RunDetail
 							{run}
 							workspaceId={workspace.id}
-							{forecastSchedulingEnabled}
-							{schedules}
 							initialWindow={entry.window}
+							headerUpdateJobId={forecastUpdate?.jobId}
 							onOpenFile={(file) => showFile(file, run)}
 							onDownload={download}
 							{onRenameFile}
-							{onScheduleCreated}
-							{onSchedulesChanged}
 							{onRetryRun}
 						/>
 					{/if}

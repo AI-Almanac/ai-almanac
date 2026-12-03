@@ -8,6 +8,7 @@ import {
 	deleteWorkspace,
 	describeWorkspace,
 	failureMessage,
+	getCapabilities,
 	getWorkspace,
 	getWorkspaceSummary,
 	hideWorkspaceAnalysis,
@@ -48,6 +49,8 @@ export class WorkspaceSession {
 	/** The headline facts; null when they could not be read, which leaves the strip off. */
 	summary = $state<WorkspaceSummary | null>(null);
 	followUps = $state<FollowUp[]>([]);
+	/** Whether the user can schedule automatic forecast updates; read when the workspace opens. */
+	schedulingEnabled = $state(false);
 	schedules = $state<ForecastScheduleOut[]>([]);
 	/** Why the workspace could not be loaded. */
 	error = $state<string | null>(null);
@@ -77,6 +80,7 @@ export class WorkspaceSession {
 	async open(signal: AbortSignal): Promise<void> {
 		const loaded = this.refresh();
 		void this.refreshSummary();
+		void this.#startScheduling();
 		await loaded;
 		await watchWorkspace(
 			this.id,
@@ -107,6 +111,7 @@ export class WorkspaceSession {
 	}
 
 	async refreshSchedules() {
+		if (!this.schedulingEnabled) return;
 		try {
 			this.schedules = await listForecastSchedules(this.id);
 		} catch {
@@ -212,6 +217,15 @@ export class WorkspaceSession {
 		);
 	}
 
+	async #startScheduling() {
+		try {
+			this.schedulingEnabled = Boolean((await getCapabilities()).forecast_scheduling);
+		} catch {
+			this.schedulingEnabled = false;
+		}
+		await this.refreshSchedules();
+	}
+
 	async #currentSnapshot(): Promise<WorkspaceDetail> {
 		for (let attempt = 1; ; attempt++) {
 			const before = this.#eventsApplied;
@@ -226,7 +240,10 @@ export class WorkspaceSession {
 			this.workspace = applyWorkspaceEvent(this.workspace, event);
 			this.#eventsApplied += 1;
 		}
-		// A run finishing or being linked changes the headline facts.
-		if (event.type === 'jobs') void this.refreshSummary();
+		// A run finishing or being linked changes the headline facts and its schedule's state.
+		if (event.type === 'jobs') {
+			void this.refreshSummary();
+			void this.refreshSchedules();
+		}
 	}
 }

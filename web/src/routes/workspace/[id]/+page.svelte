@@ -64,6 +64,7 @@
 	import { canUpdateForecast, updateForecastPrompt } from '$lib/workspace/summary';
 	import { WorkspaceLayout } from '$lib/workspace/workspace-layout.svelte';
 	import { WorkspaceSession } from '$lib/workspace/workspace-session.svelte';
+	import { provideScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import { assistantLimits, PRODUCTS_LIMITS } from '$lib/workspace/zones';
 
 	const id = $derived($page.params.id ?? '');
@@ -77,7 +78,6 @@
 	let promptNonce = $state(0);
 	let transcript = $state<ChatMessage[]>([]);
 	let chatAvailable = $state(false);
-	let forecastSchedulingEnabled = $state(false);
 	let assistantWorking = $state(false);
 	let shellEl = $state<HTMLElement | null>(null);
 	let pageEl = $state<HTMLElement | null>(null);
@@ -164,21 +164,21 @@
 	onMount(() => {
 		layout.restore(localStorage, window.innerWidth);
 		getCapabilities()
-			.then((caps) => {
-				chatAvailable = caps.chat;
-				forecastSchedulingEnabled = Boolean(caps.forecast_scheduling);
-			})
-			.catch(() => {
-				chatAvailable = false;
-				forecastSchedulingEnabled = false;
-			});
+			.then((caps) => (chatAvailable = caps.chat))
+			.catch(() => (chatAvailable = false));
 	});
 
-	$effect(() => {
-		const current = session;
-		if (forecastSchedulingEnabled && id) {
-			untrack(() => void current.refreshSchedules());
-		}
+	provideScheduling({
+		get enabled() {
+			return session.schedulingEnabled;
+		},
+		get schedules() {
+			return session.schedules;
+		},
+		get workspaceId() {
+			return session.id;
+		},
+		refresh: () => session.refreshSchedules()
 	});
 
 	// The stage follows new work until something is opened by hand.
@@ -314,11 +314,6 @@
 		if (jobIds.length > 0) showJob(jobIds[0]);
 	}
 
-	async function handleScheduleCreated() {
-		stagePanel = null;
-		await session.refreshSchedules();
-	}
-
 	const addExistingRun = (run: Run) =>
 		attachRun(
 			run.jobs.map((job) => job.id),
@@ -403,14 +398,12 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0 || hiddenProducts.length > 0 || (forecastSchedulingEnabled && session.schedules.length > 0)}
+				{#if products.length > 0 || hiddenProducts.length > 0 || session.schedules.length > 0}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList
 								bind:this={productsList}
 								{groups}
-								schedules={session.schedules}
-								{forecastSchedulingEnabled}
 								{shownKey}
 								selectedScheduleId={shown.kind === 'schedule' ? shown.scheduleId : null}
 								openAt={layout.productsOpenAt}
@@ -426,13 +419,8 @@
 								onRefresh={() => {
 									session.refresh();
 									session.refreshSummary();
-									if (forecastSchedulingEnabled) void session.refreshSchedules();
-								}}
-								onSchedulesChanged={() => {
 									void session.refreshSchedules();
-									void session.refresh();
 								}}
-								onOpenJob={showJob}
 								{newRun}
 							/>
 						{:else}
@@ -494,13 +482,9 @@
 								{results}
 								hiddenAnalyses={session.hiddenAnalyses}
 								view={shown}
-								{forecastSchedulingEnabled}
-								schedules={session.schedules}
 								onNavigate={navigate}
 								onOpenTurn={chatAvailable ? focusTurn : undefined}
 								onRenameFile={(file, title) => session.renameFile(file, title)}
-								onScheduleCreated={() => session.refreshSchedules()}
-								onSchedulesChanged={() => session.refreshSchedules()}
 								onDeleteRun={deleteRun}
 								onRemoveRun={removeRun}
 								onRetryRun={retryRun}
@@ -513,12 +497,9 @@
 							open={stagePanel}
 							jobs={workspace.jobs}
 							area={workspace.settings.study_area ?? null}
-							workspaceId={id}
-							{forecastSchedulingEnabled}
 							season={workspace.settings.season ?? null}
 							workspacePlace={summary?.setup.region ?? null}
 							onStarted={(jobIds) => attachRun(jobIds, 'started')}
-							onScheduleCreated={handleScheduleCreated}
 							loadAddableJobs={() => listAddableJobs(id)}
 							onAddExisting={addExistingRun}
 							onClose={() => (stagePanel = null)}

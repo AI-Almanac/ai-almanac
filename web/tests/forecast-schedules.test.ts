@@ -2,14 +2,22 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ForecastForm from '../src/lib/components/forecast-setup/ForecastForm.svelte';
-import ScheduleList from '../src/lib/components/forecast-setup/ScheduleList.svelte';
+import ScheduleCard from '../src/lib/components/forecast-setup/ScheduleCard.svelte';
+import { makeSchedule } from './fixtures/schedules';
+import { ScheduleActions } from '../src/lib/components/forecast-setup/schedule-actions.svelte';
 import {
 	buildScheduleCreateRequest,
+	buildScheduleUpdate,
 	canSubmitSchedule,
 	defaultSeasonDates,
-	formatCadenceSummary,
-	scheduleDisplayStatus
+	scheduleDisplayStatus,
+	scheduleForJobs,
+	type ScheduleSettings
 } from '../src/lib/components/forecast-setup/schedule-helpers';
+import {
+	SCHEDULING_CONTEXT,
+	type ForecastScheduling
+} from '../src/lib/components/forecast-setup/scheduling-context';
 import {
 	ApiError,
 	type Blend,
@@ -33,77 +41,32 @@ vi.mock('../src/lib/api', async () => {
 	return { ...actual, ...apiMocks };
 });
 
-function makeSchedule(overrides: Partial<ForecastScheduleOut> = {}): ForecastScheduleOut {
+function settings(overrides: Partial<ScheduleSettings> = {}): ScheduleSettings {
 	return {
-		id: 'sched-1',
-		user_id: 'user-1',
-		workspace_id: 'ws-1',
-		name: 'Kiremt 2026 — Ethiopia Blend',
-		status: 'active',
-		source_forecast_id: null,
-		blend_id: 'blend-1',
-		model_source_ids: null,
-		init_source: 'gfs',
-		init_time: '00',
-		cadence_kind: 'blend',
-		cadence_weekdays: [0, 3],
-		lead_day: 45,
-		season_year: 2026,
-		start_date: '2026-05-01',
-		end_date: '2026-07-31',
-		next_issue_date: '2026-05-14',
-		next_due_at: '2026-05-14T04:00:00Z',
-		active_job_id: null,
-		last_job_id: 'job-123',
-		last_run_issue_date: '2026-05-11',
-		last_checked_at: null,
-		waiting_since: null,
-		waiting_reason: null,
-		last_error: null,
-		consecutive_failures: 0,
-		created_at: '2026-05-01T00:00:00Z',
-		updated_at: '2026-05-11T05:00:00Z',
+		name: ' Daily AIFS ',
+		cadenceKind: 'weekdays',
+		cadenceWeekdays: [4, 0],
+		leadDay: 30,
+		endDate: '2026-07-01',
+		noEndDate: false,
 		...overrides
 	};
 }
 
 describe('schedule-helpers', () => {
-	it('derives display status including Waiting for data', () => {
-		expect(scheduleDisplayStatus(makeSchedule())).toEqual({ label: 'Active', tone: 'active' });
-		expect(
-			scheduleDisplayStatus(
-				makeSchedule({ waiting_reason: 'Waiting for GFS 2026-05-14 00Z init data' })
-			)
-		).toEqual({ label: 'Waiting for data', tone: 'waiting' });
-		expect(scheduleDisplayStatus(makeSchedule({ status: 'paused' }))).toEqual({
-			label: 'Paused',
-			tone: 'paused'
-		});
-		expect(scheduleDisplayStatus(makeSchedule({ status: 'completed' }))).toEqual({
-			label: 'Completed',
-			tone: 'completed'
-		});
-		expect(scheduleDisplayStatus(makeSchedule({ status: 'failed' }))).toEqual({
-			label: 'Failed',
-			tone: 'failed'
-		});
+	it('shows waiting for data ahead of active', () => {
+		const status = scheduleDisplayStatus(
+			makeSchedule({ waiting_reason: 'Waiting for GFS 2026-05-14 00Z init data' })
+		);
+		expect(status.tone).toBe('waiting');
 	});
 
-	it('formats cadence summaries for blend and standalone schedules', () => {
-		expect(formatCadenceSummary(makeSchedule())).toBe(
-			'Blend cadence (Mon, Thu) · 45-day rollout · GFS 00Z'
-		);
-		expect(
-			formatCadenceSummary(
-				makeSchedule({
-					cadence_kind: 'daily',
-					cadence_weekdays: null,
-					lead_day: 30,
-					init_source: 'ifs',
-					init_time: '12'
-				})
-			)
-		).toBe('Daily · 30-day rollout · IFS 12Z');
+	it('finds the schedule behind a forecast by its latest run or its source', () => {
+		const fromSource = makeSchedule({ id: 'a', last_job_id: null, source_forecast_id: 'job-9' });
+		const fromLastRun = makeSchedule({ id: 'b', last_job_id: 'job-5' });
+		expect(scheduleForJobs([fromSource, fromLastRun], ['job-5'])?.id).toBe('b');
+		expect(scheduleForJobs([fromSource, fromLastRun], ['job-9'])?.id).toBe('a');
+		expect(scheduleForJobs([fromSource, fromLastRun], ['job-1'])).toBeNull();
 	});
 
 	it('computes default season dates including cross-year windows', () => {
@@ -133,26 +96,21 @@ describe('schedule-helpers', () => {
 		).toEqual({ startDate: '2026-11-01', endDate: '2027-02-15' });
 	});
 
-	it('validates and builds standalone schedule requests', () => {
+	it('builds an open-ended standalone schedule request', () => {
 		const fields = {
+			...settings({ noEndDate: true }),
 			targetKind: 'standalone' as const,
-			name: 'Daily AIFS',
 			blendId: '',
 			modelNames: [],
 			standaloneModelIds: ['aifs'],
 			initSource: 'gfs',
-			initTime: '00',
-			cadenceKind: 'weekdays' as const,
-			cadenceWeekdays: [4, 0],
-			leadDay: 30,
 			startDate: '2026-05-01',
-			endDate: '2026-07-01',
-			runUntilPaused: true,
 			seasonYear: undefined,
 			workspaceId: 'ws-42',
 			seasonWindow: null
 		};
 		expect(canSubmitSchedule(fields, 0)).toBe(true);
+		expect(canSubmitSchedule({ ...fields, cadenceWeekdays: [] }, 0)).toBe(false);
 		expect(buildScheduleCreateRequest(fields)).toMatchObject({
 			name: 'Daily AIFS',
 			workspace_id: 'ws-42',
@@ -164,68 +122,112 @@ describe('schedule-helpers', () => {
 			end_date: null
 		});
 	});
+
+	it('changes a standalone schedule cadence and clears its end date', () => {
+		expect(buildScheduleUpdate(settings({ noEndDate: true }), false)).toEqual({
+			name: 'Daily AIFS',
+			cadence_kind: 'weekdays',
+			cadence_weekdays: [0, 4],
+			lead_day: 30,
+			end_date: null
+		});
+	});
+
+	it('keeps a blend schedule on its cadence and clears an emptied end date', () => {
+		expect(buildScheduleUpdate(settings({ endDate: '' }), true)).toEqual({
+			name: 'Daily AIFS',
+			end_date: null
+		});
+		expect(buildScheduleUpdate(settings({ noEndDate: true }), true)).toEqual({
+			name: 'Daily AIFS',
+			end_date: '2026-07-01'
+		});
+	});
 });
 
-describe('ScheduleList', () => {
+describe('ScheduleActions', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it('renders waiting banner, error banner, and disables Update Now while in flight', () => {
-		const waiting = makeSchedule({
-			id: 'sched-wait',
-			waiting_reason: 'Waiting for GFS 2026-05-14 00Z initialization data',
-			last_checked_at: '2026-05-14T14:05:00Z'
-		});
-		const running = makeSchedule({
-			id: 'sched-run',
-			name: 'Running Schedule',
-			active_job_id: 'job-running',
-			last_error: 'Previous attempt timed out'
-		});
+	it('reports why an update could not start, without a refresh', async () => {
+		apiMocks.runForecastScheduleNow.mockRejectedValueOnce(
+			new ApiError(409, 'GFS 2026-05-14 00Z init data is not available yet.', '409')
+		);
+		const onChanged = vi.fn();
+		const actions = new ScheduleActions(() => makeSchedule(), { onChanged });
 
-		render(ScheduleList, { props: { schedules: [waiting, running] } });
+		expect(await actions.runNow()).toBe(false);
+		expect(actions.feedback).toEqual({
+			tone: 'warn',
+			message: 'GFS 2026-05-14 00Z init data is not available yet.'
+		});
+		expect(actions.busy).toBe(false);
+		expect(onChanged).not.toHaveBeenCalled();
+	});
+
+	it('does not start a second update while one is running', async () => {
+		const actions = new ScheduleActions(() => makeSchedule({ active_job_id: 'job-running' }));
+		expect(await actions.runNow()).toBe(false);
+		expect(apiMocks.runForecastScheduleNow).not.toHaveBeenCalled();
+	});
+
+	it('confirms an update started and refreshes', async () => {
+		apiMocks.runForecastScheduleNow.mockResolvedValueOnce({});
+		const onChanged = vi.fn();
+		const actions = new ScheduleActions(() => makeSchedule(), { onChanged });
+
+		expect(await actions.runNow()).toBe(true);
+		expect(actions.feedback).toEqual({ tone: 'info', message: 'Forecast update started.' });
+		expect(onChanged).toHaveBeenCalledOnce();
+	});
+
+	it('pauses an active schedule and resumes a paused one', async () => {
+		apiMocks.updateForecastSchedule.mockResolvedValue(makeSchedule());
+		let schedule = makeSchedule();
+		const actions = new ScheduleActions(() => schedule);
+
+		await actions.togglePause();
+		expect(apiMocks.updateForecastSchedule).toHaveBeenLastCalledWith('sched-1', {
+			status: 'paused'
+		});
+		schedule = makeSchedule({ status: 'paused' });
+		await actions.togglePause();
+		expect(apiMocks.updateForecastSchedule).toHaveBeenLastCalledWith('sched-1', {
+			status: 'active'
+		});
+	});
+
+	it('deletes only once the user confirms', async () => {
+		apiMocks.deleteForecastSchedule.mockResolvedValue(undefined);
+		let answer = false;
+		const actions = new ScheduleActions(() => makeSchedule(), { confirm: () => answer });
+
+		expect(await actions.remove()).toBe(false);
+		expect(apiMocks.deleteForecastSchedule).not.toHaveBeenCalled();
+		answer = true;
+		expect(await actions.remove()).toBe(true);
+		expect(apiMocks.deleteForecastSchedule).toHaveBeenCalledWith('sched-1');
+	});
+});
+
+describe('ScheduleCard', () => {
+	it('shows why a schedule is waiting and that an update is in flight', () => {
+		render(ScheduleCard, {
+			props: {
+				schedule: makeSchedule({
+					waiting_reason: 'Waiting for GFS 2026-05-14 00Z initialization data',
+					active_job_id: 'job-running',
+					last_error: 'Previous attempt timed out'
+				})
+			}
+		});
 
 		expect(screen.getByText('Waiting for data')).toBeTruthy();
 		expect(screen.getByText(/Waiting for GFS 2026-05-14 00Z/)).toBeTruthy();
 		expect(screen.getByText(/Previous attempt timed out/)).toBeTruthy();
-		const runningBtn = screen.getByRole('button', { name: 'Running…' }) as HTMLButtonElement;
-		expect(runningBtn.disabled).toBe(true);
-	});
-
-	it('triggers Update Now, Pause/Resume, Delete, and Last run link', async () => {
-		const onChanged = vi.fn();
-		const onOpenJob = vi.fn();
-		const schedule = makeSchedule();
-		apiMocks.runForecastScheduleNow.mockRejectedValueOnce(
-			new ApiError(409, 'GFS 2026-05-14 00Z init data is not available yet.', '409')
-		);
-		apiMocks.updateForecastSchedule.mockResolvedValueOnce(makeSchedule({ status: 'paused' }));
-		apiMocks.deleteForecastSchedule.mockResolvedValueOnce(undefined);
-		const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-
-		render(ScheduleList, { props: { schedules: [schedule], onChanged, onOpenJob } });
-
-		await fireEvent.click(screen.getByRole('button', { name: /Last run/ }));
-		expect(onOpenJob).toHaveBeenCalledWith('job-123');
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Update Now' }));
-		await waitFor(() => {
-			expect(screen.getByText('GFS 2026-05-14 00Z init data is not available yet.')).toBeTruthy();
-		});
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
-		await waitFor(() => {
-			expect(apiMocks.updateForecastSchedule).toHaveBeenCalledWith('sched-1', { status: 'paused' });
-			expect(onChanged).toHaveBeenCalledTimes(1);
-		});
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-		await waitFor(() => {
-			expect(apiMocks.deleteForecastSchedule).toHaveBeenCalledWith('sched-1');
-			expect(onChanged).toHaveBeenCalledTimes(2);
-		});
-		confirmSpy.mockRestore();
+		const running = screen.getByRole('button', { name: 'Running…' }) as HTMLButtonElement;
+		expect(running.disabled).toBe(true);
 	});
 });
 
@@ -245,11 +247,15 @@ describe('ForecastForm scheduling mode', () => {
 	];
 	const initSources: InitSource[] = [{ id: 'gfs', display_name: 'GFS' }];
 
+	function schedulingIn(workspaceId: string): ForecastScheduling {
+		return { enabled: true, schedules: [], workspaceId, refresh: vi.fn(async () => {}) };
+	}
+
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it('hides mode toggle when forecastSchedulingEnabled is false', () => {
+	it('offers only a single run where scheduling is not available', () => {
 		render(ForecastForm, {
 			props: {
 				blends,
@@ -259,7 +265,7 @@ describe('ForecastForm scheduling mode', () => {
 				onCancel: vi.fn()
 			}
 		});
-		expect(screen.queryByRole('radio', { name: 'Schedule automatic updates' })).toBeNull();
+		expect(screen.queryByRole('tab', { name: 'Schedule automatic updates' })).toBeNull();
 	});
 
 	it('previews GPU warning without blocking and creates a workspace-scoped schedule', async () => {
@@ -267,10 +273,9 @@ describe('ForecastForm scheduling mode', () => {
 			is_blend: true,
 			cadence_kind: 'blend',
 			cadence_weekdays: [0, 3],
-			cadence_description: 'Blend cadence (Mon, Thu)',
+			cadence_description: 'Follows blend cadence (Mon & Thu), 45-day rollout',
 			lead_day: 45,
 			init_source: 'gfs',
-			init_time: '00',
 			start_date: '2026-05-01',
 			end_date: '2026-07-31',
 			first_issue_date: '2026-05-04',
@@ -289,6 +294,7 @@ describe('ForecastForm scheduling mode', () => {
 		apiMocks.previewForecastSchedule.mockResolvedValue(previewOut);
 		apiMocks.createForecastSchedule.mockResolvedValue(created);
 		const onScheduleCreated = vi.fn();
+		const scheduling = schedulingIn('ws-1');
 
 		render(ForecastForm, {
 			props: {
@@ -297,15 +303,14 @@ describe('ForecastForm scheduling mode', () => {
 				initSources,
 				startBlendId: 'blend-1',
 				startModelNames: ['AIFS'],
-				forecastSchedulingEnabled: true,
-				workspaceId: 'ws-1',
 				onSubmitted: vi.fn(),
 				onScheduleCreated,
 				onCancel: vi.fn()
-			}
+			},
+			context: new Map([[SCHEDULING_CONTEXT, scheduling]])
 		});
 
-		await fireEvent.click(screen.getByRole('radio', { name: 'Schedule automatic updates' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Schedule automatic updates' }));
 
 		expect(screen.getByText(/Blend cadence locked:/)).toBeTruthy();
 
@@ -326,6 +331,7 @@ describe('ForecastForm scheduling mode', () => {
 					lead_day: 45
 				})
 			);
+			expect(scheduling.refresh).toHaveBeenCalled();
 			expect(onScheduleCreated).toHaveBeenCalledWith(created);
 		});
 	});

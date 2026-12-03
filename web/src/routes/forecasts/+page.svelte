@@ -3,7 +3,6 @@
 	import { downloadJobArtifact } from '$lib/api/jobs';
 	import { failureMessage } from '$lib/api/core';
 	import {
-		createForecastSchedule,
 		getCapabilities,
 		listForecasts,
 		listForecastSchedules,
@@ -31,7 +30,9 @@
 	import { installTour } from '$lib/tour.svelte';
 	import { takeSetupRequest } from '$lib/setup-request';
 	import ForecastForm from '$lib/components/forecast-setup/ForecastForm.svelte';
-	import ScheduleList from '$lib/components/forecast-setup/ScheduleList.svelte';
+	import EnableAutoUpdates from '$lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
+	import { provideScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import { forecastResultsSteps, forecastSetupSteps } from './tours';
 
 	$effect(() => {
@@ -47,7 +48,6 @@
 	let selectedId = $state<string | null>(null);
 	let creating = $state(false);
 	let loaded = $state(false);
-	let enablingSchedule = $state(false);
 	let scheduleNotice = $state<string | null>(null);
 
 	// A forecast's logical identity: same blend + models + init source is "the
@@ -300,28 +300,20 @@
 		scheduleNotice = `Automatic updates scheduled for "${schedule.name}".`;
 	}
 
-	async function enableAutoUpdates() {
-		if (!selected || enablingSchedule) return;
-		enablingSchedule = true;
-		actionError = null;
-		scheduleNotice = null;
-		try {
-			const created = await createForecastSchedule({
-				source_forecast_id: selected.id,
-				name: blendName(selected.blend_id)
-			});
-			schedules = [created, ...schedules.filter((s) => s.id !== created.id)];
-			scheduleNotice = `Automatic updates enabled for "${created.name}".`;
-		} catch (err) {
-			actionError = failureMessage(err);
-		} finally {
-			enablingSchedule = false;
-		}
-	}
-
 	async function handleSchedulesChanged() {
 		await Promise.all([refreshSchedules(), syncForecastStatuses()]);
 	}
+
+	provideScheduling({
+		get enabled() {
+			return forecastSchedulingEnabled;
+		},
+		get schedules() {
+			return schedules;
+		},
+		workspaceId: null,
+		refresh: handleSchedulesChanged
+	});
 
 	// Re-run an existing forecast with its ORIGINAL spec (server-side replay of
 	// init source/window/time). The season loop serves cached issue dates and
@@ -406,15 +398,10 @@
 		{#if creating}
 			<section class="card form">
 				<h1>Run a live forecast</h1>
-				<p class="muted">
-					Run a completed blend's models forward against the latest conditions and score them
-					against the blend's trained weights.
-				</p>
 				<ForecastForm
 					blends={completedBlends}
 					{forecastModels}
 					{initSources}
-					{forecastSchedulingEnabled}
 					onSubmitted={forecastStarted}
 					onScheduleCreated={scheduleCreated}
 					onCancel={() => (creating = false)}
@@ -462,14 +449,12 @@
 						{/if}
 						{#if selected.status === 'complete'}
 							{#if forecastSchedulingEnabled}
-								<button
-									type="button"
-									class="ghost"
-									disabled={enablingSchedule}
-									onclick={enableAutoUpdates}
-								>
-									{enablingSchedule ? 'Scheduling…' : 'Enable automatic updates'}
-								</button>
+								{#key selected.id}
+									<EnableAutoUpdates
+										sourceForecastId={selected.id}
+										name={blendName(selected.blend_id)}
+									/>
+								{/key}
 							{/if}
 							<button
 								type="button"
@@ -477,7 +462,7 @@
 								disabled={updating}
 								onclick={() => updateForecast()}
 							>
-								{updating ? 'Updating…' : 'Update forecast'}
+								{updating ? 'Checking…' : 'Update forecast'}
 							</button>
 						{:else if selected.status === 'failed' || selected.status === 'canceled'}
 							<button
@@ -591,11 +576,11 @@
 					</div>
 					<button type="button" class="ghost" onclick={handleSchedulesChanged}>Refresh</button>
 				</header>
-				<ScheduleList
-					{schedules}
-					onChanged={handleSchedulesChanged}
-					onOpenJob={(jobId) => selectForecast(jobId)}
-				/>
+				{#each schedules as schedule (schedule.id)}
+					<ScheduleCard {schedule} onOpenJob={selectForecast} />
+				{:else}
+					<p class="muted">No scheduled forecasts yet.</p>
+				{/each}
 			</section>
 		{/if}
 	</div>
@@ -865,33 +850,33 @@
 	.schedules-card {
 		display: flex;
 		flex-direction: column;
-		gap: 0.9rem;
-		margin-top: 1.25rem;
+		gap: var(--space-3);
+		margin-top: var(--space-5);
 	}
 
 	.schedules-header {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 0.75rem;
+		gap: var(--space-3);
 		flex-wrap: wrap;
 	}
 
 	.schedules-header h2 {
 		margin: 0;
 		font-family: var(--font-display);
-		font-size: 1.15rem;
+		font-size: var(--text-size-title);
 		color: var(--color-text);
 	}
 
 	.schedule-notice {
 		margin: 0;
-		padding: 0.55rem 0.75rem;
+		padding: var(--space-2) var(--space-3);
 		border-radius: 0.4rem;
 		border: 1px solid var(--color-accent-border);
 		background: var(--color-accent-light);
 		color: var(--color-accent);
-		font-size: 0.85rem;
+		font-size: var(--text-size-body);
 	}
 
 	@media (max-width: 1050px) {

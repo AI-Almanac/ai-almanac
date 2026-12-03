@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { ForecastScheduleOut } from '$lib/api/forecast-schedules';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import type { WorkspaceJob } from '$lib/api/workspaces';
 	import { overlay } from '$lib/workspace/overlay';
@@ -17,18 +16,12 @@
 		jobs: WorkspaceJob[];
 		/** Where the workspace works; a new run with nothing else to start from starts there. */
 		area?: FocusAreaValue | null;
-		/** Workspace id for attaching schedules. */
-		workspaceId?: string;
-		/** Whether forecast scheduling is enabled for the current user. */
-		forecastSchedulingEnabled?: boolean;
-		/** The workspace's season; seeds onset dates for a new blend and schedule defaults. */
+		/** The workspace's season; seeds onset dates for a new blend and schedule dates. */
 		season?: SeasonWindow | null;
 		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
 		workspacePlace?: string | null;
 		/** Runs were started from a panel; resolves once they are in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
-		/** A forecast schedule was created from the forecast panel. */
-		onScheduleCreated?: (schedule: ForecastScheduleOut) => Promise<void> | void;
 		loadAddableJobs: () => Promise<WorkspaceJob[]>;
 		onAddExisting: (run: Run) => Promise<void>;
 		onClose: () => void;
@@ -38,12 +31,9 @@
 		open,
 		jobs,
 		area = null,
-		workspaceId,
-		forecastSchedulingEnabled = false,
 		season = null,
 		workspacePlace = null,
 		onStarted,
-		onScheduleCreated,
 		loadAddableJobs,
 		onAddExisting,
 		onClose
@@ -63,11 +53,8 @@
 			<NewForecastPanel
 				{jobs}
 				draft={request.draft}
-				{workspaceId}
-				{forecastSchedulingEnabled}
 				seasonWindow={season}
 				{onStarted}
-				{onScheduleCreated}
 				onCancel={onClose}
 			/>
 		{:else}

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { ForecastScheduleOut } from '$lib/api';
-	import ScheduleList from '$lib/components/forecast-setup/ScheduleList.svelte';
+	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
+	import { scheduleForJobs } from '$lib/components/forecast-setup/schedule-helpers';
+	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import {
 		findProducts,
 		type AnalysisProduct,
@@ -17,9 +19,6 @@
 
 	interface Props {
 		groups: ProductGroup[];
-		/** Workspace-scoped automatic forecast schedules, when scheduling is enabled. */
-		schedules?: ForecastScheduleOut[];
-		forecastSchedulingEnabled?: boolean;
 		/** The product the stage is showing, highlighted in the list. */
 		shownKey?: string | null;
 		/** The schedule the stage is showing, highlighted in the list. */
@@ -36,16 +35,12 @@
 		onHideAnalysis?: (turnId: string) => Promise<void>;
 		onUnhideAnalysis?: (turnId: string) => Promise<void>;
 		onRefresh?: () => void;
-		onSchedulesChanged?: () => void | Promise<void>;
-		onOpenJob?: (jobId: string) => void;
 		/** The "New" menu, given whether to draw it small; left out when there is nothing to offer. */
 		newRun?: Snippet<[compact: boolean]>;
 	}
 
 	let {
 		groups,
-		schedules = [],
-		forecastSchedulingEnabled = false,
 		shownKey = null,
 		selectedScheduleId = null,
 		openAt = null,
@@ -58,39 +53,34 @@
 		onHideAnalysis,
 		onUnhideAnalysis,
 		onRefresh,
-		onSchedulesChanged,
-		onOpenJob,
 		newRun
 	}: Props = $props();
 
 	let query = $state('');
 	const found = $derived(findProducts(groups, query));
 
-	function scheduleMatchesProduct(schedule: ForecastScheduleOut, product: Product): boolean {
-		if (product.kind !== 'forecast') return false;
-		const jobIds = new Set(product.run.jobs.map((j) => j.id));
-		return Boolean(
-			(schedule.last_job_id && jobIds.has(schedule.last_job_id)) ||
-			(schedule.source_forecast_id && jobIds.has(schedule.source_forecast_id))
+	const scheduling = useScheduling();
+	const schedules = $derived(scheduling.enabled ? scheduling.schedules : []);
+
+	function scheduleFor(product: Product): ForecastScheduleOut | null {
+		if (product.kind !== 'forecast') return null;
+		return scheduleForJobs(
+			schedules,
+			product.run.jobs.map((job) => job.id)
 		);
 	}
 
-	const scheduleByProductKey = $derived.by(() => {
-		const map = new Map<string, ForecastScheduleOut>();
-		for (const group of groups) {
-			if (group.kind !== 'forecast') continue;
-			for (const product of group.products) {
-				const match = schedules.find((s) => scheduleMatchesProduct(s, product));
-				if (match) map.set(product.key, match);
-			}
-		}
-		return map;
-	});
-
 	const attachedScheduleIds = $derived(
-		new Set([...scheduleByProductKey.values()].map((s) => s.id))
+		new Set(
+			groups
+				.flatMap((group) => group.products)
+				.map(scheduleFor)
+				.filter((schedule) => schedule !== null)
+				.map((schedule) => schedule.id)
+		)
 	);
 
+	// Schedules with no run in the workspace yet, listed under the forecasts.
 	const unattachedSchedules = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		return schedules.filter(
@@ -98,8 +88,11 @@
 		);
 	});
 
-	const hasForecastGroup = $derived(found.some((g) => g.kind === 'forecast'));
-
+	const shownGroups = $derived(
+		unattachedSchedules.length > 0 && !found.some((group) => group.kind === 'forecast')
+			? [...found, { kind: 'forecast' as const, title: 'Forecasts', products: [] }]
+			: found
+	);
 	// Scrolls the list itself: scrollIntoView would move the page too once the zones stack.
 	function bringIntoView(section: HTMLElement, wanted: boolean) {
 		const list = section.parentElement;
@@ -138,7 +131,7 @@
 		{#if found.length === 0 && unattachedSchedules.length === 0 && query.trim()}
 			<p class="none">No product has “{query.trim()}” in its name.</p>
 		{/if}
-		{#each found as group (group.kind)}
+		{#each shownGroups as group (group.kind)}
 			{@const pendingHere = group.kind === 'forecast' ? unattachedSchedules : []}
 			<section class="group" use:bringIntoView={group.kind === openAt}>
 				<h3>
@@ -160,47 +153,29 @@
 						{:else}
 							<RunRow
 								{product}
-								schedule={scheduleByProductKey.get(product.key) ?? null}
+								schedule={scheduleFor(product)}
 								selected={product.key === shownKey}
 								{onOpen}
-								{onSchedulesChanged}
 							/>
 						{/if}
 					{/each}
 				</ul>
 				{#if pendingHere.length > 0}
-					<div class="pending-schedules">
-						<ScheduleList
-							schedules={pendingHere}
-							compact
-							{selectedScheduleId}
-							onChanged={onSchedulesChanged}
-							{onOpenJob}
-							onSelectSchedule={onOpenSchedule}
-						/>
-					</div>
+					<ul class="list pending-schedules">
+						{#each pendingHere as schedule (schedule.id)}
+							<li>
+								<ScheduleCard
+									{schedule}
+									compact
+									selected={schedule.id === selectedScheduleId}
+									onSelect={onOpenSchedule ? () => onOpenSchedule(schedule) : undefined}
+								/>
+							</li>
+						{/each}
+					</ul>
 				{/if}
 			</section>
 		{/each}
-		{#if !hasForecastGroup && unattachedSchedules.length > 0}
-			<section class="group" use:bringIntoView={openAt === 'forecast'}>
-				<h3>
-					<ProductKindIcon kind="forecast" />
-					Forecasts
-					<span class="count">{unattachedSchedules.length}</span>
-				</h3>
-				<div class="pending-schedules">
-					<ScheduleList
-						schedules={unattachedSchedules}
-						compact
-						{selectedScheduleId}
-						onChanged={onSchedulesChanged}
-						{onOpenJob}
-						onSelectSchedule={onOpenSchedule}
-					/>
-				</div>
-			</section>
-		{/if}
 		{#if hiddenAnalyses.length > 0 && onUnhideAnalysis}
 			<HiddenAnalyses analyses={hiddenAnalyses} onUnhide={onUnhideAnalysis} />
 		{/if}
@@ -296,6 +271,7 @@
 		font-size: var(--text-size-label);
 	}
 	.pending-schedules {
+		gap: var(--space-1);
 		padding: var(--space-1) 0 0;
 	}
 </style>

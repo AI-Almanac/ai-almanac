@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DeleteRun from '../src/lib/components/workspace/DeleteRun.svelte';
 import RunDetail from '../src/lib/components/workspace/RunDetail.svelte';
 import type { WorkspaceArtifact, WorkspaceJob } from '../src/lib/api';
-import type { Run } from '../src/lib/workspace/runs';
+import {
+	SCHEDULING_CONTEXT,
+	type ForecastScheduling
+} from '../src/lib/components/forecast-setup/scheduling-context';
+import { groupByRun, type Run } from '../src/lib/workspace/runs';
+import { makeSchedule } from './fixtures/schedules';
 import { workspaceArtifact, workspaceJob } from './fixtures/workspace';
 
 vi.mock('../src/lib/components/blend/BlendSkillPanel.svelte', async () => ({
@@ -341,5 +346,41 @@ describe('DeleteRun', () => {
 			onRemoveFromWorkspace
 		});
 		expect(screen.queryByRole('button', { name: 'Remove from workspace' })).toBeNull();
+	});
+});
+
+describe('RunDetail for a scheduled raw forecast', () => {
+	const rawForecast = workspaceJob({ id: 'fc-raw', job_type: 'forecast', run_id: 'run-raw' });
+	const run = groupByRun([rawForecast], []).runs[0];
+	const scheduling: ForecastScheduling = {
+		enabled: true,
+		schedules: [makeSchedule({ blend_id: null, last_job_id: 'fc-raw' })],
+		workspaceId: 'ws-1',
+		refresh: vi.fn(async () => {})
+	};
+
+	function renderRun(headerUpdateJobId?: string) {
+		render(RunDetail, {
+			props: {
+				run,
+				workspaceId: 'ws-1',
+				onOpenFile: vi.fn(),
+				onDownload: vi.fn(),
+				headerUpdateJobId
+			},
+			context: new Map([[SCHEDULING_CONTEXT, scheduling]])
+		});
+	}
+
+	it('shows the schedule of a forecast that has no onset map', () => {
+		renderRun();
+		expect(screen.getByRole('button', { name: 'Update forecast' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+	});
+
+	it('leaves updating to the stage header when it already offers it', () => {
+		renderRun('fc-raw');
+		expect(screen.queryByRole('button', { name: 'Update forecast' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
 	});
 });

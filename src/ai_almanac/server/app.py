@@ -310,13 +310,13 @@ async def _job_reconciler_loop() -> None:
 
 
 async def _forecast_scheduler_loop() -> None:
-    from ai_almanac.server.auth import effective_forecast_scheduling_mode
     from ai_almanac.server.services.forecast_schedules import run_scheduler_tick
 
     while True:
         interval = max(10, settings.forecast_scheduler_interval_seconds)
         await asyncio.sleep(interval)
-        if effective_forecast_scheduling_mode() == "off":
+        # A personal install's operator is an admin, the one user it schedules for.
+        if not settings.forecast_scheduling_allowed(is_admin=True):
             continue
         await _run_background_step("forecast_scheduler", run_scheduler_tick)
 

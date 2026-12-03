@@ -21,6 +21,7 @@ from ai_almanac.settings import settings
 from .. import (
     approval_display,
     area_summaries,
+    forecast_schedules,
     job_submission,
     ledger,
     proposed_run_facts,
@@ -540,7 +541,7 @@ async def update_forecast(ctx: RunContext, job_id: str) -> dict:
     if job is None or job["job_type"] != "forecast":
         raise Refusal(f"Forecast {job_id} is not linked to this workspace")
     try:
-        refreshed = await job_submission.refresh_forecast_for_user(
+        refreshed = await forecast_schedules.update_forecast(
             job_id, ctx.deps.user_id, attribution=_approved_submission(ctx, job_id=job_id)
         )
     except HTTPException as exc:

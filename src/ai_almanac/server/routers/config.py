@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from ai_almanac.server.auth import CurrentUser, can_schedule_forecasts
+from ai_almanac.server.auth import CurrentUser
 from ai_almanac.server.routers.feedback import feedback_enabled
 from ai_almanac.server.services import guardrails
 from ai_almanac.settings import get_metric_definitions, get_romp_defaults, settings
@@ -71,7 +71,7 @@ async def capabilities(user: CurrentUser) -> dict[str, bool]:
     return {
         "chat": chat,
         "day_level_blend": settings.enable_day_level_blend,
-        "forecast_scheduling": can_schedule_forecasts(user),
+        "forecast_scheduling": settings.forecast_scheduling_allowed(user.is_admin),
     }
 
 

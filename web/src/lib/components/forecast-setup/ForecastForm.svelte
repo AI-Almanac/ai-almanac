@@ -5,7 +5,6 @@
 		createForecastSchedule,
 		previewForecastSchedule,
 		type Blend,
-		type CadenceKind,
 		type Forecast,
 		type ForecastModel,
 		type ForecastScheduleOut,
@@ -13,6 +12,7 @@
 		type InitSource
 	} from '$lib/api';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
+	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
 	import {
 		canSubmit,
 		forecastRequest,
@@ -20,15 +20,17 @@
 		unlinkedModels,
 		type ForecastFields
 	} from './forecast-form';
+	import ScheduleCadenceFields from './ScheduleCadenceFields.svelte';
 	import {
 		buildScheduleCreateRequest,
 		buildSchedulePreviewRequest,
 		canSubmitSchedule,
 		defaultSeasonDates,
-		ROLLOUT_DAY_OPTIONS,
-		WEEKDAY_OPTIONS,
-		type ScheduleFormFields
+		formatScheduleDay,
+		type ScheduleFormFields,
+		type StandaloneCadence
 	} from './schedule-helpers';
+	import { useScheduling } from './scheduling-context';
 
 	interface Props {
 		/** The blends a forecast can be run from: the finished ones. */
@@ -39,10 +41,6 @@
 		startBlendId?: string;
 		/** The models picked to begin with; ones the opening blend cannot run are dropped. */
 		startModelNames?: string[];
-		/** Whether the current user can create automatic forecast schedules. */
-		forecastSchedulingEnabled?: boolean;
-		/** Workspace to attach newly created schedules to, when inside a workspace. */
-		workspaceId?: string | null;
 		/** Season window used to default schedule start and end dates. */
 		defaultSeasonWindow?: SeasonWindow | null;
 		onSubmitted: (forecast: Forecast) => void | Promise<void>;
@@ -58,14 +56,14 @@
 		initSources,
 		startBlendId = '',
 		startModelNames = [],
-		forecastSchedulingEnabled = false,
-		workspaceId = null,
 		defaultSeasonWindow = null,
 		onSubmitted,
 		onScheduleCreated,
 		onCancel,
 		onRefresh
 	}: Props = $props();
+
+	const scheduling = useScheduling();
 
 	// Where the form opens is only a starting point, so later changes to it are not followed.
 	// svelte-ignore state_referenced_locally
@@ -81,25 +79,41 @@
 	let submitError = $state<string | null>(null);
 	let refreshing = $state(false);
 
-	// Schedule mode state
-	let mode = $state<'once' | 'schedule'>('once');
-	let targetKind = $state<'blend' | 'standalone'>('blend');
+	type Mode = 'once' | 'schedule';
+	type TargetKind = ScheduleFormFields['targetKind'];
+	const MODE_OPTIONS = [
+		{ value: 'once', label: 'Run once' },
+		{ value: 'schedule', label: 'Schedule automatic updates' }
+	];
+	const TARGET_OPTIONS = [
+		{ value: 'blend', label: 'Trained blend' },
+		{ value: 'standalone', label: 'Standalone models' }
+	];
+
+	let mode = $state<Mode>('once');
+	let targetKind = $state<TargetKind>('blend');
 	let scheduleName = $state('');
 	let standaloneModelIds = $state<string[]>([]);
-	let scheduleInitTime = $state<'00' | '12'>('00');
-	let cadenceKind = $state<Exclude<CadenceKind, 'blend'>>('weekly');
-	let cadenceWeekdays = $state<number[]>([0]); // Default Monday
+	let cadenceKind = $state<StandaloneCadence>('weekly');
+	let cadenceWeekdays = $state<number[]>([0]);
 	let leadDay = $state<number>(45);
 	// svelte-ignore state_referenced_locally
 	const initialDates = defaultSeasonDates(defaultSeasonWindow);
 	let startDate = $state(initialDates.startDate);
 	let endDate = $state(initialDates.endDate);
-	let runUntilPaused = $state(false);
+	let noEndDate = $state(false);
 
 	let preview = $state<ForecastSchedulePreviewOut | null>(null);
 	let previewLoading = $state(false);
 	let previewError = $state<string | null>(null);
 
+	const schedulingMode = $derived(mode === 'schedule');
+	const usesBlend = $derived(!schedulingMode || targetKind === 'blend');
+	const targetNote = $derived(
+		usesBlend
+			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
+			: 'Runs each chosen model forward from the latest conditions on its own, without blending.'
+	);
 	const blend = $derived(blends.find((candidate) => candidate.id === blendId) ?? null);
 	const runnable = $derived(runnableModels(blend, forecastModels));
 	const unlinked = $derived(unlinkedModels(blend));
@@ -118,20 +132,18 @@
 		modelNames,
 		standaloneModelIds,
 		initSource,
-		initTime: scheduleInitTime,
 		cadenceKind,
 		cadenceWeekdays,
 		leadDay,
 		startDate,
 		endDate,
-		runUntilPaused,
+		noEndDate,
 		seasonYear,
-		workspaceId,
+		workspaceId: scheduling.workspaceId,
 		seasonWindow: defaultSeasonWindow
 	});
-	const validOnce = $derived(canSubmit(fields, blend));
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
-	const valid = $derived(mode === 'schedule' ? validSchedule : validOnce);
+	const valid = $derived(schedulingMode ? validSchedule : canSubmit(fields, blend));
 
 	// A model picked for one blend is dropped when the blend chosen next does not have it.
 	$effect(() => {
@@ -141,16 +153,16 @@
 		}
 	});
 
-	// If switching to schedule mode when no blends exist but standalone models do, default to standalone.
+	// With no blend to follow, a schedule can only run standalone models.
 	$effect(() => {
-		if (mode === 'schedule' && blends.length === 0 && forecastModels.length > 0) {
+		if (schedulingMode && blends.length === 0 && forecastModels.length > 0) {
 			targetKind = 'standalone';
 		}
 	});
 
 	// Live schedule preview (debounced) to surface cadence & GPU resource warnings.
 	$effect(() => {
-		if (mode !== 'schedule' || !validSchedule) {
+		if (!schedulingMode || !validSchedule) {
 			preview = null;
 			previewError = null;
 			previewLoading = false;
@@ -179,35 +191,8 @@
 		};
 	});
 
-	function toggleModel(name: string) {
-		modelNames = modelNames.includes(name)
-			? modelNames.filter((picked) => picked !== name)
-			: [...modelNames, name];
-	}
-
-	function toggleStandaloneModel(id: string) {
-		standaloneModelIds = standaloneModelIds.includes(id)
-			? standaloneModelIds.filter((picked) => picked !== id)
-			: [...standaloneModelIds, id];
-	}
-
-	function toggleWeekday(day: number) {
-		if (cadenceKind === 'weekly') {
-			cadenceWeekdays = [day];
-			return;
-		}
-		cadenceWeekdays = cadenceWeekdays.includes(day)
-			? cadenceWeekdays.filter((d) => d !== day)
-			: [...cadenceWeekdays, day].sort((a, b) => a - b);
-	}
-
-	function setCadenceKind(next: Exclude<CadenceKind, 'blend'>) {
-		cadenceKind = next;
-		if (next === 'weekly' && cadenceWeekdays.length !== 1) {
-			cadenceWeekdays = [cadenceWeekdays[0] ?? 0];
-		} else if (next === 'weekdays' && cadenceWeekdays.length === 0) {
-			cadenceWeekdays = [0, 3];
-		}
+	function toggled(picked: string[], value: string): string[] {
+		return picked.includes(value) ? picked.filter((p) => p !== value) : [...picked, value];
 	}
 
 	async function refresh() {
@@ -223,17 +208,19 @@
 		}
 	}
 
+	async function createSchedule() {
+		const created = await createForecastSchedule(buildScheduleCreateRequest(scheduleFields));
+		await scheduling.refresh();
+		await onScheduleCreated?.(created);
+	}
+
 	async function submit() {
 		if (!valid || submitting) return;
 		submitting = true;
 		submitError = null;
 		try {
-			if (mode === 'schedule') {
-				const created = await createForecastSchedule(buildScheduleCreateRequest(scheduleFields));
-				await onScheduleCreated?.(created);
-			} else {
-				await onSubmitted(await createForecast(forecastRequest(fields)));
-			}
+			if (schedulingMode) await createSchedule();
+			else await onSubmitted(await createForecast(forecastRequest(fields)));
 		} catch (err) {
 			submitError = failureMessage(err);
 		} finally {
@@ -243,146 +230,64 @@
 </script>
 
 <div class="form">
-	{#if forecastSchedulingEnabled}
+	{#if scheduling.enabled}
 		<div class="toggle-bar">
-			<div class="mode-toggle" role="radiogroup" aria-label="Forecast run mode">
-				<button
-					type="button"
-					role="radio"
-					aria-checked={mode === 'once'}
-					class="mode-option"
-					class:active={mode === 'once'}
-					onclick={() => (mode = 'once')}
-				>
-					Run once
-				</button>
-				<button
-					type="button"
-					role="radio"
-					aria-checked={mode === 'schedule'}
-					class="mode-option"
-					class:active={mode === 'schedule'}
-					onclick={() => (mode = 'schedule')}
-				>
-					Schedule automatic updates
-				</button>
-			</div>
-
-			{#if mode === 'schedule' && forecastModels.length > 0}
-				<div class="target-toggle" role="radiogroup" aria-label="Schedule target">
-					<button
-						type="button"
-						role="radio"
-						aria-checked={targetKind === 'blend'}
-						class="mode-option"
-						class:active={targetKind === 'blend'}
-						onclick={() => (targetKind = 'blend')}
-					>
-						Trained Blend
-					</button>
-					<button
-						type="button"
-						role="radio"
-						aria-checked={targetKind === 'standalone'}
-						class="mode-option"
-						class:active={targetKind === 'standalone'}
-						onclick={() => (targetKind = 'standalone')}
-					>
-						Standalone models
-					</button>
-				</div>
-			{/if}
-		</div>
-	{/if}
-
-	{#if mode === 'once'}
-		<div class="schedule-row">
-			<label class="field" data-tour="forecast-blend">
-				<span>Blend</span>
-				<select bind:value={blendId}>
-					<option value="" disabled>Select a completed blend…</option>
-					{#each blends as candidate (candidate.id)}
-						<option value={candidate.id}>{candidate.name || 'Untitled blend'}</option>
-					{/each}
-				</select>
-				{#if blendId === '' && blends.length === 0}
-					<p class="muted">No completed blends yet. Train one first.</p>
-				{/if}
-			</label>
-
-			<label class="field" data-tour="forecast-init">
-				<span>Init source</span>
-				<select bind:value={initSource}>
-					{#each initSources as source (source.id)}
-						<option value={source.id}>{source.display_name}</option>
-					{/each}
-				</select>
-			</label>
-		</div>
-	{:else}
-		<div class="schedule-row">
-			<label class="field">
-				<span>Schedule name <span class="optional">(optional)</span></span>
-				<input
-					type="text"
-					bind:value={scheduleName}
-					placeholder={blend?.name || 'e.g. Kiremt 2026 Auto-Update'}
+			<SegmentedTabs
+				options={MODE_OPTIONS}
+				value={mode}
+				onSelect={(value) => (mode = value as Mode)}
+				ariaLabel="Forecast run mode"
+			/>
+			{#if schedulingMode && forecastModels.length > 0}
+				<SegmentedTabs
+					options={TARGET_OPTIONS}
+					value={targetKind}
+					onSelect={(value) => (targetKind = value as TargetKind)}
+					ariaLabel="Schedule target"
 				/>
-			</label>
-
-			{#if targetKind === 'blend'}
-				<label class="field" data-tour="forecast-blend">
-					<span>Blend</span>
-					<select bind:value={blendId}>
-						<option value="" disabled>Select a completed blend…</option>
-						{#each blends as candidate (candidate.id)}
-							<option value={candidate.id}>{candidate.name || 'Untitled blend'}</option>
-						{/each}
-					</select>
-				</label>
 			{/if}
-
-			<label class="field field-sm" data-tour="forecast-init">
-				<span>Init source</span>
-				<select bind:value={initSource}>
-					{#each initSources as source (source.id)}
-						<option value={source.id}>{source.display_name}</option>
-					{/each}
-				</select>
-			</label>
-
-			<label class="field field-xs">
-				<span>Init (UTC)</span>
-				<select bind:value={scheduleInitTime}>
-					<option value="00">00Z</option>
-					<option value="12">12Z</option>
-				</select>
-			</label>
 		</div>
-
-		{#if targetKind === 'standalone'}
-			<fieldset class="field compact-fieldset">
-				<legend>Standalone forecast models</legend>
-				<div class="model-grid">
-					{#each forecastModels as model (model.id)}
-						<label class="checkbox">
-							<input
-								type="checkbox"
-								checked={standaloneModelIds.includes(model.id)}
-								onchange={() => toggleStandaloneModel(model.id)}
-							/>
-							<span>{model.display_name}</span>
-						</label>
-					{/each}
-				</div>
-				{#if standaloneModelIds.length === 0}
-					<p class="muted">Select at least one model to schedule.</p>
-				{/if}
-			</fieldset>
-		{/if}
 	{/if}
 
-	{#if mode === 'once' && blend}
+	<p class="muted">{targetNote}</p>
+
+	{#if schedulingMode}
+		<label class="field">
+			<span>Schedule name <span class="optional">(optional)</span></span>
+			<input
+				type="text"
+				bind:value={scheduleName}
+				placeholder={blend?.name || 'e.g. Kiremt 2026 Auto-Update'}
+			/>
+		</label>
+	{/if}
+
+	{#if usesBlend}
+		<label class="field" data-tour="forecast-blend">
+			<span>Blend</span>
+			<select bind:value={blendId}>
+				<option value="" disabled>Select a completed blend…</option>
+				{#each blends as candidate (candidate.id)}
+					<option value={candidate.id}>{candidate.name || 'Untitled blend'}</option>
+				{/each}
+			</select>
+			{#if blendId === '' && blends.length === 0}
+				<p class="muted">No completed blends yet. Train one first.</p>
+			{/if}
+		</label>
+	{/if}
+
+	<label class="field" data-tour="forecast-init">
+		<span>Initialization data source</span>
+		<select bind:value={initSource}>
+			{#each initSources as source (source.id)}
+				<option value={source.id}>{source.display_name}</option>
+			{/each}
+		</select>
+		<p class="muted">The conditions each live rollout is initialized from.</p>
+	</label>
+
+	{#if usesBlend && blend}
 		<fieldset class="field" data-tour="forecast-models">
 			<legend>Forecast models</legend>
 			{#if unlinked.length > 0}
@@ -404,7 +309,7 @@
 							<input
 								type="checkbox"
 								checked={modelNames.includes(entry.name)}
-								onchange={() => toggleModel(entry.name)}
+								onchange={() => (modelNames = toggled(modelNames, entry.name))}
 							/>
 							<span>{entry.model.display_name}</span>
 						</label>
@@ -412,7 +317,28 @@
 				</div>
 			{/if}
 		</fieldset>
+	{:else if !usesBlend}
+		<fieldset class="field">
+			<legend>Standalone forecast models</legend>
+			<div class="model-grid">
+				{#each forecastModels as model (model.id)}
+					<label class="checkbox">
+						<input
+							type="checkbox"
+							checked={standaloneModelIds.includes(model.id)}
+							onchange={() => (standaloneModelIds = toggled(standaloneModelIds, model.id))}
+						/>
+						<span>{model.display_name}</span>
+					</label>
+				{/each}
+			</div>
+			{#if standaloneModelIds.length === 0}
+				<p class="muted">Select at least one model to schedule.</p>
+			{/if}
+		</fieldset>
+	{/if}
 
+	{#if !schedulingMode && blend}
 		<details class="advanced">
 			<summary>Advanced</summary>
 			<label class="field">
@@ -442,132 +368,45 @@
 		</details>
 	{/if}
 
-	{#if mode === 'schedule'}
-		{#if targetKind === 'blend' && blend}
-			{#if unlinked.length > 0 || runnable.length > 0}
-				<fieldset class="field compact-fieldset" data-tour="forecast-models">
-					<legend>Forecast models</legend>
-					{#if unlinked.length > 0}
-						<p class="muted">
-							Not linked to a live model yet: {unlinked.join(', ')}.
-						</p>
-					{/if}
-					{#if runnable.length > 0}
-						<div class="model-grid">
-							{#each runnable as entry (entry.name)}
-								<label class="checkbox">
-									<input
-										type="checkbox"
-										checked={modelNames.includes(entry.name)}
-										onchange={() => toggleModel(entry.name)}
-									/>
-									<span>{entry.model.display_name}</span>
-								</label>
-							{/each}
-						</div>
-					{/if}
-				</fieldset>
-			{/if}
-
-			<p class="locked-notice">
-				<strong>Blend cadence locked:</strong> follows trained issue-date cadence (45-day rollout).
-			</p>
-		{/if}
-
-		<div class="schedule-row">
-			{#if targetKind === 'standalone'}
-				<label class="field field-sm">
-					<span>Cadence</span>
-					<select
-						value={cadenceKind}
-						onchange={(e) =>
-							setCadenceKind(
-								(e.currentTarget as HTMLSelectElement).value as Exclude<CadenceKind, 'blend'>
-							)}
-					>
-						<option value="daily">Daily</option>
-						<option value="weekly">Weekly</option>
-						<option value="weekdays">Custom weekdays</option>
-					</select>
-				</label>
-
-				<label class="field field-xs">
-					<span>Rollout</span>
-					<select bind:value={leadDay}>
-						{#each ROLLOUT_DAY_OPTIONS as days (days)}
-							<option value={days}>{days} days</option>
-						{/each}
-					</select>
-				</label>
-			{/if}
-
-			<label class="field field-sm">
-				<span>Start date</span>
-				<input type="date" bind:value={startDate} required />
-			</label>
-
-			{#if targetKind === 'blend' || !runUntilPaused}
-				<label class="field field-sm">
-					<span>End date</span>
-					<input type="date" bind:value={endDate} min={startDate} />
-				</label>
-			{/if}
-
-			{#if targetKind === 'standalone'}
-				<label class="checkbox inline-check">
-					<input type="checkbox" bind:checked={runUntilPaused} />
-					<span>No end date</span>
-				</label>
-			{/if}
-		</div>
-
-		{#if targetKind === 'standalone' && (cadenceKind === 'weekly' || cadenceKind === 'weekdays')}
-			<div class="weekday-row">
-				<span class="weekday-label">{cadenceKind === 'weekly' ? 'Day:' : 'Days:'}</span>
-				<div class="weekday-grid">
-					{#each WEEKDAY_OPTIONS as day (day.value)}
-						<button
-							type="button"
-							class="weekday-pill"
-							class:selected={cadenceWeekdays.includes(day.value)}
-							aria-pressed={cadenceWeekdays.includes(day.value)}
-							onclick={() => toggleWeekday(day.value)}
-						>
-							{day.short}
-						</button>
-					{/each}
-				</div>
-			</div>
-		{/if}
+	{#if schedulingMode}
+		<ScheduleCadenceFields
+			bind:cadenceKind
+			bind:cadenceWeekdays
+			bind:leadDay
+			bind:endDate
+			bind:noEndDate
+			bind:startDate
+			startEditable
+			locked={targetKind === 'blend'}
+		/>
 
 		{#if previewLoading}
-			<p class="muted preview-status">Estimating schedule &amp; GPU load…</p>
+			<p class="muted">Estimating schedule &amp; GPU load…</p>
 		{:else if preview}
-			<div class="preview-box">
+			{@const estimate = preview.resource_estimate}
+			<div class="preview">
 				<div class="preview-summary">
-					<span><strong>{preview.cadence_description}</strong></span>
-					{#if preview.first_issue_date}
-						<span>First issue: {preview.first_issue_date}</span>
-					{/if}
-					{#if preview.resource_estimate.remaining_runs != null}
-						<span>Est. runs: {preview.resource_estimate.remaining_runs}</span>
-					{/if}
+					<strong>{preview.cadence_description}</strong>
+					{#if preview.first_issue_date}<span
+							>First issue: {formatScheduleDay(preview.first_issue_date)}</span
+						>{/if}
+					{#if estimate.remaining_runs != null}<span>Est. runs: {estimate.remaining_runs}</span
+						>{/if}
 					<span>
-						~{preview.resource_estimate.gpu_minutes_per_run.toFixed(0)} min/run · {preview.resource_estimate.gpu_hours_per_week.toFixed(
+						~{estimate.gpu_minutes_per_run.toFixed(0)} min/run · {estimate.gpu_hours_per_week.toFixed(
 							1
-						)}
-						GPU-hrs/wk
+						)} GPU-hrs/wk
 					</span>
 				</div>
-				{#if preview.resource_estimate.warning}
+				{#if estimate.warning}
 					<div class="resource-warning" role="alert">
 						<strong>GPU load notice:</strong>
-						<span>{preview.resource_estimate.warning}</span>
+						<span>{estimate.warning}</span>
 					</div>
 				{/if}
 			</div>
 		{:else if previewError}
-			<p class="muted preview-status">{previewError}</p>
+			<p class="muted">{previewError}</p>
 		{/if}
 	{/if}
 
@@ -584,7 +423,7 @@
 			disabled={!valid || submitting}
 			onclick={submit}
 		>
-			{#if mode === 'schedule'}
+			{#if schedulingMode}
 				{submitting ? 'Creating schedule…' : 'Create schedule'}
 			{:else}
 				{submitting ? 'Submitting…' : 'Run forecast'}
@@ -597,50 +436,12 @@
 	.form {
 		display: flex;
 		flex-direction: column;
-		gap: 0.55rem;
-	}
-	.toggle-bar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.45rem;
-		align-items: center;
-	}
-	.mode-toggle,
-	.target-toggle {
-		display: flex;
-		flex-wrap: wrap;
-		flex: 1 1 12rem;
-		gap: 0.2rem;
-		padding: 0.18rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.4rem;
-		background: var(--color-bg);
-	}
-	.mode-option {
-		flex: 1 1 auto;
-		padding: 0.28rem 0.55rem;
-		border: 1px solid transparent;
-		border-radius: 0.3rem;
-		background: transparent;
-		color: var(--color-text-muted);
-		font-size: 0.78rem;
-		font-weight: 650;
-		cursor: pointer;
-	}
-	.mode-option.active {
-		background: var(--color-surface);
-		border-color: var(--color-border);
-		color: var(--color-text);
-		box-shadow: 0 1px 2px rgba(36, 33, 29, 0.06);
-	}
-	.optional {
-		font-weight: 400;
-		color: var(--color-text-muted);
+		gap: 1rem;
 	}
 	.muted {
 		margin: 0;
 		color: var(--color-text-muted);
-		font-size: 0.78rem;
+		font-size: 0.9rem;
 	}
 	.muted a {
 		color: var(--color-accent);
@@ -672,161 +473,62 @@
 	.field {
 		display: flex;
 		flex-direction: column;
-		gap: 0.2rem;
-		min-width: 0;
-	}
-	.schedule-row > .field {
-		flex: 1 1 10rem;
-	}
-	.schedule-row > .field-sm {
-		flex: 1 1 7.5rem;
-	}
-	.schedule-row > .field-xs {
-		flex: 0 1 6rem;
+		gap: 0.35rem;
 	}
 	.field > span,
 	.field legend {
-		font-size: 0.74rem;
+		font-size: 0.8rem;
 		font-weight: 700;
 		color: var(--color-text);
 	}
 	.field input,
 	.field select {
-		padding: 0.34rem 0.5rem;
+		padding: 0.55rem 0.65rem;
 		border: 1px solid var(--color-border);
-		border-radius: 0.35rem;
+		border-radius: 0.4rem;
 		background: var(--color-bg);
 		color: var(--color-text);
-		font-size: 0.82rem;
-		font-family: inherit;
+		font: inherit;
 	}
 	fieldset.field {
-		flex: 0 0 auto;
 		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.4rem;
-		padding: 0.45rem 0.6rem;
-		margin: 0;
+		border-radius: 0.45rem;
+		padding: 0.75rem;
 	}
 	.model-grid {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem 0.9rem;
+		gap: 0.4rem 1.25rem;
 	}
 	.checkbox {
 		display: flex;
 		align-items: center;
-		gap: 0.35rem;
-		font-size: 0.8rem;
-		color: var(--color-text);
-	}
-	.inline-check {
-		align-self: flex-end;
-		padding-bottom: 0.35rem;
-		white-space: nowrap;
-	}
-	.schedule-row {
-		display: flex;
-		flex-wrap: wrap;
 		gap: 0.5rem;
-		align-items: flex-end;
-	}
-	.weekday-row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.4rem;
-	}
-	.weekday-label {
-		font-size: 0.74rem;
-		font-weight: 700;
+		font-size: 0.9rem;
 		color: var(--color-text);
-	}
-	.weekday-grid {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
-	}
-	.weekday-pill {
-		padding: 0.2rem 0.45rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.3rem;
-		background: var(--color-bg);
-		color: var(--color-text);
-		font-size: 0.74rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.weekday-pill.selected {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: white;
-	}
-	.locked-notice {
-		margin: 0;
-		font-size: 0.76rem;
-		color: var(--color-text-muted);
-	}
-	.locked-notice strong {
-		color: var(--color-text);
-	}
-	.preview-box {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
-		padding: 0.42rem 0.6rem;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.35rem;
-		background: var(--color-bg);
-		font-size: 0.78rem;
-	}
-	.preview-summary {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.2rem 0.65rem;
-		color: var(--color-text-muted);
-	}
-	.preview-summary strong {
-		color: var(--color-text);
-	}
-	.resource-warning {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.2rem;
-		padding: 0.3rem 0.5rem;
-		border-radius: 0.3rem;
-		border: 1px solid rgba(155, 107, 43, 0.35);
-		background: var(--color-status-running-bg);
-		color: var(--color-status-running);
-		font-size: 0.76rem;
-		line-height: 1.35;
-	}
-	.preview-status {
-		font-size: 0.76rem;
 	}
 	.advanced summary {
 		cursor: pointer;
 		font-weight: 700;
-		font-size: 0.8rem;
+		font-size: 0.85rem;
 		color: var(--color-text);
 	}
 	.advanced[open] {
 		display: flex;
 		flex-direction: column;
-		gap: 0.55rem;
-		margin-top: 0.35rem;
+		gap: 1rem;
+		margin-top: 0.5rem;
 	}
 	.form-actions {
 		display: flex;
 		justify-content: flex-end;
-		gap: 0.45rem;
-		padding-top: 0.15rem;
+		gap: 0.6rem;
 	}
 	button.primary,
 	button.ghost {
-		border-radius: 0.35rem;
-		padding: 0.38rem 0.75rem;
-		font-size: 0.82rem;
-		font-weight: 700;
+		border-radius: 0.4rem;
+		padding: 0.55rem 0.9rem;
+		font-weight: 750;
 		cursor: pointer;
 		border: 1px solid var(--color-border);
 	}
@@ -846,6 +548,45 @@
 	.error {
 		margin: 0;
 		color: var(--color-danger);
-		font-size: 0.8rem;
+		font-size: 0.85rem;
+	}
+	.toggle-bar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.optional {
+		font-weight: 400;
+		color: var(--color-text-muted);
+	}
+	.preview {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 0.35rem;
+		background: var(--color-bg);
+		font-size: var(--text-size-caption);
+	}
+	.preview-summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-3);
+		color: var(--color-text-muted);
+	}
+	.preview-summary strong {
+		color: var(--color-text);
+	}
+	.resource-warning {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		padding: var(--space-1) var(--space-2);
+		border: 1px solid var(--color-status-running-border);
+		border-radius: 0.3rem;
+		background: var(--color-status-running-bg);
+		color: var(--color-status-running);
+		line-height: 1.35;
 	}
 </style>

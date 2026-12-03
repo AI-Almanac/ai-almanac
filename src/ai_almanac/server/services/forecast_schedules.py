@@ -1,4 +1,9 @@
-"""Forecast schedule CRUD, preview, manual trigger, and scheduler tick (Imperative Shell)."""
+"""Forecast schedule CRUD, preview, manual trigger, and scheduler tick (Imperative Shell).
+
+Every scheduled run goes through one fire path (``_fire``): claim the schedule's
+lease, submit the issue date's forecast, record it and advance to the next slot.
+A finished run is settled (``_settle``) before the schedule fires again.
+"""
 
 from __future__ import annotations
 
@@ -6,101 +11,73 @@ import asyncio
 import json
 import logging
 import uuid
+from collections import Counter
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
-from typing import Literal
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Literal
 
+import httpx
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from ai_almanac.server.auth import AuthenticatedUser
 from ai_almanac.server.db import get_db
-from ai_almanac.server.services import job_submission, ledger, workspaces
-from ai_almanac.server.services.forecast_pipeline import (
-    CANONICAL_LEAD_DAY,
-    ArchiveLayout,
-    ensemble_config,
-)
-from ai_almanac.server.services.init_data_probe import InitDataProbe, ProbeCacheKey, ProbeResult
+from ai_almanac.server.services import job_access, job_submission, ledger, workspaces
+from ai_almanac.server.services.forecast_models import parse_init_source
+from ai_almanac.server.services.forecast_pipeline import INIT_DATA_FEEDS, ArchiveLayout
 from ai_almanac.server.services.job_manager import ACTIVE_STATUSES
 from ai_almanac.server.services.job_submission import (
+    ForecastBasis,
     ForecastCreate,
     ForecastOut,
     ForecastParams,
+    forecast_row_to_out,
 )
 from ai_almanac.server.services.schedule_domain import (
     MAX_CONSECUTIVE_FAILURES,
     MISSING_DATA_TIMEOUT_HOURS,
     CadenceKind,
     CadenceSpec,
-    InitTime,
+    LeadDay,
     ResourceEstimate,
     ScheduleStatus,
     ScheduleValidationError,
-    compute_next_due_at,
+    Weekday,
     describe_cadence,
+    due_at,
     estimate_schedule_resources,
+    first_issue_date,
+    following_issue_date,
     is_missing_data_stale,
-    next_issue_date_after,
-    next_issue_date_on_or_after,
-    parse_init_time,
     resolve_catchup_target,
     validate_cadence_and_lead_day,
 )
 from ai_almanac.server.services.seasons import SeasonWindow
-from ai_almanac.server.tables import forecast_schedules, jobs, json_col
-from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_models
+from ai_almanac.server.tables import forecast_schedules, jobs
+from ai_almanac.settings import get_packaged_forecast_models
 
 logger = logging.getLogger(__name__)
 
+# Serializes ticks within a process; the claim lease guards across processes.
 _TICK_LOCK = asyncio.Lock()
-_CLAIM_PREFIX = "claiming:"
-_STALE_CLAIM_SECONDS = 600
+CLAIM_LEASE = timedelta(minutes=10)
+PROBE_TIMEOUT_SECONDS = 10.0
+_NAME_LIMIT = 160
+_DAY = timedelta(days=1)
+_IN_PROGRESS = "A forecast for this schedule is already in progress."
 
-
-def _is_stale_claim(updated_at: str | None, now_iso: str) -> bool:
-    if not updated_at:
-        return False
-    age = (datetime.fromisoformat(now_iso) - datetime.fromisoformat(updated_at)).total_seconds()
-    return age >= _STALE_CLAIM_SECONDS
-
-
-async def _claim_schedule_for_submission(
-    schedule_id: str, now_iso: str, *, require_active: bool = False
-) -> str | None:
-    """Atomically claim a schedule row across processes before submitting a job."""
-    token = f"{_CLAIM_PREFIX}{uuid.uuid4()}"
-    conditions = [
-        forecast_schedules.c.id == schedule_id,
-        forecast_schedules.c.active_job_id.is_(None),
-    ]
-    if require_active:
-        conditions.append(forecast_schedules.c.status == "active")
-    async with get_db() as conn:
-        result = await conn.execute(
-            sa.update(forecast_schedules)
-            .where(*conditions)
-            .values(active_job_id=token, updated_at=now_iso)
-        )
-    return token if result.rowcount and result.rowcount > 0 else None
-
-
-async def _release_schedule_claim(schedule_id: str, claim_token: str, now_iso: str) -> None:
-    async with get_db() as conn:
-        await conn.execute(
-            sa.update(forecast_schedules)
-            .where(
-                forecast_schedules.c.id == schedule_id,
-                forecast_schedules.c.active_job_id == claim_token,
-            )
-            .values(active_job_id=None, updated_at=now_iso)
-        )
+TickOutcome = Literal[
+    "not_due", "busy", "triggered", "waiting", "skipped", "completed", "paused", "error", "settled"
+]
 
 
 # ---------------------------------------------------------------------------
 # API schemas
 # ---------------------------------------------------------------------------
+
+InitSource = Annotated[str, AfterValidator(parse_init_source)]
+ScheduleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class SchedulePreviewRequest(BaseModel):
@@ -108,11 +85,10 @@ class SchedulePreviewRequest(BaseModel):
     blend_id: str | None = None
     models: list[str] | None = None
     forecast_model_ids: list[str] | None = None
-    init_source: str | None = None
-    init_time: str | None = None
+    init_source: InitSource | None = None
     cadence_kind: CadenceKind | None = None
-    cadence_weekdays: list[int] | None = None
-    lead_day: int | None = None
+    cadence_weekdays: list[Weekday] | None = None
+    lead_day: LeadDay | None = None
     season: SeasonWindow | None = None
     season_year: int | None = Field(default=None, ge=1900, le=2200)
     start_date: date | None = None
@@ -121,44 +97,40 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class ScheduleCreateRequest(SchedulePreviewRequest):
-    name: str | None = None
+    name: ScheduleName | None = None
     workspace_id: str | None = None
 
 
 class ScheduleUpdateRequest(BaseModel):
-    name: str | None = None
+    name: ScheduleName | None = None
     status: Literal["active", "paused"] | None = None
     cadence_kind: CadenceKind | None = None
-    cadence_weekdays: list[int] | None = None
-    lead_day: int | None = None
-    end_date: date | None = None
-    clear_end_date: bool = False
+    cadence_weekdays: list[Weekday] | None = None
+    lead_day: LeadDay | None = None
+    end_date: date | None = Field(
+        default=None,
+        description="Last issue date. An explicit null removes it (standalone schedules only).",
+    )
 
 
-class SchedulePreviewOut(BaseModel):
-    is_blend: bool
+class ScheduleCadenceOut(BaseModel):
     cadence_kind: CadenceKind
     cadence_weekdays: list[int]
     cadence_description: str
     lead_day: int
     init_source: str
-    init_time: InitTime
     start_date: str
     end_date: str | None = None
+
+
+class SchedulePreviewOut(ScheduleCadenceOut):
+    is_blend: bool
     first_issue_date: str | None = None
     first_due_at: str | None = None
     resource_estimate: ResourceEstimate
 
 
-class ScheduleRunSummary(BaseModel):
-    job_id: str
-    status: str
-    created_at: str
-    completed_at: str | None = None
-    error: str | None = None
-
-
-class ScheduleOut(BaseModel):
+class ScheduleOut(ScheduleCadenceOut):
     id: str
     user_id: str
     workspace_id: str | None = None
@@ -167,16 +139,8 @@ class ScheduleOut(BaseModel):
     source_forecast_id: str | None = None
     blend_id: str | None = None
     model_source_ids: list[str] | None = None
-    init_source: str
-    init_time: str
-    cadence_kind: CadenceKind
-    cadence_weekdays: list[int]
-    cadence_description: str
-    lead_day: int
     season_window: dict | None = None
     season_year: int | None = None
-    start_date: str
-    end_date: str | None = None
     params: dict
     next_issue_date: str | None = None
     next_due_at: str | None = None
@@ -194,7 +158,7 @@ class ScheduleOut(BaseModel):
 
 
 class ScheduleDetailOut(ScheduleOut):
-    recent_runs: list[ScheduleRunSummary] = []
+    recent_runs: list[ForecastOut] = []
 
 
 class RunNowRequest(BaseModel):
@@ -215,303 +179,113 @@ class SchedulerTickOut(BaseModel):
     errors: int = 0
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+class _ScheduleBusy(Exception):
+    """Another fire holds the schedule's lease, or a run is already in flight."""
 
 
-@dataclass(frozen=True)
-class _ResolvedScheduleSpec:
-    name: str
-    source_forecast_id: str | None
-    blend_id: str | None
-    model_source_ids: list[str] | None
-    forecast_model_ids: list[str] | None
-    init_source: str
-    init_time: InitTime
-    cadence: CadenceSpec
-    lead_day: int
-    season_window: SeasonWindow | None
-    season_year: int | None
-    start_date: date
-    end_date: date | None
-    params_dict: dict
-    last_run_issue_date: date | None
-    first_issue_date: date | None
-    first_due_at: datetime | None
-    resource_estimate: ResourceEstimate
+# ---------------------------------------------------------------------------
+# Rows and mapping
+# ---------------------------------------------------------------------------
 
 
 def _now_utc() -> datetime:
     return datetime.now(UTC)
 
 
+def _optional_date(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
+
+
+def _end_date(row: dict) -> date | None:
+    return _optional_date(row["end_date"])
+
+
 def _cadence_from_row(row: dict) -> CadenceSpec:
-    params = json_col(row.get("params_json"), {})
-    weekdays = tuple(json_col(row.get("cadence_weekdays"), []) or [])
-    month_days = tuple(params.get("cadence_month_days") or ())
-    return CadenceSpec(kind=row["cadence_kind"], weekdays=weekdays, month_days=month_days)
-
-
-def _row_to_out(row: dict, *, resource_estimate: ResourceEstimate | None = None) -> ScheduleOut:
-    cadence = _cadence_from_row(row)
-    return ScheduleOut(
-        id=row["id"],
-        user_id=row["user_id"],
-        workspace_id=row.get("workspace_id"),
-        name=row["name"],
-        status=row["status"],
-        source_forecast_id=row.get("source_forecast_id"),
-        blend_id=row.get("blend_id"),
-        model_source_ids=json_col(row.get("model_source_ids"), None),
-        init_source=row["init_source"],
-        init_time=row["init_time"],
-        cadence_kind=row["cadence_kind"],
-        cadence_weekdays=list(cadence.weekdays),
-        cadence_description=describe_cadence(cadence, row["lead_day"]),
-        lead_day=row["lead_day"],
-        season_window=json_col(row.get("season_window_json"), None),
-        season_year=row.get("season_year"),
-        start_date=row["start_date"],
-        end_date=row.get("end_date"),
-        params=json_col(row.get("params_json"), {}),
-        next_issue_date=row.get("next_issue_date"),
-        next_due_at=row.get("next_due_at"),
-        active_job_id=row.get("active_job_id"),
-        last_job_id=row.get("last_job_id"),
-        last_run_issue_date=row.get("last_run_issue_date"),
-        last_checked_at=row.get("last_checked_at"),
-        waiting_since=row.get("waiting_since"),
-        waiting_reason=row.get("waiting_reason"),
-        last_error=row.get("last_error"),
-        consecutive_failures=row.get("consecutive_failures") or 0,
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        resource_estimate=resource_estimate,
+    return CadenceSpec(
+        kind=row["cadence_kind"],
+        weekdays=tuple(row["cadence_weekdays"] or ()),
+        month_days=tuple(row["params_json"].get("cadence_month_days") or ()),
     )
 
 
-async def _load_source_forecast(forecast_id: str, user_id: str) -> tuple[dict, dict]:
-    async with get_db() as conn:
-        row = (
-            (
-                await conn.execute(
-                    sa.select(jobs).where(jobs.c.id == forecast_id, jobs.c.job_type == "forecast")
-                )
-            )
-            .mappings()
-            .fetchone()
-        )
-    if not row or (
-        row["user_id"] != user_id and (row["visibility"] or "private") not in ("shared", "example")
-    ):
-        raise HTTPException(status_code=404, detail=f"Unknown forecast: {forecast_id!r}")
-    cfg = json.loads(row["config_json"] or "{}")
-    return dict(row), cfg
+def _cadence_fields(cadence: CadenceSpec, lead_day: int) -> dict:
+    return {
+        "cadence_kind": cadence.kind,
+        "cadence_weekdays": list(cadence.weekdays),
+        "cadence_description": describe_cadence(cadence, lead_day),
+        "lead_day": lead_day,
+    }
 
 
-def _extract_last_issue_date_from_cfg(cfg: dict) -> date | None:
-    plan = cfg.get("season_plan")
-    if not isinstance(plan, dict):
-        return None
-    dates: list[date] = []
-    for run in plan.get("runs") or []:
-        for raw in run.get("issue_dates") or []:
-            try:
-                dates.append(date.fromisoformat(raw))
-            except ValueError:
-                continue
-    return max(dates) if dates else None
+def _schedule_fields(row: dict) -> dict:
+    return {
+        **row,
+        **_cadence_fields(_cadence_from_row(row), row["lead_day"]),
+        "season_window": row["season_window_json"],
+        "params": row["params_json"],
+    }
 
 
-def _model_ensembles(basis: job_submission.ForecastBasis) -> list[bool]:
-    registry = get_packaged_forecast_models()
-    ensembles: list[bool] = []
-    for name in basis.forecast_model_ids:
-        member = job_submission.blend_member(name, basis.sources_by_name.get(name) or {})
-        entry = forecast_model_by_id(registry, member.forecast_model_id)
-        ensembles.append(bool(entry and ensemble_config(entry) is not None))
-    return ensembles
-
-
-def _blend_archive_cadence(
-    basis: job_submission.ForecastBasis,
-) -> tuple[tuple[int, ...], tuple[str, ...]]:
-    weekdays: set[int] = set()
-    month_days: set[str] = set()
-    for name in basis.forecast_model_ids:
-        source = basis.sources_by_name.get(name) or {}
-        layout = ArchiveLayout.parse(source.get("metadata") or {})
-        weekdays.update(layout.init_weekdays)
-        month_days.update(layout.init_month_days)
-    return tuple(sorted(weekdays)), tuple(sorted(month_days))
-
-
-async def _resolve_spec(
-    body: SchedulePreviewRequest,
-    user_id: str,
-    *,
-    today: date,
-) -> _ResolvedScheduleSpec:
-    blend_id = body.blend_id
-    model_source_ids = body.models
-    forecast_model_ids = body.forecast_model_ids
-    season_window_input = body.season
-    season_year = body.season_year
-    raw_init_source = body.init_source
-    raw_init_time = body.init_time
-    base_params = body.params
-    last_run_issue_date: date | None = None
-    default_name: str | None = None
-
-    if body.source_forecast_id:
-        _, cfg = await _load_source_forecast(body.source_forecast_id, user_id)
-        blend_id = blend_id or cfg.get("blend_id") or None
-        if blend_id is None and model_source_ids is None:
-            model_source_ids = cfg.get("model_source_ids") or None
-        if forecast_model_ids is None and blend_id is not None:
-            forecast_model_ids = cfg.get("forecast_model_ids") or None
-        if raw_init_source is None:
-            raw_init_source = cfg.get("init_source") or "gfs"
-        if raw_init_time is None:
-            raw_init_time = cfg.get("init_time")
-        if season_window_input is None and (cfg.get("season_window") or cfg.get("season")):
-            season_window_input = SeasonWindow.model_validate(
-                cfg.get("season_window") or cfg.get("season")
-            )
-        if season_year is None:
-            season_year = cfg.get("season_year") or (cfg.get("season_plan") or {}).get("season")
-        if base_params is None:
-            base_params = job_submission._saved_forecast_params(cfg)
-        last_run_issue_date = _extract_last_issue_date_from_cfg(cfg)
-        blend_snap = cfg.get("blend_config_snapshot") or {}
-        if blend_snap.get("name"):
-            default_name = f"{blend_snap['name']} Schedule"
-
-    params_obj = base_params or ForecastParams()
-    init_source = (raw_init_source or params_obj.init_source or "gfs").strip().lower()
-    try:
-        init_time = parse_init_time(
-            raw_init_time if raw_init_time is not None else params_obj.init_time
-        )
-    except ScheduleValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    try:
-        fc_params = ForecastParams(
-            init_source=init_source,
-            init_time=init_time,
-            lead_hours=params_obj.lead_hours,
-            variables=params_obj.variables,
-            max_issue_dates=params_obj.max_issue_dates,
-        )
-        fc_create = ForecastCreate(
-            blend_id=blend_id,
-            models=model_source_ids if blend_id is None else None,
-            forecast_model_ids=forecast_model_ids if blend_id is not None else None,
-            params=fc_params,
-            season_year=season_year,
-            season=season_window_input,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    basis = await job_submission.resolve_forecast_basis(fc_create, user_id)
-    blockers = basis.blockers()
-    if blockers:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{basis.subject} cannot run as a live forecast. " + " ".join(blockers),
-        )
-
-    is_blend = blend_id is not None
-    blend_weekdays, blend_month_days = _blend_archive_cadence(basis) if is_blend else ((), ())
-
-    resolved_season_year = season_year or today.year
-    if is_blend:
-        default_start, default_end = basis.window.issue_dates_in(resolved_season_year)
-        start_date = body.start_date or default_start
-        end_date = body.end_date or default_end
-    else:
-        start_date = body.start_date or today
-        end_date = body.end_date
-
-    if end_date is not None and end_date < start_date:
-        raise HTTPException(
-            status_code=400,
-            detail=f"end_date ({end_date.isoformat()}) cannot be before start_date ({start_date.isoformat()}).",
-        )
-
-    try:
-        cadence, lead_day = validate_cadence_and_lead_day(
-            is_blend=is_blend,
-            cadence_kind=body.cadence_kind,
-            cadence_weekdays=body.cadence_weekdays,
-            lead_day=body.lead_day,
-            blend_weekdays=blend_weekdays,
-            blend_month_days=blend_month_days,
-            default_weekday=start_date.weekday(),
-        )
-    except ScheduleValidationError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if last_run_issue_date is not None and last_run_issue_date >= start_date:
-        first_issue = next_issue_date_after(last_run_issue_date, cadence, end_date=end_date)
-    else:
-        first_issue = next_issue_date_on_or_after(start_date, cadence, end_date=end_date)
-
-    first_due = (
-        compute_next_due_at(first_issue, init_time, init_source)
-        if first_issue is not None
-        else None
-    )
-
-    estimate = estimate_schedule_resources(
-        model_ensembles=_model_ensembles(basis),
-        lead_day=lead_day,
-        cadence=cadence,
-        start_date=start_date,
-        end_date=end_date,
-        today=today,
-    )
-
-    params_dict = fc_params.model_dump(mode="json")
-    if forecast_model_ids is not None:
-        params_dict["forecast_model_ids"] = list(forecast_model_ids)
-    if cadence.month_days:
-        params_dict["cadence_month_days"] = list(cadence.month_days)
-
-    if not default_name:
-        if is_blend:
-            blend_snap = basis.blend_fields.get("blend_config_snapshot") or {}
-            label = blend_snap.get("name") or f"Blend {blend_id[:8]}"
-            default_name = f"{basis.window.name} {resolved_season_year} — {label}"
-        else:
-            default_name = f"Forecast Schedule — {', '.join(basis.forecast_model_ids)}"
-
-    return _ResolvedScheduleSpec(
-        name=default_name,
-        source_forecast_id=body.source_forecast_id,
-        blend_id=blend_id,
-        model_source_ids=list(model_source_ids) if model_source_ids else None,
-        forecast_model_ids=list(forecast_model_ids) if forecast_model_ids else None,
-        init_source=init_source,
-        init_time=init_time,
-        cadence=cadence,
-        lead_day=lead_day,
-        season_window=basis.window if (is_blend or season_window_input is not None) else None,
-        season_year=resolved_season_year if (is_blend or season_year is not None) else None,
-        start_date=start_date,
-        end_date=end_date,
-        params_dict=params_dict,
-        last_run_issue_date=last_run_issue_date,
-        first_issue_date=first_issue,
-        first_due_at=first_due,
-        resource_estimate=estimate,
+def _schedule_out(row: dict, resource_estimate: ResourceEstimate | None = None) -> ScheduleOut:
+    return ScheduleOut.model_validate(
+        {**_schedule_fields(row), "resource_estimate": resource_estimate}
     )
 
 
-async def _get_owned_schedule(schedule_id: str, user: AuthenticatedUser) -> dict:
+def _next_values(issue_date: date | None, init_source: str) -> dict:
+    """The next slot's columns: the issue date and when its init data is due."""
+    return {
+        "next_issue_date": issue_date.isoformat() if issue_date else None,
+        "next_due_at": due_at(issue_date, init_source).isoformat() if issue_date else None,
+    }
+
+
+def _advance(row: dict, after: date) -> dict:
+    """The next slot after ``after`` within the schedule's end date."""
+    following = following_issue_date(after, _cadence_from_row(row), _end_date(row))
+    return _next_values(following, row["init_source"])
+
+
+def _failure_values(row: dict, detail: str) -> dict:
+    """Count one more failure, pausing the schedule once failures keep repeating."""
+    failures = row["consecutive_failures"] + 1
+    if failures < MAX_CONSECUTIVE_FAILURES:
+        return {"consecutive_failures": failures, "last_error": detail}
+    return {
+        "consecutive_failures": failures,
+        "status": "paused",
+        "last_error": f"Auto-paused after {failures} consecutive failures. Last error: {detail}",
+    }
+
+
+def _failed_run_detail(job: dict | None) -> str:
+    if job is None:
+        return "The forecast run could not be found."
+    return job["error"] or f"The forecast ended with status {job['status']}."
+
+
+def _settled_values(row: dict, job: dict | None) -> dict:
+    """Release a finished run; a schedule with no slots left is completed
+    (with the failure kept in last_error) unless failures paused it."""
+    succeeded = job is not None and job["status"] == "complete"
+    values = (
+        {"consecutive_failures": 0, "last_error": None}
+        if succeeded
+        else _failure_values(row, _failed_run_detail(job))
+    )
+    if row["next_issue_date"] is None and "status" not in values:
+        values["status"] = "completed"
+    return {"active_job_id": None, **values}
+
+
+def _status_change(row: dict, values: dict) -> TickOutcome | None:
+    new_status = values.get("status")
+    if new_status in ("completed", "paused") and new_status != row["status"]:
+        return new_status
+    return None
+
+
+async def _load_row(schedule_id: str) -> dict:
     async with get_db() as conn:
         row = (
             (
@@ -522,102 +296,480 @@ async def _get_owned_schedule(schedule_id: str, user: AuthenticatedUser) -> dict
             .mappings()
             .fetchone()
         )
-    if not row or (row["user_id"] != user.id and not user.is_admin):
+    if row is None:
         raise HTTPException(status_code=404, detail=f"Unknown forecast schedule: {schedule_id!r}")
     return dict(row)
 
 
-async def _recent_runs_for_schedule(row: dict, limit: int = 20) -> list[ScheduleRunSummary]:
-    schedule_id = row["id"]
-    known_ids = {jid for jid in (row.get("active_job_id"), row.get("last_job_id")) if jid}
+async def _get_owned_schedule(schedule_id: str, user: AuthenticatedUser) -> dict:
+    row = await _load_row(schedule_id)
+    if row["user_id"] != user.id:
+        raise HTTPException(status_code=404, detail=f"Unknown forecast schedule: {schedule_id!r}")
+    return row
+
+
+async def _update(schedule_id: str, values: dict, *conditions: sa.ColumnElement[bool]) -> bool:
+    """Write ``values`` to the schedule when ``conditions`` hold; whether it did."""
     async with get_db() as conn:
-        job_rows = (
-            (
-                await conn.execute(
-                    sa.select(
-                        jobs.c.id,
-                        jobs.c.status,
-                        jobs.c.created_at,
-                        jobs.c.completed_at,
-                        jobs.c.error,
-                        jobs.c.config_json,
-                    )
-                    .where(jobs.c.user_id == row["user_id"], jobs.c.job_type == "forecast")
-                    .order_by(jobs.c.created_at.desc())
-                    .limit(200)
-                )
-            )
-            .mappings()
-            .fetchall()
+        result = await conn.execute(
+            sa.update(forecast_schedules)
+            .where(forecast_schedules.c.id == schedule_id, *conditions)
+            .values(**values)
         )
-    runs: list[ScheduleRunSummary] = []
-    for jr in job_rows:
-        cfg = json.loads(jr["config_json"] or "{}")
-        if cfg.get("schedule_id") == schedule_id or jr["id"] in known_ids:
-            runs.append(
-                ScheduleRunSummary(
-                    job_id=jr["id"],
-                    status=jr["status"],
-                    created_at=jr["created_at"],
-                    completed_at=jr["completed_at"],
-                    error=jr["error"],
-                )
-            )
-            if len(runs) >= limit:
-                break
-    return runs
+    return result.rowcount == 1
+
+
+def _still_targets(row: dict) -> sa.ColumnElement[bool]:
+    """The schedule still waits on the slot read in ``row`` (no edit moved it since)."""
+    return forecast_schedules.c.next_issue_date.is_not_distinct_from(row["next_issue_date"])
+
+
+# ---------------------------------------------------------------------------
+# Resolving a schedule request
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _ScheduleSpec:
+    """A schedule request resolved against its forecast basis."""
+
+    name: str
+    request: ForecastCreate
+    cadence: CadenceSpec
+    lead_day: int
+    start_date: date
+    end_date: date | None
+    season_year: int | None
+    season_window: SeasonWindow | None
+    last_run_issue_date: date | None
+    first_issue_date: date | None
+    resource_estimate: ResourceEstimate
+
+    @property
+    def init_source(self) -> str:
+        return self.request.params.init_source
+
+    def stored_values(self) -> dict:
+        """The schedule columns this spec sets; unset ones keep their defaults."""
+        params = self.request.params.model_dump(mode="json", exclude={"init_time", "init_source"})
+        if self.request.forecast_model_ids is not None:
+            params["forecast_model_ids"] = self.request.forecast_model_ids
+        if self.cadence.month_days:
+            params["cadence_month_days"] = list(self.cadence.month_days)
+        values = {
+            "blend_id": self.request.blend_id,
+            "model_source_ids": self.request.models,
+            "init_source": self.init_source,
+            "cadence_kind": self.cadence.kind,
+            "cadence_weekdays": list(self.cadence.weekdays),
+            "lead_day": self.lead_day,
+            "season_window_json": self.season_window.model_dump() if self.season_window else None,
+            "season_year": self.season_year,
+            "start_date": self.start_date.isoformat(),
+            "end_date": self.end_date.isoformat() if self.end_date else None,
+            "params_json": params,
+            "last_run_issue_date": (
+                self.last_run_issue_date.isoformat() if self.last_run_issue_date else None
+            ),
+            **_next_values(self.first_issue_date, self.init_source),
+        }
+        return {key: value for key, value in values.items() if value is not None}
+
+
+def _unprocessable(exc: ValueError) -> HTTPException:
+    return HTTPException(status_code=422, detail=str(exc))
+
+
+def _last_planned_issue_date(cfg: dict) -> date | None:
+    plan = cfg.get("season_plan") or {}
+    planned = [
+        date.fromisoformat(raw)
+        for run in plan.get("runs") or []
+        for raw in run.get("issue_dates") or []
+    ]
+    return max(planned, default=None)
+
+
+async def _with_source_forecast(
+    body: SchedulePreviewRequest, user_id: str
+) -> tuple[SchedulePreviewRequest, date | None]:
+    """The request filled in from the forecast it continues, and that forecast's
+    last issue date. Fields the request sets win; naming a blend or models
+    replaces the source's basis."""
+    if body.source_forecast_id is None:
+        return body, None
+    row = await job_submission.readable_forecast(body.source_forecast_id, user_id)
+    cfg = json.loads(row["config_json"] or "{}")
+    saved = job_submission.saved_forecast_request(cfg, None)
+    keeps_basis = body.blend_id is None and body.models is None
+    merged = body.model_copy(
+        update={
+            "blend_id": saved.blend_id if keeps_basis else body.blend_id,
+            "models": saved.models if keeps_basis else body.models,
+            "forecast_model_ids": body.forecast_model_ids
+            or (saved.forecast_model_ids if keeps_basis else None),
+            "params": body.params or saved.params,
+            "season": body.season or saved.season,
+            "season_year": body.season_year or saved.season_year,
+        }
+    )
+    return merged, _last_planned_issue_date(cfg)
+
+
+def _forecast_request(body: SchedulePreviewRequest) -> ForecastCreate:
+    """The forecast each run submits. Runs start from the issue date's 00Z
+    analysis, so a saved init time is dropped."""
+    params = (body.params or ForecastParams()).model_copy(
+        update={
+            "init_time": None,
+            **({"init_source": body.init_source} if body.init_source else {}),
+        }
+    )
+    is_blend = body.blend_id is not None
+    try:
+        return ForecastCreate(
+            blend_id=body.blend_id,
+            models=None if is_blend else body.models,
+            forecast_model_ids=body.forecast_model_ids if is_blend else None,
+            params=params,
+            season_year=body.season_year,
+            season=body.season,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()[0]["msg"]) from exc
+
+
+def _blend_archive_cadence(basis: ForecastBasis) -> CadenceSpec:
+    """The calendar the blend's season plan issues on: the union of the members'
+    month-day schedules, else of their weekdays (see forecast_pipeline.plan_season)."""
+    layouts = [
+        ArchiveLayout.parse((basis.sources_by_name.get(name) or {}).get("metadata") or {})
+        for name in basis.forecast_model_ids
+    ]
+    return CadenceSpec(
+        kind="blend",
+        weekdays=tuple(sorted({day for layout in layouts for day in layout.init_weekdays})),
+        month_days=tuple(sorted({entry for layout in layouts for entry in layout.init_month_days})),
+    )
+
+
+def _model_ensembles(basis: ForecastBasis) -> list[bool]:
+    registry = get_packaged_forecast_models()
+    return [
+        job_submission.member_forecast_model(
+            name, basis.sources_by_name.get(name) or {}, registry
+        ).ensemble
+        is not None
+        for name in basis.forecast_model_ids
+    ]
+
+
+def _default_name(basis: ForecastBasis, season_year: int, *, is_blend: bool) -> str:
+    if is_blend:
+        snapshot = basis.blend_fields.get("blend_config_snapshot") or {}
+        subject = snapshot.get("name") or "Blend"
+    else:
+        subject = ", ".join(
+            (basis.sources_by_name.get(key) or {}).get("name") or key for key in basis.model_names
+        )
+    return f"{basis.window.name} {season_year} — {subject}"
+
+
+def _schedule_window(
+    body: SchedulePreviewRequest,
+    basis: ForecastBasis,
+    season_year: int,
+    *,
+    is_blend: bool,
+    today: date,
+) -> tuple[date, date | None]:
+    """First and last eligible issue dates: the season's for a blend, else from today, open-ended."""
+    if is_blend:
+        season_start, season_end = basis.window.issue_dates_in(season_year)
+        start, end = body.start_date or season_start, body.end_date or season_end
+    else:
+        start, end = body.start_date or today, body.end_date
+    if end is not None and end < start:
+        raise ScheduleValidationError(
+            f"end_date ({end.isoformat()}) cannot be before start_date ({start.isoformat()})."
+        )
+    return start, end
+
+
+def _plan_schedule(
+    body: SchedulePreviewRequest,
+    request: ForecastCreate,
+    basis: ForecastBasis,
+    *,
+    last_run: date | None,
+    today: date,
+) -> _ScheduleSpec:
+    is_blend = request.blend_id is not None
+    season_year = request.season_year or today.year
+    start, end = _schedule_window(body, basis, season_year, is_blend=is_blend, today=today)
+    cadence, lead_day = validate_cadence_and_lead_day(
+        cadence_kind=body.cadence_kind,
+        cadence_weekdays=body.cadence_weekdays,
+        lead_day=body.lead_day,
+        blend_cadence=_blend_archive_cadence(basis) if is_blend else None,
+        default_weekday=start.weekday(),
+    )
+    keeps_season = is_blend or request.season is not None
+    return _ScheduleSpec(
+        name=_default_name(basis, season_year, is_blend=is_blend),
+        request=request,
+        cadence=cadence,
+        lead_day=lead_day,
+        start_date=start,
+        end_date=end,
+        season_year=season_year if is_blend or request.season_year is not None else None,
+        season_window=basis.window if keeps_season else None,
+        last_run_issue_date=last_run,
+        first_issue_date=first_issue_date(
+            max(start, last_run + _DAY) if last_run else start, cadence, end
+        ),
+        resource_estimate=estimate_schedule_resources(
+            model_ensembles=_model_ensembles(basis),
+            lead_day=lead_day,
+            cadence=cadence,
+            start_date=start,
+            end_date=end,
+            today=today,
+        ),
+    )
+
+
+async def _resolve_spec(
+    body: SchedulePreviewRequest, user_id: str, *, today: date
+) -> _ScheduleSpec:
+    body, last_run = await _with_source_forecast(body, user_id)
+    request = _forecast_request(body)
+    basis = await job_submission.resolve_forecast_basis(request, user_id)
+    if blockers := basis.blockers():
+        raise HTTPException(
+            status_code=400,
+            detail=f"{basis.subject} cannot run as a live forecast. " + " ".join(blockers),
+        )
+    try:
+        return _plan_schedule(body, request, basis, last_run=last_run, today=today)
+    except ScheduleValidationError as exc:
+        raise _unprocessable(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# Editing a schedule
+# ---------------------------------------------------------------------------
+
+
+def _edited_end_date(body: ScheduleUpdateRequest, row: dict) -> date | None:
+    if "end_date" not in body.model_fields_set:
+        return _end_date(row)
+    if body.end_date is None and row["blend_id"]:
+        raise ScheduleValidationError("Blend-backed schedules need the season's end date.")
+    if body.end_date is not None and body.end_date < date.fromisoformat(row["start_date"]):
+        raise ScheduleValidationError("end_date cannot be before start_date.")
+    return body.end_date
+
+
+def _rescheduled_issue_date(
+    row: dict, cadence: CadenceSpec, end: date | None, today: date, *, resuming: bool
+) -> date | None:
+    """The next slot after an edit. Resuming looks forward from today; other edits
+    keep a slot still pending from the past. Never at or before the last run."""
+    pending = _optional_date(row["next_issue_date"]) or today
+    anchor = max(date.fromisoformat(row["start_date"]), today if resuming else min(pending, today))
+    if last_run := _optional_date(row["last_run_issue_date"]):
+        anchor = max(anchor, last_run + _DAY)
+    return first_issue_date(anchor, cadence, end)
+
+
+def _edited_values(row: dict, body: ScheduleUpdateRequest, today: date) -> dict:
+    """The columns a PATCH changes, with the next slot recomputed when the
+    calendar changes or the schedule resumes."""
+    stored = _cadence_from_row(row)
+    cadence, lead_day = validate_cadence_and_lead_day(
+        cadence_kind=body.cadence_kind or stored.kind,
+        cadence_weekdays=(
+            body.cadence_weekdays
+            if body.cadence_weekdays is not None
+            else list(stored.weekdays) or None
+        ),
+        lead_day=body.lead_day if body.lead_day is not None else row["lead_day"],
+        blend_cadence=stored if row["blend_id"] else None,
+        default_weekday=date.fromisoformat(row["start_date"]).weekday(),
+    )
+    end = _edited_end_date(body, row)
+    values: dict = {}
+    if body.name is not None:
+        values["name"] = body.name[:_NAME_LIMIT]
+    if lead_day != row["lead_day"]:
+        values["lead_day"] = lead_day
+    rescheduled = cadence != stored or end != _end_date(row)
+    if rescheduled:
+        values |= {
+            "cadence_kind": cadence.kind,
+            "cadence_weekdays": list(cadence.weekdays),
+            "end_date": end.isoformat() if end else None,
+        }
+    if body.status == "paused":
+        values |= {"status": "paused", "waiting_since": None, "waiting_reason": None}
+    resuming = body.status == "active" and row["status"] != "active"
+    if resuming:
+        values |= {
+            "status": "active",
+            "consecutive_failures": 0,
+            "last_error": None,
+            "waiting_since": None,
+            "waiting_reason": None,
+        }
+    if resuming or rescheduled:
+        next_issue = _rescheduled_issue_date(row, cadence, end, today, resuming=resuming)
+        values |= _next_values(next_issue, row["init_source"])
+    return values
+
+
+# ---------------------------------------------------------------------------
+# Firing and settling runs
+# ---------------------------------------------------------------------------
+
+
+async def init_data_available(
+    init_source: str, issue_date: date, *, client: httpx.AsyncClient | None = None
+) -> bool:
+    """Whether the init source has published the issue date's 00Z analysis (one HTTP HEAD)."""
+    url = INIT_DATA_FEEDS[init_source].url_template.format(ymd=issue_date.strftime("%Y%m%d"))
+    try:
+        if client is not None:
+            response = await client.head(url, timeout=PROBE_TIMEOUT_SECONDS)
+        else:
+            async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_SECONDS) as owned:
+                response = await owned.head(url)
+    except httpx.HTTPError as exc:
+        logger.warning("Init data check failed for %s: %s", url, exc)
+        return False
+    return response.is_success
+
+
+def _forecast_request_from_row(row: dict) -> ForecastCreate:
+    params = row["params_json"]
+    is_blend = row["blend_id"] is not None
+    return ForecastCreate(
+        blend_id=row["blend_id"],
+        models=None if is_blend else row["model_source_ids"],
+        forecast_model_ids=params.get("forecast_model_ids") if is_blend else None,
+        params=ForecastParams.model_validate({**params, "init_source": row["init_source"]}),
+        season_year=row["season_year"],
+        season=row["season_window_json"],
+    )
 
 
 async def _submit_for_schedule(
-    row: dict,
-    *,
-    target_issue_date: date,
+    row: dict, target: date, attribution: ledger.Attribution | None = None
 ) -> ForecastOut:
-    params_raw = json_col(row.get("params_json"), {})
-    fc_params = ForecastParams(
-        init_source=row["init_source"],
-        init_time=row["init_time"],
-        lead_hours=params_raw.get("lead_hours"),
-        variables=params_raw.get("variables"),
-        max_issue_dates=params_raw.get("max_issue_dates"),
-    )
-    window_raw = json_col(row.get("season_window_json"), None)
-    season_window = SeasonWindow.model_validate(window_raw) if window_raw else None
-    is_blend = bool(row.get("blend_id"))
-
-    fc_create = ForecastCreate(
-        blend_id=row.get("blend_id") or None,
-        models=json_col(row.get("model_source_ids"), None) if not is_blend else None,
-        forecast_model_ids=params_raw.get("forecast_model_ids") if is_blend else None,
-        params=fc_params,
-        season_year=row.get("season_year"),
-        season=season_window,
-    )
-
+    """Submit the target issue date's forecast: a blend replays its season to
+    date, a standalone schedule rolls out just that date."""
     job = await job_submission.build_forecast_job(
-        fc_create,
+        _forecast_request_from_row(row),
         row["user_id"],
-        today=target_issue_date,
-        lead_day=CANONICAL_LEAD_DAY if is_blend else row["lead_day"],
-        issue_dates_override=None if is_blend else (target_issue_date,),
+        today=target,
+        lead_day=row["lead_day"],
+        issue_dates_override=None if row["blend_id"] else (target,),
         schedule_id=row["id"],
     )
     forecast = await job_submission.submit_forecast_job(
         job,
         row["user_id"],
-        attribution=ledger.Attribution.by_user(row["user_id"]),
+        attribution=attribution or ledger.Attribution.by_user(row["user_id"]),
     )
-    if row.get("workspace_id"):
-        try:
-            await workspaces.link_job(row["workspace_id"], forecast.id)
-        except workspaces.WorkspaceError as exc:
-            logger.warning(
-                "Could not attach scheduled forecast %s to workspace %s: %s",
-                forecast.id,
-                row["workspace_id"],
-                exc,
-            )
+    if row["workspace_id"]:
+        await _attach_to_workspace(row["workspace_id"], forecast.id)
     return forecast
+
+
+async def _attach_to_workspace(workspace_id: str, job_id: str) -> None:
+    try:
+        await workspaces.link_job(workspace_id, job_id)
+    except workspaces.WorkspaceError as exc:
+        logger.warning("Could not attach scheduled forecast to workspace %s: %s", workspace_id, exc)
+
+
+async def _claim(schedule_id: str, now: datetime, *, only_active: bool) -> bool:
+    """Take the schedule's submission lease; False while a run is in flight or
+    another fire holds a fresh lease."""
+    stale = (now - CLAIM_LEASE).isoformat()
+    conditions = [
+        forecast_schedules.c.active_job_id.is_(None),
+        sa.or_(forecast_schedules.c.claimed_at.is_(None), forecast_schedules.c.claimed_at < stale),
+    ]
+    if only_active:
+        conditions.append(forecast_schedules.c.status == "active")
+    return await _update(schedule_id, {"claimed_at": now.isoformat()}, *conditions)
+
+
+async def _record_fired(row: dict, target: date, job_id: str, stamp: str) -> None:
+    """Record the submitted run and advance past its slot, unless an edit moved
+    the schedule's next slot meanwhile."""
+    held = forecast_schedules.c.claimed_at == stamp
+    await _update(
+        row["id"],
+        {
+            "claimed_at": None,
+            "active_job_id": job_id,
+            "last_job_id": job_id,
+            "last_run_issue_date": target.isoformat(),
+            "last_checked_at": stamp,
+            "waiting_since": None,
+            "waiting_reason": None,
+            "last_error": None,
+            "updated_at": stamp,
+        },
+        held,
+    )
+    await _update(row["id"], _advance(row, target), _still_targets(row))
+
+
+async def _fire(
+    row: dict,
+    target: date,
+    now: datetime,
+    *,
+    only_active: bool = False,
+    attribution: ledger.Attribution | None = None,
+) -> ForecastOut:
+    """Claim the schedule, submit the target issue date's forecast and record it.
+    A failed submission releases the claim and re-raises."""
+    stamp = now.isoformat()
+    if not await _claim(row["id"], now, only_active=only_active):
+        raise _ScheduleBusy
+    try:
+        forecast = await _submit_for_schedule(row, target, attribution)
+    except BaseException:
+        await _update(row["id"], {"claimed_at": None}, forecast_schedules.c.claimed_at == stamp)
+        raise
+    await _record_fired(row, target, forecast.id, stamp)
+    return forecast
+
+
+async def _settle(row: dict, job: dict | None, now: datetime) -> TickOutcome:
+    """Release a schedule's finished run, counting a failure or completing the schedule."""
+    values = _settled_values(row, job)
+    settled = await _update(
+        row["id"],
+        {**values, "updated_at": now.isoformat()},
+        forecast_schedules.c.active_job_id == row["active_job_id"],
+    )
+    return (_status_change(row, values) if settled else None) or "settled"
+
+
+async def _settled_row(row: dict, now: datetime) -> dict:
+    """The schedule with a finished run settled; 409 while its run is in flight."""
+    if row["active_job_id"] is None:
+        return row
+    job = await job_access.fetch_job(row["active_job_id"])
+    if job is not None and job["status"] in ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail=_IN_PROGRESS)
+    await _settle(row, job, now)
+    return await _load_row(row["id"])
 
 
 # ---------------------------------------------------------------------------
@@ -631,22 +783,17 @@ async def preview_schedule(
     *,
     today: date | None = None,
 ) -> SchedulePreviewOut:
-    resolved = await _resolve_spec(body, user.id, today=today or _now_utc().date())
+    spec = await _resolve_spec(body, user.id, today=today or _now_utc().date())
+    first = spec.first_issue_date
     return SchedulePreviewOut(
-        is_blend=resolved.blend_id is not None,
-        cadence_kind=resolved.cadence.kind,
-        cadence_weekdays=list(resolved.cadence.weekdays),
-        cadence_description=describe_cadence(resolved.cadence, resolved.lead_day),
-        lead_day=resolved.lead_day,
-        init_source=resolved.init_source,
-        init_time=resolved.init_time,
-        start_date=resolved.start_date.isoformat(),
-        end_date=resolved.end_date.isoformat() if resolved.end_date else None,
-        first_issue_date=resolved.first_issue_date.isoformat()
-        if resolved.first_issue_date
-        else None,
-        first_due_at=resolved.first_due_at.isoformat() if resolved.first_due_at else None,
-        resource_estimate=resolved.resource_estimate,
+        is_blend=spec.request.blend_id is not None,
+        **_cadence_fields(spec.cadence, spec.lead_day),
+        init_source=spec.init_source,
+        start_date=spec.start_date.isoformat(),
+        end_date=spec.end_date.isoformat() if spec.end_date else None,
+        first_issue_date=first.isoformat() if first else None,
+        first_due_at=due_at(first, spec.init_source).isoformat() if first else None,
+        resource_estimate=spec.resource_estimate,
     )
 
 
@@ -657,62 +804,30 @@ async def create_schedule(
     now: datetime | None = None,
 ) -> ScheduleOut:
     clock = now or _now_utc()
-    if body.workspace_id:
-        workspace = await workspaces.get_workspace(body.workspace_id, user.id)
-        if workspace is None:
-            raise HTTPException(status_code=404, detail="Workspace not found")
-
-    resolved = await _resolve_spec(body, user.id, today=clock.date())
-    if resolved.first_issue_date is None:
+    if body.workspace_id and await workspaces.get_workspace(body.workspace_id, user.id) is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    spec = await _resolve_spec(body, user.id, today=clock.date())
+    if spec.first_issue_date is None:
         raise HTTPException(
-            status_code=400,
+            status_code=422,
             detail="No scheduled issue dates fall within the configured start_date and end_date.",
         )
-
-    name = (body.name or resolved.name).strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Schedule name cannot be empty.")
-
-    now_iso = clock.isoformat()
-    row = {
-        "id": str(uuid.uuid4()),
-        "user_id": user.id,
-        "workspace_id": body.workspace_id,
-        "name": name[:160],
-        "status": "active",
-        "source_forecast_id": resolved.source_forecast_id,
-        "blend_id": resolved.blend_id,
-        "model_source_ids": resolved.model_source_ids,
-        "init_source": resolved.init_source,
-        "init_time": resolved.init_time,
-        "cadence_kind": resolved.cadence.kind,
-        "cadence_weekdays": list(resolved.cadence.weekdays),
-        "lead_day": resolved.lead_day,
-        "season_window_json": resolved.season_window.model_dump()
-        if resolved.season_window
-        else None,
-        "season_year": resolved.season_year,
-        "start_date": resolved.start_date.isoformat(),
-        "end_date": resolved.end_date.isoformat() if resolved.end_date else None,
-        "params_json": resolved.params_dict,
-        "next_issue_date": resolved.first_issue_date.isoformat(),
-        "next_due_at": resolved.first_due_at.isoformat() if resolved.first_due_at else None,
-        "active_job_id": None,
-        "last_job_id": body.source_forecast_id,
-        "last_run_issue_date": (
-            resolved.last_run_issue_date.isoformat() if resolved.last_run_issue_date else None
-        ),
-        "last_checked_at": None,
-        "waiting_since": None,
-        "waiting_reason": None,
-        "last_error": None,
-        "consecutive_failures": 0,
-        "created_at": now_iso,
-        "updated_at": now_iso,
-    }
+    schedule_id = str(uuid.uuid4())
     async with get_db() as conn:
-        await conn.execute(sa.insert(forecast_schedules).values(**row))
-    return _row_to_out(row, resource_estimate=resolved.resource_estimate)
+        await conn.execute(
+            sa.insert(forecast_schedules).values(
+                id=schedule_id,
+                user_id=user.id,
+                workspace_id=body.workspace_id,
+                name=(body.name or spec.name)[:_NAME_LIMIT],
+                source_forecast_id=body.source_forecast_id,
+                last_job_id=body.source_forecast_id,
+                created_at=clock.isoformat(),
+                updated_at=clock.isoformat(),
+                **spec.stored_values(),
+            )
+        )
+    return _schedule_out(await _load_row(schedule_id), spec.resource_estimate)
 
 
 async def list_schedules(
@@ -723,14 +838,40 @@ async def list_schedules(
         query = query.where(forecast_schedules.c.workspace_id == workspace_id)
     query = query.order_by(forecast_schedules.c.created_at.desc())
     async with get_db() as conn:
-        rows = [dict(r) for r in (await conn.execute(query)).mappings().fetchall()]
-    return [_row_to_out(row) for row in rows]
+        rows = (await conn.execute(query)).mappings().fetchall()
+    return [_schedule_out(dict(row)) for row in rows]
+
+
+async def _recent_runs(row: dict, limit: int = 20) -> list[ForecastOut]:
+    """The schedule's latest forecasts, newest first."""
+    known_ids = {row["active_job_id"], row["last_job_id"]} - {None}
+    async with get_db() as conn:
+        job_rows = (
+            (
+                await conn.execute(
+                    sa.select(jobs)
+                    .where(jobs.c.user_id == row["user_id"], jobs.c.job_type == "forecast")
+                    .order_by(jobs.c.created_at.desc())
+                    .limit(200)
+                )
+            )
+            .mappings()
+            .fetchall()
+        )
+    runs = [
+        dict(job)
+        for job in job_rows
+        if job["id"] in known_ids
+        or json.loads(job["config_json"] or "{}").get("schedule_id") == row["id"]
+    ]
+    return [forecast_row_to_out(job, row["user_id"]) for job in runs[:limit]]
 
 
 async def get_schedule(schedule_id: str, user: AuthenticatedUser) -> ScheduleDetailOut:
     row = await _get_owned_schedule(schedule_id, user)
-    recent_runs = await _recent_runs_for_schedule(row)
-    return ScheduleDetailOut(**_row_to_out(row).model_dump(), recent_runs=recent_runs)
+    return ScheduleDetailOut.model_validate(
+        {**_schedule_fields(row), "recent_runs": await _recent_runs(row)}
+    )
 
 
 async def update_schedule(
@@ -742,149 +883,18 @@ async def update_schedule(
 ) -> ScheduleOut:
     clock = now or _now_utc()
     row = await _get_owned_schedule(schedule_id, user)
-    is_blend = bool(row.get("blend_id"))
-    updates: dict = {}
-
-    if body.name is not None:
-        cleaned = body.name.strip()
-        if not cleaned:
-            raise HTTPException(status_code=400, detail="Schedule name cannot be empty.")
-        updates["name"] = cleaned[:160]
-
-    old_cadence = _cadence_from_row(row)
-    cadence = old_cadence
-    old_lead_day = row["lead_day"]
-    cadence_requested = (
-        body.cadence_kind is not None
-        or body.cadence_weekdays is not None
-        or body.lead_day is not None
-    )
-    cadence_changed = False
-    if cadence_requested:
-        if is_blend:
-            # Allow idempotent saves that echo the unchanged blend cadence/lead_day.
-            echoed_same = (
-                (body.cadence_kind is None or body.cadence_kind == old_cadence.kind)
-                and (
-                    body.cadence_weekdays is None
-                    or tuple(sorted(set(body.cadence_weekdays))) == old_cadence.weekdays
-                )
-                and (body.lead_day is None or body.lead_day == old_lead_day)
-            )
-            if not echoed_same:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Blend-backed schedules cannot change cadence or lead_day.",
-                )
-        else:
-            try:
-                cadence, lead_day = validate_cadence_and_lead_day(
-                    is_blend=False,
-                    cadence_kind=body.cadence_kind or row["cadence_kind"],
-                    cadence_weekdays=(
-                        body.cadence_weekdays
-                        if body.cadence_weekdays is not None
-                        else list(old_cadence.weekdays)
-                    ),
-                    lead_day=body.lead_day if body.lead_day is not None else old_lead_day,
-                )
-            except ScheduleValidationError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            if cadence.kind != old_cadence.kind or cadence.weekdays != old_cadence.weekdays:
-                updates["cadence_kind"] = cadence.kind
-                updates["cadence_weekdays"] = list(cadence.weekdays)
-                cadence_changed = True
-            if lead_day != old_lead_day:
-                updates["lead_day"] = lead_day
-
-    start_d = date.fromisoformat(row["start_date"])
-    old_end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
-    end_d = old_end_d
-    end_changed = False
-    if body.clear_end_date:
-        if is_blend:
-            raise HTTPException(
-                status_code=400,
-                detail="Blend-backed schedules require a season end_date.",
-            )
-        end_d = None
-        if old_end_d is not None:
-            updates["end_date"] = None
-            end_changed = True
-    elif body.end_date is not None:
-        if body.end_date < start_d:
-            raise HTTPException(
-                status_code=400,
-                detail="end_date cannot be before start_date.",
-            )
-        end_d = body.end_date
-        if end_d != old_end_d:
-            updates["end_date"] = end_d.isoformat()
-            end_changed = True
-
-    resuming = body.status == "active" and row["status"] != "active"
-    if body.status == "paused":
-        updates["status"] = "paused"
-        updates["waiting_since"] = None
-        updates["waiting_reason"] = None
-    elif resuming or cadence_changed or end_changed:
-        existing_next = (
-            date.fromisoformat(row["next_issue_date"]) if row.get("next_issue_date") else None
+    try:
+        values = _edited_values(row, body, clock.date())
+    except ScheduleValidationError as exc:
+        raise _unprocessable(exc) from exc
+    if values.get("status") == "active" and values["next_issue_date"] is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Schedule has no remaining issue dates before end_date; extend end_date to resume.",
         )
-        if not resuming and not cadence_changed and end_changed and existing_next is not None:
-            nxt = existing_next if (end_d is None or existing_next <= end_d) else None
-        else:
-            if cadence_changed and existing_next is not None and not resuming:
-                anchor = max(start_d, min(existing_next, clock.date()))
-            else:
-                anchor = max(start_d, clock.date())
-            if row.get("last_run_issue_date"):
-                last_d = date.fromisoformat(row["last_run_issue_date"])
-                if last_d >= anchor:
-                    nxt = next_issue_date_after(last_d, cadence, end_date=end_d)
-                else:
-                    nxt = next_issue_date_on_or_after(anchor, cadence, end_date=end_d)
-            else:
-                nxt = next_issue_date_on_or_after(anchor, cadence, end_date=end_d)
-
-        if resuming:
-            if nxt is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Schedule has no remaining issue dates before end_date; extend end_date to resume.",
-                )
-            updates["status"] = "active"
-            updates["consecutive_failures"] = 0
-            updates["last_error"] = None
-            updates["waiting_since"] = None
-            updates["waiting_reason"] = None
-
-        updates["next_issue_date"] = nxt.isoformat() if nxt else None
-        updates["next_due_at"] = (
-            compute_next_due_at(nxt, row["init_time"], row["init_source"]).isoformat()
-            if nxt
-            else None
-        )
-
-    if updates:
-        updates["updated_at"] = clock.isoformat()
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(forecast_schedules)
-                .where(forecast_schedules.c.id == schedule_id)
-                .values(**updates)
-            )
-            refreshed = (
-                (
-                    await conn.execute(
-                        sa.select(forecast_schedules).where(forecast_schedules.c.id == schedule_id)
-                    )
-                )
-                .mappings()
-                .fetchone()
-            )
-        row = dict(refreshed)
-    return _row_to_out(row)
+    if values:
+        await _update(schedule_id, {**values, "updated_at": clock.isoformat()})
+    return _schedule_out(await _load_row(schedule_id))
 
 
 async def delete_schedule(schedule_id: str, user: AuthenticatedUser) -> None:
@@ -895,126 +905,107 @@ async def delete_schedule(schedule_id: str, user: AuthenticatedUser) -> None:
         )
 
 
+def _run_now_target(row: dict, today: date, *, force: bool) -> date:
+    """Today's issue date, or the last one once the schedule has ended."""
+    start = date.fromisoformat(row["start_date"])
+    if today < start and not force:
+        raise HTTPException(
+            status_code=409, detail=f"Schedule does not start until {start.isoformat()}."
+        )
+    end = _end_date(row)
+    return min(today, end) if end is not None else today
+
+
 async def run_schedule_now(
     schedule_id: str,
     user: AuthenticatedUser,
     *,
     force: bool = False,
-    probe: InitDataProbe | None = None,
     now: datetime | None = None,
 ) -> RunNowOut:
     clock = now or _now_utc()
     row = await _get_owned_schedule(schedule_id, user)
-
-    if row.get("active_job_id"):
-        active_id = str(row["active_job_id"])
-        if active_id.startswith(_CLAIM_PREFIX):
-            if _is_stale_claim(row.get("updated_at"), clock.isoformat()):
-                await _release_schedule_claim(schedule_id, active_id, clock.isoformat())
-            else:
-                raise HTTPException(
-                    status_code=409,
-                    detail="A forecast job for this schedule is already in progress.",
-                )
-        else:
-            async with get_db() as conn:
-                active_status = (
-                    await conn.execute(sa.select(jobs.c.status).where(jobs.c.id == active_id))
-                ).scalar()
-            if active_status in ACTIVE_STATUSES:
-                raise HTTPException(
-                    status_code=409,
-                    detail="A forecast job for this schedule is already in progress.",
-                )
-            # Active job finished before reconciliation ran; clear so claim can proceed.
-            async with get_db() as conn:
-                await conn.execute(
-                    sa.update(forecast_schedules)
-                    .where(
-                        forecast_schedules.c.id == schedule_id,
-                        forecast_schedules.c.active_job_id == active_id,
-                    )
-                    .values(active_job_id=None, updated_at=clock.isoformat())
-                )
-
-    start_d = date.fromisoformat(row["start_date"])
-    end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
-    today = clock.date()
-    if today < start_d and not force:
+    target = _run_now_target(row, clock.date(), force=force)
+    forecast = await _run_now(row, target, clock, force=force)
+    if forecast is None:
         raise HTTPException(
             status_code=409,
-            detail=f"Schedule does not start until {start_d.isoformat()}.",
+            detail=(
+                f"{row['init_source'].upper()} {target.isoformat()} 00Z "
+                "initialization data is not yet available upstream."
+            ),
         )
-    target_date = min(today, end_d) if end_d is not None else today
+    return RunNowOut(schedule=_schedule_out(await _load_row(schedule_id)), forecast=forecast)
 
-    active_probe = probe or InitDataProbe()
-    if not force:
-        result = await active_probe.check(row["init_source"], target_date, row["init_time"])
-        if not result.available:
-            async with get_db() as conn:
-                await conn.execute(
-                    sa.update(forecast_schedules)
-                    .where(forecast_schedules.c.id == schedule_id)
-                    .values(last_checked_at=clock.isoformat(), updated_at=clock.isoformat())
-                )
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"{row['init_source'].upper()} {target_date.isoformat()} {row['init_time']}Z "
-                    "initialization data is not yet available upstream."
-                ),
-            )
 
-    now_iso = clock.isoformat()
-    claim_token = await _claim_schedule_for_submission(schedule_id, now_iso)
-    if claim_token is None:
-        raise HTTPException(
-            status_code=409,
-            detail="A forecast job for this schedule is already in progress.",
+async def _run_now(
+    row: dict,
+    target: date,
+    clock: datetime,
+    *,
+    force: bool,
+    attribution: ledger.Attribution | None = None,
+) -> ForecastOut | None:
+    """Fire the schedule for `target` outside its cadence; None while that
+    date's initialization data is not yet published (unless `force`)."""
+    row = await _settled_row(row, clock)
+    if not force and not await init_data_available(row["init_source"], target):
+        await _update(
+            row["id"], {"last_checked_at": clock.isoformat(), "updated_at": clock.isoformat()}
         )
+        return None
     try:
-        forecast = await _submit_for_schedule(row, target_issue_date=target_date)
-    except Exception:
-        await _release_schedule_claim(schedule_id, claim_token, now_iso)
-        raise
+        return await _fire(row, target, clock, attribution=attribution)
+    except _ScheduleBusy as exc:
+        raise HTTPException(status_code=409, detail=_IN_PROGRESS) from exc
 
-    cadence = _cadence_from_row(row)
-    next_issue = next_issue_date_after(target_date, cadence, end_date=end_d)
-    next_due = (
-        compute_next_due_at(next_issue, row["init_time"], row["init_source"]).isoformat()
-        if next_issue
-        else None
-    )
+
+async def _schedule_for_forecast(forecast: dict) -> dict | None:
+    """The owner's schedule that submitted this forecast, or that was started from it."""
+    schedule_id = json.loads(forecast["config_json"] or "{}").get("schedule_id")
     async with get_db() as conn:
-        await conn.execute(
-            sa.update(forecast_schedules)
-            .where(
-                forecast_schedules.c.id == schedule_id,
-                forecast_schedules.c.active_job_id == claim_token,
-            )
-            .values(
-                active_job_id=forecast.id,
-                last_job_id=forecast.id,
-                last_run_issue_date=target_date.isoformat(),
-                last_checked_at=now_iso,
-                waiting_since=None,
-                waiting_reason=None,
-                last_error=None,
-                next_issue_date=next_issue.isoformat() if next_issue else None,
-                next_due_at=next_due,
-                updated_at=now_iso,
-            )
-        )
-        updated = (
+        row = (
             (
                 await conn.execute(
-                    sa.select(forecast_schedules).where(forecast_schedules.c.id == schedule_id)
+                    sa.select(forecast_schedules).where(
+                        forecast_schedules.c.user_id == forecast["user_id"],
+                        sa.or_(
+                            forecast_schedules.c.id == schedule_id,
+                            forecast_schedules.c.source_forecast_id == forecast["id"],
+                        ),
+                    )
                 )
             )
             .mappings()
-            .fetchone()
+            .first()
         )
-    return RunNowOut(schedule=_row_to_out(dict(updated)), forecast=forecast)
+    return dict(row) if row else None
+
+
+async def update_forecast(
+    forecast_id: str,
+    user_id: str,
+    *,
+    force: bool = False,
+    attribution: ledger.Attribution,
+) -> job_submission.ForecastRefreshOut:
+    """ "Update forecast", wherever it is asked for. A forecast whose schedule is
+    running fires that schedule, so the schedule records the run and does not
+    repeat it; any other forecast replays its saved settings."""
+    forecast = await job_submission.readable_forecast(forecast_id, user_id)
+    clock = _now_utc()
+    schedule = await _schedule_for_forecast(forecast) if forecast["user_id"] == user_id else None
+    if schedule is None or clock.date() < date.fromisoformat(schedule["start_date"]):
+        return await job_submission.refresh_forecast_for_user(
+            forecast_id, user_id, force=force, attribution=attribution
+        )
+    target = _run_now_target(schedule, clock.date(), force=force)
+    updated = await _run_now(schedule, target, clock, force=force, attribution=attribution)
+    if updated is None:
+        return job_submission.ForecastRefreshOut(
+            forecast=forecast_row_to_out(forecast, user_id), up_to_date=True
+        )
+    return job_submission.ForecastRefreshOut(forecast=updated, up_to_date=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1022,269 +1013,147 @@ async def run_schedule_now(
 # ---------------------------------------------------------------------------
 
 
-async def _reconcile_active_jobs(now_iso: str, summary: SchedulerTickOut) -> None:
+async def _finished_runs() -> list[tuple[dict, dict | None]]:
+    """Schedules whose in-flight run has finished (or vanished), with that run."""
+    query = (
+        sa.select(
+            forecast_schedules,
+            jobs.c.status.label("job_status"),
+            jobs.c.error.label("job_error"),
+        )
+        .select_from(
+            forecast_schedules.outerjoin(jobs, jobs.c.id == forecast_schedules.c.active_job_id)
+        )
+        .where(
+            forecast_schedules.c.active_job_id.is_not(None),
+            sa.or_(jobs.c.status.is_(None), jobs.c.status.not_in(ACTIVE_STATUSES)),
+        )
+    )
     async with get_db() as conn:
-        rows = [
-            dict(r)
-            for r in (
-                await conn.execute(
-                    sa.select(forecast_schedules).where(
-                        forecast_schedules.c.active_job_id.is_not(None)
-                    )
-                )
-            )
-            .mappings()
-            .fetchall()
-        ]
+        rows = [dict(r) for r in (await conn.execute(query)).mappings().fetchall()]
+    return [
+        (
+            row,
+            {"status": row["job_status"], "error": row["job_error"]} if row["job_status"] else None,
+        )
+        for row in rows
+    ]
 
-    for row in rows:
-        job_id = str(row["active_job_id"])
-        if job_id.startswith(_CLAIM_PREFIX):
-            # Another process is mid-submission; only clear if the claim went stale.
-            if _is_stale_claim(row.get("updated_at"), now_iso):
-                await _release_schedule_claim(row["id"], job_id, now_iso)
-            continue
-        async with get_db() as conn:
-            job_row = (
-                (
-                    await conn.execute(
-                        sa.select(jobs.c.status, jobs.c.error).where(jobs.c.id == job_id)
-                    )
-                )
-                .mappings()
-                .fetchone()
-            )
-        job_status = job_row["status"] if job_row else "failed"
-        if job_status in ACTIVE_STATUSES:
-            continue
 
-        if job_status == "complete":
-            new_status = "completed" if row.get("next_issue_date") is None else row["status"]
-            if new_status == "completed" and row["status"] != "completed":
-                summary.completed += 1
-            updates = {
-                "active_job_id": None,
-                "consecutive_failures": 0,
-                "last_error": None,
-                "status": new_status,
-                "updated_at": now_iso,
-            }
-        else:
-            failures = (row.get("consecutive_failures") or 0) + 1
-            detail = (
-                job_row["error"]
-                if job_row and job_row.get("error")
-                else f"Forecast job {job_id} ended with status {job_status}."
-            )
-            new_status = row["status"]
-            if failures >= MAX_CONSECUTIVE_FAILURES:
-                new_status = "paused"
-                detail = f"Auto-paused after {failures} consecutive failures. Last error: {detail}"
-                summary.paused += 1
-            updates = {
-                "active_job_id": None,
-                "consecutive_failures": failures,
-                "last_error": detail,
-                "status": new_status,
-                "updated_at": now_iso,
-            }
+async def _due_rows(now: datetime) -> list[dict]:
+    query = sa.select(forecast_schedules).where(
+        forecast_schedules.c.status == "active",
+        forecast_schedules.c.active_job_id.is_(None),
+        forecast_schedules.c.next_issue_date.is_not(None),
+        forecast_schedules.c.next_due_at <= now.isoformat(),
+    )
+    async with get_db() as conn:
+        return [dict(r) for r in (await conn.execute(query)).mappings().fetchall()]
 
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(forecast_schedules)
-                .where(forecast_schedules.c.id == row["id"])
-                .values(**updates)
-            )
+
+async def _cached_availability(
+    cache: dict[tuple[str, date], bool], init_source: str, issue_date: date
+) -> bool:
+    key = (init_source, issue_date)
+    if key not in cache:
+        cache[key] = await init_data_available(init_source, issue_date)
+    return cache[key]
+
+
+async def _wait(row: dict, target: date, now: datetime) -> TickOutcome:
+    stamp = now.isoformat()
+    await _update(
+        row["id"],
+        {
+            "last_checked_at": stamp,
+            "waiting_since": row["waiting_since"] or stamp,
+            "waiting_reason": (
+                f"Waiting for {row['init_source'].upper()} {target.isoformat()} 00Z "
+                f"initialization data (last checked {now.strftime('%H:%M')} UTC)"
+            ),
+            "updated_at": stamp,
+        },
+    )
+    return "waiting"
+
+
+async def _skip(row: dict, target: date, now: datetime) -> TickOutcome:
+    """Give up on a slot whose init data never arrived and move to the next one."""
+    stamp = now.isoformat()
+    values = {
+        **_advance(row, target),
+        "last_checked_at": stamp,
+        "waiting_since": None,
+        "waiting_reason": None,
+        "last_error": (
+            f"Skipped {target.isoformat()}: {row['init_source'].upper()} 00Z "
+            f"initialization data was unavailable after {MISSING_DATA_TIMEOUT_HOURS}h."
+        ),
+        "updated_at": stamp,
+    }
+    if values["next_issue_date"] is None:
+        values["status"] = "completed"
+    await _update(row["id"], values, _still_targets(row))
+    return _status_change(row, values) or "skipped"
+
+
+def _submission_error(exc: Exception) -> str:
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)
+    return "The scheduled forecast could not be submitted."
+
+
+async def _record_submit_failure(row: dict, exc: Exception, now: datetime) -> TickOutcome:
+    values = _failure_values(row, _submission_error(exc))
+    await _update(
+        row["id"], {**values, "last_checked_at": now.isoformat(), "updated_at": now.isoformat()}
+    )
+    return _status_change(row, values) or "error"
 
 
 async def _process_due_schedule(
-    row: dict,
-    *,
-    clock: datetime,
-    probe: InitDataProbe,
-    probe_cache: dict[ProbeCacheKey, ProbeResult],
-    summary: SchedulerTickOut,
-) -> None:
-    now_iso = clock.isoformat()
-    cadence = _cadence_from_row(row)
-    next_issue = date.fromisoformat(row["next_issue_date"])
-    end_d = date.fromisoformat(row["end_date"]) if row.get("end_date") else None
-
-    catchup = resolve_catchup_target(
-        next_issue,
-        cadence,
-        init_time=row["init_time"],
+    row: dict, now: datetime, availability: dict[tuple[str, date], bool]
+) -> TickOutcome:
+    target = resolve_catchup_target(
+        date.fromisoformat(row["next_issue_date"]),
+        _cadence_from_row(row),
         init_source=row["init_source"],
-        now=clock,
-        end_date=end_d,
+        now=now,
+        end_date=_end_date(row),
     )
-    if catchup is None:
-        return
+    if target is None:
+        return "not_due"
+    if not await _cached_availability(availability, row["init_source"], target):
+        if is_missing_data_stale(target, init_source=row["init_source"], now=now):
+            return await _skip(row, target, now)
+        return await _wait(row, target, now)
+    try:
+        await _fire(row, target, now, only_active=True)
+    except _ScheduleBusy:
+        return "busy"
+    except Exception as exc:  # noqa: BLE001 - one schedule's failure must not stop the tick
+        logger.exception("Scheduled forecast submission failed for schedule %s", row["id"])
+        return await _record_submit_failure(row, exc, now)
+    return "triggered"
 
-    target_date = catchup.target_date
-    result = await probe.check(row["init_source"], target_date, row["init_time"], cache=probe_cache)
-    if result.available:
-        claim_token = await _claim_schedule_for_submission(row["id"], now_iso, require_active=True)
-        if claim_token is None:
-            return
-        try:
-            forecast = await _submit_for_schedule(row, target_issue_date=target_date)
-        except Exception as exc:  # noqa: BLE001
-            summary.errors += 1
-            failures = (row.get("consecutive_failures") or 0) + 1
-            new_status = "paused" if failures >= MAX_CONSECUTIVE_FAILURES else row["status"]
-            if new_status == "paused" and row["status"] != "paused":
-                summary.paused += 1
-            err_detail = str(getattr(exc, "detail", exc))
-            if new_status == "paused":
-                err_detail = (
-                    f"Auto-paused after {failures} consecutive failures. Last error: {err_detail}"
-                )
-            async with get_db() as conn:
-                await conn.execute(
-                    sa.update(forecast_schedules)
-                    .where(
-                        forecast_schedules.c.id == row["id"],
-                        forecast_schedules.c.active_job_id == claim_token,
-                    )
-                    .values(
-                        active_job_id=None,
-                        consecutive_failures=failures,
-                        last_error=err_detail,
-                        status=new_status,
-                        last_checked_at=now_iso,
-                        updated_at=now_iso,
-                    )
-                )
-            return
 
-        following = next_issue_date_after(target_date, cadence, end_date=end_d)
-        next_due = (
-            compute_next_due_at(following, row["init_time"], row["init_source"]).isoformat()
-            if following
-            else None
-        )
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(forecast_schedules)
-                .where(
-                    forecast_schedules.c.id == row["id"],
-                    forecast_schedules.c.active_job_id == claim_token,
-                )
-                .values(
-                    active_job_id=forecast.id,
-                    last_job_id=forecast.id,
-                    last_run_issue_date=target_date.isoformat(),
-                    last_checked_at=now_iso,
-                    waiting_since=None,
-                    waiting_reason=None,
-                    last_error=None,
-                    next_issue_date=following.isoformat() if following else None,
-                    next_due_at=next_due,
-                    updated_at=now_iso,
-                )
-            )
-        summary.triggered += 1
-        return
-
-    if is_missing_data_stale(
-        target_date,
-        cadence,
-        init_time=row["init_time"],
-        init_source=row["init_source"],
-        now=clock,
-        end_date=end_d,
-    ):
-        following = next_issue_date_after(target_date, cadence, end_date=end_d)
-        next_due = (
-            compute_next_due_at(following, row["init_time"], row["init_source"]).isoformat()
-            if following
-            else None
-        )
-        new_status = "completed" if following is None else row["status"]
-        if new_status == "completed" and row["status"] != "completed":
-            summary.completed += 1
-        missed_msg = (
-            f"Skipped {target_date.isoformat()}: {row['init_source'].upper()} {row['init_time']}Z "
-            f"initialization data was unavailable after {MISSING_DATA_TIMEOUT_HOURS}h."
-        )
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(forecast_schedules)
-                .where(forecast_schedules.c.id == row["id"])
-                .values(
-                    last_checked_at=now_iso,
-                    waiting_since=None,
-                    waiting_reason=None,
-                    last_error=missed_msg,
-                    next_issue_date=following.isoformat() if following else None,
-                    next_due_at=next_due,
-                    status=new_status,
-                    updated_at=now_iso,
-                )
-            )
-        return
-
-    waiting_reason = (
-        f"Waiting for {row['init_source'].upper()} {target_date.isoformat()} {row['init_time']}Z "
-        f"initialization data (last checked {clock.strftime('%H:%M')} UTC)"
+def _tick_summary(checked: int, outcomes: Counter[TickOutcome]) -> SchedulerTickOut:
+    return SchedulerTickOut(
+        checked=checked,
+        triggered=outcomes["triggered"],
+        waiting=outcomes["waiting"],
+        completed=outcomes["completed"],
+        paused=outcomes["paused"],
+        errors=outcomes["error"],
     )
-    async with get_db() as conn:
-        await conn.execute(
-            sa.update(forecast_schedules)
-            .where(forecast_schedules.c.id == row["id"])
-            .values(
-                last_checked_at=now_iso,
-                waiting_since=row.get("waiting_since") or now_iso,
-                waiting_reason=waiting_reason,
-                updated_at=now_iso,
-            )
-        )
-    summary.waiting += 1
 
 
-async def run_scheduler_tick(
-    *,
-    probe: InitDataProbe | None = None,
-    now: datetime | None = None,
-) -> SchedulerTickOut:
-    """Reconcile in-flight scheduled jobs and trigger any due schedules whose init data is ready."""
+async def run_scheduler_tick(*, now: datetime | None = None) -> SchedulerTickOut:
+    """Settle finished scheduled runs, then fire due schedules whose init data is ready."""
     async with _TICK_LOCK:
         clock = now or _now_utc()
-        if clock.tzinfo is None:
-            clock = clock.replace(tzinfo=UTC)
-        now_iso = clock.isoformat()
-        summary = SchedulerTickOut()
-
-        await _reconcile_active_jobs(now_iso, summary)
-
-        async with get_db() as conn:
-            due_rows = [
-                dict(r)
-                for r in (
-                    await conn.execute(
-                        sa.select(forecast_schedules).where(
-                            forecast_schedules.c.status == "active",
-                            forecast_schedules.c.active_job_id.is_(None),
-                            forecast_schedules.c.next_issue_date.is_not(None),
-                            forecast_schedules.c.next_due_at.is_not(None),
-                            forecast_schedules.c.next_due_at <= now_iso,
-                        )
-                    )
-                )
-                .mappings()
-                .fetchall()
-            ]
-
-        active_probe = probe or InitDataProbe()
-        probe_cache: dict[ProbeCacheKey, ProbeResult] = {}
-        for row in due_rows:
-            summary.checked += 1
-            await _process_due_schedule(
-                row,
-                clock=clock,
-                probe=active_probe,
-                probe_cache=probe_cache,
-                summary=summary,
-            )
-        return summary
+        outcomes = Counter([await _settle(row, job, clock) for row, job in await _finished_runs()])
+        due = await _due_rows(clock)
+        availability: dict[tuple[str, date], bool] = {}
+        outcomes.update([await _process_due_schedule(row, clock, availability) for row in due])
+        return _tick_summary(len(due), outcomes)

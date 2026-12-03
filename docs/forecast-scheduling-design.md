@@ -16,20 +16,21 @@ The primary deployment target is **local-first on DGX Sparks** (single GPU, sing
    - **Standalone (raw model) schedules** allow user-selected cadence (`daily`, `weekly`, or specific weekdays) and rollout horizon (`lead_day`, default `45`, bounded to `1..45`).
 3. **Immutable run history**: Each firing submits a new `job_type='forecast'` job rather than mutating a previous run in place, so forecasters can track how the onset outlook evolves over the season. When `workspace_id` is set, each newly created job is automatically attached to the workspace.
 4. **Functional core, imperative shell**: Pure scheduling math (next due date computation, cadence resolution, catch-up target selection, resource-load estimation) lives in pure functions independent of DB/HTTP/job-submission I/O.
-5. **Local-first, cloud-safe**: Local installs (`personal` mode) do not gate scheduling and instead surface upfront GPU resource warnings; shared cloud installs (`shared` mode) default to admin-only via a configurable feature flag.
+5. **Local-first, cloud-safe**: Local installs (`personal` mode) get scheduling through their admin operator and surface upfront GPU resource warnings; shared cloud installs keep it to admins via the `forecast_scheduling_audience` setting.
 
 ---
 
 ## Feature Flag & Permissions
 
-A platform setting `forecast_scheduling` controls access:
+The audience setting `forecast_scheduling_audience` (`Audience`, listed under "Features" on the admin Settings page) controls access, and only applies while `enable_forecasting` is on:
 
-- `"auto"` (default): resolves to `"everyone"` in `personal` deployment mode and `"admin"` in `shared` deployment mode.
-- `"off"`: scheduling disabled (router returns `404`, background loop does not run).
-- `"admin"`: only admin users can create, modify, or trigger schedules.
-- `"everyone"`: any authenticated user (with `enable_forecasting=True`) can create and manage their own schedules.
+- `"admins"` (default): only admins can create, view, modify, or trigger schedules. A personal install's operator is an admin, so a local install has scheduling out of the box; a shared deployment keeps it to admins.
+- `"everyone"`: any authenticated user can create and manage their own schedules.
+- `"off"`: scheduling disabled (the background loop does not run).
 
-Exposed to the SPA via `GET /config/capabilities` as `forecast_scheduling: bool` (evaluated for the current user).
+Outside the audience every `/forecast-schedules` route answers `404`, like the other audience gates. Exposed to the SPA via `GET /config/capabilities` as `forecast_scheduling: bool` (evaluated for the current user).
+
+Schedules are private to their owner: every route answers `404` for another user's schedule, and listings only include the caller's own.
 
 ---
 
@@ -45,12 +46,11 @@ Migration `0034_forecast_schedules.py` (additive-only, `down_revision = "0033"`)
 | `user_id` | `Text` NOT NULL | Owner |
 | `workspace_id` | `Text` NULL | Optional workspace attachment |
 | `name` | `Text` NOT NULL | Display name (e.g. `"Kiremt 2026 — Ethiopia Blend"`) |
-| `status` | `Text` NOT NULL | `active`, `paused`, `completed`, `failed` |
+| `status` | `Text` NOT NULL | `active`, `paused`, `completed` |
 | `source_forecast_id` | `Text` NULL | Original forecast job if created via "Enable automatic updates" |
 | `blend_id` | `Text` NULL | Set for blend-backed schedules |
 | `model_source_ids` | `JSON` NULL | Set for standalone model schedules |
-| `init_source` | `Text` NOT NULL | `"gfs"` or `"ifs"` |
-| `init_time` | `Text` NOT NULL | `"00"` or `"12"` (UTC hour) |
+| `init_source` | `Text` NOT NULL | `"gfs"` or `"ifs"`; every run starts from the issue date's 00Z analysis |
 | `cadence_kind` | `Text` NOT NULL | `"blend"`, `"daily"`, `"weekly"`, or `"weekdays"` |
 | `cadence_weekdays` | `JSON` NULL | `list[int]` (Python weekday `0=Mon..6=Sun`) for `weekly`/`weekdays`/`blend` |
 | `lead_day` | `Integer` NOT NULL | Default `45`; locked to `45` when `blend_id` is set |
@@ -60,8 +60,9 @@ Migration `0034_forecast_schedules.py` (additive-only, `down_revision = "0033"`)
 | `end_date` | `Text` NULL | ISO `YYYY-MM-DD` (last eligible issue date; NULL = run until paused, standalone only) |
 | `params_json` | `JSON` NOT NULL | Frozen `ForecastParams` dict |
 | `next_issue_date` | `Text` NULL | Next target issue date (`YYYY-MM-DD`) |
-| `next_due_at` | `Text` NULL | UTC ISO timestamp (`next_issue_date + init_time + publish_delay`) |
+| `next_due_at` | `Text` NULL | UTC ISO timestamp (`next_issue_date 00Z + publish_delay`) |
 | `active_job_id` | `Text` NULL | Currently `queued`/`starting`/`running` job ID (in-flight guard) |
+| `claimed_at` | `Text` NULL | Submission lease: set while a fire submits, cleared once it records the job; reclaimable after 10 minutes |
 | `last_job_id` | `Text` NULL | Most recently submitted job ID |
 | `last_run_issue_date` | `Text` NULL | Latest issue date successfully submitted |
 | `last_checked_at` | `Text` NULL | Last upstream probe timestamp |
@@ -83,38 +84,38 @@ Indexes:
 
 ### Cadence & `next_due_at`
 - Expected publish lag per init source prevents false delay warnings before upstream centers have published:
-  - `gfs`: `+4 hours` after `init_time` UTC
-  - `ifs`: `+6 hours` after `init_time` UTC
-- **Pre-season setup**: Creating a schedule before `start_date` sets `status = "active"`, `next_issue_date = first_issue_date_on_or_after(start_date)`, and `next_due_at = next_issue_date + init_time + publish_delay`.
-- **Season end**: After submitting a run whose target issue date is `>= end_date` (or when no subsequent cadence date exists `<= end_date`), `next_issue_date` and `next_due_at` become `NULL`; once that job finishes, `status` transitions to `"completed"`.
+  - `gfs`: `+4 hours` after 00Z
+  - `ifs`: `+6 hours` after 00Z
+  - Kept with each source's probe URL in `forecast_pipeline.INIT_DATA_FEEDS`, keyed like `INIT_SOURCES`.
+- **Pre-season setup**: Creating a schedule before `start_date` sets `status = "active"`, `next_issue_date = first_issue_date_on_or_after(start_date)`, and `next_due_at = next_issue_date 00Z + publish_delay`.
+- **Season end**: After submitting a run whose target issue date is `>= end_date` (or when no subsequent cadence date exists `<= end_date`), `next_issue_date` and `next_due_at` become `NULL`; once that job finishes, `status` transitions to `"completed"`. If that final job fails, the schedule still completes (unless the failure auto-paused it), keeping the failure in `last_error`; "Update now" retries the last issue date.
 
 ### Scheduler Tick (`run_scheduler_tick`)
-Executed every **5 minutes** (configurable via `forecast_scheduler_interval_seconds`, default `300`) under a cross-process/DB lease so concurrent ticks never double-submit:
+Executed every **5 minutes** (configurable via `forecast_scheduler_interval_seconds`, default `300`) under an in-process lock. Across processes, each fire first takes the row's `claimed_at` lease (`UPDATE ... WHERE active_job_id IS NULL AND (claimed_at IS NULL OR claimed_at < now - 10 min)`), so concurrent ticks and "Update now" never double-submit:
 
-1. **Reconcile in-flight jobs**: For every schedule with `active_job_id IS NOT NULL`, inspect the referenced `jobs` row:
-   - Still active (`queued | starting | running | canceling`): skip this schedule.
+1. **Settle finished runs**: One query joins schedules with `active_job_id IS NOT NULL` to their `jobs` row and keeps those no longer active (`queued | starting | running | canceling`). "Update now" settles a finished run the same way before firing.
    - `complete`: clear `active_job_id`, reset `consecutive_failures = 0`, clear `last_error`; if `next_issue_date is None`, mark `status = "completed"`.
-   - `failed | canceled`: clear `active_job_id`, increment `consecutive_failures`, record `last_error`; if `consecutive_failures >= 3`, transition to `status = "paused"` with an explanatory `last_error`.
+   - `failed | canceled` (or the job is gone): clear `active_job_id`, increment `consecutive_failures`, record `last_error`; if `consecutive_failures >= 3`, transition to `status = "paused"` with an explanatory `last_error`.
 2. **Find due schedules**: Query `status = 'active' AND active_job_id IS NULL AND next_due_at <= now()`.
 3. **Catch-up resolution**:
    - If the server was offline across multiple cadence slots:
      - **Blend-backed**: compute the latest elapsed issue date `<= min(today, end_date)` (the forecast pipeline naturally fills all missing elapsed issue dates in one cumulative run).
      - **Standalone**: coalesce to the single latest elapsed cadence date `<= min(today, end_date)` so booting a local machine never unleashes a multi-day GPU backlog.
-4. **Upstream availability probe** (deduplicated per `(init_source, target_date, init_time)` per tick):
+4. **Upstream availability probe** (deduplicated per `(init_source, target_date)` per tick):
    - Lightweight CPU-only HTTP `HEAD` check (timeout 10s, no GPU, no `forecast` pixi env):
-     - **GFS**: `https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{YYYYMMDD}/{HH}/atmos/gfs.t{HH}z.pgrb2.0p25.f000`
-     - **IFS**: `https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{YYYYMMDD}/{HH}z/ifs/0p25/oper/{YYYYMMDD}{HH}0000-0h-oper-fc.grib2`
+     - **GFS**: `https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{YYYYMMDD}/00/atmos/gfs.t00z.pgrb2.0p25.f000`
+     - **IFS**: `https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{YYYYMMDD}/00z/ifs/0p25/oper/{YYYYMMDD}000000-0h-oper-fc.grib2`
    - **If available**:
      - Submit the forecast job via `submit_forecast_job` (reusing existing trajectory-set deduplication and `job_manager.py` GPU queueing + `local_llm.park_for_gpu_job()`).
      - If `workspace_id` is set, attach the job to the workspace.
-     - Update `active_job_id`, `last_job_id`, `last_run_issue_date`, clear `waiting_since` / `waiting_reason`, and advance `next_issue_date` / `next_due_at` to the next cadence slot.
+     - Update `active_job_id`, `last_job_id`, `last_run_issue_date`, clear `waiting_since` / `waiting_reason`, and advance `next_issue_date` / `next_due_at` to the next cadence slot (only if no edit moved `next_issue_date` since the row was read).
    - **If not available**:
      - Record `last_checked_at = now()`, set `waiting_since` (if unset), and set `waiting_reason` (e.g. `"Waiting for GFS 2026-05-14 00Z initialization data (last checked 14:05 UTC)"`).
-     - If `now() - next_due_at > 48 hours` (or a newer cadence slot is already due), record a missed-date warning in `last_error` and advance `next_issue_date` to the next slot so the schedule never stalls indefinitely.
+     - If `now() - due time of the target slot > 48 hours`, record a missed-date warning in `last_error` and advance `next_issue_date` to the next slot so the schedule never stalls indefinitely.
 
 ### Deployment Wiring
-- **Personal / DGX Spark**: An `asyncio` loop started in FastAPI's `lifespan` alongside `_job_reconciler_loop` (when scheduling is enabled).
-- **Shared / Cloud Run**: `POST /internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user, invoked by Cloud Scheduler (Terraform Cloud Scheduler wiring is a follow-up for shared deploys).
+- **Personal / DGX Spark**: An `asyncio` loop started in FastAPI's `lifespan` alongside `_job_reconciler_loop` (skipping ticks while `forecast_scheduling_audience` is `off` or forecasting is disabled).
+- **Shared / Cloud Run**: `POST /internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user (`require_scheduler_tick`), invoked by Cloud Scheduler (Terraform Cloud Scheduler wiring is a follow-up for shared deploys).
 
 ---
 
@@ -129,18 +130,18 @@ At schedule creation (and via a preview endpoint `POST /forecast-schedules/previ
 
 ## API Surface
 
-Router: `src/ai_almanac/server/routers/forecast_schedules.py` (`/forecast-schedules`, gated by `require_forecast_scheduling`):
+Router: `src/ai_almanac/server/routers/forecast_schedules.py` (`/forecast-schedules`, gated by `require_forecast_scheduling`; validation failures answer `422`):
 
 - `POST /forecast-schedules/preview` — validate config, resolve cadence/first issue date, return GPU/resource estimate & warning without creating anything.
 - `POST /forecast-schedules` — create a schedule (from scratch or from `source_forecast_id`).
 - `GET /forecast-schedules` — list schedules visible to the current user (optional `?workspace_id=...` filter).
-- `GET /forecast-schedules/{id}` — get schedule detail including recent run job IDs / status.
-- `PATCH /forecast-schedules/{id}` — pause, resume, rename, or update end date / cadence (for standalone schedules).
+- `GET /forecast-schedules/{id}` — get schedule detail including its recent forecasts (`recent_runs`, the same shape as `/forecasts` entries).
+- `PATCH /forecast-schedules/{id}` — pause, resume, rename, or update end date / cadence (for standalone schedules). Sending `end_date: null` removes the end date (standalone only).
 - `DELETE /forecast-schedules/{id}` — delete a schedule (does not delete past forecast jobs).
 - `POST /forecast-schedules/{id}/run-now` — **"Update Now"**: rejects with `409` if a job is already in-flight; probes upstream init availability and returns `409` with a clear message if data is not yet available (unless `force=true`); otherwise submits immediately and updates `active_job_id` / `last_job_id`.
 
 Internal endpoint:
-- `POST /internal/scheduler/tick` — runs `run_scheduler_tick()` and returns a summary (`checked`, `triggered`, `waiting`, `completed`, `errors`).
+- `POST /internal/scheduler/tick` — runs `run_scheduler_tick()` and returns a summary (`checked`, `triggered`, `waiting`, `completed`, `paused`, `errors`).
 
 ---
 
