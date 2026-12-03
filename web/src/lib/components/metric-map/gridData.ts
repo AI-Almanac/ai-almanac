@@ -29,13 +29,15 @@ export function interpolateStops(stops: string[], t: number): string {
 	return lerpHex(stops[lo], stops[hi], seg - lo);
 }
 
-export function gridCellBounds(data: JobGridResponse) {
+type GridAxes = Pick<JobGridResponse, 'lats' | 'lons'>;
+
+export function gridCellBounds(data: GridAxes) {
 	const dlat = data.lats.length > 1 ? Math.abs(data.lats[1] - data.lats[0]) / 2 : 0.5;
 	const dlon = data.lons.length > 1 ? Math.abs(data.lons[1] - data.lons[0]) / 2 : 0.5;
 	return { dlat, dlon };
 }
 
-export function boundsFromGrid(data: JobGridResponse): maplibregl.LngLatBoundsLike | null {
+export function boundsFromGrid(data: GridAxes): maplibregl.LngLatBoundsLike | null {
 	if (data.lats.length === 0 || data.lons.length === 0) return null;
 	const { dlat, dlon } = gridCellBounds(data);
 	const west = Math.min(...data.lons) - dlon;

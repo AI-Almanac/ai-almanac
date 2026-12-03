@@ -130,12 +130,9 @@ export function runKind(run: Run): RunKind {
 	return kinds.includes('blend') ? 'blend' : 'benchmark';
 }
 
-/** The run's finished jobs of a kind, with something to show: a raw forecast (no blend) has no onset map. */
+/** The run's finished jobs of a kind. */
 export function finishedJobs(run: Run, kind: RunKind): WorkspaceJob[] {
-	return run.jobs.filter(
-		(job) =>
-			jobKind(job) === kind && job.status === 'complete' && (kind !== 'forecast' || job.blended)
-	);
+	return run.jobs.filter((job) => jobKind(job) === kind && job.status === 'complete');
 }
 
 /** The interactive view a run opens to, named as the user would ask for it. */
@@ -148,7 +145,11 @@ const RUN_VIEW_NAME: Record<RunKind, string> = {
 /** What opening the run shows beyond its files, or null until a job has something to show. */
 export function runView(run: Run): string | null {
 	const kind = runKind(run);
-	return finishedJobs(run, kind).length > 0 ? RUN_VIEW_NAME[kind] : null;
+	const finished = finishedJobs(run, kind);
+	if (finished.length === 0) return null;
+	// A forecast without a blend has rainfall to map but no onset probabilities.
+	const rawForecast = kind === 'forecast' && !finished.some((job) => job.blended);
+	return rawForecast ? 'Rainfall map' : RUN_VIEW_NAME[kind];
 }
 
 /**

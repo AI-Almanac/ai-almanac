@@ -9,6 +9,7 @@
 	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
 	import BlendResults from '$lib/components/blend/BlendResults.svelte';
 	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
+	import SeasonRainfallMap from '$lib/components/rainfall-map/SeasonRainfallMap.svelte';
 	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
 	import {
 		areaExport,
@@ -85,10 +86,7 @@
 			.join(',')
 	);
 	const finishedBlends = $derived(finishedJobs(run, 'blend'));
-	// Raw forecasts have no onset map yet, but still show their schedule; their season files are listed below.
-	const completedForecasts = $derived(
-		run.jobs.filter((job) => jobKind(job) === 'forecast' && job.status === 'complete')
-	);
+	const completedForecasts = $derived(finishedJobs(run, 'forecast'));
 
 	function blendSummaryReady(jobId: string): boolean {
 		return run.files.some(
@@ -190,6 +188,14 @@
 						regionId={job.region_id ?? null}
 						initialView={BLEND_STAGE_VIEW}
 						exportContext={areaExport(job)}
+					/>
+				</div>
+			{:else}
+				<div class="viewer">
+					<SeasonRainfallMap
+						jobId={job.id}
+						regionId={job.region_id ?? null}
+						initialView={BLEND_STAGE_VIEW}
 					/>
 				</div>
 			{/if}

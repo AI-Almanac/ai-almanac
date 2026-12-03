@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from functools import partial
 from typing import Annotated, Literal
 
 import sqlalchemy as sa
@@ -23,6 +24,7 @@ from ai_almanac.server.services import (
     blend_summaries,
     derived_outputs,
     job_access,
+    season_rainfall,
     workspaces,
 )
 from ai_almanac.server.services.artifact_store import get_artifact_store
@@ -283,6 +285,39 @@ async def get_blend_forecast(
 def _build_blend_forecast(job_id: str, artifact: dict, view: ForecastView) -> bytes | None:
     text = get_storage().read_result_text(job_id, artifact["kind"], artifact["filename"])
     return json.dumps(parse_blend_forecast(text, view.columns)).encode() if text else None
+
+
+@router.get("/{job_id}/season-rainfall", response_model=season_rainfall.SeasonRainfallOut)
+async def get_season_rainfall(
+    job_id: str, job: ReadableJob, issue_date: date | None = None
+) -> Response:
+    """Return each model's forecast rainfall for one issue date, summed by lead week.
+
+    Read from a forecast's per-model season files (the latest issue date when
+    none is named), stored beside the job's outputs and served from there on
+    later reads. A forecast without season files returns an empty payload.
+    """
+    if job["job_type"] != "forecast":
+        raise HTTPException(status_code=422, detail="Only forecasts have a rainfall forecast")
+    _require_complete(job)
+
+    storage = get_storage()
+    season_files = [
+        (model_id, partial(storage.open_result, job_id, a["kind"], a["filename"]))
+        for a in await list_job_artifacts(job_id)
+        if (model_id := season_rainfall.season_model_id(a["filename"]))
+    ]
+    if not season_files:
+        return Response(season_rainfall.EMPTY.model_dump_json(), media_type="application/json")
+    try:
+        payload = await derived_outputs.load_or_build(
+            job_id,
+            season_rainfall.payload_name(issue_date),
+            lambda: season_rainfall.build_season_rainfall(season_files, issue_date),
+        )
+    except (season_rainfall.UnknownIssueDate, season_rainfall.UnreadableSeasonFile) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(payload, media_type="application/json")
 
 
 @router.get("/{job_id}/blend-summary")
