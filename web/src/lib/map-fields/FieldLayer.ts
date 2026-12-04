@@ -97,9 +97,14 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
 
 function link(gl: WebGL2RenderingContext, vertex: string): WebGLProgram {
 	const program = gl.createProgram()!;
-	gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertex));
-	gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+	const shaders = [
+		compile(gl, gl.VERTEX_SHADER, vertex),
+		compile(gl, gl.FRAGMENT_SHADER, FRAGMENT)
+	];
+	shaders.forEach((shader) => gl.attachShader(program, shader));
 	gl.linkProgram(program);
+	// A linked program keeps its own copy; the shader objects are no longer needed.
+	shaders.forEach((shader) => gl.deleteShader(shader));
 	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
 		throw new Error(gl.getProgramInfoLog(program) ?? 'The map layer could not be drawn.');
 	}

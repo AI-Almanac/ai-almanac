@@ -306,8 +306,16 @@ async def get_map_sources(job_id: str, job: ReadableJob) -> map_store.MapSources
     from ``{url}/zarr.json`` and its keys below it."""
     _require_complete(job)
     filenames = [a["filename"] for a in await list_job_artifacts(job_id)]
-    views = offered_views(filenames, day_level_enabled=settings.enable_day_level_blend)
-    models = [model_id for model_id, _ in await _season_files(job_id)]
+    views = [
+        view
+        for view in offered_views(filenames, day_level_enabled=settings.enable_day_level_blend)
+        if not await map_store.is_ungridded(job_id, map_store.onset_store(view))
+    ]
+    models = [
+        model_id
+        for model_id, _ in await _season_files(job_id)
+        if not await map_store.is_ungridded(job_id, map_store.raw_store(model_id))
+    ]
     return map_store.map_sources(job_id, models, views)
 
 
@@ -324,11 +332,9 @@ async def _store_response(
         raise _MAP_NOT_FOUND
     try:
         data = await map_store.read_store_object(job_id, ref, build, key)
-    except (
-        season_rainfall.UnreadableSeasonFile,
-        map_store.UnreadableForecast,
-        map_store.IrregularGrid,
-    ) as exc:
+    except map_store.NoGriddedMap as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (season_rainfall.UnreadableSeasonFile, map_store.UnreadableForecast) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if data is None:
         raise _MAP_NOT_FOUND

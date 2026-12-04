@@ -1,5 +1,6 @@
 // ---- Forecasts ---------------------------------------------------------------
 import type { components, operations } from '../api-types.gen';
+import { authHeaders, refreshAuthTokens } from '../auth';
 import { BASE_URL, request } from './core';
 import { type JobStatus } from './jobs';
 
@@ -159,6 +160,19 @@ export type OnsetMapSource = components['schemas']['OnsetMapSourceOut'];
 /** A forecast's onset map stores, one per forecast view it offers. */
 export async function getOnsetMapSources(jobId: string): Promise<OnsetMapSource[]> {
 	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).onset;
+}
+
+/** Fetches a map store object with the current session, refreshing it once if it
+ * has expired, as API requests do. */
+export async function mapStoreFetch(request: Request): Promise<Response> {
+	const send = () => {
+		const authed = new Request(request);
+		new Headers(authHeaders()).forEach((value, name) => authed.headers.set(name, value));
+		return fetch(authed);
+	};
+	const response = await send();
+	if (response.status !== 401 || !(await refreshAuthTokens())) return response;
+	return send();
 }
 
 /** Where the map layer reads a store from; the API may be same-origin (an empty base). */

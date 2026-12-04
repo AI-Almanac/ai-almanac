@@ -258,16 +258,19 @@ async def test_a_listed_season_file_that_is_gone_has_no_map(
 
 
 @pytest.mark.asyncio
-async def test_an_unevenly_spaced_forecast_has_no_map(
+async def test_an_unevenly_spaced_forecast_has_no_map_and_is_not_listed_again(
     client, user_id: str, as_new_user: dict[str, str]
 ) -> None:
     uneven = _season(lats=[8.0, 8.25, 9.0])
     job_id = await _raw_forecast(user_id, write=lambda p: uneven.to_netcdf(p))
 
-    resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+    first = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+    again = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+    listing = await client.get(f"/jobs/{job_id}/maps", headers=as_new_user)
 
-    assert resp.status_code == 422
-    assert "evenly spaced" in resp.json()["detail"]
+    assert (first.status_code, again.status_code) == (404, 404)
+    assert "evenly spaced" in first.json()["detail"]
+    assert listing.json()["raw"] == []
 
 
 @pytest.mark.asyncio
@@ -421,8 +424,26 @@ async def test_district_onset_forecasts_have_no_gridded_map(
     job_id = await _blend(user_id, _DISTRICT_CENTROIDS)
 
     resp = await client.get(f"{_onset_url(job_id)}/zarr.json", headers=as_new_user)
+    listing = await client.get(f"/jobs/{job_id}/maps", headers=as_new_user)
+
+    assert resp.status_code == 404
+    assert listing.json()["onset"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_unparseable_onset_csv_says_so_in_one_sentence(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = insert_job(user_id, {}, job_type="blend")
+    text = f"{_ONSET_CSV_HEADER}\n8.0_38.0,2026-06-01,8.0,38.0,20,not-a-number,0,0,0,1"
+    await publish_output(
+        job_id, blend_forecast.WEEKLY_PROBABILITIES_CSV, lambda p: p.write_text(text)
+    )
+
+    resp = await client.get(f"{_onset_url(job_id)}/zarr.json", headers=as_new_user)
 
     assert resp.status_code == 422
+    assert resp.json()["detail"] == "The forecast's outputs could not be turned into a map"
 
 
 @pytest.mark.asyncio

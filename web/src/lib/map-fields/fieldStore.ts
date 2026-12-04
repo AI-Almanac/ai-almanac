@@ -8,7 +8,9 @@ import * as zarr from 'zarrita';
 
 export const STORE_FORMAT = 'almanac-fields/1';
 const NODATA = 0;
-const CACHED_ISSUES = 24;
+// At least every issue date of every variable, so a pass over all issue dates
+// (onset playback) never evicts the frames it is about to read again.
+const MIN_CACHED_FRAMES = 24;
 
 export type FieldEncoding = {
 	dtype: 'uint8' | 'uint16';
@@ -163,9 +165,9 @@ async function readAxis(root: Location, name: string): Promise<number[]> {
 export async function openFieldStore(
 	url: string,
 	variables: string[],
-	init: RequestInit = {}
+	fetch?: (request: Request) => Promise<Response>
 ): Promise<FieldStore> {
-	const root = zarr.root(new zarr.FetchStore(url, { overrides: init }));
+	const root = zarr.root(new zarr.FetchStore(url, { fetch }));
 	const group = await zarr.open(root, { kind: 'group' });
 	if (group.attrs.format !== STORE_FORMAT) {
 		throw new MapStoreError('This map was saved in a format this page cannot read.');
@@ -181,6 +183,7 @@ export async function openFieldStore(
 		variables.map((name, k) => [name, parseDescriptor(name, groups[k].attrs)])
 	);
 	const cache = new Map<string, Promise<FieldFrames>>();
+	const cachedFrames = Math.max(MIN_CACHED_FRAMES, issueDays.length * variables.length);
 	const openCodes = (variable: string) =>
 		zarr.open(root.resolve(`${variable}/0`), { kind: 'array' });
 	const arrays = new Map<string, ReturnType<typeof openCodes>>();
@@ -218,7 +221,7 @@ export async function openFieldStore(
 				pending = read(variable, issueIndex);
 				pending.catch(() => cache.delete(key));
 				cache.set(key, pending);
-				if (cache.size > CACHED_ISSUES) cache.delete(cache.keys().next().value!);
+				if (cache.size > cachedFrames) cache.delete(cache.keys().next().value!);
 			}
 			return pending;
 		}

@@ -8,6 +8,7 @@
 		DEFAULT_BLEND_FORECAST_VIEW,
 		getBlendForecast,
 		getOnsetMapSources,
+		mapStoreFetch,
 		mapStoreUrl,
 		type BlendForecastData,
 		type BlendForecastModel,
@@ -16,7 +17,6 @@
 		type BlendForecastView,
 		type OnsetMapSource
 	} from '$lib/api';
-	import { authHeaders } from '$lib/auth';
 	import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
 	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
 	import {
@@ -803,9 +803,7 @@
 		);
 		if (!source) return null;
 		// A store that cannot be read leaves the map on its vector cells.
-		return openFieldStore(mapStoreUrl(source), source.variables, {
-			headers: authHeaders()
-		}).catch(() => null);
+		return openFieldStore(mapStoreUrl(source), source.variables, mapStoreFetch).catch(() => null);
 	}
 
 	async function loadBinFrames(
@@ -845,7 +843,8 @@
 		const bin = selectedBin;
 		const passed = passedCells;
 		const key = viewKey(view);
-		if (!store || !d) return;
+		// Playing the windows shows one issue date's frames; restack once it stops.
+		if (!store || !d || windowPlayback.playing) return;
 		let current = true;
 		loadBinFrames(store, d.issue_dates, bin).then(
 			(frames) => current && (gridFrames = { view: key, frames: clearCells(frames, passed) }),

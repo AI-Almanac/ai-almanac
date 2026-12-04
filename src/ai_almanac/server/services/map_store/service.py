@@ -9,6 +9,7 @@ group is written last, so its presence marks a complete store.
 from __future__ import annotations
 
 import asyncio
+import logging
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,13 +18,17 @@ from typing import BinaryIO, Literal
 from pydantic import BaseModel
 
 from ..blend_forecast import ForecastModel, ForecastResolution, ForecastView, parse_blend_forecast
-from ..season_rainfall import open_season_dataset
+from ..season_rainfall import UnreadableSeasonFile, open_season_dataset
 from ..storage import get_storage
-from .fields import onset_fields, raw_forecast_fields
+from .fields import IrregularGrid, onset_fields, raw_forecast_fields
 from .variables import ONSET_CHANCE, RAW_FORECAST_VARIABLES
 
+# Store objects are served as immutable for a year: any change to how a store is
+# built (encodings, adapters, grid tolerances) must bump the version.
 MAPS_VERSION = "v1"
 ROOT_MARKER = "zarr.json"
+
+logger = logging.getLogger(__name__)
 
 OpenFile = Callable[[], BinaryIO | None]
 ReadText = Callable[[], str | None]
@@ -32,10 +37,16 @@ BuildStore = Callable[[], dict[str, bytes]]
 
 # One build per store per process; concurrent first reads wait for it.
 _builds: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+# Stores known complete in this process, so their reads skip the lock and root check.
+_complete: set[str] = set()
 
 
 class UnreadableForecast(ValueError):
     """The output a store is built from is missing or cannot be parsed."""
+
+
+class NoGriddedMap(LookupError):
+    """The source's points do not sit on a regular grid, so it has no map store."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,11 @@ class StoreRef:
 
     def derived_name(self, key: str) -> str:
         return f"{self.prefix}/{key}"
+
+    @property
+    def ungridded_marker(self) -> str:
+        """Written once a source proves not to be gridded, so it is never rebuilt."""
+        return f"maps/{MAPS_VERSION}/ungridded/{self.source}/{self.name}"
 
 
 def raw_store(model_id: str) -> StoreRef:
@@ -136,22 +152,50 @@ def onset_store_objects(read_text: ReadText, view: ForecastView) -> BuildStore:
     return build
 
 
+_UNREADABLE = "The forecast's outputs could not be turned into a map"
+
+
+def _built(ref: StoreRef, build: BuildStore) -> dict[str, bytes]:
+    """The store's objects; any failure but an uneven grid is one opaque sentence."""
+    try:
+        return build()
+    except (IrregularGrid, UnreadableForecast, UnreadableSeasonFile):
+        raise
+    except (ValueError, KeyError, OSError) as exc:
+        logger.warning("Building map store %s failed", ref.prefix, exc_info=True)
+        raise UnreadableForecast(_UNREADABLE) from exc
+
+
 def _write_store(job_id: str, ref: StoreRef, build: BuildStore) -> None:
-    objects = build()
     storage = get_storage()
+    try:
+        objects = _built(ref, build)
+    except IrregularGrid as exc:
+        storage.write_derived(job_id, ref.ungridded_marker, str(exc).encode())
+        raise NoGriddedMap(str(exc)) from exc
     for key in write_order(objects):
         storage.write_derived(job_id, ref.derived_name(key), objects[key])
 
 
+async def _exists(job_id: str, name: str) -> bool:
+    return await asyncio.to_thread(get_storage().read_derived, job_id, name) is not None
+
+
+async def is_ungridded(job_id: str, ref: StoreRef) -> bool:
+    return await _exists(job_id, ref.ungridded_marker)
+
+
 async def _ensure_store(job_id: str, ref: StoreRef, build: BuildStore) -> None:
-    storage = get_storage()
-    lock = _builds.setdefault(f"{job_id}/{ref.prefix}", asyncio.Lock())
+    key = f"{job_id}/{ref.prefix}"
+    if key in _complete:
+        return
+    lock = _builds.setdefault(key, asyncio.Lock())
     async with lock:
-        if (
-            await asyncio.to_thread(storage.read_derived, job_id, ref.derived_name(ROOT_MARKER))
-            is None
-        ):
+        if not await _exists(job_id, ref.derived_name(ROOT_MARKER)):
+            if await is_ungridded(job_id, ref):
+                raise NoGriddedMap("This forecast's areas are not on a regular grid")
             await asyncio.to_thread(_write_store, job_id, ref, build)
+        _complete.add(key)
 
 
 async def read_store_object(

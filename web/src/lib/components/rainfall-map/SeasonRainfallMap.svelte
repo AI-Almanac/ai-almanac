@@ -12,8 +12,12 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import '$lib/maplibre-worker';
 	import { failureMessage } from '$lib/api/core';
-	import { getRainfallMapSources, mapStoreUrl, type RainfallMapSource } from '$lib/api';
-	import { authHeaders } from '$lib/auth';
+	import {
+		getRainfallMapSources,
+		mapStoreFetch,
+		mapStoreUrl,
+		type RainfallMapSource
+	} from '$lib/api';
 	import {
 		BASEMAP_STYLES,
 		COMMON_BASEMAPS,
@@ -137,6 +141,7 @@
 	/** Add the field beneath the basemap's labels, with any outlines back on top. */
 	function addLayer(shown: FieldFrames) {
 		if (!map) return;
+		if (map.getLayer(LAYER_ID)) map.removeLayer(LAYER_ID);
 		layer = new FieldLayer(LAYER_ID, shown, rampColour, {
 			frame: playback.frame,
 			smooth,
@@ -176,7 +181,7 @@
 		const chosen = source;
 		if (!chosen) return;
 		let cancelled = false;
-		openFieldStore(mapStoreUrl(chosen), chosen.variables, { headers: authHeaders() })
+		openFieldStore(mapStoreUrl(chosen), chosen.variables, mapStoreFetch)
 			.then((opened) => {
 				if (cancelled) return;
 				issueChoice = null;
@@ -295,14 +300,13 @@
 
 	$effect(() => {
 		const next = basemap;
-		if (!map || !mapReady || appliedBasemap === next) return;
+		if (!map || appliedBasemap === next) return;
 		appliedBasemap = next;
+		// setStyle discards the field layer; the map's style.load handler marks it
+		// ready again, and the frames effect then re-adds the layer once.
 		layer = null;
+		mapReady = false;
 		map.setStyle(basemapUrl());
-		// setStyle discards the field layer, so re-add it once the new style parses.
-		map.once('style.load', () => {
-			if (frames) addLayer(frames);
-		});
 	});
 
 	function chooseSpan(next: Span) {
