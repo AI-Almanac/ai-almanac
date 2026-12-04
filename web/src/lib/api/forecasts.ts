@@ -1,6 +1,7 @@
 // ---- Forecasts ---------------------------------------------------------------
 import type { components, operations } from '../api-types.gen';
-import { request } from './core';
+import { authHeaders, refreshAuthTokens } from '../auth';
+import { BASE_URL, request } from './core';
 import { type JobStatus } from './jobs';
 
 export type Forecast = {
@@ -146,16 +147,35 @@ export async function getBlendForecast(
 	return request<BlendForecastData>(`/jobs/${jobId}/blend-forecast?${q}`);
 }
 
-/** A raw forecast's rainfall for one issue date, summed by lead week, per model. */
-export type SeasonRainfall = components['schemas']['SeasonRainfallOut'];
-export type ModelRainfall = components['schemas']['ModelRainfall'];
-export type LeadWeek = components['schemas']['LeadWeek'];
+/** One model's map store: a raw forecast's quantized rainfall, read by the map layer. */
+export type RainfallMapSource = components['schemas']['RawMapSourceOut'];
 
-/** The forecast's rainfall on an issue date; the latest one when none is named. */
-export async function getSeasonRainfall(
-	jobId: string,
-	issueDate?: string
-): Promise<SeasonRainfall> {
-	const q = issueDate ? `?${new URLSearchParams({ issue_date: issueDate })}` : '';
-	return request<SeasonRainfall>(`/jobs/${jobId}/season-rainfall${q}`);
+/** A raw forecast's rainfall map stores, one per model. */
+export async function getRainfallMapSources(jobId: string): Promise<RainfallMapSource[]> {
+	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).raw;
+}
+
+export type OnsetMapSource = components['schemas']['OnsetMapSourceOut'];
+
+/** A forecast's onset map stores, one per forecast view it offers. */
+export async function getOnsetMapSources(jobId: string): Promise<OnsetMapSource[]> {
+	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).onset;
+}
+
+/** Fetches a map store object with the current session, refreshing it once if it
+ * has expired, as API requests do. */
+export async function mapStoreFetch(request: Request): Promise<Response> {
+	const send = () => {
+		const authed = new Request(request);
+		new Headers(authHeaders()).forEach((value, name) => authed.headers.set(name, value));
+		return fetch(authed);
+	};
+	const response = await send();
+	if (response.status !== 401 || !(await refreshAuthTokens())) return response;
+	return send();
+}
+
+/** Where the map layer reads a store from; the API may be same-origin (an empty base). */
+export function mapStoreUrl(source: { url: string }): string {
+	return new URL(`${BASE_URL}${source.url}`, window.location.href).href;
 }

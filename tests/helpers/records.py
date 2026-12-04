@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import text
 
@@ -130,4 +132,32 @@ async def link_forecast_model(source_id: str, forecast_model_id: str) -> None:
         await conn.execute(
             text("UPDATE data_sources SET metadata = :metadata WHERE id = :id"),
             {"metadata": json.dumps(metadata), "id": source_id},
+        )
+
+
+async def publish_output(job_id: str, filename: str, write: Callable[[Path], object]) -> None:
+    """Write one output file into the local artifact store and index it, as publication would."""
+    from ai_almanac.server.db import get_db
+    from ai_almanac.server.services.storage import get_storage
+
+    path = get_storage().result_file_path(job_id, "output", filename)
+    assert path is not None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write(Path(path))
+    async with get_db() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO job_artifacts (id, job_id, kind, filename, media_type, "
+                "size_bytes, checksum, storage_key, created_at) VALUES "
+                "(:id, :job_id, 'output', :filename, 'application/x-netcdf', :size, 'x', "
+                ":key, :now)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "job_id": job_id,
+                "filename": filename,
+                "size": path.stat().st_size,
+                "key": f"{job_id}/output/{filename}",
+                "now": datetime.now(UTC).isoformat(),
+            },
         )

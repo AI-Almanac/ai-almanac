@@ -80,6 +80,7 @@ export function buildAdm3ForecastGeoJson(
 		return [
 			{
 				type: 'Feature',
+				id: match.idx,
 				geometry: feature.geometry,
 				properties: { color, opacity, idx: match.idx }
 			}

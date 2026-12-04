@@ -1242,7 +1242,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/jobs/{job_id}/season-rainfall": {
+    "/jobs/{job_id}/maps": {
         parameters: {
             query?: never;
             header?: never;
@@ -1250,14 +1250,52 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Season Rainfall
-         * @description Return each model's forecast rainfall for one issue date, summed by lead week.
-         *
-         *     Read from a forecast's per-model season files (the latest issue date when
-         *     none is named), stored beside the job's outputs and served from there on
-         *     later reads. A forecast without season files returns an empty payload.
+         * Get Map Sources
+         * @description List a job's map stores: daily and lead-week rainfall per model a raw forecast
+         *     ran, and onset chances per forecast view. Each store is a Zarr v3 group read
+         *     from ``{url}/zarr.json`` and its keys below it.
          */
-        get: operations["get_season_rainfall_jobs__job_id__season_rainfall_get"];
+        get: operations["get_map_sources_jobs__job_id__maps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/raw/{model_id}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Raw Map Object
+         * @description Serve one object of a model's rainfall map store.
+         */
+        get: operations["get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/onset/{model}/{resolution}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Onset Map Object
+         * @description Serve one object of a forecast view's onset map store.
+         */
+        get: operations["get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3533,15 +3571,6 @@ export interface components {
             /** Windows */
             windows: components["schemas"]["WindowSkillScores"][];
         };
-        /** LeadWeek */
-        LeadWeek: {
-            /** Week */
-            week: number;
-            /** First Day */
-            first_day: number;
-            /** Last Day */
-            last_day: number;
-        };
         /** LinkJobIn */
         LinkJobIn: {
             /** Job Id */
@@ -3616,6 +3645,13 @@ export interface components {
             /** Downloaded */
             downloaded: boolean;
         };
+        /** MapSourcesOut */
+        MapSourcesOut: {
+            /** Raw */
+            raw: components["schemas"]["RawMapSourceOut"][];
+            /** Onset */
+            onset: components["schemas"]["OnsetMapSourceOut"][];
+        };
         /** MessageIn */
         MessageIn: {
             /** Content */
@@ -3651,17 +3687,6 @@ export interface components {
             /** Reason */
             reason: string;
         };
-        /** ModelRainfall */
-        ModelRainfall: {
-            /** Model Id */
-            model_id: string;
-            /** Lats */
-            lats: number[];
-            /** Lons */
-            lons: number[];
-            /** Weeks */
-            weeks: (number | null)[][][];
-        };
         /**
          * OnsetDefinition
          * @description An onset definition in words: its name and whichever settings are not its defaults.
@@ -3675,6 +3700,23 @@ export interface components {
             is_default: boolean;
             /** Changes */
             changes: components["schemas"]["OnsetParameter"][];
+        };
+        /** OnsetMapSourceOut */
+        OnsetMapSourceOut: {
+            /**
+             * Model
+             * @enum {string}
+             */
+            model: "weekly_model" | "daily_model";
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "weekly" | "daily";
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
         };
         /** OnsetParameter */
         OnsetParameter: {
@@ -3951,6 +3993,15 @@ export interface components {
             label: string;
             /** Path */
             path: string;
+        };
+        /** RawMapSourceOut */
+        RawMapSourceOut: {
+            /** Model Id */
+            model_id: string;
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
         };
         /** RenameIn */
         RenameIn: {
@@ -4540,17 +4591,6 @@ export interface components {
              * @default 0
              */
             errors: number;
-        };
-        /** SeasonRainfallOut */
-        SeasonRainfallOut: {
-            /** Issue Dates */
-            issue_dates: string[];
-            /** Issue Date */
-            issue_date: string | null;
-            /** Lead Weeks */
-            lead_weeks: components["schemas"]["LeadWeek"][];
-            /** Models */
-            models: components["schemas"]["ModelRainfall"][];
         };
         /** SeasonSummary */
         SeasonSummary: {
@@ -7548,11 +7588,9 @@ export interface operations {
             };
         };
     };
-    get_season_rainfall_jobs__job_id__season_rainfall_get: {
+    get_map_sources_jobs__job_id__maps_get: {
         parameters: {
-            query?: {
-                issue_date?: string | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 job_id: string;
@@ -7567,7 +7605,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SeasonRainfallOut"];
+                    "application/json": components["schemas"]["MapSourcesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model: string;
+                resolution: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -27,12 +27,7 @@ const api = vi.hoisted(() => ({
 	getJob: vi.fn(),
 	getJobLogs: vi.fn(),
 	cancelJob: vi.fn(),
-	getSeasonRainfall: vi.fn(async () => ({
-		issue_dates: [],
-		issue_date: null,
-		lead_weeks: [],
-		models: []
-	}))
+	getRainfallMapSources: vi.fn(async () => [])
 }));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
@@ -380,8 +375,8 @@ describe('RunDetail for a scheduled raw forecast', () => {
 
 	it('maps the rainfall of a forecast that has no onset map', async () => {
 		renderRun();
-		expect(screen.getByRole('region', { name: 'Forecast rainfall by lead week' })).toBeTruthy();
-		await waitFor(() => expect(api.getSeasonRainfall).toHaveBeenCalledWith('fc-raw', undefined));
+		expect(screen.getByRole('region', { name: 'Forecast rainfall' })).toBeTruthy();
+		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('fc-raw'));
 	});
 
 	it('shows the schedule of a forecast that has no onset map', () => {

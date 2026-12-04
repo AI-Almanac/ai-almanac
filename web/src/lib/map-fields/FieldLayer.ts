@@ -1,0 +1,347 @@
+/**
+ * Draws a map store's frames on a MapLibre map with WebGL2.
+ *
+ * Every pixel works out its own latitude and longitude, samples the integer codes
+ * around it, decodes them and only then colours the result. So smoothing blends
+ * values, never colours, and stops at missing cells instead of bleeding into them.
+ * The same shader runs under Web Mercator and the globe (MapLibre's projectTile).
+ */
+import * as maplibregl from 'maplibre-gl';
+import type { CustomLayerInterface, CustomRenderMethodInput } from 'maplibre-gl';
+import { codeTop, type FieldFrames } from './fieldStore';
+
+const MESH_DIVISIONS = 64;
+
+const FRAGMENT = `#version 300 es
+precision highp float;
+precision highp usampler2DArray;
+uniform usampler2DArray u_codes;
+uniform sampler2D u_ramp;
+uniform vec4 u_grid;      // lon0, lat0, dlon, dlat
+uniform ivec2 u_size;     // nx, ny
+uniform float u_frameA, u_frameB, u_mix;
+uniform float u_top, u_min, u_max;
+uniform bool u_sqrt, u_smooth;
+uniform float u_scaleMin, u_scaleMax, u_fadeBelow, u_opacity;
+in vec2 v_merc;
+out vec4 fragColor;
+const float PI = 3.141592653589793;
+
+float decode(uint c) {
+  float u = (float(c) - 1.0) / (u_top - 1.0);
+  return u_min + (u_sqrt ? u * u : u) * (u_max - u_min);
+}
+
+uint codeAt(ivec2 ij, float layer) {
+  bool inside = all(greaterThanEqual(ij, ivec2(0))) && all(lessThan(ij, u_size));
+  return inside ? texelFetch(u_codes, ivec3(ij, int(layer)), 0).r : 0u;
+}
+
+// (value, 1) where there is data, (0, 0) where there is none.
+vec2 nearest(vec2 p, float layer) {
+  uint c = codeAt(ivec2(floor(p + 0.5)), layer);
+  return c == 0u ? vec2(0.0) : vec2(decode(c), 1.0);
+}
+
+vec2 bilinear(vec2 p, float layer) {
+  ivec2 i = ivec2(floor(p));
+  vec2 f = fract(p);
+  uvec4 c = uvec4(codeAt(i, layer), codeAt(i + ivec2(1, 0), layer),
+                  codeAt(i + ivec2(0, 1), layer), codeAt(i + ivec2(1, 1), layer));
+  vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  w *= vec4(notEqual(c, uvec4(0u)));
+  float total = dot(w, vec4(1.0));
+  if (total < 1e-4) return vec2(0.0);
+  vec4 v = vec4(decode(c.x), decode(c.y), decode(c.z), decode(c.w));
+  return vec2(dot(v, w) / total, 1.0);
+}
+
+vec2 field(vec2 p, float layer) { return u_smooth ? bilinear(p, layer) : nearest(p, layer); }
+
+void main() {
+  float lon = v_merc.x * 360.0 - 180.0;
+  float lat = degrees(atan(sinh(PI * (1.0 - 2.0 * v_merc.y))));
+  vec2 p = vec2((lon - u_grid.x) / u_grid.z, (lat - u_grid.y) / u_grid.w);
+  // A cell with no data stays empty in both modes; smoothing never paints past the data.
+  if (nearest(p, u_frameA).y == 0.0) discard;
+  vec2 a = field(p, u_frameA);
+  vec2 b = field(p, u_frameB);
+  float value = b.y == 0.0 ? a.x : mix(a.x, b.x, u_mix);
+  float t = clamp((value - u_scaleMin) / (u_scaleMax - u_scaleMin), 0.0, 1.0);
+  vec4 colour = texture(u_ramp, vec2(u_sqrt ? sqrt(t) : t, 0.5));
+  float alpha = u_fadeBelow > 0.0 ? smoothstep(0.2 * u_fadeBelow, u_fadeBelow, value) : 1.0;
+  fragColor = vec4(colour.rgb, 1.0) * alpha * u_opacity;
+}`;
+
+function vertexSource(shaderData: CustomRenderMethodInput['shaderData']): string {
+	return `#version 300 es
+${shaderData.vertexShaderPrelude}
+${shaderData.define}
+in vec2 a_merc;
+out vec2 v_merc;
+void main() {
+  v_merc = a_merc;
+  gl_Position = projectTile(a_merc);
+}`;
+}
+
+function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
+	const shader = gl.createShader(type)!;
+	gl.shaderSource(shader, source);
+	gl.compileShader(shader);
+	if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+		throw new Error(gl.getShaderInfoLog(shader) ?? 'The map layer could not be drawn.');
+	}
+	return shader;
+}
+
+function link(gl: WebGL2RenderingContext, vertex: string): WebGLProgram {
+	const program = gl.createProgram()!;
+	const shaders = [
+		compile(gl, gl.VERTEX_SHADER, vertex),
+		compile(gl, gl.FRAGMENT_SHADER, FRAGMENT)
+	];
+	shaders.forEach((shader) => gl.attachShader(program, shader));
+	gl.linkProgram(program);
+	// A linked program keeps its own copy; the shader objects are no longer needed.
+	shaders.forEach((shader) => gl.deleteShader(shader));
+	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+		throw new Error(gl.getProgramInfoLog(program) ?? 'The map layer could not be drawn.');
+	}
+	return program;
+}
+
+/** A subdivided quad over the grid's outer cell edges, in Web Mercator [0, 1]
+ * coordinates, fine enough for the globe to bend it. */
+export function gridMesh(frames: FieldFrames): Float32Array {
+	const { lon0, lat0, dlon, dlat, nx, ny } = frames.grid;
+	const west = lon0 - dlon / 2;
+	const east = lon0 + dlon * (nx - 0.5);
+	const south = Math.max(lat0 - dlat / 2, -85);
+	const north = Math.min(lat0 + dlat * (ny - 0.5), 85);
+	const corner = (i: number, j: number) => {
+		const m = maplibregl.MercatorCoordinate.fromLngLat([
+			west + ((east - west) * i) / MESH_DIVISIONS,
+			south + ((north - south) * j) / MESH_DIVISIONS
+		]);
+		return [m.x, m.y];
+	};
+	const out: number[] = [];
+	for (let j = 0; j < MESH_DIVISIONS; j++) {
+		for (let i = 0; i < MESH_DIVISIONS; i++) {
+			const [a, b, c, d] = [corner(i, j), corner(i + 1, j), corner(i, j + 1), corner(i + 1, j + 1)];
+			out.push(...a, ...b, ...c, ...b, ...d, ...c);
+		}
+	}
+	return new Float32Array(out);
+}
+
+/** The red, green and blue bytes of a `#rrggbb` or `rgb(r, g, b)` colour. */
+export function colourBytes(css: string): [number, number, number] {
+	const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(css.trim());
+	const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(css.trim());
+	if (hex) return [1, 2, 3].map((k) => parseInt(hex[k], 16)) as [number, number, number];
+	if (rgb) return [1, 2, 3].map((k) => Number(rgb[k])) as [number, number, number];
+	throw new Error(`The map colour "${css}" is not a hex or rgb() colour`);
+}
+
+function rampPixels(colourAt: (t: number) => string): Uint8Array {
+	const pixels = new Uint8Array(256 * 4);
+	for (let i = 0; i < 256; i++) pixels.set([...colourBytes(colourAt(i / 255)), 255], i * 4);
+	return pixels;
+}
+
+export type FieldView = {
+	/** Step index; a fraction blends the two steps either side (playback). */
+	frame: number;
+	smooth: boolean;
+	scaleMin: number;
+	scaleMax: number;
+	/** Values below this fade out (dry cells); 0 draws everything. */
+	fadeBelow: number;
+	opacity: number;
+};
+
+export class FieldLayer implements CustomLayerInterface {
+	readonly type = 'custom' as const;
+	readonly renderingMode = '2d' as const;
+	private view: FieldView;
+	private map?: maplibregl.Map;
+	private gl?: WebGL2RenderingContext;
+	private programs = new Map<string, WebGLProgram>();
+	private codes?: WebGLTexture;
+	private ramp?: WebGLTexture;
+	private mesh?: WebGLBuffer;
+	private vertexCount = 0;
+
+	constructor(
+		readonly id: string,
+		private frames: FieldFrames,
+		private colourAt: (t: number) => string,
+		view: FieldView
+	) {
+		this.view = view;
+	}
+
+	setView(view: Partial<FieldView>): void {
+		this.view = { ...this.view, ...view };
+		this.map?.triggerRepaint();
+	}
+
+	/** Show another issue date or variable on the same grid without re-adding the layer. */
+	setFrames(frames: FieldFrames): void {
+		this.frames = frames;
+		if (this.gl) {
+			this.uploadCodes(this.gl);
+			this.uploadMesh(this.gl);
+		}
+		this.map?.triggerRepaint();
+	}
+
+	/** Recolour without re-adding the layer (e.g. a reversed ramp). */
+	setRamp(colourAt: (t: number) => string): void {
+		this.colourAt = colourAt;
+		if (this.gl) this.uploadRamp(this.gl);
+		this.map?.triggerRepaint();
+	}
+
+	onAdd(map: maplibregl.Map, gl: WebGL2RenderingContext): void {
+		this.map = map;
+		this.gl = gl;
+		this.codes = gl.createTexture()!;
+		this.mesh = gl.createBuffer()!;
+		this.ramp = gl.createTexture()!;
+		this.uploadCodes(gl);
+		this.uploadMesh(gl);
+		this.uploadRamp(gl);
+	}
+
+	private uploadRamp(gl: WebGL2RenderingContext): void {
+		gl.bindTexture(gl.TEXTURE_2D, this.ramp!);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.RGBA8,
+			256,
+			1,
+			0,
+			gl.RGBA,
+			gl.UNSIGNED_BYTE,
+			rampPixels(this.colourAt)
+		);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	}
+
+	private uploadCodes(gl: WebGL2RenderingContext): void {
+		const { nx, ny } = this.frames.grid;
+		const wide = this.frames.descriptor.encoding.dtype === 'uint16';
+		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.codes!);
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		gl.texImage3D(
+			gl.TEXTURE_2D_ARRAY,
+			0,
+			wide ? gl.R16UI : gl.R8UI,
+			nx,
+			ny,
+			this.frames.steps,
+			0,
+			gl.RED_INTEGER,
+			wide ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE,
+			this.frames.codes
+		);
+		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	}
+
+	private uploadMesh(gl: WebGL2RenderingContext): void {
+		const vertices = gridMesh(this.frames);
+		this.vertexCount = vertices.length / 2;
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh!);
+		gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+	}
+
+	private program(gl: WebGL2RenderingContext, shaderData: CustomRenderMethodInput['shaderData']) {
+		let program = this.programs.get(shaderData.variantName);
+		if (!program) {
+			program = link(gl, vertexSource(shaderData));
+			this.programs.set(shaderData.variantName, program);
+		}
+		return program;
+	}
+
+	render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+		const program = this.program(gl, options.shaderData);
+		gl.useProgram(program);
+		const loc = (name: string) => gl.getUniformLocation(program, name);
+		const projection = options.defaultProjectionData;
+		gl.uniformMatrix4fv(loc('u_projection_fallback_matrix'), false, projection.fallbackMatrix);
+		gl.uniformMatrix4fv(loc('u_projection_matrix'), false, projection.mainMatrix);
+		gl.uniform4f(
+			loc('u_projection_tile_mercator_coords'),
+			...(projection.tileMercatorCoords as [number, number, number, number])
+		);
+		gl.uniform4f(
+			loc('u_projection_clipping_plane'),
+			...(projection.clippingPlane as [number, number, number, number])
+		);
+		gl.uniform1f(loc('u_projection_transition'), projection.projectionTransition);
+
+		const { lon0, lat0, dlon, dlat, nx, ny } = this.frames.grid;
+		const { encoding } = this.frames.descriptor;
+		const last = this.frames.steps - 1;
+		const frame = Math.min(Math.max(this.view.frame, 0), last);
+		gl.uniform4f(loc('u_grid'), lon0, lat0, dlon, dlat);
+		gl.uniform2i(loc('u_size'), nx, ny);
+		gl.uniform1f(loc('u_frameA'), Math.floor(frame));
+		gl.uniform1f(loc('u_frameB'), Math.min(Math.floor(frame) + 1, last));
+		gl.uniform1f(loc('u_mix'), frame - Math.floor(frame));
+		gl.uniform1f(loc('u_top'), codeTop(encoding));
+		gl.uniform1f(loc('u_min'), encoding.min);
+		gl.uniform1f(loc('u_max'), encoding.max);
+		gl.uniform1i(loc('u_sqrt'), encoding.transform === 'sqrt' ? 1 : 0);
+		gl.uniform1i(
+			loc('u_smooth'),
+			this.view.smooth && this.frames.descriptor.kind !== 'category' ? 1 : 0
+		);
+		gl.uniform1f(loc('u_scaleMin'), this.view.scaleMin);
+		gl.uniform1f(loc('u_scaleMax'), Math.max(this.view.scaleMax, this.view.scaleMin + 1e-6));
+		gl.uniform1f(loc('u_fadeBelow'), this.view.fadeBelow);
+		gl.uniform1f(loc('u_opacity'), this.view.opacity);
+
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.codes!);
+		gl.uniform1i(loc('u_codes'), 0);
+		gl.activeTexture(gl.TEXTURE1);
+		gl.bindTexture(gl.TEXTURE_2D, this.ramp!);
+		gl.uniform1i(loc('u_ramp'), 1);
+
+		// MapLibre leaves its own vertex array bound; drawing into it would corrupt its layers.
+		gl.bindVertexArray(null);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.mesh!);
+		const attr = gl.getAttribLocation(program, 'a_merc');
+		gl.enableVertexAttribArray(attr);
+		gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 0, 0);
+		gl.disable(gl.DEPTH_TEST);
+		gl.disable(gl.STENCIL_TEST);
+		gl.disable(gl.CULL_FACE);
+		gl.enable(gl.BLEND);
+		gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+		gl.drawArrays(gl.TRIANGLES, 0, this.vertexCount);
+	}
+
+	onRemove(_map: maplibregl.Map, gl: WebGL2RenderingContext): void {
+		this.programs.forEach((p) => gl.deleteProgram(p));
+		this.programs.clear();
+		if (this.codes) gl.deleteTexture(this.codes);
+		if (this.ramp) gl.deleteTexture(this.ramp);
+		if (this.mesh) gl.deleteBuffer(this.mesh);
+		this.gl = undefined;
+	}
+}
+
+/** The first label layer, so a field drawn beneath it keeps place names readable. */
+export function firstLabelLayerId(map: maplibregl.Map): string | undefined {
+	return map.getStyle()?.layers?.find((layer) => layer.type === 'symbol')?.id;
+}

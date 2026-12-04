@@ -45,6 +45,7 @@ dependencies = [
     "certifi",
     # Floor for a transitive dep: anyio < 4.14.2 is vulnerable.
     "anyio>=4.14.2",
+    "zarr>=3.4.2,<4",
 ]
 
 [project.optional-dependencies]
