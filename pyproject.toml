@@ -42,7 +42,6 @@ dependencies = [
     "httpx>=0.28.1",
     "matplotlib>=3.10.9",
     "cryptography>=48.0.1,<51",
-    "titiler-core>=2.0.5,<3",
     "certifi",
     # Floor for a transitive dep: anyio < 4.14.2 is vulnerable.
     "anyio>=4.14.2",
@@ -197,8 +196,3 @@ ai-almanac = { path = ".", editable = true, extras = ["cloud"] }
 
 [tool.pixi.feature.dev.dependencies]
 ipython = ">=9.17.1,<10"
-
-[tool.pixi.dependencies]
-rasterio = ">=1.5.0,<2"
-gdal = ">=3.12.3,<4"
-proj = ">=9.7.1,<10"

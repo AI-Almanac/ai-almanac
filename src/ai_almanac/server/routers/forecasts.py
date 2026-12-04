@@ -2,8 +2,8 @@
 
 A forecast is a `job_type='forecast'` job that runs a completed blend's
 models forward against live GFS conditions and scores them against the
-blend's trained weights. Status, logs, and output artifacts (per-model COGs,
-the blended probability output) are served by the shared `/jobs/{id}`
+blend's trained weights. Status, logs, and output artifacts (the blended
+probability output) are served by the shared `/jobs/{id}`
 endpoints; this router only handles submission, listing, and the model
 registry.
 """
