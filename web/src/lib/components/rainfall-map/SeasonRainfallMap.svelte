@@ -43,7 +43,13 @@
 	} from '$lib/map-fields/fieldStore';
 	import { FieldLayer, firstLabelLayerId } from '$lib/map-fields/FieldLayer';
 	import { Playback } from '$lib/map-fields/playback.svelte';
-	import { RAINFALL_STOPS, formatRainfall, leadDayDate, weekDates } from './season-rainfall';
+	import {
+		RAINFALL_STOPS,
+		formatRainfall,
+		leadDayDate,
+		rainfallReading,
+		weekDates
+	} from './season-rainfall';
 
 	type Props = {
 		jobId: string;
@@ -181,6 +187,8 @@
 		const chosen = source;
 		if (!chosen) return;
 		let cancelled = false;
+		// Another model starts clean: one model's unreadable map must not hide the next.
+		error = null;
 		openFieldStore(mapStoreUrl(chosen), chosen.variables, mapStoreFetch)
 			.then((opened) => {
 				if (cancelled) return;
@@ -399,7 +407,9 @@
 			<div class="map-host" bind:this={mapHost}></div>
 			{#if hover}
 				<div class="map-tooltip" style={`left: ${hover.x}px; top: ${hover.y}px`} role="tooltip">
-					<strong>{formatRainfall(hover.rainfall)}</strong>
+					<strong
+						>{rainfallReading(hover.rainfall, frames?.descriptor.encoding.max ?? Infinity)}</strong
+					>
 					<span>{hover.lat.toFixed(2)}, {hover.lon.toFixed(2)}</span>
 				</div>
 			{/if}

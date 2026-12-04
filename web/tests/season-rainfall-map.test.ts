@@ -6,7 +6,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SeasonRainfallMap from '../src/lib/components/rainfall-map/SeasonRainfallMap.svelte';
-import { leadDayDate, weekDates } from '../src/lib/components/rainfall-map/season-rainfall';
+import {
+	formatRainfall,
+	leadDayDate,
+	rainfallReading,
+	weekDates
+} from '../src/lib/components/rainfall-map/season-rainfall';
 import type { FieldFrames, FieldStore } from '../src/lib/map-fields/fieldStore';
 import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 
@@ -147,6 +152,18 @@ describe('lead dates', () => {
 	});
 });
 
+describe('rainfall readings', () => {
+	it('shows tenths of a millimetre only where the map stores them', () => {
+		expect(formatRainfall(7.84)).toBe('7.8 mm');
+		expect(formatRainfall(42.6)).toBe('43 mm');
+	});
+
+	it('reads rainfall at the stored cap as at least the cap', () => {
+		expect(rainfallReading(250, 250)).toBe('≥ 250 mm');
+		expect(rainfallReading(249.4, 250)).toBe('249 mm');
+	});
+});
+
 describe('SeasonRainfallMap', () => {
 	it('opens on week 1 of the latest issue date, beneath the basemap labels', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
@@ -207,6 +224,20 @@ describe('SeasonRainfallMap', () => {
 				expect.anything()
 			)
 		);
+	});
+
+	it("shows another model's map after one model's map could not be read", async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		stores.openFieldStore.mockImplementation(async (url: string) => {
+			if (url.endsWith('/fuxi')) throw new Error('This map could not be read.');
+			return store;
+		});
+		render(SeasonRainfallMap, { jobId: 'fc-1' });
+
+		await screen.findByText('This map could not be read.');
+		await fireEvent.click(await screen.findByRole('tab', { name: /AIFS/i }));
+
+		await waitFor(() => expect(screen.queryByText('This map could not be read.')).toBeNull());
 	});
 
 	it('says so when the forecast has no rainfall to map', async () => {

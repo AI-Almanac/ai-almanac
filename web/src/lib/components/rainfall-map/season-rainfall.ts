@@ -21,6 +21,14 @@ export function leadDayDate(issueIso: string, day: number): string {
 	return fmtDate(dayToIso(isoToDay(issueIso) + day));
 }
 
+/** Rainfall to the precision the map stores it: tenths of a millimetre below 10 mm,
+ * whole millimetres above, where its square-root encoding steps about 1 mm. */
 export function formatRainfall(mm: number): string {
-	return `${mm.toFixed(1)} mm`;
+	return mm < 10 ? `${mm.toFixed(1)} mm` : `${Math.round(mm)} mm`;
+}
+
+/** A hovered value; rainfall at the encoding's cap is stored as the cap, so it
+ * reads as "at least" rather than as an exact amount. */
+export function rainfallReading(mm: number, cap: number): string {
+	return mm >= cap ? `≥ ${formatRainfall(cap)}` : formatRainfall(mm);
 }
