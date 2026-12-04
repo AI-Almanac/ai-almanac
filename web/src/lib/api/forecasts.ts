@@ -147,14 +147,21 @@ export async function getBlendForecast(
 }
 
 /** One model's map store: a raw forecast's quantized rainfall, read by the map layer. */
-export type MapSource = components['schemas']['MapSourceOut'];
+export type RainfallMapSource = components['schemas']['RawMapSourceOut'];
 
-/** A forecast's map stores, one per model. */
-export async function getMapSources(jobId: string): Promise<MapSource[]> {
-	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).sources;
+/** A raw forecast's rainfall map stores, one per model. */
+export async function getRainfallMapSources(jobId: string): Promise<RainfallMapSource[]> {
+	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).raw;
+}
+
+export type OnsetMapSource = components['schemas']['OnsetMapSourceOut'];
+
+/** A forecast's onset map stores, one per forecast view it offers. */
+export async function getOnsetMapSources(jobId: string): Promise<OnsetMapSource[]> {
+	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).onset;
 }
 
 /** Where the map layer reads a store from; the API may be same-origin (an empty base). */
-export function mapStoreUrl(source: MapSource): string {
+export function mapStoreUrl(source: { url: string }): string {
 	return new URL(`${BASE_URL}${source.url}`, window.location.href).href;
 }

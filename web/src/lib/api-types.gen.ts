@@ -1251,8 +1251,8 @@ export interface paths {
         };
         /**
          * Get Map Sources
-         * @description List the map stores a forecast has: one per model, each holding daily and
-         *     lead-week rainfall for every issue date. Each store is a Zarr v3 group read
+         * @description List a job's map stores: daily and lead-week rainfall per model a raw forecast
+         *     ran, and onset chances per forecast view. Each store is a Zarr v3 group read
          *     from ``{url}/zarr.json`` and its keys below it.
          */
         get: operations["get_map_sources_jobs__job_id__maps_get"];
@@ -1272,12 +1272,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Map Store Object
-         * @description Serve one object of a model's map store, building the store on first read.
-         *
-         *     A complete job's store never changes, so every object is cacheable for good.
+         * Get Raw Map Object
+         * @description Serve one object of a model's rainfall map store.
          */
-        get: operations["get_map_store_object_jobs__job_id__maps_v1_raw__model_id___key__get"];
+        get: operations["get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/onset/{model}/{resolution}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Onset Map Object
+         * @description Serve one object of a forecast view's onset map store.
+         */
+        get: operations["get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4573,19 +4591,12 @@ export interface components {
             /** Downloaded */
             downloaded: boolean;
         };
-        /** MapSourceOut */
-        MapSourceOut: {
-            /** Model Id */
-            model_id: string;
-            /** Url */
-            url: string;
-            /** Variables */
-            variables: string[];
-        };
         /** MapSourcesOut */
         MapSourcesOut: {
-            /** Sources */
-            sources: components["schemas"]["MapSourceOut"][];
+            /** Raw */
+            raw: components["schemas"]["RawMapSourceOut"][];
+            /** Onset */
+            onset: components["schemas"]["OnsetMapSourceOut"][];
         };
         /** MessageIn */
         MessageIn: {
@@ -4716,6 +4727,23 @@ export interface components {
             is_default: boolean;
             /** Changes */
             changes: components["schemas"]["OnsetParameter"][];
+        };
+        /** OnsetMapSourceOut */
+        OnsetMapSourceOut: {
+            /**
+             * Model
+             * @enum {string}
+             */
+            model: "daily_model" | "weekly_model";
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "daily" | "weekly";
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
         };
         /** OnsetParameter */
         OnsetParameter: {
@@ -5154,6 +5182,15 @@ export interface components {
             label: string;
             /** Path */
             path: string;
+        };
+        /** RawMapSourceOut */
+        RawMapSourceOut: {
+            /** Model Id */
+            model_id: string;
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
         };
         /** RenameIn */
         RenameIn: {
@@ -9085,13 +9122,47 @@ export interface operations {
             };
         };
     };
-    get_map_store_object_jobs__job_id__maps_v1_raw__model_id___key__get: {
+    get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 job_id: string;
                 model_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model: string;
+                resolution: string;
                 key: string;
             };
             cookie?: never;

@@ -16,10 +16,12 @@ import pytest
 import xarray as xr
 import zarr
 
+from ai_almanac.server.services import blend_forecast
 from ai_almanac.server.services.map_store import service
 from ai_almanac.server.services.map_store.encoding import Encoding
 from ai_almanac.server.services.map_store.fields import (
     IrregularGrid,
+    onset_fields,
     raw_forecast_fields,
     regular_grid,
 )
@@ -169,7 +171,8 @@ async def test_a_forecast_lists_one_map_store_per_model(
 
     assert resp.status_code == 200
     assert resp.json() == {
-        "sources": [{"model_id": "fuxi", "url": _store_url(job_id), "variables": ["tp", "tp_week"]}]
+        "raw": [{"model_id": "fuxi", "url": _store_url(job_id), "variables": ["tp", "tp_week"]}],
+        "onset": [],
     }
 
 
@@ -197,8 +200,8 @@ async def test_a_map_store_is_built_once_and_kept(
     from ai_almanac.server.services.storage import get_storage
 
     builds: list[str] = []
-    build = service.build_raw_store
-    monkeypatch.setattr(service, "build_raw_store", lambda *a: (builds.append(a[0]), build(*a)))
+    write = service._write_store
+    monkeypatch.setattr(service, "_write_store", lambda *a: (builds.append(a[0]), write(*a)))
     job_id = await _raw_forecast(user_id)
     keys = ["zarr.json", "tp/zarr.json", "lat/zarr.json", "tp/0/zarr.json"]
 
@@ -268,13 +271,14 @@ async def test_an_unevenly_spaced_forecast_has_no_map(
 
 
 @pytest.mark.asyncio
-async def test_maps_are_only_for_complete_forecasts(
+async def test_maps_are_only_for_complete_jobs_with_forecasts(
     client, user_id: str, as_new_user: dict[str, str]
 ) -> None:
     benchmark = insert_job(user_id, {}, job_type="benchmark")
     running = insert_job(user_id, {}, job_type="forecast", status="running")
 
-    assert (await client.get(f"/jobs/{benchmark}/maps", headers=as_new_user)).status_code == 422
+    listing = await client.get(f"/jobs/{benchmark}/maps", headers=as_new_user)
+    assert listing.json() == {"raw": [], "onset": []}
     assert (await client.get(f"/jobs/{running}/maps", headers=as_new_user)).status_code == 409
 
 
@@ -292,3 +296,147 @@ async def test_a_map_store_is_private_to_the_job_owner(
     store = await client.get(f"{_store_url(job_id)}/zarr.json", headers=stranger)
 
     assert (listing.status_code, store.status_code) == (404, 404)
+
+
+# Onset maps: blend probability CSVs gridded into stores.
+
+_ONSET_CSV_HEADER = "id,time,lat,lon,onset_threshold,cv_week1,cv_week2,cv_week3,cv_week4,cv_later"
+
+
+def _onset_csv(points: list[tuple[float, float]]) -> str:
+    """Week 1 holds a chance of 0.1 * (issue index + 1) at every point; the rest is later."""
+    rows = [
+        f"{lat}_{lon},{issue},{lat},{lon},20,{0.1 * (i + 1)},0,0,0,{1 - 0.1 * (i + 1)}"
+        for i, issue in enumerate(_ISSUES)
+        for lat, lon in points
+    ]
+    return "\n".join([_ONSET_CSV_HEADER, *rows])
+
+
+# A 0.5° grid missing its centre and one corner cell, as a country mask leaves it.
+_GRID_POINTS = [
+    (8.0, 38.0),
+    (8.0, 38.5),
+    (8.5, 38.0),
+    (8.5, 39.0),
+    (9.0, 38.0),
+    (9.0, 38.5),
+    (9.0, 39.0),
+]
+_DISTRICT_CENTROIDS = [(8.13, 38.71), (9.02, 38.74), (7.05, 38.47), (11.59, 37.39)]
+
+
+def _parsed(points: list[tuple[float, float]]) -> dict:
+    return blend_forecast.parse_blend_forecast(_onset_csv(points), blend_forecast.WEEKLY_COLUMNS)
+
+
+def test_onset_points_are_placed_on_the_grid_they_sit_on() -> None:
+    fields = onset_fields(_parsed(_GRID_POINTS), "weekly")
+
+    (chance,) = fields.fields
+    assert fields.lats.tolist() == [8.0, 8.5, 9.0]
+    assert fields.lons.tolist() == [38.0, 38.5, 39.0]
+    assert chance.steps == (1, 2, 3, 4, 5)
+    week1 = chance.data.values[1, 0]
+    assert week1[0, 0] == pytest.approx(0.2)
+    assert np.isnan(week1[1, 1])  # the masked centre
+    assert np.isnan(week1[0, 2])  # the masked corner
+
+
+def test_scattered_onset_points_are_not_gridded() -> None:
+    with pytest.raises(IrregularGrid):
+        onset_fields(_parsed(_DISTRICT_CENTROIDS), "weekly")
+
+
+def test_an_onset_store_keeps_the_onset_threshold(tmp_path: Path) -> None:
+    for key, data in store_objects(onset_fields(_parsed(_GRID_POINTS), "weekly")).items():
+        (tmp_path / key).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / key).write_bytes(data)
+
+    root = zarr.open_group(tmp_path, mode="r")
+
+    assert root.attrs["onset_threshold"] == 20
+    assert root["onset_prob"].attrs["step"] == {
+        "unit": "week",
+        "values": [1, 2, 3, 4, 5],
+        "open_ended": True,
+    }
+    assert root["onset_prob"].attrs["display"]["smooth"] is False
+
+
+async def _blend(user_id: str, points: list[tuple[float, float]] = _GRID_POINTS) -> str:
+    job_id = insert_job(user_id, {}, job_type="blend")
+    text = _onset_csv(points)
+    await publish_output(
+        job_id, blend_forecast.WEEKLY_PROBABILITIES_CSV, lambda p: p.write_text(text)
+    )
+    return job_id
+
+
+def _onset_url(job_id: str) -> str:
+    return f"/jobs/{job_id}/maps/v1/onset/weekly_model/weekly"
+
+
+@pytest.mark.asyncio
+async def test_a_blend_lists_its_onset_map(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _blend(user_id)
+
+    resp = await client.get(f"/jobs/{job_id}/maps", headers=as_new_user)
+
+    assert resp.json() == {
+        "raw": [],
+        "onset": [
+            {
+                "model": "weekly_model",
+                "resolution": "weekly",
+                "url": _onset_url(job_id),
+                "variables": ["onset_prob"],
+            }
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_onset_map_store_is_served_and_cacheable_for_good(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _blend(user_id)
+
+    root = await client.get(f"{_onset_url(job_id)}/zarr.json", headers=as_new_user)
+    chunk = await client.get(f"{_onset_url(job_id)}/onset_prob/0/c/1/0/0/0", headers=as_new_user)
+
+    assert root.status_code == 200
+    assert root.headers["cache-control"] == "private, max-age=31536000, immutable"
+    codes = np.frombuffer(gzip.decompress(chunk.content), dtype="uint8").reshape(5, 3, 3)
+    assert codes[0, 0, 0] == Encoding("linear", 0.0, 1.0).encode(np.array([0.2]))[0]
+    assert codes[0, 1, 1] == 0
+
+
+@pytest.mark.asyncio
+async def test_district_onset_forecasts_have_no_gridded_map(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _blend(user_id, _DISTRICT_CENTROIDS)
+
+    resp = await client.get(f"{_onset_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_day_level_onset_maps_stay_behind_their_flag(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "enable_day_level_blend", False)
+    job_id = insert_job(user_id, {}, job_type="blend")
+    await publish_output(job_id, "daily_onset_probabilities.csv", lambda p: p.write_text("id,time"))
+
+    listing = await client.get(f"/jobs/{job_id}/maps", headers=as_new_user)
+    store = await client.get(
+        f"/jobs/{job_id}/maps/v1/onset/daily_model/daily/zarr.json", headers=as_new_user
+    )
+
+    assert listing.json()["onset"] == []
+    assert store.status_code == 404

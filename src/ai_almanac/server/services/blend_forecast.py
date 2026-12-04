@@ -80,15 +80,23 @@ def is_offered(view: ForecastView, *, day_level_enabled: bool) -> bool:
     return day_level_enabled or view.model != "daily_model"
 
 
-def available_views(
+def offered_views(
     filenames: Iterable[str], *, day_level_enabled: bool = True
-) -> list[dict[str, str]]:
+) -> list[ForecastView]:
     """Offered views whose source CSV is among the job's output files, in display order."""
     present = set(filenames)
     return [
-        view.as_dict()
+        view
         for view in SUPPORTED_VIEWS
         if view.source_filename in present and is_offered(view, day_level_enabled=day_level_enabled)
+    ]
+
+
+def available_views(
+    filenames: Iterable[str], *, day_level_enabled: bool = True
+) -> list[dict[str, str]]:
+    return [
+        view.as_dict() for view in offered_views(filenames, day_level_enabled=day_level_enabled)
     ]
 
 

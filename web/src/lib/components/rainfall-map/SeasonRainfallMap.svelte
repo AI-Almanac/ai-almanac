@@ -12,7 +12,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import '$lib/maplibre-worker';
 	import { failureMessage } from '$lib/api/core';
-	import { getMapSources, mapStoreUrl, type MapSource } from '$lib/api';
+	import { getRainfallMapSources, mapStoreUrl, type RainfallMapSource } from '$lib/api';
 	import { authHeaders } from '$lib/auth';
 	import {
 		BASEMAP_STYLES,
@@ -73,7 +73,7 @@
 	let fittedStore: string | null = null;
 
 	let basemap = $state<BasemapStyleId>(opening.basemap ?? 'carto-light');
-	let sources = $state<MapSource[]>([]);
+	let sources = $state<RainfallMapSource[]>([]);
 	let store = $state.raw<FieldStore | null>(null);
 	let frames = $state.raw<FieldFrames | null>(null);
 	let loading = $state(true);
@@ -157,7 +157,7 @@
 		let cancelled = false;
 		loading = true;
 		error = null;
-		getMapSources(id)
+		getRainfallMapSources(id)
 			.then((result) => {
 				if (!cancelled) sources = result;
 			})

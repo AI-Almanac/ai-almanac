@@ -56,12 +56,12 @@ vi.mock('maplibre-gl', () => ({
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
-const api = vi.hoisted(() => ({ getMapSources: vi.fn() }));
+const api = vi.hoisted(() => ({ getRainfallMapSources: vi.fn() }));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return {
 		...actual,
-		getMapSources: api.getMapSources,
+		getRainfallMapSources: api.getRainfallMapSources,
 		mapStoreUrl: (source: { url: string }) => `http://api${source.url}`
 	};
 });
@@ -125,7 +125,7 @@ let store: ReturnType<typeof fakeStore>;
 beforeEach(() => {
 	maplibre.instances.length = 0;
 	store = fakeStore();
-	api.getMapSources.mockReset();
+	api.getRainfallMapSources.mockReset();
 	stores.openFieldStore.mockReset();
 	stores.openFieldStore.mockResolvedValue(store);
 });
@@ -149,7 +149,7 @@ describe('lead dates', () => {
 
 describe('SeasonRainfallMap', () => {
 	it('opens on week 1 of the latest issue date, beneath the basemap labels', async () => {
-		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
 		expect(stores.openFieldStore).toHaveBeenCalledWith(
@@ -165,7 +165,7 @@ describe('SeasonRainfallMap', () => {
 	});
 
 	it('plays the lead days once daily rainfall is chosen', async () => {
-		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
 		await fireEvent.click(await screen.findByRole('tab', { name: /Daily/ }));
@@ -176,7 +176,7 @@ describe('SeasonRainfallMap', () => {
 	});
 
 	it('says when the forecast does not reach a week', async () => {
-		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
 		await fireEvent.click(await screen.findByRole('tab', { name: /Week 4/ }));
@@ -185,7 +185,7 @@ describe('SeasonRainfallMap', () => {
 	});
 
 	it('reads another issue date when one is picked', async () => {
-		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
 		const picker = await screen.findByLabelText('Forecast issue date');
@@ -195,7 +195,7 @@ describe('SeasonRainfallMap', () => {
 	});
 
 	it('offers each model the forecast ran', async () => {
-		api.getMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
 		await shown();
 
 		await fireEvent.click(await screen.findByRole('tab', { name: /AIFS/i }));
@@ -210,7 +210,7 @@ describe('SeasonRainfallMap', () => {
 	});
 
 	it('says so when the forecast has no rainfall to map', async () => {
-		api.getMapSources.mockResolvedValue([]);
+		api.getRainfallMapSources.mockResolvedValue([]);
 		render(SeasonRainfallMap, { jobId: 'fc-1' });
 
 		await screen.findByText('This forecast has no rainfall to map.');

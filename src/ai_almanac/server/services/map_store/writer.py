@@ -60,7 +60,7 @@ def _write_field(root: zarr.Group, field: Field) -> None:
 def store_objects(fields: FieldSet) -> dict[str, bytes]:
     buffers: dict = {}
     root = zarr.open_group(MemoryStore(buffers), mode="w", zarr_format=3)
-    root.attrs["format"] = FORMAT
+    root.attrs.update({**fields.attrs, "format": FORMAT})
     _coordinate(root, "issue", fields.issue_days)
     _coordinate(root, "lat", fields.lats)
     _coordinate(root, "lon", fields.lons)
