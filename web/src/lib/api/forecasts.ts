@@ -1,5 +1,5 @@
 // ---- Forecasts ---------------------------------------------------------------
-import type { operations } from '../api-types.gen';
+import type { components, operations } from '../api-types.gen';
 import { request } from './core';
 import { type JobStatus } from './jobs';
 
@@ -144,4 +144,18 @@ export async function getBlendForecast(
 ): Promise<BlendForecastData> {
 	const q = new URLSearchParams(view);
 	return request<BlendForecastData>(`/jobs/${jobId}/blend-forecast?${q}`);
+}
+
+/** A raw forecast's rainfall for one issue date, summed by lead week, per model. */
+export type SeasonRainfall = components['schemas']['SeasonRainfallOut'];
+export type ModelRainfall = components['schemas']['ModelRainfall'];
+export type LeadWeek = components['schemas']['LeadWeek'];
+
+/** The forecast's rainfall on an issue date; the latest one when none is named. */
+export async function getSeasonRainfall(
+	jobId: string,
+	issueDate?: string
+): Promise<SeasonRainfall> {
+	const q = issueDate ? `?${new URLSearchParams({ issue_date: issueDate })}` : '';
+	return request<SeasonRainfall>(`/jobs/${jobId}/season-rainfall${q}`);
 }

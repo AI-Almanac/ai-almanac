@@ -1242,6 +1242,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/{job_id}/season-rainfall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Season Rainfall
+         * @description Return each model's forecast rainfall for one issue date, summed by lead week.
+         *
+         *     Read from a forecast's per-model season files (the latest issue date when
+         *     none is named), stored beside the job's outputs and served from there on
+         *     later reads. A forecast without season files returns an empty payload.
+         */
+        get: operations["get_season_rainfall_jobs__job_id__season_rainfall_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}/blend-summary": {
         parameters: {
             query?: never;
@@ -4374,6 +4398,15 @@ export interface components {
             /** Maxzoom */
             maxzoom?: number | null;
         };
+        /** LeadWeek */
+        LeadWeek: {
+            /** Week */
+            week: number;
+            /** First Day */
+            first_day: number;
+            /** Last Day */
+            last_day: number;
+        };
         /**
          * LineString
          * @description LineString Model
@@ -4563,6 +4596,17 @@ export interface components {
             model: string;
             /** Reason */
             reason: string;
+        };
+        /** ModelRainfall */
+        ModelRainfall: {
+            /** Model Id */
+            model_id: string;
+            /** Lats */
+            lats: number[];
+            /** Lons */
+            lons: number[];
+            /** Weeks */
+            weeks: (number | null)[][][];
         };
         /**
          * MultiLineString
@@ -5685,6 +5729,17 @@ export interface components {
              * @default 0
              */
             errors: number;
+        };
+        /** SeasonRainfallOut */
+        SeasonRainfallOut: {
+            /** Issue Dates */
+            issue_dates: string[];
+            /** Issue Date */
+            issue_date: string | null;
+            /** Lead Weeks */
+            lead_weeks: components["schemas"]["LeadWeek"][];
+            /** Models */
+            models: components["schemas"]["ModelRainfall"][];
         };
         /** SeasonSummary */
         SeasonSummary: {
@@ -8983,6 +9038,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_season_rainfall_jobs__job_id__season_rainfall_get: {
+        parameters: {
+            query?: {
+                issue_date?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonRainfallOut"];
                 };
             };
             /** @description Validation Error */

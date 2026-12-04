@@ -442,11 +442,13 @@ describe('runView', () => {
 		expect(runView(run(job({ id: 'b' })))).toBe('Skill maps');
 		expect(runView(run(job({ id: 'b', job_type: 'blend' })))).toBe('Skill map');
 		expect(runView(run(job({ id: 'f', job_type: 'forecast', blended: true })))).toBe('Onset map');
+		expect(runView(run(job({ id: 'f', job_type: 'forecast', blended: false })))).toBe(
+			'Rainfall map'
+		);
 	});
 
-	it('names none until a job finishes, or for a raw forecast', () => {
+	it('names none until a job finishes', () => {
 		expect(runView(run(job({ id: 'b', status: 'running' })))).toBeNull();
-		expect(runView(run(job({ id: 'f', job_type: 'forecast', blended: false })))).toBeNull();
 	});
 });
 
