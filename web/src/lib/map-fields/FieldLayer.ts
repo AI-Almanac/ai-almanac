@@ -131,12 +131,18 @@ export function gridMesh(frames: FieldFrames): Float32Array {
 	return new Float32Array(out);
 }
 
+/** The red, green and blue bytes of a `#rrggbb` or `rgb(r, g, b)` colour. */
+export function colourBytes(css: string): [number, number, number] {
+	const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(css.trim());
+	const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(css.trim());
+	if (hex) return [1, 2, 3].map((k) => parseInt(hex[k], 16)) as [number, number, number];
+	if (rgb) return [1, 2, 3].map((k) => Number(rgb[k])) as [number, number, number];
+	throw new Error(`The map colour "${css}" is not a hex or rgb() colour`);
+}
+
 function rampPixels(colourAt: (t: number) => string): Uint8Array {
 	const pixels = new Uint8Array(256 * 4);
-	for (let i = 0; i < 256; i++) {
-		const hex = colourAt(i / 255);
-		pixels.set([1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)).concat(255), i * 4);
-	}
+	for (let i = 0; i < 256; i++) pixels.set([...colourBytes(colourAt(i / 255)), 255], i * 4);
 	return pixels;
 }
 
@@ -187,15 +193,26 @@ export class FieldLayer implements CustomLayerInterface {
 		this.map?.triggerRepaint();
 	}
 
+	/** Recolour without re-adding the layer (e.g. a reversed ramp). */
+	setRamp(colourAt: (t: number) => string): void {
+		this.colourAt = colourAt;
+		if (this.gl) this.uploadRamp(this.gl);
+		this.map?.triggerRepaint();
+	}
+
 	onAdd(map: maplibregl.Map, gl: WebGL2RenderingContext): void {
 		this.map = map;
 		this.gl = gl;
 		this.codes = gl.createTexture()!;
 		this.mesh = gl.createBuffer()!;
+		this.ramp = gl.createTexture()!;
 		this.uploadCodes(gl);
 		this.uploadMesh(gl);
-		this.ramp = gl.createTexture()!;
-		gl.bindTexture(gl.TEXTURE_2D, this.ramp);
+		this.uploadRamp(gl);
+	}
+
+	private uploadRamp(gl: WebGL2RenderingContext): void {
+		gl.bindTexture(gl.TEXTURE_2D, this.ramp!);
 		gl.texImage2D(
 			gl.TEXTURE_2D,
 			0,

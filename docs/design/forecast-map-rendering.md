@@ -124,7 +124,7 @@ cannot do client-side smoothing, thresholds or deltas.
 
 Each source gets one store. For a job, the root is
 `{job_id}/derived/maps/v1/{source}/`, where `source` is `raw/{model}` or
-`onset/{weekly|daily}`.
+`onset/{model}/{resolution}` (a forecast view, e.g. `onset/weekly_model/weekly`).
 
 ```
 maps/v1/raw/fuxi/                    group  attrs: {format: "almanac-fields/1", provenance}
@@ -170,10 +170,8 @@ onset_prob:
   kind: scalar
   encoding: {dtype: uint8, transform: linear, min: 0, max: 1, nodata: 0}
   display: {colormap: plasma, smooth: false}
-onset_window:
-  label: Most likely onset window
-  kind: category          # never smoothed; nearest-cell only
-  encoding: {dtype: uint8, nodata: 255}
+# Onset steps are lead bins with an open-ended last one: step {unit, values, open_ended: true}.
+# The most likely window is not stored: the client derives it from the same chunk.
 msl:
   label: Sea-level pressure
   units: hPa
@@ -207,16 +205,28 @@ def encode(values: np.ndarray, enc: Encoding) -> np.ndarray:
 
 ## Serving
 
-Two routes (Phase 2, as built):
+Three routes (Phases 2 and 4, as built):
 
-- `GET /jobs/{id}/maps` lists a forecast's stores. Each entry has a
-  `model_id`, its variables, and a `url` that the client opens as the store
-  root. The client never builds store URLs itself.
-- `GET /jobs/{id}/maps/v1/raw/{model_id}/{key:path}` serves one Zarr object.
-  It reads from `storage.read_derived(job_id, "maps/v1/raw/{model_id}/{key}")`.
+- `GET /jobs/{id}/maps` lists a complete job's stores as `{raw, onset}`.
+  - `raw` entries have a `model_id`; `onset` entries have the forecast view's
+    `model` and `resolution`. Day-level views stay behind
+    `enable_day_level_blend`.
+  - Each entry has its variables and a `url` that the client opens as the
+    store root. The client never builds store URLs itself.
+- `GET /jobs/{id}/maps/v1/raw/{model_id}/{key:path}` and
+  `GET /jobs/{id}/maps/v1/onset/{model}/{resolution}/{key:path}` serve one
+  Zarr object from `storage.read_derived(job_id, "maps/v1/{source}/{key}")`.
   - The format version is part of the URL, so a new store version never
     collides with cached objects.
   - A key with an empty, `.` or `..` segment is a 404.
+  - A source that cannot be gridded (district centroids) or read is a 422.
+- **Onset grids.** The blend CSV's points are placed on the lattice their
+  smallest coordinate gap implies. Points off that lattice, or filling less
+  than 1/16 of its bounding box, raise `IrregularGrid`, so district sources
+  stay vector areas. A row or column with no points at all cannot be seen
+  from the points alone and would double the inferred cell size; country
+  masks do not leave such gaps in practice. The store's root attrs carry the
+  `onset_threshold`.
 
 - **Authorization.** It goes through the same job authorization as every job
   route. Private jobs stay private; example jobs stay public.
@@ -366,10 +376,19 @@ store, rather than being per job.
    - `fieldSource`, `FieldLayer` and playback.
    - Smoothing toggle and hover readout.
    - Move `SeasonRainfallMap`, then retire `/season-rainfall`.
-4. **Onset.**
+4. **Onset.** Server stores and the "By window" GPU view done (2026-12-04).
+   - As built: `BlendForecastMap` draws the selected window's chance from the
+     onset store with `FieldLayer`, one frame per issue date
+     (`binAcrossIssues`), so issue playback blends forecasts. Cells whose onset
+     has passed are cleared from the frames and stay grey vector cells. The
+     vector cells stay, transparent, for hover, clicks and the inspector.
+     Shading toggles Cells (default) and Smooth.
+   - Still vector: expected onset, shift vs previous (shader delta), district
+     areas; lead-bin playback is not built yet.
    - Blend-CSV adapter. Parse points into a regular grid at the boundary, and
      raise if the points are irregular, so district sources stay vector.
-   - Probability and category variables, shader delta, both playback axes.
+   - Probability variable (the most likely window is derived on the client),
+     shader delta, both playback axes.
    - `BlendForecastMap` grid mode.
    - Feature-state fix for district areas.
    - Then retire `/blend-forecast`'s map use. Keep its CSV paths.

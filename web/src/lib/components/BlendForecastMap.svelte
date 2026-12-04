@@ -7,12 +7,25 @@
 	import {
 		DEFAULT_BLEND_FORECAST_VIEW,
 		getBlendForecast,
+		getOnsetMapSources,
+		mapStoreUrl,
 		type BlendForecastData,
 		type BlendForecastModel,
 		type BlendForecastPoint,
 		type BlendForecastResolution,
-		type BlendForecastView
+		type BlendForecastView,
+		type OnsetMapSource
 	} from '$lib/api';
+	import { authHeaders } from '$lib/auth';
+	import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
+	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
+	import {
+		binAcrossIssues,
+		clearCells,
+		storeIssueOrder,
+		type FrameCell
+	} from '$lib/map-fields/onsetFrames';
+	import { Playback } from '$lib/map-fields/playback.svelte';
 	import { getRegionBoundary } from '$lib/api/regions';
 	import {
 		probGradient,
@@ -165,8 +178,10 @@
 		data ? data.points.map((pt) => consensusOnsetDay(bins, data!.issue_dates, pt.probs)) : []
 	);
 
-	let playing = $state(false);
-	let playTimer: ReturnType<typeof setInterval> | null = null;
+	// Continuous while playing, so the drawn field blends each issue date into the next.
+	const ISSUES_PER_SECOND = 1.1;
+	const issuePlayback = new Playback(() => data?.issue_dates.length ?? 0, ISSUES_PER_SECOND);
+	const playing = $derived(issuePlayback.playing);
 	let collapsed = $state(false);
 	let resizeObserver: ResizeObserver | null = null;
 
@@ -263,6 +278,8 @@
 		// Onset already occurred by this issue date: the forward outlook is stale,
 		// so drain the color to a dim gray rather than show a misleading dot.
 		if (passed) return { color: ONSET_PASSED_COLOR, opacity: 0.45 };
+		// The field layer beneath draws the chance; the cell stays for hover and clicks.
+		if (gridMode) return { color: ONSET_PASSED_COLOR, opacity: 0 };
 		if (effectiveColorMode === 'change' && prevDate) {
 			const d = windowDelta(bins, date, row, prevDate, prevRow, bin).delta;
 			if (d === null) return { color: NO_DELTA_COLOR, opacity: 0.5 };
@@ -492,6 +509,7 @@
 			effectiveColorMode; // track
 			soonestColor; // track
 			deltaScale; // track
+			gridMode; // track
 			updateSource();
 		}
 	});
@@ -505,6 +523,8 @@
 		map.once('style.load', () => {
 			liftBasemap();
 			if (data) initLayer(data, { fit: false });
+			fieldLayer = null;
+			syncFieldLayer();
 			// setStyle wipes every custom layer, so drop the manager's stale layer
 			// state and re-add the visible boundary levels on top of the cells.
 			boundaries.clearFromMap();
@@ -689,6 +709,148 @@
 		selectedBins = { ...selectedBins, [view.resolution]: idx };
 	}
 
+	// ---- Window chances on the GPU ---------------------------------------------
+	//
+	// A forecast on a regular grid also has an onset map store per view. The
+	// selected window's chance is drawn from it with the field layer, one frame per
+	// issue date. District areas and the other colour modes stay vector.
+	const ONSET_VARIABLE = 'onset_prob';
+	const FIELD_LAYER_ID = 'blend-field';
+
+	let onsetSources: Promise<OnsetMapSource[]> | null = null;
+	let onsetStores = $state.raw<Record<string, FieldStore | null>>({});
+	let gridFrames = $state.raw<{ view: string; frames: FieldFrames } | null>(null);
+	// Onset chances open as cells; smoothing is the forecaster's choice.
+	let gridSmooth = $state(false);
+	let fieldLayer: FieldLayer | null = null;
+
+	const onsetStore = $derived(onsetStores[viewKey(view)] ?? null);
+	const gridMode = $derived(
+		gridFrames?.view === viewKey(view) &&
+			effectiveColorMode === 'window' &&
+			data != null &&
+			!usesAdm3Polygons(data)
+	);
+
+	async function openOnsetStore(v: BlendForecastView): Promise<FieldStore | null> {
+		onsetSources ??= getOnsetMapSources(jobId).catch(() => []);
+		const source = (await onsetSources).find(
+			(s) => s.model === v.model && s.resolution === v.resolution
+		);
+		if (!source) return null;
+		// A store that cannot be read leaves the map on its vector cells.
+		return openFieldStore(mapStoreUrl(source), source.variables, {
+			headers: authHeaders()
+		}).catch(() => null);
+	}
+
+	async function loadBinFrames(
+		store: FieldStore,
+		issueDates: string[],
+		bin: number
+	): Promise<FieldFrames> {
+		const order = storeIssueOrder(store.issueDays, issueDates);
+		if (order.includes(-1)) throw new Error('The map store does not match the forecast');
+		const perIssue = await Promise.all(order.map((i) => store.frames(ONSET_VARIABLE, i)));
+		return binAcrossIssues(perIssue, bin);
+	}
+
+	$effect(() => {
+		const v = view;
+		const key = viewKey(v);
+		if (key in untrack(() => onsetStores)) return;
+		onsetStores = { ...untrack(() => onsetStores), [key]: null };
+		void openOnsetStore(v).then((store) => (onsetStores = { ...onsetStores, [key]: store }));
+	});
+
+	// Cells whose onset has passed by an issue date draw nothing there, so the
+	// vector cells' grey reads over the basemap as it does without the field layer.
+	const passedCells = $derived.by((): FrameCell[] => {
+		if (!data) return [];
+		const d = data;
+		return d.points.flatMap((pt, i) =>
+			d.issue_dates.flatMap((issue, frame) =>
+				onsetHasPassed(issue, cellConsensus[i] ?? null) ? [{ frame, lat: pt.lat, lon: pt.lon }] : []
+			)
+		);
+	});
+
+	$effect(() => {
+		const store = onsetStore;
+		const d = data;
+		const bin = selectedBin;
+		const passed = passedCells;
+		const key = viewKey(view);
+		if (!store || !d) return;
+		let current = true;
+		loadBinFrames(store, d.issue_dates, bin).then(
+			(frames) => current && (gridFrames = { view: key, frames: clearCells(frames, passed) }),
+			() => current && (gridFrames = null)
+		);
+		return () => (current = false);
+	});
+
+	function fieldView(): FieldView {
+		return {
+			frame: issuePlayback.playing ? issuePlayback.position : Math.max(dateIndex, 0),
+			smooth: gridSmooth,
+			scaleMin: 0,
+			scaleMax,
+			fadeBelow: 0,
+			opacity: 0.9
+		};
+	}
+
+	function onsetRamp(): (t: number) => string {
+		const flip = reversed;
+		return (t) => rampColor(t, flip);
+	}
+
+	function removeFieldLayer() {
+		if (map?.getLayer(FIELD_LAYER_ID)) map.removeLayer(FIELD_LAYER_ID);
+		fieldLayer = null;
+	}
+
+	function syncFieldLayer() {
+		if (!map) return;
+		if (!gridMode || !gridFrames) return removeFieldLayer();
+		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(gridFrames.frames);
+		fieldLayer = new FieldLayer(FIELD_LAYER_ID, gridFrames.frames, onsetRamp(), fieldView());
+		// Beneath the vector cells, which grey out areas whose onset has passed.
+		map.addLayer(fieldLayer, map.getLayer('blend-cells') ? 'blend-cells' : undefined);
+	}
+
+	$effect(() => {
+		if (!mapReady) return;
+		void gridMode;
+		void gridFrames;
+		untrack(syncFieldLayer);
+	});
+
+	$effect(() => {
+		const next = fieldView();
+		fieldLayer?.setView(next);
+	});
+
+	$effect(() => {
+		const ramp = onsetRamp();
+		fieldLayer?.setRamp(ramp);
+	});
+
+	// Cell outlines would draw a grid over a smoothed field.
+	$effect(() => {
+		const opacity = gridMode && gridSmooth ? 0 : 0.7;
+		if (mapReady && map?.getLayer('blend-outlines'))
+			map.setPaintProperty('blend-outlines', 'line-opacity', opacity);
+	});
+
+	// While playing, the controls and vector cells follow the nearest issue date.
+	$effect(() => {
+		if (!issuePlayback.playing || !data) return;
+		const nearest = data.issue_dates[Math.round(issuePlayback.position)];
+		if (nearest && nearest !== untrack(() => selectedDate)) selectedDate = nearest;
+	});
+
 	function selectDate(d: string) {
 		stopPlay();
 		selectedDate = d;
@@ -702,25 +864,17 @@
 	}
 
 	function togglePlay() {
-		if (playing) {
-			stopPlay();
-			return;
-		}
+		if (issuePlayback.playing) return stopPlay();
 		if (!data?.issue_dates.length) return;
-		playing = true;
-		playTimer = setInterval(() => {
-			if (!data) return;
-			const next = (data.issue_dates.indexOf(selectedDate) + 1) % data.issue_dates.length;
-			selectedDate = data.issue_dates[next];
-		}, 900);
+		issuePlayback.seek(dateIndex);
+		issuePlayback.toggle();
 	}
 
 	function stopPlay() {
-		playing = false;
-		if (playTimer) {
-			clearInterval(playTimer);
-			playTimer = null;
-		}
+		if (!issuePlayback.playing) return;
+		issuePlayback.stop();
+		const settled = data?.issue_dates[issuePlayback.position];
+		if (settled) selectedDate = settled;
 	}
 
 	function monthMarkers(dates: string[]) {
@@ -1058,6 +1212,16 @@
 					>
 						Purple
 					</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if gridMode}
+			<div class="rail-group">
+				<span class="rail-label">Shading</span>
+				<div class="mode-toggle">
+					<button class:active={!gridSmooth} onclick={() => (gridSmooth = false)}>Cells</button>
+					<button class:active={gridSmooth} onclick={() => (gridSmooth = true)}>Smooth</button>
 				</div>
 			</div>
 		{/if}
