@@ -22,26 +22,19 @@ COPY src ./src
 COPY packages ./packages
 COPY modal ./modal
 COPY --from=frontend /build/web/build ./web/build
-# The final stage replays the env's activation scripts as static ENV, so any
-# command works without a shell wrapper (Cloud Run `command` replaces
-# ENTRYPOINT). Fail the build if a dependency adds a script the ENV misses.
+# The final stage activates the env through static ENV, so any command works
+# without a shell wrapper (Cloud Run `command` replaces ENTRYPOINT). The env has
+# no activation scripts; fail the build if a dependency adds one the ENV misses.
 RUN pixi install --locked -e prod
-RUN ls .pixi/envs/prod/etc/conda/activate.d/*.sh | xargs -n1 basename | sort | tr '\n' ' ' \
-        | grep -qx 'gdal-activate.sh libxml2-split_activate.sh proj4-activate.sh ' \
-    || { echo "Conda activation scripts changed; update the ENV block in the final stage." >&2; exit 1; }
+RUN test -z "$(ls -A .pixi/envs/prod/etc/conda/activate.d 2>/dev/null)" \
+    || { echo "Conda activation scripts appeared; replay them in the final stage ENV block." >&2; exit 1; }
 
 FROM debian:bookworm-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIXI_NO_PROGRESS=1 \
     CONDA_PREFIX=/app/.pixi/envs/prod \
-    PATH=/app/.pixi/envs/prod/bin:$PATH \
-    GDAL_DATA=/app/.pixi/envs/prod/share/gdal \
-    GDAL_DRIVER_PATH=/app/.pixi/envs/prod/lib/gdalplugins \
-    CPL_ZIP_ENCODING=UTF-8 \
-    XML_CATALOG_FILES="file:///app/.pixi/envs/prod/etc/xml/catalog file:///etc/xml/catalog" \
-    PROJ_DATA=/app/.pixi/envs/prod/share/proj \
-    PROJ_NETWORK=ON
+    PATH=/app/.pixi/envs/prod/bin:$PATH
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \

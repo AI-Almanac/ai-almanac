@@ -40,7 +40,6 @@ from ai_almanac.server.routers import (
     llm_profiles,
     places,
     regions,
-    tiles,
     workspaces,
 )
 from ai_almanac.server.routers import (
@@ -333,8 +332,6 @@ async def _output_recording_loop() -> None:
 
 app = FastAPI(title="ai-almanac", lifespan=lifespan)
 
-tiles.add_exception_handlers(app)
-
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -597,7 +594,6 @@ app.include_router(llm_profiles.router)
 app.include_router(places.router)
 app.include_router(regions.router)
 app.include_router(settings_router.router)
-app.include_router(tiles.router, prefix="/cog", tags=["COG tiles"])
 app.include_router(workspaces.router)
 
 
