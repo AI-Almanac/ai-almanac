@@ -400,12 +400,14 @@ store, rather than being per job.
    - `BlendForecastMap` grid mode.
    - Feature-state fix for district areas.
    - Then retire `/blend-forecast`'s map use. Keep its CSV paths.
-5. **Global readiness.**
-   - Multiscale levels and viewport chunk loading.
-   - Longitude wrap and poles. Mercator clips at ±85°; the globe projection
-     covers the rest.
-6. **New variables** (after the trajectory-store decision).
-   - Trajectory-store adapter, `ParticleLayer` and isolines.
+5. **Global views** and 6. **New variables** are planned in
+   [forecast-map-global-and-variables.md](forecast-map-global-and-variables.md).
+   - Global stores come from the trajectory store, which is already global,
+     rather than from a job's cropped outputs.
+   - A 1° overview comes first. Full-resolution viewport loading waits for
+     demand.
+   - New variables are recommended ahead of global views.
+   - `/blend-forecast` stays.
 
 ## Spike results (2026-12-04)
 
@@ -416,6 +418,9 @@ file: 8 issues × 46 days × 49×61 at 0.25°. It also resampled that file to
 India size (125×121) and to global size (721×1440) to measure.
 
 Resampling smooths the field, so the India and global sizes are optimistic.
+Real rainfall compresses about 1.7× (the Ethiopia row), so a real global issue
+is closer to 27 MB than 5 MB. Revised sizes are in
+[forecast-map-global-and-variables.md](forecast-map-global-and-variables.md#sizes).
 
 ### Per issue, one model, gzip level 6
 
