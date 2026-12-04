@@ -1,42 +1,30 @@
 /**
- * The raw forecast rainfall map: how weekly totals become cells, and how the
- * week, model and issue date choices redraw it.
+ * The raw forecast rainfall map: which map store and frames it reads for the
+ * model, span, week and issue date chosen, and what it says about them.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SeasonRainfallMap from '../src/lib/components/rainfall-map/SeasonRainfallMap.svelte';
-import {
-	RAINFALL_STOPS,
-	hasWeek,
-	rainfallCells,
-	rainfallScale,
-	weekDates
-} from '../src/lib/components/rainfall-map/season-rainfall';
-import type { ModelRainfall, SeasonRainfall } from '../src/lib/api';
+import { leadDayDate, weekDates } from '../src/lib/components/rainfall-map/season-rainfall';
+import type { FieldFrames, FieldStore } from '../src/lib/map-fields/fieldStore';
+import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 
 // MapLibre needs a real WebGL context, which jsdom does not provide.
 const maplibre = vi.hoisted(() => {
-	type Source = { setData: ReturnType<typeof vi.fn> };
-	const instances: {
-		emit: (event: string) => void;
-		sources: Map<string, Source>;
-		addSource: ReturnType<typeof vi.fn>;
-		fitBounds: ReturnType<typeof vi.fn>;
-	}[] = [];
+	const instances: { emit: (event: string) => void; addLayer: ReturnType<typeof vi.fn> }[] = [];
 	class FakeMap {
 		handlers = new Map<string, ((...args: unknown[]) => void)[]>();
-		sources = new Map<string, Source>();
-		addSource = vi.fn((id: string) => {
-			this.sources.set(id, { setData: vi.fn() });
-		});
 		addLayer = vi.fn();
+		removeLayer = vi.fn();
 		fitBounds = vi.fn();
 		remove = vi.fn();
 		addControl = vi.fn();
 		resize = vi.fn();
 		setStyle = vi.fn();
-		getSource = vi.fn((id: string) => this.sources.get(id));
+		triggerRepaint = vi.fn();
+		getStyle = vi.fn(() => ({ layers: [{ id: 'labels', type: 'symbol' }] }));
+		getSource = vi.fn(() => undefined);
 		getLayer = vi.fn(() => undefined);
 		constructor() {
 			instances.push(this as never);
@@ -62,155 +50,169 @@ vi.mock('maplibre-gl', () => ({
 	Map: maplibre.FakeMap,
 	NavigationControl: class {},
 	AttributionControl: class {},
+	MercatorCoordinate: { fromLngLat: () => ({ x: 0, y: 0 }) },
 	setWorkerUrl: () => {}
 }));
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
-const api = vi.hoisted(() => ({ getSeasonRainfall: vi.fn() }));
+const api = vi.hoisted(() => ({ getMapSources: vi.fn() }));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
-	return { ...actual, getSeasonRainfall: api.getSeasonRainfall };
+	return {
+		...actual,
+		getMapSources: api.getMapSources,
+		mapStoreUrl: (source: { url: string }) => `http://api${source.url}`
+	};
 });
 
-const LEAD_WEEKS = [
-	{ week: 1, first_day: 1, last_day: 7 },
-	{ week: 2, first_day: 8, last_day: 14 },
-	{ week: 3, first_day: 15, last_day: 21 },
-	{ week: 4, first_day: 22, last_day: 28 }
-];
+const stores = vi.hoisted(() => ({ openFieldStore: vi.fn() }));
+vi.mock('../src/lib/map-fields/fieldStore', async () => {
+	const actual = await vi.importActual<typeof import('../src/lib/map-fields/fieldStore')>(
+		'../src/lib/map-fields/fieldStore'
+	);
+	return { ...actual, openFieldStore: stores.openFieldStore };
+});
 
-/** Two by two cells; week w rains w * 10 mm, and week 4 is beyond the rollout. */
-function model(model_id = 'fuxi'): ModelRainfall {
-	const week = (mm: number | null) => [
-		[mm, mm],
-		[mm, null]
-	];
+const ISSUE_DAYS = [20605, 20612]; // 2026-06-01, 2026-06-08
+
+function descriptor(name: 'tp' | 'tp_week') {
+	const weekly = name === 'tp_week';
+	return parseDescriptor(name, {
+		label: weekly ? 'Weekly rainfall' : 'Daily rainfall',
+		units: 'mm',
+		encoding: { dtype: 'uint8', transform: 'sqrt', min: 0, max: weekly ? 1000 : 250 },
+		display: { colormap: 'rainfall', smooth: true },
+		step: { unit: weekly ? 'week' : 'day', values: weekly ? [1, 2, 3, 4] : [1, 2, 3] }
+	});
+}
+
+/** Every step has rain except the last weekly one, which the rollout does not reach. */
+function frames(name: 'tp' | 'tp_week'): FieldFrames {
+	const steps = name === 'tp_week' ? 4 : 3;
+	const codes = new Uint8Array(steps * 4).fill(100);
+	if (name === 'tp_week') codes.fill(0, 12);
+	return {
+		descriptor: descriptor(name),
+		grid: { lon0: 38, lat0: 8.5, dlon: 0.5, dlat: 0.5, nx: 2, ny: 2 },
+		codes,
+		steps
+	};
+}
+
+function fakeStore(): FieldStore & { frames: ReturnType<typeof vi.fn> } {
+	return {
+		issueDays: ISSUE_DAYS,
+		grid: frames('tp').grid,
+		descriptors: new Map([
+			['tp', descriptor('tp')],
+			['tp_week', descriptor('tp_week')]
+		]),
+		frames: vi.fn(async (name: 'tp' | 'tp_week') => frames(name))
+	};
+}
+
+function source(model_id: string) {
 	return {
 		model_id,
-		lats: [9, 8.5],
-		lons: [38, 38.5],
-		weeks: [week(10), week(20), week(30), week(null)]
+		url: `/jobs/fc-1/maps/v1/raw/${model_id}`,
+		variables: ['tp', 'tp_week']
 	};
 }
 
-function rainfall(overrides: Partial<SeasonRainfall> = {}): SeasonRainfall {
-	return {
-		issue_dates: ['2026-06-01', '2026-06-08'],
-		issue_date: '2026-06-08',
-		lead_weeks: LEAD_WEEKS,
-		models: [model()],
-		...overrides
-	};
-}
-
-describe('weekly rainfall cells', () => {
-	it('names the calendar days of a lead week, starting the day after issue', () => {
-		expect(weekDates('2026-06-08', LEAD_WEEKS[0])).toBe('Jun 9–Jun 15');
-		expect(weekDates('2026-06-08', LEAD_WEEKS[3])).toBe('Jun 30–Jul 6');
-	});
-
-	it('shares one scale from no rain across every week', () => {
-		expect(rainfallScale(model())).toMatchObject({ min: 0, max: 30 });
-	});
-
-	it('draws a cell per grid point with rain, darker where wetter', () => {
-		const scale = rainfallScale(model())!;
-		const week1 = rainfallCells(model(), 0, scale).features;
-		const week3 = rainfallCells(model(), 2, scale).features;
-
-		expect(week1).toHaveLength(3);
-		expect(week3[0].properties).toMatchObject({ rainfall: 30, lat: 9, lon: 38 });
-		expect(week3[0].properties?.color).toBe(RAINFALL_STOPS.at(-1));
-	});
-
-	it('knows a week the rollout does not reach', () => {
-		expect(hasWeek(model(), 2)).toBe(true);
-		expect(hasWeek(model(), 3)).toBe(false);
-	});
-});
+let store: ReturnType<typeof fakeStore>;
 
 beforeEach(() => {
 	maplibre.instances.length = 0;
-	api.getSeasonRainfall.mockReset();
+	store = fakeStore();
+	api.getMapSources.mockReset();
+	stores.openFieldStore.mockReset();
+	stores.openFieldStore.mockResolvedValue(store);
 });
 
-async function drawnMap() {
-	await waitFor(() => expect(maplibre.instances).toHaveLength(1));
-	const instance = maplibre.instances[0];
-	instance.emit('style.load');
-	await waitFor(() => expect(instance.addSource).toHaveBeenCalledTimes(1));
-	return instance;
+async function shown() {
+	render(SeasonRainfallMap, { jobId: 'fc-1' });
+	await waitFor(() => expect(maplibre.instances.length).toBe(1));
+	maplibre.instances[0].emit('style.load');
 }
 
-function rainfallOf(data: unknown): number[] {
-	const { features } = data as GeoJSON.FeatureCollection;
-	return features.map((f) => Number(f.properties?.rainfall));
-}
-
-describe('SeasonRainfallMap', () => {
-	it('opens on week 1 of the latest issue date', async () => {
-		api.getSeasonRainfall.mockResolvedValue(rainfall());
-		render(SeasonRainfallMap, { jobId: 'fc-1' });
-
-		const instance = await drawnMap();
-
-		expect(api.getSeasonRainfall).toHaveBeenCalledWith('fc-1', undefined);
-		expect(rainfallOf(instance.addSource.mock.calls[0][1].data)).toEqual([10, 10, 10]);
-		expect(instance.fitBounds).toHaveBeenCalledTimes(1);
-		expect(screen.getByText(/Jun 9–Jun 15/)).toBeTruthy();
+describe('lead dates', () => {
+	it('names the calendar days of a lead week, starting the day after issue', () => {
+		expect(weekDates('2026-06-01', 1)).toBe('Jun 2–Jun 8');
+		expect(weekDates('2026-06-01', 4)).toBe('Jun 23–Jun 29');
 	});
 
-	it('redraws the chosen week in place, without moving the camera', async () => {
-		api.getSeasonRainfall.mockResolvedValue(rainfall());
-		render(SeasonRainfallMap, { jobId: 'fc-1' });
-		const instance = await drawnMap();
+	it('names the day a lead day falls on', () => {
+		expect(leadDayDate('2026-06-01', 3)).toBe('Jun 4');
+	});
+});
 
-		await fireEvent.click(screen.getByRole('tab', { name: /Week 3/ }));
+describe('SeasonRainfallMap', () => {
+	it('opens on week 1 of the latest issue date, beneath the basemap labels', async () => {
+		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
 
-		const source = instance.sources.get('season-rainfall')!;
-		await waitFor(() => expect(source.setData).toHaveBeenCalled());
-		expect(rainfallOf(source.setData.mock.lastCall![0])).toEqual([30, 30, 30]);
-		expect(instance.fitBounds).toHaveBeenCalledTimes(1);
+		expect(stores.openFieldStore).toHaveBeenCalledWith(
+			'http://api/jobs/fc-1/maps/v1/raw/fuxi',
+			['tp', 'tp_week'],
+			expect.anything()
+		);
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 1));
+		await screen.findByText(/\(week 1\), from its forecast issued/);
+		await waitFor(() =>
+			expect(maplibre.instances[0].addLayer).toHaveBeenCalledWith(expect.anything(), 'labels')
+		);
+	});
+
+	it('plays the lead days once daily rainfall is chosen', async () => {
+		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
+
+		await fireEvent.click(await screen.findByRole('tab', { name: /Daily/ }));
+
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
+		expect(await screen.findByRole('button', { name: 'Play the lead days' })).toBeTruthy();
+		expect(screen.getByText(/Day 1 · Jun 9/)).toBeTruthy();
 	});
 
 	it('says when the forecast does not reach a week', async () => {
-		api.getSeasonRainfall.mockResolvedValue(rainfall());
-		render(SeasonRainfallMap, { jobId: 'fc-1' });
-		await drawnMap();
+		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
 
-		await fireEvent.click(screen.getByRole('tab', { name: /Week 4/ }));
+		await fireEvent.click(await screen.findByRole('tab', { name: /Week 4/ }));
 
-		expect(await screen.findByText(/does not reach week 4/)).toBeTruthy();
+		await screen.findByText(/does not reach week\s+4/);
 	});
 
 	it('reads another issue date when one is picked', async () => {
-		api.getSeasonRainfall.mockResolvedValue(rainfall());
-		render(SeasonRainfallMap, { jobId: 'fc-1' });
-		await drawnMap();
+		api.getMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
 
-		await fireEvent.change(screen.getByLabelText('Forecast issue date'), {
-			target: { value: '2026-06-01' }
-		});
+		const picker = await screen.findByLabelText('Forecast issue date');
+		await fireEvent.change(picker, { target: { value: '0' } });
 
-		await waitFor(() => expect(api.getSeasonRainfall).toHaveBeenCalledWith('fc-1', '2026-06-01'));
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 0));
 	});
 
 	it('offers each model the forecast ran', async () => {
-		api.getSeasonRainfall.mockResolvedValue(rainfall({ models: [model('fuxi'), model('aifs')] }));
-		render(SeasonRainfallMap, { jobId: 'fc-1' });
-		await drawnMap();
+		api.getMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		await shown();
 
-		expect(screen.getByRole('tablist', { name: 'Model shown on the map' })).toBeTruthy();
+		await fireEvent.click(await screen.findByRole('tab', { name: /AIFS/i }));
+
+		await waitFor(() =>
+			expect(stores.openFieldStore).toHaveBeenCalledWith(
+				'http://api/jobs/fc-1/maps/v1/raw/aifs',
+				['tp', 'tp_week'],
+				expect.anything()
+			)
+		);
 	});
 
 	it('says so when the forecast has no rainfall to map', async () => {
-		api.getSeasonRainfall.mockResolvedValue(
-			rainfall({ issue_dates: [], issue_date: null, lead_weeks: [], models: [] })
-		);
+		api.getMapSources.mockResolvedValue([]);
 		render(SeasonRainfallMap, { jobId: 'fc-1' });
 
-		expect(await screen.findByText('This forecast has no rainfall to map.')).toBeTruthy();
-		expect(maplibre.instances).toHaveLength(0);
+		await screen.findByText('This forecast has no rainfall to map.');
 	});
 });

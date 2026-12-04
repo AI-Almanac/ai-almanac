@@ -240,6 +240,21 @@ async def test_an_unreadable_season_file_has_no_map(
 
 
 @pytest.mark.asyncio
+async def test_a_listed_season_file_that_is_gone_has_no_map(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    from ai_almanac.server.services.storage import get_storage
+
+    job_id = await _raw_forecast(user_id)
+    get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc").unlink()
+
+    resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert resp.status_code == 422
+    assert "missing" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_an_unevenly_spaced_forecast_has_no_map(
     client, user_id: str, as_new_user: dict[str, str]
 ) -> None:

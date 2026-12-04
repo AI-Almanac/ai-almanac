@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Literal
 
@@ -301,33 +301,6 @@ async def _season_files(job_id: str) -> list[tuple[str, map_store.OpenFile]]:
 def _require_forecast(job: dict) -> None:
     if job["job_type"] != "forecast":
         raise HTTPException(status_code=422, detail="Only forecasts have a rainfall forecast")
-
-
-@router.get("/{job_id}/season-rainfall", response_model=season_rainfall.SeasonRainfallOut)
-async def get_season_rainfall(
-    job_id: str, job: ReadableJob, issue_date: date | None = None
-) -> Response:
-    """Return each model's forecast rainfall for one issue date, summed by lead week.
-
-    Read from a forecast's per-model season files (the latest issue date when
-    none is named), stored beside the job's outputs and served from there on
-    later reads. A forecast without season files returns an empty payload.
-    """
-    _require_forecast(job)
-    _require_complete(job)
-
-    season_files = await _season_files(job_id)
-    if not season_files:
-        return Response(season_rainfall.EMPTY.model_dump_json(), media_type="application/json")
-    try:
-        payload = await derived_outputs.load_or_build(
-            job_id,
-            season_rainfall.payload_name(issue_date),
-            lambda: season_rainfall.build_season_rainfall(season_files, issue_date),
-        )
-    except (season_rainfall.UnknownIssueDate, season_rainfall.UnreadableSeasonFile) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return Response(payload, media_type="application/json")
 
 
 @router.get("/{job_id}/maps", response_model=map_store.MapSourcesOut)

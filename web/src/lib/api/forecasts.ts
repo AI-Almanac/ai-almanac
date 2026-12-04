@@ -1,6 +1,6 @@
 // ---- Forecasts ---------------------------------------------------------------
 import type { components, operations } from '../api-types.gen';
-import { request } from './core';
+import { BASE_URL, request } from './core';
 import { type JobStatus } from './jobs';
 
 export type Forecast = {
@@ -146,16 +146,15 @@ export async function getBlendForecast(
 	return request<BlendForecastData>(`/jobs/${jobId}/blend-forecast?${q}`);
 }
 
-/** A raw forecast's rainfall for one issue date, summed by lead week, per model. */
-export type SeasonRainfall = components['schemas']['SeasonRainfallOut'];
-export type ModelRainfall = components['schemas']['ModelRainfall'];
-export type LeadWeek = components['schemas']['LeadWeek'];
+/** One model's map store: a raw forecast's quantized rainfall, read by the map layer. */
+export type MapSource = components['schemas']['MapSourceOut'];
 
-/** The forecast's rainfall on an issue date; the latest one when none is named. */
-export async function getSeasonRainfall(
-	jobId: string,
-	issueDate?: string
-): Promise<SeasonRainfall> {
-	const q = issueDate ? `?${new URLSearchParams({ issue_date: issueDate })}` : '';
-	return request<SeasonRainfall>(`/jobs/${jobId}/season-rainfall${q}`);
+/** A forecast's map stores, one per model. */
+export async function getMapSources(jobId: string): Promise<MapSource[]> {
+	return (await request<components['schemas']['MapSourcesOut']>(`/jobs/${jobId}/maps`)).sources;
+}
+
+/** Where the map layer reads a store from; the API may be same-origin (an empty base). */
+export function mapStoreUrl(source: MapSource): string {
+	return new URL(`${BASE_URL}${source.url}`, window.location.href).href;
 }

@@ -1,16 +1,19 @@
 <script lang="ts">
 	/**
-	 * A raw forecast's rainfall, one lead week at a time.
+	 * A raw forecast's rainfall: lead-week totals, or every lead day played as an
+	 * animation.
 	 *
 	 * A forecast run without a blend has no onset probabilities, only each model's
-	 * daily rainfall; this sums it over lead weeks 1–4 for one issue date.
+	 * daily rainfall. The server keeps it as a quantized map store per model; the
+	 * field layer draws it on the GPU, smoothed or as grid cells.
 	 */
 	import { untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import '$lib/maplibre-worker';
 	import { failureMessage } from '$lib/api/core';
-	import { getSeasonRainfall, type SeasonRainfall } from '$lib/api';
+	import { getMapSources, mapStoreUrl, type MapSource } from '$lib/api';
+	import { authHeaders } from '$lib/auth';
 	import {
 		BASEMAP_STYLES,
 		COMMON_BASEMAPS,
@@ -18,21 +21,25 @@
 		type BasemapStyleId
 	} from '$lib/basemaps';
 	import { formatIssueDate } from '$lib/forecast-freshness';
+	import { dayToIso } from '$lib/onset';
 	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
 	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
 	import { LIGHT_TILE_BOUNDARY_STYLES } from '$lib/components/metric-map/constants';
 	import { scaleEnd } from '$lib/components/metric-map/colourRange';
-	import { boundsFromGrid, interpolateStops } from '$lib/components/metric-map/gridData';
+	import { interpolateStops } from '$lib/components/metric-map/gridData';
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
 	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
-		RAINFALL_STOPS,
-		formatRainfall,
-		hasWeek,
-		rainfallCells,
-		rainfallScale,
-		weekDates
-	} from './season-rainfall';
+		openFieldStore,
+		robustMax,
+		stepHasData,
+		valueAt,
+		type FieldFrames,
+		type FieldStore
+	} from '$lib/map-fields/fieldStore';
+	import { FieldLayer, firstLabelLayerId } from '$lib/map-fields/FieldLayer';
+	import { Playback } from '$lib/map-fields/playback.svelte';
+	import { RAINFALL_STOPS, formatRainfall, leadDayDate, weekDates } from './season-rainfall';
 
 	type Props = {
 		jobId: string;
@@ -46,46 +53,64 @@
 	const opening: MapInitialView = untrack(() => initialView) ?? {};
 	const basemapChoices = opening.shortBasemapList ? COMMON_BASEMAPS : BASEMAP_STYLES;
 
-	const SOURCE = 'season-rainfall';
-	const FILL_LAYER = 'season-rainfall-fill';
-	const LINE_LAYER = 'season-rainfall-outline';
+	type Span = 'weekly' | 'daily';
+	const VARIABLE: Record<Span, string> = { weekly: 'tp_week', daily: 'tp' };
+	/** Amounts below these (mm) fade out, so dry ground shows the basemap. */
+	const FADE_BELOW: Record<Span, number> = { weekly: 5, daily: 1 };
+	const SPAN_OPTIONS: SegmentedTabOption[] = [
+		{ value: 'weekly', label: 'Weekly totals' },
+		{ value: 'daily', label: 'Daily' }
+	];
+	const LAYER_ID = 'season-rainfall-field';
+	const rampColour = (t: number) => interpolateStops(RAINFALL_STOPS, t);
 
 	let mapHost = $state<HTMLDivElement | null>(null);
 	let map: maplibregl.Map | null = null;
 	let mapReady = $state(false);
+	let layer: FieldLayer | null = null;
 	let appliedBasemap: BasemapStyleId | null = null;
-	/** The grid the camera is framed on; another one needs fitting. */
-	let fittedFrame: string | null = null;
+	/** The store the camera is framed on; another one needs fitting. */
+	let fittedStore: string | null = null;
 
 	let basemap = $state<BasemapStyleId>(opening.basemap ?? 'carto-light');
-	let data = $state<SeasonRainfall | null>(null);
+	let sources = $state<MapSource[]>([]);
+	let store = $state.raw<FieldStore | null>(null);
+	let frames = $state.raw<FieldFrames | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
-	/** Null follows the forecast's latest issue date. */
-	let issueChoice = $state<string | null>(null);
 	let modelChoice = $state<string | null>(null);
-	let weekIndex = $state(0);
+	let span = $state<Span>('weekly');
+	/** Null follows the forecast's latest issue date. */
+	let issueChoice = $state<number | null>(null);
+	/** Null follows the layer's own default (smooth for rainfall). */
+	let smoothChoice = $state<boolean | null>(null);
 	let hover = $state<{ rainfall: number; lat: number; lon: number; x: number; y: number } | null>(
 		null
 	);
 
-	const model = $derived(
-		data?.models.find((m) => m.model_id === modelChoice) ?? data?.models[0] ?? null
-	);
-	const scale = $derived(model ? rainfallScale(model) : null);
-	const issueDate = $derived(data?.issue_date ?? null);
-	const week = $derived(data?.lead_weeks[weekIndex] ?? null);
-	const weekOptions = $derived<SegmentedTabOption[]>(
-		(data?.lead_weeks ?? []).map((w) => ({
-			value: String(w.week),
-			label: `Week ${w.week}`,
-			hint: issueDate ? weekDates(issueDate, w) : undefined
-		}))
-	);
+	const playback = new Playback(() => frames?.steps ?? 0);
+
+	const source = $derived(sources.find((s) => s.model_id === modelChoice) ?? sources[0] ?? null);
+	const issueDays = $derived(store?.issueDays ?? []);
+	const issueIndex = $derived(issueChoice ?? issueDays.length - 1);
+	const issueIso = $derived(issueIndex >= 0 ? dayToIso(issueDays[issueIndex]) : null);
+	const step = $derived(Math.round(playback.frame));
+	const stepNumber = $derived(frames?.descriptor.step.values[step] ?? step + 1);
+	const scaleMax = $derived(frames ? Math.max(robustMax(frames) ?? 1, 1) : 1);
+	const smooth = $derived(smoothChoice ?? frames?.descriptor.display.smooth ?? true);
+	const stepShown = $derived(frames != null && stepHasData(frames, step));
 	const modelOptions = $derived<SegmentedTabOption[]>(
-		(data?.models ?? []).map((m) => ({ value: m.model_id, label: modelDisplayName(m.model_id) }))
+		sources.map((s) => ({ value: s.model_id, label: modelDisplayName(s.model_id) }))
 	);
-	const weekShown = $derived(model != null && hasWeek(model, weekIndex));
+	const weekOptions = $derived<SegmentedTabOption[]>(
+		span === 'weekly' && frames
+			? frames.descriptor.step.values.map((week) => ({
+					value: String(week),
+					label: `Week ${week}`,
+					hint: issueIso ? weekDates(issueIso, week) : undefined
+				}))
+			: []
+	);
 
 	const outlines = new BoundaryLayers(
 		() => map,
@@ -98,60 +123,87 @@
 		return (BASEMAP_STYLES.find((s) => s.id === basemap) ?? BASEMAP_STYLES[0]).url;
 	}
 
-	const outlineColor = $derived(
-		isDarkBasemap(basemap) ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.2)'
-	);
-
-	function renderCells(fit: boolean) {
-		if (!map || !mapReady || !model || !scale) return;
-		const geojson = rainfallCells(model, weekIndex, scale);
-		const existing = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
-		if (existing) {
-			existing.setData(geojson);
-		} else {
-			map.addSource(SOURCE, { type: 'geojson', data: geojson });
-			map.addLayer({
-				id: FILL_LAYER,
-				type: 'fill',
-				source: SOURCE,
-				paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.85 }
-			});
-			map.addLayer({
-				id: LINE_LAYER,
-				type: 'line',
-				source: SOURCE,
-				paint: {
-					'line-color': outlineColor,
-					// Cell borders would swamp the fills when zoomed out.
-					'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0, 8, 0.6]
-				}
-			});
-			// The cells were just added, so outlines shown from the start go on top of them.
-			untrack(() => {
-				outlines.clearFromMap();
-				outlines.reloadVisible();
-			});
-		}
-		const bounds = fit ? boundsFromGrid(model) : null;
-		if (bounds) map.fitBounds(bounds, { padding: 24, duration: 0 });
+	function fitToGrid(shown: FieldFrames) {
+		const { lon0, lat0, dlon, dlat, nx, ny } = shown.grid;
+		map?.fitBounds(
+			[
+				[lon0 - dlon / 2, lat0 - dlat / 2],
+				[lon0 + dlon * (nx - 0.5), lat0 + dlat * (ny - 0.5)]
+			],
+			{ padding: 24, duration: 0 }
+		);
 	}
 
-	// Another issue date keeps the map, week and model on screen until it arrives.
+	/** Add the field beneath the basemap's labels, with any outlines back on top. */
+	function addLayer(shown: FieldFrames) {
+		if (!map) return;
+		layer = new FieldLayer(LAYER_ID, shown, rampColour, {
+			frame: playback.frame,
+			smooth,
+			scaleMin: 0,
+			scaleMax,
+			fadeBelow: FADE_BELOW[span],
+			opacity: 0.9
+		});
+		map.addLayer(layer, firstLabelLayerId(map));
+		untrack(() => {
+			outlines.clearFromMap();
+			outlines.reloadVisible();
+		});
+	}
+
 	$effect(() => {
 		const id = jobId;
-		const issue = issueChoice;
 		let cancelled = false;
 		loading = true;
 		error = null;
-		getSeasonRainfall(id, issue ?? undefined)
+		getMapSources(id)
 			.then((result) => {
-				if (!cancelled) data = result;
+				if (!cancelled) sources = result;
 			})
 			.catch((e) => {
 				if (!cancelled) error = failureMessage(e);
 			})
 			.finally(() => {
 				if (!cancelled) loading = false;
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	$effect(() => {
+		const chosen = source;
+		if (!chosen) return;
+		let cancelled = false;
+		openFieldStore(mapStoreUrl(chosen), chosen.variables, { headers: authHeaders() })
+			.then((opened) => {
+				if (cancelled) return;
+				issueChoice = null;
+				store = opened;
+			})
+			.catch((e) => {
+				if (!cancelled) error = failureMessage(e);
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	// Another issue date or span keeps the current frames on screen until it arrives.
+	$effect(() => {
+		const opened = store;
+		const variable = VARIABLE[span];
+		const issue = issueIndex;
+		if (!opened || issue < 0) return;
+		let cancelled = false;
+		opened
+			.frames(variable, issue)
+			.then((next) => {
+				if (!cancelled) frames = next;
+			})
+			.catch((e) => {
+				if (!cancelled) error = failureMessage(e);
 			});
 		return () => {
 			cancelled = true;
@@ -172,94 +224,124 @@
 		});
 		map = instance;
 		appliedBasemap = untrack(() => basemap);
-		fittedFrame = null;
+		fittedStore = null;
 		instance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 		// The basemaps are CARTO/OSM, whose licences require the credit.
 		instance.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
-		// 'style.load', not 'load': the cells are local data and must not wait on basemap tiles.
+		// 'style.load', not 'load': the field is local data and must not wait on basemap tiles.
 		instance.on('style.load', () => (mapReady = true));
 		instance.on('error', (event: { error?: { message?: string } }) => {
 			if (!mapReady) error = event.error?.message ?? 'The map could not be loaded.';
 		});
-		instance.on('mousemove', FILL_LAYER, (event: maplibregl.MapLayerMouseEvent) => {
-			const p = event.features?.[0]?.properties;
-			if (!p) return;
+		instance.on('mousemove', (event: maplibregl.MapMouseEvent) => {
+			const shown = frames;
+			const { lng, lat } = event.lngLat;
+			const rainfall = shown ? valueAt(shown, lng, lat, Math.round(playback.frame)) : null;
+			if (!shown || rainfall == null) {
+				hover = null;
+				return;
+			}
+			const { lon0, lat0, dlon, dlat } = shown.grid;
 			hover = {
-				rainfall: Number(p.rainfall),
-				lat: Number(p.lat),
-				lon: Number(p.lon),
+				rainfall,
+				lat: lat0 + Math.round((lat - lat0) / dlat) * dlat,
+				lon: lon0 + Math.round((lng - lon0) / dlon) * dlon,
 				x: event.point.x + 14,
 				y: event.point.y - 8
 			};
 		});
-		instance.on('mouseleave', FILL_LAYER, () => (hover = null));
+		instance.on('mouseout', () => (hover = null));
 
 		// The panel column changes width as the chat rail collapses.
 		const observer = new ResizeObserver(() => instance.resize());
 		observer.observe(host);
 
 		return () => {
+			playback.stop();
 			observer.disconnect();
 			instance.remove();
 			if (map === instance) {
 				map = null;
+				layer = null;
 				mapReady = false;
 			}
 		};
 	});
 
-	// Redraw on any change; refit only when the grid itself changed (another model).
+	// New frames go into the existing layer; the camera refits only for another store.
 	$effect(() => {
-		if (!model || !scale || !mapReady) return;
-		void weekIndex;
-		const frame = `${jobId}:${model.model_id}`;
-		const fit = fittedFrame !== frame;
-		renderCells(fit);
-		if (fit) fittedFrame = frame;
+		const shown = frames;
+		if (!shown || !mapReady || !source) return;
+		untrack(() => {
+			if (layer) layer.setFrames(shown);
+			else addLayer(shown);
+			if (fittedStore !== source.url) {
+				fitToGrid(shown);
+				fittedStore = source.url;
+			}
+		});
+	});
+
+	$effect(() => {
+		const view = {
+			frame: playback.frame,
+			smooth,
+			scaleMin: 0,
+			scaleMax,
+			fadeBelow: FADE_BELOW[span]
+		};
+		layer?.setView(view);
 	});
 
 	$effect(() => {
 		const next = basemap;
 		if (!map || !mapReady || appliedBasemap === next) return;
 		appliedBasemap = next;
+		layer = null;
 		map.setStyle(basemapUrl());
-		// setStyle discards the cell layers, so re-add them once the new style parses.
-		map.once('style.load', () => renderCells(false));
+		// setStyle discards the field layer, so re-add it once the new style parses.
+		map.once('style.load', () => {
+			if (frames) addLayer(frames);
+		});
 	});
 
-	const legendStops = [0, 0.25, 0.5, 0.75, 1].map((t) => interpolateStops(RAINFALL_STOPS, t));
+	function chooseSpan(next: Span) {
+		playback.stop();
+		playback.seek(0);
+		span = next;
+	}
+
+	const legendStops = [0, 0.25, 0.5, 0.75, 1].map(rampColour);
 </script>
 
-<section class="rainfall-map" aria-label="Forecast rainfall by lead week">
+<section class="rainfall-map" aria-label="Forecast rainfall">
 	<div class="map-topline">
 		<h3>Forecast rainfall</h3>
 		<div class="map-choices">
 			{#if modelOptions.length > 1}
 				<SegmentedTabs
 					options={modelOptions}
-					value={model?.model_id ?? ''}
+					value={source?.model_id ?? ''}
 					onSelect={(value) => (modelChoice = value)}
 					ariaLabel="Model shown on the map"
 				/>
 			{/if}
-			{#if weekOptions.length > 0}
-				<SegmentedTabs
-					options={weekOptions}
-					value={String(week?.week ?? '')}
-					onSelect={(value) => (weekIndex = Math.max(0, Number(value) - 1))}
-					ariaLabel="Lead week"
-				/>
-			{/if}
-			{#if (data?.issue_dates.length ?? 0) > 1}
+			<SegmentedTabs
+				options={SPAN_OPTIONS}
+				value={span}
+				onSelect={(value) => chooseSpan(value as Span)}
+				ariaLabel="Weekly totals or daily rainfall"
+			/>
+			{#if issueDays.length > 1}
 				<label class="pick">
 					Issued
 					<select
-						value={issueDate ?? ''}
-						onchange={(e) => (issueChoice = e.currentTarget.value)}
+						value={String(issueIndex)}
+						onchange={(e) => (issueChoice = Number(e.currentTarget.value))}
 						aria-label="Forecast issue date"
 					>
-						{#each data?.issue_dates ?? [] as iso (iso)}
-							<option value={iso}>{formatIssueDate(iso)}</option>
+						{#each issueDays as day, i (day)}
+							<option value={String(i)}>{formatIssueDate(dayToIso(day))}</option>
 						{/each}
 					</select>
 				</label>
@@ -267,13 +349,48 @@
 		</div>
 	</div>
 
-	{#if loading && !data}
+	{#if loading && sources.length === 0}
 		<p class="muted">Loading forecast rainfall…</p>
 	{:else if error}
 		<p class="muted">{error}</p>
-	{:else if !model}
+	{:else if !source}
 		<p class="muted">This forecast has no rainfall to map.</p>
 	{:else}
+		{#if span === 'weekly' && weekOptions.length > 0}
+			<SegmentedTabs
+				options={weekOptions}
+				value={String(stepNumber)}
+				onSelect={(value) => playback.seek(Number(value) - 1)}
+				ariaLabel="Lead week"
+			/>
+		{:else if span === 'daily' && frames}
+			<div class="timeline">
+				<button
+					type="button"
+					class="play"
+					onclick={() => playback.toggle()}
+					aria-label={playback.playing ? 'Pause' : 'Play the lead days'}
+				>
+					{playback.playing ? 'Pause' : 'Play'}
+				</button>
+				<input
+					type="range"
+					min="0"
+					max={frames.steps - 1}
+					step="1"
+					value={step}
+					oninput={(e) => {
+						playback.stop();
+						playback.seek(Number(e.currentTarget.value));
+					}}
+					aria-label="Lead day"
+				/>
+				<span class="step-label">
+					Day {stepNumber}{issueIso ? ` · ${leadDayDate(issueIso, stepNumber)}` : ''}
+				</span>
+			</div>
+		{/if}
+
 		<div class="map-frame">
 			<div class="map-host" bind:this={mapHost}></div>
 			{#if hover}
@@ -284,14 +401,14 @@
 			{/if}
 		</div>
 
-		{#if scale}
+		{#if frames}
 			<div class="legend">
 				<span>{formatRainfall(0)}</span>
 				<span
 					class="ramp"
 					style={`background: linear-gradient(to right, ${legendStops.join(', ')})`}
 				></span>
-				<span>{scaleEnd(formatRainfall(scale.max), 'high', scale.clippedHigh)}</span>
+				<span>{scaleEnd(formatRainfall(scaleMax), 'high', true)}</span>
 			</div>
 		{/if}
 
@@ -304,15 +421,30 @@
 					{/each}
 				</select>
 			</label>
+			<label class="pick">
+				<input
+					type="checkbox"
+					checked={smooth}
+					onchange={(e) => (smoothChoice = e.currentTarget.checked)}
+				/>
+				Smooth
+			</label>
 		</div>
 
 		<p class="caption">
-			{#if !weekShown}
-				This forecast does not reach week {week?.week ?? weekIndex + 1}, so it has no rainfall for
-				it.
-			{:else if week && issueDate}
-				Total rainfall {modelDisplayName(model.model_id)} forecasts for {weekDates(issueDate, week)}
-				(week {week.week}), from its forecast issued {formatIssueDate(issueDate)}.
+			{#if frames && !stepShown}
+				This forecast does not reach {span === 'weekly' ? 'week' : 'day'}
+				{stepNumber}, so it has no rainfall for it.
+			{:else if issueIso && span === 'weekly'}
+				Total rainfall {modelDisplayName(source.model_id)} forecasts for {weekDates(
+					issueIso,
+					stepNumber
+				)} (week {stepNumber}), from its forecast issued {formatIssueDate(issueIso)}.
+			{:else if issueIso}
+				Rainfall {modelDisplayName(source.model_id)} forecasts for {leadDayDate(
+					issueIso,
+					stepNumber
+				)} (day {stepNumber}), from its forecast issued {formatIssueDate(issueIso)}.
 			{/if}
 			{#if outlines.visibleLayers.length > 0}
 				Boundaries: geoBoundaries.
@@ -330,7 +462,8 @@
 
 	.map-topline,
 	.map-choices,
-	.map-options {
+	.map-options,
+	.timeline {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -346,6 +479,27 @@
 		font-size: var(--text-size-caption);
 		font-weight: 800;
 		color: var(--color-text);
+	}
+
+	.timeline input[type='range'] {
+		flex: 1 1 10rem;
+	}
+
+	.play {
+		border: 1px solid var(--color-border);
+		border-radius: 0.3rem;
+		background: var(--color-surface);
+		color: var(--color-text);
+		font-size: var(--text-size-caption);
+		padding: 0.15rem 0.6rem;
+		cursor: pointer;
+	}
+
+	.step-label {
+		color: var(--color-text-muted);
+		font-size: var(--text-size-caption);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 
 	/* A definite height: MapLibre measures its container on construction, and an
