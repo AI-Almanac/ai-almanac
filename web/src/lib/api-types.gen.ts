@@ -2451,11 +2451,11 @@ export interface components {
              * Blend Model
              * @enum {string}
              */
-            blend_model: "blended_forest" | "blended_model";
+            blend_model: "blended_model" | "blended_forest";
             /** Baseline Model */
             baseline_model: string;
             /** Available Models */
-            available_models: ("blended_forest" | "blended_model")[];
+            available_models: ("blended_model" | "blended_forest")[];
             /** Cell Size Deg */
             cell_size_deg: number | null;
             /** Min Observations */
@@ -2832,7 +2832,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "canceled" | "complete" | "failed";
+            status: "complete" | "failed" | "canceled";
             /**
              * At
              * Format: date-time
@@ -2846,7 +2846,7 @@ export interface components {
              * @default benchmark_run_group
              * @enum {string}
              */
-            kind: "benchmark_run_group" | "benchmark_setup" | "blend_setup" | "general" | "job_set" | "workspace";
+            kind: "general" | "benchmark_setup" | "benchmark_run_group" | "blend_setup" | "job_set" | "workspace";
             /** Key */
             key: string;
             /** Title */
@@ -2865,7 +2865,7 @@ export interface components {
              * @default completed
              * @enum {string}
              */
-            status: "completed" | "failed" | "pending" | "running";
+            status: "pending" | "running" | "completed" | "failed";
             /** Input */
             input?: {
                 [key: string]: unknown;
@@ -2883,7 +2883,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "assistant" | "user";
+            role: "user" | "assistant";
             /**
              * Trigger
              * @default user
@@ -2904,7 +2904,7 @@ export interface components {
              * @default completed
              * @enum {string}
              */
-            status: "completed" | "failed" | "streaming";
+            status: "streaming" | "completed" | "failed";
             /** Error */
             error?: string | null;
             /** Tool Calls */
@@ -2953,7 +2953,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Name */
             name: string;
             /** Path */
@@ -2973,7 +2973,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Name */
             name: string;
             /** Path */
@@ -2988,12 +2988,12 @@ export interface components {
              * Location Type
              * @enum {string}
              */
-            location_type: "gcs" | "local_directory";
+            location_type: "local_directory" | "gcs";
             /**
              * Status
              * @enum {string}
              */
-            status: "invalid" | "ready";
+            status: "ready" | "invalid";
             /** Validation Error */
             validation_error: string | null;
             /**
@@ -3028,7 +3028,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Path */
             path: string;
             /** Region */
@@ -3041,7 +3041,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "invalid" | "ready";
+            status: "ready" | "invalid";
             /** Validation Error */
             validation_error: string | null;
         };
@@ -3309,7 +3309,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "dir" | "file";
+            kind: "file" | "dir";
             /** Size */
             size: number | null;
             /** Is Hidden */
@@ -3559,7 +3559,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "grid_mismatch" | "ready" | "unavailable";
+            status: "ready" | "grid_mismatch" | "unavailable";
             /** Detail */
             detail: string | null;
             /** Model Id */
@@ -3889,7 +3889,7 @@ export interface components {
             /** Added At */
             added_at?: string | null;
             /** Added By */
-            added_by?: ("assistant" | "user") | null;
+            added_by?: ("user" | "assistant") | null;
             /** Parent Step Ids */
             parent_step_ids: string[];
             /** Step Hash */
@@ -4259,7 +4259,7 @@ export interface components {
             /** Init Source */
             init_source?: string | null;
             /** Cadence Kind */
-            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
             /** Cadence Weekdays */
             cadence_weekdays?: number[] | null;
             /** Lead Day */
@@ -4283,7 +4283,7 @@ export interface components {
              * Cadence Kind
              * @enum {string}
              */
-            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
             /** Cadence Weekdays */
             cadence_weekdays: number[];
             /** Cadence Description */
@@ -4308,7 +4308,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "completed" | "paused";
+            status: "active" | "paused" | "completed";
             /** Source Forecast Id */
             source_forecast_id?: string | null;
             /** Blend Id */
@@ -4365,7 +4365,7 @@ export interface components {
              * Cadence Kind
              * @enum {string}
              */
-            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
             /** Cadence Weekdays */
             cadence_weekdays: number[];
             /** Cadence Description */
@@ -4390,7 +4390,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "completed" | "paused";
+            status: "active" | "paused" | "completed";
             /** Source Forecast Id */
             source_forecast_id?: string | null;
             /** Blend Id */
@@ -4442,7 +4442,7 @@ export interface components {
              * Cadence Kind
              * @enum {string}
              */
-            cadence_kind: "blend" | "daily" | "weekdays" | "weekly";
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
             /** Cadence Weekdays */
             cadence_weekdays: number[];
             /** Cadence Description */
@@ -4476,7 +4476,7 @@ export interface components {
             /** Init Source */
             init_source?: string | null;
             /** Cadence Kind */
-            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
             /** Cadence Weekdays */
             cadence_weekdays?: number[] | null;
             /** Lead Day */
@@ -4497,7 +4497,7 @@ export interface components {
             /** Status */
             status?: ("active" | "paused") | null;
             /** Cadence Kind */
-            cadence_kind?: ("blend" | "daily" | "weekdays" | "weekly") | null;
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
             /** Cadence Weekdays */
             cadence_weekdays?: number[] | null;
             /** Lead Day */
@@ -4562,7 +4562,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "ended" | "in_season" | "upcoming";
+            phase: "upcoming" | "in_season" | "ended";
             /**
              * First Issue Date
              * Format: date
@@ -5113,7 +5113,7 @@ export interface components {
             /** Season Badge */
             season_badge?: string | null;
             /** Season Phase */
-            season_phase?: ("ended" | "in_season" | "upcoming") | null;
+            season_phase?: ("upcoming" | "in_season" | "ended") | null;
             /**
              * Run Count
              * @default 0
@@ -6555,7 +6555,7 @@ export interface operations {
     list_data_sources_data_sources_get: {
         parameters: {
             query?: {
-                kind?: ("model" | "obs") | null;
+                kind?: ("obs" | "model") | null;
             };
             header?: never;
             path?: never;
@@ -7515,8 +7515,8 @@ export interface operations {
     get_blend_forecast_jobs__job_id__blend_forecast_get: {
         parameters: {
             query?: {
-                model?: "daily_model" | "weekly_model";
-                resolution?: "daily" | "weekly";
+                model?: "weekly_model" | "daily_model";
+                resolution?: "weekly" | "daily";
             };
             header?: never;
             path: {
@@ -7619,7 +7619,7 @@ export interface operations {
     get_blend_cell_metrics_jobs__job_id__blend_cell_metrics_get: {
         parameters: {
             query?: {
-                model?: "blended_forest" | "blended_model";
+                model?: "blended_model" | "blended_forest";
             };
             header?: never;
             path: {
