@@ -182,6 +182,11 @@
 	const ISSUES_PER_SECOND = 1.1;
 	const issuePlayback = new Playback(() => data?.issue_dates.length ?? 0, ISSUES_PER_SECOND);
 	const playing = $derived(issuePlayback.playing);
+	// Playing the onset windows within one issue date: the other animation axis.
+	const windowPlayback = new Playback(
+		() => bins.laterIndex + 1,
+		() => (view.resolution === 'daily' ? 4 : 1.2)
+	);
 	let collapsed = $state(false);
 	let resizeObserver: ResizeObserver | null = null;
 
@@ -335,6 +340,7 @@
 				];
 				return {
 					type: 'Feature' as const,
+					id: i,
 					geometry: { type: 'Polygon' as const, coordinates: [ring] },
 					properties: { color, opacity, idx: i, passed }
 				};
@@ -356,11 +362,35 @@
 		return buildPointGeoJson(d, date, bin);
 	}
 
+	// Cell and district geometry is drawn once per payload and boundary set; each
+	// step after that only recolours it, so playback never re-tessellates areas.
+	let drawnGeometry: {
+		data: BlendForecastData;
+		adm3: GeoJSON.FeatureCollection | null;
+	} | null = null;
+
+	function restyleCells(d: BlendForecastData) {
+		if (!map?.getSource('blend')) return;
+		d.points.forEach((pt, idx) =>
+			map!.setFeatureState(
+				{ source: 'blend', id: idx },
+				stylePoint(d, pt, idx, selectedDate, selectedBin)
+			)
+		);
+	}
+
+	function drawGeometry(d: BlendForecastData, src: maplibregl.GeoJSONSource) {
+		src.setData(buildGeoJson(d, selectedDate, selectedBin));
+		drawnGeometry = { data: d, adm3: adm3Boundaries };
+	}
+
 	function updateSource() {
 		if (!map || !data || !selectedDate) return;
 		const src = map.getSource('blend') as maplibregl.GeoJSONSource | undefined;
-		if (src) src.setData(buildGeoJson(data, selectedDate, selectedBin));
-		else initLayer(data);
+		if (!src) return initLayer(data);
+		if (drawnGeometry?.data !== data || drawnGeometry.adm3 !== adm3Boundaries)
+			drawGeometry(data, src);
+		restyleCells(data);
 	}
 
 	// Nudge the dark basemap so land reads as a surface a shade above the void
@@ -382,19 +412,22 @@
 
 	function initLayer(d: BlendForecastData, { fit = true } = {}) {
 		if (!map) return;
-		const geojson = buildGeoJson(d, selectedDate, selectedBin);
-		if (map.getSource('blend')) {
-			(map.getSource('blend') as maplibregl.GeoJSONSource).setData(geojson);
+		const existing = map.getSource('blend') as maplibregl.GeoJSONSource | undefined;
+		if (existing) {
+			drawGeometry(d, existing);
+			restyleCells(d);
 			return;
 		}
-		map.addSource('blend', { type: 'geojson', data: geojson });
+		map.addSource('blend', { type: 'geojson', data: buildGeoJson(d, selectedDate, selectedBin) });
+		drawnGeometry = { data: d, adm3: adm3Boundaries };
+		restyleCells(d);
 		map.addLayer({
 			id: 'blend-cells',
 			type: 'fill',
 			source: 'blend',
 			paint: {
-				'fill-color': ['get', 'color'],
-				'fill-opacity': ['get', 'opacity'],
+				'fill-color': ['coalesce', ['feature-state', 'color'], ['get', 'color']],
+				'fill-opacity': ['coalesce', ['feature-state', 'opacity'], ['get', 'opacity']],
 				'fill-outline-color': dotStroke()
 			}
 		});
@@ -705,8 +738,33 @@
 		void loadAdm3Boundaries(data);
 	});
 
-	function selectBin(idx: number) {
+	function setBin(idx: number) {
 		selectedBins = { ...selectedBins, [view.resolution]: idx };
+	}
+
+	function selectBin(idx: number) {
+		stopWindowPlay();
+		setBin(idx);
+	}
+
+	// While playing the windows, the controls and vector cells follow the nearest one.
+	$effect(() => {
+		if (!windowPlayback.playing) return;
+		const nearest = Math.round(windowPlayback.position) % (bins.laterIndex + 1);
+		if (nearest !== untrack(() => selectedBin)) untrack(() => setBin(nearest));
+	});
+
+	function toggleWindowPlay() {
+		if (windowPlayback.playing) return stopWindowPlay();
+		stopPlay();
+		windowPlayback.seek(selectedBin);
+		windowPlayback.toggle();
+	}
+
+	function stopWindowPlay() {
+		if (!windowPlayback.playing) return;
+		windowPlayback.stop();
+		setBin(windowPlayback.position);
 	}
 
 	// ---- Window chances on the GPU ---------------------------------------------
@@ -725,6 +783,12 @@
 	let fieldLayer: FieldLayer | null = null;
 
 	const onsetStore = $derived(onsetStores[viewKey(view)] ?? null);
+	let leadFrames = $state.raw<{ view: string; date: string; frames: FieldFrames } | null>(null);
+	const leadAxis = $derived(
+		windowPlayback.playing && leadFrames?.view === viewKey(view) && leadFrames.date === selectedDate
+	);
+	const shownFrames = $derived(leadAxis ? leadFrames!.frames : (gridFrames?.frames ?? null));
+
 	const gridMode = $derived(
 		gridFrames?.view === viewKey(view) &&
 			effectiveColorMode === 'window' &&
@@ -790,9 +854,40 @@
 		return () => (current = false);
 	});
 
+	// One issue date's windows, for playing through them on the field layer.
+	$effect(() => {
+		const store = onsetStore;
+		const d = data;
+		const date = selectedDate;
+		const passed = passedCells;
+		const key = viewKey(view);
+		if (!store || !d || !windowPlayback.playing) return;
+		const [storeIndex] = storeIssueOrder(store.issueDays, [date]);
+		const issue = d.issue_dates.indexOf(date);
+		if (storeIndex < 0) return;
+		let current = true;
+		store.frames(ONSET_VARIABLE, storeIndex).then(
+			(frames) => {
+				if (!current) return;
+				const windows = Array.from({ length: frames.steps }, (_, w) => w);
+				const cleared = passed
+					.filter((cell) => cell.frame === issue)
+					.flatMap((cell) => windows.map((w) => ({ ...cell, frame: w })));
+				leadFrames = { view: key, date, frames: clearCells(frames, cleared) };
+			},
+			() => {}
+		);
+		return () => (current = false);
+	});
+
+	function fieldFrame(): number {
+		if (leadAxis) return windowPlayback.position;
+		return issuePlayback.playing ? issuePlayback.position : Math.max(dateIndex, 0);
+	}
+
 	function fieldView(): FieldView {
 		return {
-			frame: issuePlayback.playing ? issuePlayback.position : Math.max(dateIndex, 0),
+			frame: fieldFrame(),
 			smooth: gridSmooth,
 			scaleMin: 0,
 			scaleMax,
@@ -813,9 +908,9 @@
 
 	function syncFieldLayer() {
 		if (!map) return;
-		if (!gridMode || !gridFrames) return removeFieldLayer();
-		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(gridFrames.frames);
-		fieldLayer = new FieldLayer(FIELD_LAYER_ID, gridFrames.frames, onsetRamp(), fieldView());
+		if (!gridMode || !shownFrames) return removeFieldLayer();
+		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(shownFrames);
+		fieldLayer = new FieldLayer(FIELD_LAYER_ID, shownFrames, onsetRamp(), fieldView());
 		// Beneath the vector cells, which grey out areas whose onset has passed.
 		map.addLayer(fieldLayer, map.getLayer('blend-cells') ? 'blend-cells' : undefined);
 	}
@@ -823,7 +918,7 @@
 	$effect(() => {
 		if (!mapReady) return;
 		void gridMode;
-		void gridFrames;
+		void shownFrames;
 		untrack(syncFieldLayer);
 	});
 
@@ -853,11 +948,13 @@
 
 	function selectDate(d: string) {
 		stopPlay();
+		stopWindowPlay();
 		selectedDate = d;
 	}
 
 	function stepDate(dir: 1 | -1) {
 		stopPlay();
+		stopWindowPlay();
 		if (!data) return;
 		const next = dateIndex + dir;
 		if (next >= 0 && next < data.issue_dates.length) selectedDate = data.issue_dates[next];
@@ -866,6 +963,7 @@
 	function togglePlay() {
 		if (issuePlayback.playing) return stopPlay();
 		if (!data?.issue_dates.length) return;
+		stopWindowPlay();
 		issuePlayback.seek(dateIndex);
 		issuePlayback.toggle();
 	}
@@ -1110,11 +1208,23 @@
 
 	onDestroy(() => {
 		stopPlay();
+		stopWindowPlay();
 		resizeObserver?.disconnect();
 		map?.remove();
 		map = null;
 	});
 </script>
+
+{#snippet windowPlayButton()}
+	<button
+		class="week-btn"
+		class:active={windowPlayback.playing}
+		aria-label={windowPlayback.playing ? 'Pause the onset windows' : 'Play the onset windows'}
+		onclick={toggleWindowPlay}
+	>
+		{windowPlayback.playing ? '❙❙ Pause' : '▶ Play windows'}
+	</button>
+{/snippet}
 
 <div class="blend-map-wrap" class:fullscreen>
 	<aside class="control-rail" class:collapsed data-tour="forecast-controls">
@@ -1235,6 +1345,7 @@
 							{label}
 						</button>
 					{/each}
+					{@render windowPlayButton()}
 				</div>
 			</div>
 		{:else if effectiveColorMode === 'window' || effectiveColorMode === 'change'}
@@ -1256,6 +1367,7 @@
 					<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
 					<span>Later</span>
 				</div>
+				{@render windowPlayButton()}
 			</div>
 		{/if}
 

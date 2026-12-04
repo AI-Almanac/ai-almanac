@@ -21,10 +21,14 @@ export class Playback {
 	playing = $state(false);
 	private handle: number | null = null;
 
+	private readonly rate: () => number;
+
 	constructor(
 		private readonly count: () => number,
-		readonly stepsPerSecond = 2
-	) {}
+		stepsPerSecond: number | (() => number) = 2
+	) {
+		this.rate = typeof stepsPerSecond === 'number' ? () => stepsPerSecond : stepsPerSecond;
+	}
 
 	/** The step to draw: fractional while playing, whole when paused. */
 	get frame(): number {
@@ -53,7 +57,7 @@ export class Playback {
 		let previous = performance.now();
 		const tick = (now: number) => {
 			if (!this.playing) return;
-			this.position = advance(this.position, now - previous, this.stepsPerSecond, this.count());
+			this.position = advance(this.position, now - previous, this.rate(), this.count());
 			previous = now;
 			this.handle = requestAnimationFrame(tick);
 		};

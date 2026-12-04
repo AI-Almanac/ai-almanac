@@ -181,12 +181,24 @@ export async function openFieldStore(
 		variables.map((name, k) => [name, parseDescriptor(name, groups[k].attrs)])
 	);
 	const cache = new Map<string, Promise<FieldFrames>>();
+	const openCodes = (variable: string) =>
+		zarr.open(root.resolve(`${variable}/0`), { kind: 'array' });
+	const arrays = new Map<string, ReturnType<typeof openCodes>>();
+
+	function codesArray(variable: string): ReturnType<typeof openCodes> {
+		let array = arrays.get(variable);
+		if (!array) {
+			array = openCodes(variable);
+			array.catch(() => arrays.delete(variable));
+			arrays.set(variable, array);
+		}
+		return array;
+	}
 
 	async function read(variable: string, issueIndex: number): Promise<FieldFrames> {
 		const descriptor = descriptors.get(variable);
 		if (!descriptor) throw new MapStoreError(`This map has no ${variable} layer.`);
-		const codes = await zarr.open(root.resolve(`${variable}/0`), { kind: 'array' });
-		const chunk = await zarr.get(codes, [issueIndex, null, null, null]);
+		const chunk = await zarr.get(await codesArray(variable), [issueIndex, null, null, null]);
 		return {
 			descriptor,
 			grid,

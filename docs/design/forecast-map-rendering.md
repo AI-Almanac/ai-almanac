@@ -383,8 +383,16 @@ store, rather than being per job.
      has passed are cleared from the frames and stay grey vector cells. The
      vector cells stay, transparent, for hover, clicks and the inspector.
      Shading toggles Cells (default) and Smooth.
-   - Still vector: expected onset, shift vs previous (shader delta), district
-     areas; lead-bin playback is not built yet.
+   - "Play windows" plays the onset windows within one issue date on the field
+     layer (the store's chunk as is), so both playback axes blend.
+   - Vector cells and district areas are drawn once per payload and recoloured
+     with feature state, so stepping never re-tessellates district polygons.
+   - Kept vector on purpose: expected onset is a category (nothing to smooth or
+     blend), and shift vs previous is calendar-matched across issue dates
+     (`windowDelta`), which a shader would have to duplicate.
+   - `/blend-forecast` still feeds hover, the inspector, exports and region
+     context. Replacing it from the store pays off only with global grids, so it
+     moves to Phase 5.
    - Blend-CSV adapter. Parse points into a regular grid at the boundary, and
      raise if the points are irregular, so district sources stay vector.
    - Probability variable (the most likely window is derived on the client),
