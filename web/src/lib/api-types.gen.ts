@@ -1266,6 +1266,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/{job_id}/maps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Map Sources
+         * @description List the map stores a forecast has: one per model, each holding daily and
+         *     lead-week rainfall for every issue date. Each store is a Zarr v3 group read
+         *     from ``{url}/zarr.json`` and its keys below it.
+         */
+        get: operations["get_map_sources_jobs__job_id__maps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/raw/{model_id}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Map Store Object
+         * @description Serve one object of a model's map store, building the store on first read.
+         *
+         *     A complete job's store never changes, so every object is cacheable for good.
+         */
+        get: operations["get_map_store_object_jobs__job_id__maps_v1_raw__model_id___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}/blend-summary": {
         parameters: {
             query?: never;
@@ -4561,6 +4605,20 @@ export interface components {
             verified: boolean;
             /** Downloaded */
             downloaded: boolean;
+        };
+        /** MapSourceOut */
+        MapSourceOut: {
+            /** Model Id */
+            model_id: string;
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
+        };
+        /** MapSourcesOut */
+        MapSourcesOut: {
+            /** Sources */
+            sources: components["schemas"]["MapSourceOut"][];
         };
         /** MessageIn */
         MessageIn: {
@@ -9071,6 +9129,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeasonRainfallOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_map_sources_jobs__job_id__maps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSourcesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_map_store_object_jobs__job_id__maps_v1_raw__model_id___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

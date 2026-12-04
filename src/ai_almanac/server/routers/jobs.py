@@ -24,6 +24,7 @@ from ai_almanac.server.services import (
     blend_summaries,
     derived_outputs,
     job_access,
+    map_store,
     season_rainfall,
     workspaces,
 )
@@ -287,6 +288,21 @@ def _build_blend_forecast(job_id: str, artifact: dict, view: ForecastView) -> by
     return json.dumps(parse_blend_forecast(text, view.columns)).encode() if text else None
 
 
+async def _season_files(job_id: str) -> list[tuple[str, map_store.OpenFile]]:
+    """Each ``(model_id, open_file)`` season file a raw forecast published."""
+    storage = get_storage()
+    return [
+        (model_id, partial(storage.open_result, job_id, a["kind"], a["filename"]))
+        for a in await list_job_artifacts(job_id)
+        if (model_id := season_rainfall.season_model_id(a["filename"]))
+    ]
+
+
+def _require_forecast(job: dict) -> None:
+    if job["job_type"] != "forecast":
+        raise HTTPException(status_code=422, detail="Only forecasts have a rainfall forecast")
+
+
 @router.get("/{job_id}/season-rainfall", response_model=season_rainfall.SeasonRainfallOut)
 async def get_season_rainfall(
     job_id: str, job: ReadableJob, issue_date: date | None = None
@@ -297,16 +313,10 @@ async def get_season_rainfall(
     none is named), stored beside the job's outputs and served from there on
     later reads. A forecast without season files returns an empty payload.
     """
-    if job["job_type"] != "forecast":
-        raise HTTPException(status_code=422, detail="Only forecasts have a rainfall forecast")
+    _require_forecast(job)
     _require_complete(job)
 
-    storage = get_storage()
-    season_files = [
-        (model_id, partial(storage.open_result, job_id, a["kind"], a["filename"]))
-        for a in await list_job_artifacts(job_id)
-        if (model_id := season_rainfall.season_model_id(a["filename"]))
-    ]
+    season_files = await _season_files(job_id)
     if not season_files:
         return Response(season_rainfall.EMPTY.model_dump_json(), media_type="application/json")
     try:
@@ -318,6 +328,44 @@ async def get_season_rainfall(
     except (season_rainfall.UnknownIssueDate, season_rainfall.UnreadableSeasonFile) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(payload, media_type="application/json")
+
+
+@router.get("/{job_id}/maps", response_model=map_store.MapSourcesOut)
+async def get_map_sources(job_id: str, job: ReadableJob) -> map_store.MapSourcesOut:
+    """List the map stores a forecast has: one per model, each holding daily and
+    lead-week rainfall for every issue date. Each store is a Zarr v3 group read
+    from ``{url}/zarr.json`` and its keys below it."""
+    _require_forecast(job)
+    _require_complete(job)
+    return map_store.raw_sources(job_id, [model_id for model_id, _ in await _season_files(job_id)])
+
+
+_IMMUTABLE = "private, max-age=31536000, immutable"
+
+
+@router.get(
+    f"/{{job_id}}/maps/{map_store.MAPS_VERSION}/{map_store.RAW_SOURCE}/{{model_id}}/{{key:path}}"
+)
+async def get_map_store_object(job_id: str, model_id: str, key: str, job: ReadableJob) -> Response:
+    """Serve one object of a model's map store, building the store on first read.
+
+    A complete job's store never changes, so every object is cacheable for good.
+    """
+    _require_forecast(job)
+    _require_complete(job)
+    open_file = dict(await _season_files(job_id)).get(model_id)
+    if open_file is None or not map_store.is_store_key(key):
+        raise HTTPException(status_code=404, detail="Map not found")
+    try:
+        data = await map_store.read_raw_store_object(job_id, model_id, open_file, key)
+    except (season_rainfall.UnreadableSeasonFile, map_store.IrregularGrid) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail="Map not found")
+    media_type = (
+        "application/json" if key.endswith(map_store.ROOT_MARKER) else "application/octet-stream"
+    )
+    return Response(data, media_type=media_type, headers={"Cache-Control": _IMMUTABLE})
 
 
 @router.get("/{job_id}/blend-summary")

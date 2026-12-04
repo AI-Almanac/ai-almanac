@@ -12,8 +12,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, BinaryIO
 
 from pydantic import BaseModel
@@ -81,7 +81,7 @@ def _issue_dates(tp: xr.DataArray) -> list[str]:
     return [str(d) for d in np.datetime_as_string(tp["time"].values, unit="D")]
 
 
-def _rainfall(dataset: xr.Dataset) -> xr.DataArray:
+def daily_rainfall(dataset: xr.Dataset) -> xr.DataArray:
     if "tp" not in dataset or not {"time", "day"} <= set(dataset["tp"].dims):
         raise UnreadableSeasonFile("The forecast's rainfall file is missing daily rainfall")
     return dataset["tp"]
@@ -140,7 +140,7 @@ def season_rainfall(
 
     Models issued on other dates (a different init cadence) are left out of that date.
     """
-    rainfall = {model_id: _rainfall(ds) for model_id, ds in datasets.items()}
+    rainfall = {model_id: daily_rainfall(ds) for model_id, ds in datasets.items()}
     dates_by_model = {model_id: _issue_dates(tp) for model_id, tp in rainfall.items()}
     all_dates = sorted({d for dates in dates_by_model.values() for d in dates})
     if not all_dates:
@@ -163,27 +163,31 @@ def season_rainfall(
     )
 
 
+@contextmanager
+def open_season_dataset(open_file: Callable[[], BinaryIO | None]) -> Iterator[xr.Dataset]:
+    """Open one listed season file, or raise UnreadableSeasonFile if it is gone or unreadable."""
+    from . import netcdf
+
+    handle = open_file()
+    # Listed among the outputs but gone: refuse rather than store a map without it.
+    if handle is None:
+        raise UnreadableSeasonFile("The forecast's rainfall file is missing")
+    with handle, ExitStack() as stack:
+        try:
+            dataset = stack.enter_context(netcdf.open_dataset(handle, engine="h5netcdf"))
+        except (OSError, ValueError) as exc:
+            raise UnreadableSeasonFile("The forecast's rainfall file could not be read") from exc
+        yield dataset
+
+
 def build_season_rainfall(
     season_files: Iterable[tuple[str, Callable[[], BinaryIO | None]]],
     issue_date: dt.date | None,
 ) -> bytes:
     """Open each ``(model_id, open_file)`` season file and serialise its weekly rainfall."""
-    from . import netcdf
-
     with ExitStack() as stack:
-        datasets = {}
-        for model_id, open_file in season_files:
-            handle = open_file()
-            # Listed among the outputs but gone: refuse rather than store a map without it.
-            if handle is None:
-                raise UnreadableSeasonFile("The forecast's rainfall file is missing")
-            stack.enter_context(handle)
-            try:
-                datasets[model_id] = stack.enter_context(
-                    netcdf.open_dataset(handle, engine="h5netcdf")
-                )
-            except (OSError, ValueError) as exc:
-                raise UnreadableSeasonFile(
-                    "The forecast's rainfall file could not be read"
-                ) from exc
+        datasets = {
+            model_id: stack.enter_context(open_season_dataset(open_file))
+            for model_id, open_file in season_files
+        }
         return json.dumps(season_rainfall(datasets, issue_date).model_dump()).encode()

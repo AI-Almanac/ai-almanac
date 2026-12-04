@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,6 +24,7 @@ from ai_almanac.server.services.season_rainfall import (
     weekly_totals,
 )
 from ai_almanac.settings import settings
+from tests.helpers.records import publish_output
 
 _ISSUES = ["2026-06-01", "2026-06-08"]
 _LATS = [9.0, 8.5]
@@ -133,36 +133,9 @@ async def _insert_job(user_id: str, job_type: str = "forecast") -> str:
     return job_id
 
 
-async def _publish(job_id: str, filename: str, write) -> None:
-    from ai_almanac.server.db import get_db
-    from ai_almanac.server.services.storage import get_storage
-
-    path = get_storage().result_file_path(job_id, "output", filename)
-    assert path is not None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write(Path(path))
-    async with get_db() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO job_artifacts (id, job_id, kind, filename, media_type, "
-                "size_bytes, checksum, storage_key, created_at) VALUES "
-                "(:id, :job_id, 'output', :filename, 'application/x-netcdf', :size, 'x', "
-                ":key, :now)"
-            ),
-            {
-                "id": str(uuid.uuid4()),
-                "job_id": job_id,
-                "filename": filename,
-                "size": path.stat().st_size,
-                "key": f"{job_id}/output/{filename}",
-                "now": datetime.now(UTC).isoformat(),
-            },
-        )
-
-
 async def _raw_forecast(user_id: str) -> str:
     job_id = await _insert_job(user_id)
-    await _publish(job_id, "fuxi_season_forecast.nc", lambda p: _season().to_netcdf(p))
+    await publish_output(job_id, "fuxi_season_forecast.nc", lambda p: _season().to_netcdf(p))
     return job_id
 
 
@@ -202,7 +175,7 @@ async def test_season_rainfall_refuses_an_unreadable_file(
     client, user_id: str, as_new_user: dict[str, str]
 ) -> None:
     job_id = await _insert_job(user_id)
-    await _publish(job_id, "fuxi_season_forecast.nc", lambda p: p.write_bytes(b"not netcdf"))
+    await publish_output(job_id, "fuxi_season_forecast.nc", lambda p: p.write_bytes(b"not netcdf"))
 
     resp = await client.get(f"/jobs/{job_id}/season-rainfall", headers=as_new_user)
 

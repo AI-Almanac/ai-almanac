@@ -1,0 +1,279 @@
+"""Map stores: quantized forecast fields served to the browser as Zarr v3.
+
+Unit tests cover the encodings, grid parsing and the store layout; endpoint tests
+publish a small season NetCDF and read its store back through the API.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import uuid
+from pathlib import Path
+
+import numpy as np
+import pytest
+import xarray as xr
+import zarr
+
+from ai_almanac.server.services.map_store import service
+from ai_almanac.server.services.map_store.encoding import Encoding
+from ai_almanac.server.services.map_store.fields import (
+    IrregularGrid,
+    raw_forecast_fields,
+    regular_grid,
+)
+from ai_almanac.server.services.map_store.variables import DAILY_RAINFALL, WEEKLY_RAINFALL
+from ai_almanac.server.services.map_store.writer import store_objects
+from ai_almanac.server.services.season_rainfall import weekly_totals
+from ai_almanac.settings import settings
+from tests.helpers.records import insert_job, publish_output
+
+_ISSUES = ["2026-06-01", "2026-06-08"]
+_LATS = [9.0, 8.5]
+_LONS = [38.0, 38.5, 39.0]
+
+
+def _season(lats: list[float] = _LATS) -> xr.Dataset:
+    """Day d of the issue at index i rains (i + 1) * d mm, everywhere."""
+    days = np.arange(46)
+    rain = np.array([(i + 1) * days for i in range(len(_ISSUES))], dtype=float)
+    tp = np.broadcast_to(rain[:, :, None, None], (len(_ISSUES), len(days), len(lats), len(_LONS)))
+    return xr.Dataset(
+        {"tp": (("time", "day", "lat", "lon"), tp.copy())},
+        coords={
+            "time": np.array(_ISSUES, dtype="datetime64[ns]"),
+            "day": days,
+            "lat": lats,
+            "lon": _LONS,
+        },
+    )
+
+
+def _unit(values: np.ndarray, enc: Encoding) -> np.ndarray:
+    scaled = (np.clip(values, enc.min, enc.max) - enc.min) / (enc.max - enc.min)
+    return np.sqrt(scaled) if enc.transform == "sqrt" else scaled
+
+
+@pytest.mark.parametrize("transform", ["linear", "sqrt"])
+@pytest.mark.parametrize("dtype", ["uint8", "uint16"])
+def test_decoded_values_stay_within_half_a_code_step(transform: str, dtype: str) -> None:
+    enc = Encoding(transform, -10.0, 90.0, dtype)
+    values = np.random.default_rng(0).uniform(-10.0, 90.0, 10_000)
+
+    decoded = enc.decode(enc.encode(values))
+
+    half_step = 0.5 / (enc.top - 1)
+    assert np.abs(_unit(decoded, enc) - _unit(values, enc)).max() <= half_step + 1e-9
+
+
+def test_missing_values_round_trip_as_missing() -> None:
+    enc = DAILY_RAINFALL.encoding
+
+    codes = enc.encode(np.array([np.nan, 3.0]))
+
+    assert codes[0] == 0 and codes[1] != 0
+    assert np.isnan(enc.decode(codes)[0])
+
+
+def test_values_beyond_the_range_saturate_instead_of_wrapping() -> None:
+    enc = Encoding("linear", 0.0, 1.0)
+
+    codes = enc.encode(np.array([-5.0, 0.0, 1.0, 7.0]))
+
+    assert codes.tolist() == [1, 1, 255, 255]
+
+
+def test_light_rain_is_kept_apart_from_dry() -> None:
+    enc = DAILY_RAINFALL.encoding
+
+    dry, drizzle = enc.decode(enc.encode(np.array([0.0, 0.1])))
+
+    assert dry == 0.0
+    assert drizzle == pytest.approx(0.1, abs=0.01)
+
+
+def test_an_encoding_needs_a_range() -> None:
+    with pytest.raises(ValueError):
+        Encoding("linear", 1.0, 1.0)
+
+
+def test_a_grid_stored_north_to_south_is_read_south_to_north() -> None:
+    field = xr.DataArray([[1.0], [2.0]], coords={"lat": [9.0, 8.5], "lon": [38.0]})
+
+    ordered = regular_grid(field, "lat", "lon")
+
+    assert ordered["lat"].values.tolist() == [8.5, 9.0]
+    assert ordered.values[:, 0].tolist() == [2.0, 1.0]
+
+
+def test_an_unevenly_spaced_grid_is_refused() -> None:
+    field = xr.DataArray(np.zeros((3, 1)), coords={"lat": [0.0, 0.25, 1.0], "lon": [38.0]})
+
+    with pytest.raises(IrregularGrid):
+        regular_grid(field, "lat", "lon")
+
+
+def test_raw_forecast_fields_start_the_day_after_issue_and_total_lead_weeks() -> None:
+    season = _season()
+
+    fields = raw_forecast_fields(season)
+
+    daily, weekly = fields.fields
+    assert daily.steps == tuple(range(1, 46))
+    assert weekly.steps == (1, 2, 3, 4)
+    expected = weekly_totals(season["tp"]).transpose("time", "week", "lat", "lon").values
+    np.testing.assert_array_equal(weekly.data.values, expected[:, :, ::-1, :])
+
+
+def test_a_store_reads_back_with_its_descriptors(tmp_path: Path) -> None:
+    for key, data in store_objects(raw_forecast_fields(_season())).items():
+        (tmp_path / key).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / key).write_bytes(data)
+
+    root = zarr.open_group(tmp_path, mode="r")
+
+    assert root.attrs["format"] == "almanac-fields/1"
+    assert root["lat"][:].tolist() == [8.5, 9.0]
+    epoch_days = np.array(_ISSUES, dtype="datetime64[D]").astype(int).tolist()
+    assert root["issue"][:].tolist() == epoch_days
+    tp = root["tp"]
+    assert tp.attrs["step"] == {"unit": "day", "values": list(range(1, 46))}
+    assert tp.attrs["encoding"]["transform"] == "sqrt"
+    assert tp["0"].chunks == (1, 45, 2, 3)
+    # Day 10 of the second issue rains 2 * 10 = 20 mm.
+    assert DAILY_RAINFALL.encoding.decode(tp["0"][1, 9]) == pytest.approx(
+        np.full((2, 3), 20.0), abs=0.5
+    )
+    week4 = WEEKLY_RAINFALL.encoding.decode(root["tp_week/0"][0, 3])
+    assert week4 == pytest.approx(np.full((2, 3), 175.0), abs=2.5)
+
+
+async def _raw_forecast(user_id: str, write=lambda p: _season().to_netcdf(p)) -> str:
+    job_id = insert_job(user_id, {}, job_type="forecast")
+    await publish_output(job_id, "fuxi_season_forecast.nc", write)
+    return job_id
+
+
+def _store_url(job_id: str) -> str:
+    return f"/jobs/{job_id}/maps/v1/raw/fuxi"
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_lists_one_map_store_per_model(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _raw_forecast(user_id)
+
+    resp = await client.get(f"/jobs/{job_id}/maps", headers=as_new_user)
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "sources": [{"model_id": "fuxi", "url": _store_url(job_id), "variables": ["tp", "tp_week"]}]
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_map_store_is_served_and_cacheable_for_good(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _raw_forecast(user_id)
+
+    root = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+    chunk = await client.get(f"{_store_url(job_id)}/tp/0/c/1/0/0/0", headers=as_new_user)
+
+    assert root.status_code == 200
+    assert root.headers["content-type"] == "application/json"
+    assert root.json()["attributes"]["format"] == "almanac-fields/1"
+    assert "immutable" in chunk.headers["cache-control"]
+    codes = np.frombuffer(gzip.decompress(chunk.content), dtype=np.uint8).reshape(45, 2, 3)
+    assert DAILY_RAINFALL.encoding.decode(codes[2]) == pytest.approx(np.full((2, 3), 6.0), abs=0.2)
+
+
+@pytest.mark.asyncio
+async def test_a_map_store_is_built_once_and_kept(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services.storage import get_storage
+
+    builds: list[str] = []
+    build = service.build_raw_store
+    monkeypatch.setattr(service, "build_raw_store", lambda *a: (builds.append(a[0]), build(*a)))
+    job_id = await _raw_forecast(user_id)
+    keys = ["zarr.json", "tp/zarr.json", "lat/zarr.json", "tp/0/zarr.json"]
+
+    first = await asyncio.gather(
+        *(client.get(f"{_store_url(job_id)}/{key}", headers=as_new_user) for key in keys)
+    )
+    get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc").unlink()
+    later = await client.get(f"{_store_url(job_id)}/tp/0/c/0/0/0/0", headers=as_new_user)
+
+    assert [r.status_code for r in first] == [200] * len(keys)
+    assert later.status_code == 200
+    assert builds == [job_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    ["raw/aifs/zarr.json", "raw/fuxi/missing.json", "raw/fuxi/tp/%2E%2E/%2E%2E/x", "raw/fuxi/a//b"],
+)
+async def test_unknown_maps_are_not_found(
+    client, user_id: str, as_new_user: dict[str, str], path: str
+) -> None:
+    job_id = await _raw_forecast(user_id)
+
+    resp = await client.get(f"/jobs/{job_id}/maps/v1/{path}", headers=as_new_user)
+
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_season_file_has_no_map(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _raw_forecast(user_id, write=lambda p: p.write_bytes(b"not netcdf"))
+
+    resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_an_unevenly_spaced_forecast_has_no_map(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    uneven = _season(lats=[8.0, 8.25, 9.0])
+    job_id = await _raw_forecast(user_id, write=lambda p: uneven.to_netcdf(p))
+
+    resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert resp.status_code == 422
+    assert "evenly spaced" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_maps_are_only_for_complete_forecasts(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    benchmark = insert_job(user_id, {}, job_type="benchmark")
+    running = insert_job(user_id, {}, job_type="forecast", status="running")
+
+    assert (await client.get(f"/jobs/{benchmark}/maps", headers=as_new_user)).status_code == 422
+    assert (await client.get(f"/jobs/{running}/maps", headers=as_new_user)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_map_store_is_private_to_the_job_owner(
+    client, user_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "auth_mode", "proxy")
+    monkeypatch.setattr(settings, "admin_subjects", "boss")
+    monkeypatch.setattr(settings, "admin_emails", "")
+    job_id = await _raw_forecast(user_id)
+    stranger = {"X-Forwarded-User": f"pytest-{uuid.uuid4()}"}
+
+    listing = await client.get(f"/jobs/{job_id}/maps", headers=stranger)
+    store = await client.get(f"{_store_url(job_id)}/zarr.json", headers=stranger)
+
+    assert (listing.status_code, store.status_code) == (404, 404)
