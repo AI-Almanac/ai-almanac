@@ -301,7 +301,9 @@ grids past about 50k cells, or a continental onset view.
 ## Recommended order
 
 1. **Now (regional, about 1 day): gzip `/blend-forecast` and add an `ETag`.**
-   This is independent of everything else.
+   Done (2026-12-07): `revalidated_json_response` in `compressed_json.py`
+   gzips it for clients that accept gzip and answers a matching
+   `If-None-Match` with a 304.
 2. **Phase 6a (2–3 weeks), after D6–D8.** This is the most user value per
    week, and it unblocks 6b and 6c. Regional stores pick new variables up with
    no further map work beyond items 5–8.
