@@ -1,5 +1,6 @@
-"""A complete job's map stores: built on first read through the storage layer, then
-served object by object, the same way on local disk and GCS.
+"""A complete job's map stores: built once its outputs are published (or on first
+read, if that build has not run), then served object by object, the same way on
+local disk and GCS.
 
 Keys are ``{job_id}/derived/maps/{MAPS_VERSION}/{source}/{name}/<zarr key>``: a raw
 forecast's stores are named by model, onset stores by forecast view. The root
@@ -11,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import weakref
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import BinaryIO, Literal
 
@@ -34,6 +35,9 @@ OpenFile = Callable[[], BinaryIO | None]
 ReadText = Callable[[], str | None]
 # Runs in a worker thread; returns every object of the store, key -> bytes.
 BuildStore = Callable[[], dict[str, bytes]]
+# Finds how to build a store, or None when the job has no such store. Only awaited
+# when the store has to be built, so a complete store's reads skip the job's outputs.
+FindBuild = Callable[[], Awaitable[BuildStore | None]]
 
 # One build per store per process; concurrent first reads wait for it.
 _builds: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
@@ -47,6 +51,10 @@ class UnreadableForecast(ValueError):
 
 class NoGriddedMap(LookupError):
     """The source's points do not sit on a regular grid, so it has no map store."""
+
+
+class NoMapStore(LookupError):
+    """The job has no output this store would be built from."""
 
 
 @dataclass(frozen=True)
@@ -185,7 +193,8 @@ async def is_ungridded(job_id: str, ref: StoreRef) -> bool:
     return await _exists(job_id, ref.ungridded_marker)
 
 
-async def _ensure_store(job_id: str, ref: StoreRef, build: BuildStore) -> None:
+async def ensure_store(job_id: str, ref: StoreRef, find_build: FindBuild) -> None:
+    """Build the store unless it is complete; one build per store per process."""
     key = f"{job_id}/{ref.prefix}"
     if key in _complete:
         return
@@ -194,13 +203,16 @@ async def _ensure_store(job_id: str, ref: StoreRef, build: BuildStore) -> None:
         if not await _exists(job_id, ref.derived_name(ROOT_MARKER)):
             if await is_ungridded(job_id, ref):
                 raise NoGriddedMap("This forecast's areas are not on a regular grid")
+            build = await find_build()
+            if build is None:
+                raise NoMapStore(f"This job has no {ref.prefix} map")
             await asyncio.to_thread(_write_store, job_id, ref, build)
         _complete.add(key)
 
 
 async def read_store_object(
-    job_id: str, ref: StoreRef, build: BuildStore, key: str
+    job_id: str, ref: StoreRef, find_build: FindBuild, key: str
 ) -> bytes | None:
     """One object of a store, building the store first if it does not exist yet."""
-    await _ensure_store(job_id, ref, build)
+    await ensure_store(job_id, ref, find_build)
     return await asyncio.to_thread(get_storage().read_derived, job_id, ref.derived_name(key))

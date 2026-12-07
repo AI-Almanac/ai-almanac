@@ -40,7 +40,6 @@ from ai_almanac.server.services.blend_forecast import (
     UnsupportedForecastView,
     available_views,
     is_offered,
-    offered_views,
     parse_blend_forecast,
     parse_forecast_view,
 )
@@ -56,6 +55,7 @@ from ai_almanac.server.services.job_submission import (
     row_to_job_out,
 )
 from ai_almanac.server.services.ledger import Attribution
+from ai_almanac.server.services.map_store import job_stores
 from ai_almanac.server.services.registry import (
     load_catalog,
     load_model_registry,
@@ -299,31 +299,21 @@ def _build_blend_forecast(job_id: str, artifact: dict, view: ForecastView) -> by
     return json.dumps(parse_blend_forecast(text, view.columns)).encode() if text else None
 
 
-async def _season_files(job_id: str) -> list[tuple[str, map_store.OpenFile]]:
-    """Each ``(model_id, open_file)`` season file a raw forecast published."""
-    storage = get_storage()
-    return [
-        (model_id, partial(storage.open_result, job_id, a["kind"], a["filename"]))
-        for a in await list_job_artifacts(job_id)
-        if (model_id := season_rainfall.season_model_id(a["filename"]))
-    ]
-
-
 @router.get("/{job_id}/maps", response_model=map_store.MapSourcesOut)
 async def get_map_sources(job_id: str, job: ReadableJob) -> map_store.MapSourcesOut:
     """List a job's map stores: daily and lead-week rainfall per model a raw forecast
     ran, and onset chances per forecast view. Each store is a Zarr v3 group read
     from ``{url}/zarr.json`` and its keys below it."""
     _require_complete(job)
-    filenames = [a["filename"] for a in await list_job_artifacts(job_id)]
+    artifacts = await list_job_artifacts(job_id)
     views = [
         view
-        for view in offered_views(filenames, day_level_enabled=settings.enable_day_level_blend)
+        for view in job_stores.forecast_views(artifacts)
         if not await map_store.is_ungridded(job_id, map_store.onset_store(view))
     ]
     models = [
         model_id
-        for model_id, _ in await _season_files(job_id)
+        for model_id, _ in job_stores.season_files(job_id, artifacts)
         if not await map_store.is_ungridded(job_id, map_store.raw_store(model_id))
     ]
     return map_store.map_sources(job_id, models, views)
@@ -333,16 +323,16 @@ _IMMUTABLE = "private, max-age=31536000, immutable"
 _MAP_NOT_FOUND = HTTPException(status_code=404, detail="Map not found")
 
 
-async def _store_response(
-    job_id: str, ref: map_store.StoreRef, build: map_store.BuildStore, key: str
-) -> Response:
+async def _store_response(job_id: str, ref: map_store.StoreRef, key: str) -> Response:
     """One object of a store, building it on first read. A complete job's store never
     changes, so every object is cacheable for good."""
-    if not map_store.is_store_key(key):
+    if not (map_store.is_store_key(ref.name) and map_store.is_store_key(key)):
         raise _MAP_NOT_FOUND
     try:
-        data = await map_store.read_store_object(job_id, ref, build, key)
-    except map_store.NoGriddedMap as exc:
+        data = await map_store.read_store_object(
+            job_id, ref, partial(job_stores.find_build, job_id, ref), key
+        )
+    except (map_store.NoGriddedMap, map_store.NoMapStore) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (season_rainfall.UnreadableSeasonFile, map_store.UnreadableForecast) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -358,11 +348,7 @@ async def _store_response(
 async def get_raw_map_object(job_id: str, model_id: str, key: str, job: ReadableJob) -> Response:
     """Serve one object of a model's rainfall map store."""
     _require_complete(job)
-    open_file = dict(await _season_files(job_id)).get(model_id)
-    if open_file is None:
-        raise _MAP_NOT_FOUND
-    build = map_store.raw_store_objects(open_file)
-    return await _store_response(job_id, map_store.raw_store(model_id), build, key)
+    return await _store_response(job_id, map_store.raw_store(model_id), key)
 
 
 @router.get(
@@ -373,26 +359,7 @@ async def get_onset_map_object(
 ) -> Response:
     """Serve one object of a forecast view's onset map store."""
     _require_complete(job)
-    artifacts = await list_job_artifacts(job_id)
-    view = next(
-        (
-            view
-            for view in offered_views(
-                (a["filename"] for a in artifacts),
-                day_level_enabled=settings.enable_day_level_blend,
-            )
-            if (view.model, view.resolution) == (model, resolution)
-        ),
-        None,
-    )
-    if view is None:
-        raise _MAP_NOT_FOUND
-    artifact = next(a for a in artifacts if a["filename"] == view.source_filename)
-    read_text = partial(
-        get_storage().read_result_text, job_id, artifact["kind"], artifact["filename"]
-    )
-    build = map_store.onset_store_objects(read_text, view)
-    return await _store_response(job_id, map_store.onset_store(view), build, key)
+    return await _store_response(job_id, map_store.StoreRef("onset", f"{model}/{resolution}"), key)
 
 
 @router.get("/{job_id}/blend-summary")

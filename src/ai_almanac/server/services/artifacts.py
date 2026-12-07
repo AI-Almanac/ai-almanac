@@ -85,7 +85,7 @@ async def index_job_artifacts(job_id: str, claim: str = "artifacts_published_at"
 
 async def publish_pending() -> None:
     """Index artifacts for completed jobs, and for finished day-level blends,
-    that have not been published yet."""
+    that have not been published yet, then start building their maps."""
     async with get_db() as conn:
         pending = [
             (job_id, "artifacts_published_at")
@@ -109,11 +109,16 @@ async def publish_pending() -> None:
                 )
             ).fetchall()
         ]
+    from ai_almanac.server.services.map_store.job_stores import start_building
+
     for job_id, claim in pending:
         try:
-            await index_job_artifacts(job_id, claim)
+            indexed = await index_job_artifacts(job_id, claim)
         except Exception as exc:  # noqa: BLE001 — one bad job must not block others
             logger.warning("artifact indexing failed for job %s: %s", job_id, exc)
+            continue
+        if indexed:
+            start_building(job_id)
 
 
 async def list_job_artifacts(job_id: str) -> list[dict]:

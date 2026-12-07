@@ -17,7 +17,7 @@ import xarray as xr
 import zarr
 
 from ai_almanac.server.services import blend_forecast
-from ai_almanac.server.services.map_store import service
+from ai_almanac.server.services.map_store import job_stores, service
 from ai_almanac.server.services.map_store.encoding import Encoding
 from ai_almanac.server.services.map_store.fields import (
     IrregularGrid,
@@ -217,9 +217,57 @@ async def test_a_map_store_is_built_once_and_kept(
 
 
 @pytest.mark.asyncio
+async def test_a_published_forecast_has_its_map_built_before_it_is_first_opened(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services.artifacts import publish_pending
+    from ai_almanac.server.services.storage import get_storage
+
+    builds: list[str] = []
+    write = service._write_store
+    monkeypatch.setattr(service, "_write_store", lambda *a: (builds.append(a[0]), write(*a)))
+    job_id = insert_job(user_id, {}, job_type="forecast")
+    season_file = get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc")
+    season_file.parent.mkdir(parents=True, exist_ok=True)
+    _season().to_netcdf(season_file)
+
+    await publish_pending()
+    await asyncio.gather(*job_stores._running)
+    built_before_opening = list(builds)
+    season_file.unlink()
+    root = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert built_before_opening == [job_id]
+    assert root.status_code == 200
+    assert builds == [job_id]
+
+
+@pytest.mark.asyncio
+async def test_a_built_map_is_served_without_looking_up_the_jobs_outputs(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_id = await _raw_forecast(user_id)
+    await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    async def no_lookups(_job_id: str) -> list[dict]:
+        raise AssertionError("a built map looked up the job's outputs")
+
+    monkeypatch.setattr(job_stores, "list_job_artifacts", no_lookups)
+    chunk = await client.get(f"{_store_url(job_id)}/tp/0/c/0/0/0/0", headers=as_new_user)
+
+    assert chunk.status_code == 200
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path",
-    ["raw/aifs/zarr.json", "raw/fuxi/missing.json", "raw/fuxi/tp/%2E%2E/%2E%2E/x", "raw/fuxi/a//b"],
+    [
+        "raw/aifs/zarr.json",
+        "raw/fuxi/missing.json",
+        "raw/fuxi/tp/%2E%2E/%2E%2E/x",
+        "raw/fuxi/a//b",
+        "onset/weekly_model/weekly/zarr.json",
+    ],
 )
 async def test_unknown_maps_are_not_found(
     client, user_id: str, as_new_user: dict[str, str], path: str
