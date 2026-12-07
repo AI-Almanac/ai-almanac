@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { exposeHeight } from '$lib/attachments/expose-height';
 	import {
 		downloadWorkspaceArtifact,
 		failureMessage,
@@ -263,7 +264,12 @@
 		     not on show stay in place, unpainted and out of reach. -->
 		{#each kept as entry (entry.key)}
 			{@const onShow = !openSchedule && entry.key === targetKey}
-			<div class="kept-view" class:away={!onShow} inert={!onShow}>
+			<div
+				class="kept-view"
+				class:away={!onShow}
+				inert={!onShow}
+				{@attach exposeHeight('--stage-height')}
+			>
 				{#if entry.kind === 'run'}
 					{@const run = runNamed(entry.runKey)}
 					{#if run}
@@ -359,7 +365,8 @@
 		flex: 1;
 		min-height: 0;
 	}
-	/* Each kept view scrolls on its own, so its place is still there on the way back. */
+	/* Each kept view scrolls on its own, so its place is still there on the way back.
+	   It exposes its height as --stage-height, so a view can fit itself to the visible stage. */
 	.kept-view {
 		position: absolute;
 		inset: 0;

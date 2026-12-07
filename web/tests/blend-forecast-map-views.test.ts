@@ -60,6 +60,12 @@ function serve(availableViews: BlendForecastView[]) {
 	);
 }
 
+/** Drags the issue timeline to the forecast at `index` among its issue dates. */
+async function scrubToIssue(index: number) {
+	const timeline = screen.getByRole('slider', { name: 'Forecast issued' });
+	await fireEvent.input(timeline, { target: { value: String(index) } });
+}
+
 function requestedViews(): BlendForecastView[] {
 	return api.getBlendForecast.mock.calls.map(([, view]) => view);
 }
@@ -126,6 +132,34 @@ describe('BlendForecastMap views', () => {
 		await fireEvent.click(await screen.findByText('Day-level blend'));
 
 		await waitFor(() => expect(requestedViews()).toEqual([ALL_VIEWS[0], ALL_VIEWS[1]]));
+	});
+});
+
+describe('BlendForecastMap control rail header', () => {
+	function serveRegion(dailyView: () => Promise<BlendForecastData>) {
+		api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) =>
+			view.resolution === 'daily'
+				? dailyView()
+				: { ...payload(view, ALL_VIEWS), region_name: 'Southern Ethiopia' }
+		);
+	}
+
+	it('names the region and how recent its data is', async () => {
+		serveRegion(async () => payload(ALL_VIEWS[2], ALL_VIEWS));
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		expect(await screen.findByText('Southern Ethiopia')).toBeTruthy();
+		expect(screen.getByText(/^Data through /)).toBeTruthy();
+	});
+
+	it('keeps the region and issue timeline in place while another view loads', async () => {
+		serveRegion(() => new Promise(() => {}));
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		await fireEvent.click(await screen.findByText('By day'));
+
+		expect(screen.getByText('Southern Ethiopia')).toBeTruthy();
+		expect(screen.getByRole('slider', { name: 'Forecast issued' })).toBeTruthy();
 	});
 });
 
@@ -197,7 +231,7 @@ describe('BlendForecastMap inline map legend', () => {
 		const legend = await screen.findByRole('region', { name: 'Map legend' });
 		expect(within(legend).getByText('Peak onset window passed for all cells')).toBeTruthy();
 
-		await fireEvent.click(screen.getByRole('button', { name: 'May 1' }));
+		await scrubToIssue(0);
 		expect(within(legend).queryByText(/Peak onset window passed/)).toBeNull();
 	});
 
@@ -286,7 +320,7 @@ describe('BlendForecastMap inline map legend', () => {
 		expect(within(legend).getByText('New to 4-week horizon')).toBeTruthy();
 
 		// Scrubbing back to the earliest issue date disables Shift vs prev and falls back to window legend.
-		await fireEvent.click(screen.getByRole('button', { name: 'Jun 1' }));
+		await scrubToIssue(0);
 		expect(shiftBtn.disabled).toBe(true);
 		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
 	});

@@ -118,6 +118,8 @@
 		exportContext?: AreaExportContext;
 	};
 	let { jobId, regionId = null, initialView, exportContext }: Props = $props();
+	// Keeps control ids unique when several maps are mounted on one page.
+	const uid = $props.id();
 
 	const opening: MapInitialView = untrack(() => initialView) ?? {};
 	const basemapChoices = opening.shortBasemapList ? COMMON_BASEMAPS : BASEMAP_STYLES;
@@ -526,8 +528,7 @@
 		for (const child of coordinates) extendBoundsWithCoordinates(bounds, child);
 	}
 
-	// Frame the map on the region's grid points, leaving room for the left rail
-	// and bottom scrubber so no dots hide behind the chrome.
+	// Frame the map on the region's grid points.
 	function fitToData(d: BlendForecastData) {
 		if (!map || !d.points.length) return;
 		const bounds = new maplibregl.LngLatBounds();
@@ -539,7 +540,7 @@
 			for (const pt of d.points) bounds.extend([pt.lon, pt.lat]);
 		}
 		map.fitBounds(bounds, {
-			padding: { top: 48, right: 48, bottom: 80, left: collapsed ? 48 : 240 },
+			padding: 48,
 			maxZoom: 6,
 			duration: 0
 		});
@@ -610,26 +611,41 @@
 		map.setStyle(basemapStyle().url);
 	});
 
-	// Returns a CSS calc() that positions a tick/label along the track,
-	// keeping it inside the 1.4rem insets on each side.
-	function tlLeft(i: number, n: number): string {
-		const frac = n > 1 ? i / (n - 1) : 0.5;
-		return `calc(1.4rem + ${frac} * (100% - 2.8rem))`;
+	// How far along the issue timeline date i sits, from 0 to 1. The track's CSS
+	// turns it into a position under the slider thumb's centre, which a range
+	// input puts at the start when it has a single value.
+	function timelineFraction(i: number, n: number): number {
+		return n > 1 ? Math.max(0, i) / (n - 1) : 0;
 	}
 
-	// Width of the played-so-far fill, from the track's left inset to tick i.
-	function tlWidth(i: number, n: number): string {
-		const frac = n > 1 ? i / (n - 1) : 0;
-		return `calc(${frac} * (100% - 2.8rem))`;
+	interface TimelineTrack {
+		width: number;
+		thumb: number;
+		current: number;
+		count: number;
 	}
 
-	const dataThrough = $derived(data ? latestIssueDate(data.issue_dates) : null);
+	// The issue date under a tap at x on a slider track, or null when the tap
+	// lands on the thumb itself. Touch Safari never jumps on a track tap.
+	function tappedIssueIndex(x: number, track: TimelineTrack): number | null {
+		const travel = Math.max(1, track.width - track.thumb);
+		const thumbCentre = track.thumb / 2 + timelineFraction(track.current, track.count) * travel;
+		if (Math.abs(x - thumbCentre) <= track.thumb / 2) return null;
+		const fraction = Math.min(1, Math.max(0, (x - track.thumb / 2) / travel));
+		return Math.round(fraction * Math.max(0, track.count - 1));
+	}
+
+	// Issue dates and the region belong to the forecast, not to one view, so the
+	// timeline and rail header keep showing them while another view loads.
+	const forecastFacts = $derived(data ?? payloads[viewKey(DEFAULT_BLEND_FORECAST_VIEW)] ?? null);
+
+	const dataThrough = $derived(forecastFacts ? latestIssueDate(forecastFacts.issue_dates) : null);
 	function newestIssueDate(dates: string[]): string {
 		return dates.reduce((newest, date) => (date > newest ? date : newest), dates[0] ?? '');
 	}
 
-	const dateIndex = $derived(data ? data.issue_dates.indexOf(selectedDate) : -1);
-	const dateCount = $derived(data?.issue_dates.length ?? 0);
+	const dateIndex = $derived(forecastFacts ? forecastFacts.issue_dates.indexOf(selectedDate) : -1);
+	const dateCount = $derived(forecastFacts?.issue_dates.length ?? 0);
 	const prevDate = $derived(dateIndex > 0 && data ? data.issue_dates[dateIndex - 1] : null);
 	const effectiveColorMode = $derived<'window' | 'expected' | 'change'>(
 		colorMode === 'change' && !prevDate ? 'window' : colorMode
@@ -1063,6 +1079,7 @@
 		(onsetDisplay.visible && effectiveColorMode !== 'expected') ||
 			offeredFieldLayers.some((l) => layerDisplay[l.overlay.id].visible)
 	);
+	const showWindowPicker = $derived((offersDailyView && onsetDisplay.visible) || windowInUse);
 
 	function syncFieldLayers() {
 		const shown = map;
@@ -1170,15 +1187,32 @@
 		if (nearest && nearest !== untrack(() => selectedDate)) selectedDate = nearest;
 	});
 
-	function selectDate(d: string) {
+	function stopAllPlayback() {
 		stopPlay();
 		stopWindowPlay();
+	}
+
+	function selectDate(d: string) {
+		stopAllPlayback();
 		selectedDate = d;
 	}
 
+	// Any press on the slider stops playback, even one that leaves its value as is.
+	function pressTimeline(e: PointerEvent & { currentTarget: HTMLInputElement }) {
+		stopAllPlayback();
+		const box = e.currentTarget.getBoundingClientRect();
+		const tapped = tappedIssueIndex(e.clientX - box.left, {
+			width: box.width,
+			thumb: box.height,
+			current: dateIndex,
+			count: dateCount
+		});
+		const date = tapped === null ? null : forecastFacts?.issue_dates[tapped];
+		if (date) selectedDate = date;
+	}
+
 	function stepDate(dir: 1 | -1) {
-		stopPlay();
-		stopWindowPlay();
+		stopAllPlayback();
 		if (!data) return;
 		const next = dateIndex + dir;
 		if (next >= 0 && next < data.issue_dates.length) selectedDate = data.issue_dates[next];
@@ -1209,7 +1243,14 @@
 		});
 	}
 
-	const onsetName = $derived(onsetEventName(data?.region_id ?? regionId));
+	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
+	const railTitle = $derived(forecastFacts?.region_name ?? onsetName);
+	const railSubtitles = $derived(
+		[
+			forecastFacts?.region_name ? onsetName : null,
+			dataThrough ? `Data through ${formatIssueDate(dataThrough)}` : null
+		].filter((line) => line !== null)
+	);
 
 	// Plain-language statement of what the colors mean, tied to the current
 	// selection so the reader never has to infer the reference frame.
@@ -1451,15 +1492,15 @@
 {/snippet}
 
 {#snippet shadingControl(id: string)}
-	<div class="setting">
-		<span class="rail-label">Shading</span>
-		<div class="mode-toggle">
+	<div class="setting inline">
+		<span class="setting-label">Shading</span>
+		<div class="segmented">
 			<button
-				class:active={!layerDisplay[id].smooth}
+				aria-pressed={!layerDisplay[id].smooth}
 				onclick={() => (layerDisplay[id].smooth = false)}>Cells</button
 			>
 			<button
-				class:active={layerDisplay[id].smooth}
+				aria-pressed={layerDisplay[id].smooth}
 				onclick={() => (layerDisplay[id].smooth = true)}>Smooth</button
 			>
 		</div>
@@ -1468,38 +1509,36 @@
 
 {#snippet opacityControl(id: string)}
 	{@const percent = Math.round(layerDisplay[id].opacity * 100)}
-	<div class="setting">
-		<label class="rail-label" for="opacity-{id}">Opacity</label>
-		<div class="opacity-row">
-			<input
-				id="opacity-{id}"
-				class="day-slider"
-				type="range"
-				min="0"
-				max="100"
-				step="5"
-				value={percent}
-				aria-valuetext="{percent}%"
-				oninput={(e) => (layerDisplay[id].opacity = Number(e.currentTarget.value) / 100)}
-			/>
-			<span class="opacity-value">{percent}%</span>
-		</div>
+	<div class="setting inline">
+		<label class="setting-label" for="opacity-{uid}-{id}">Opacity</label>
+		<input
+			id="opacity-{uid}-{id}"
+			class="rail-range"
+			type="range"
+			min="0"
+			max="100"
+			step="5"
+			value={percent}
+			aria-valuetext="{percent}%"
+			oninput={(e) => (layerDisplay[id].opacity = Number(e.currentTarget.value) / 100)}
+		/>
+		<span class="opacity-value">{percent}%</span>
 	</div>
 {/snippet}
 
 {#snippet onsetSettings()}
 	{#if offersModelChoice && resolution === 'weekly'}
 		<div class="setting">
-			<span class="rail-label">Blend</span>
-			<div class="mode-toggle">
+			<span class="setting-label">Blend</span>
+			<div class="choice-list">
 				<button
-					class:active={weeklyModel === 'weekly_model'}
+					aria-pressed={weeklyModel === 'weekly_model'}
 					onclick={() => (weeklyModel = 'weekly_model')}
 				>
 					Week-level blend
 				</button>
 				<button
-					class:active={weeklyModel === 'daily_model'}
+					aria-pressed={weeklyModel === 'daily_model'}
 					onclick={() => (weeklyModel = 'daily_model')}
 				>
 					Day-level blend
@@ -1509,19 +1548,19 @@
 	{/if}
 
 	<div class="setting">
-		<span class="rail-label">View</span>
-		<div class="mode-toggle">
-			<button class:active={effectiveColorMode === 'window'} onclick={() => (colorMode = 'window')}>
+		<span class="setting-label">Color by</span>
+		<div class="choice-list">
+			<button aria-pressed={effectiveColorMode === 'window'} onclick={() => (colorMode = 'window')}>
 				By window
 			</button>
 			<button
-				class:active={effectiveColorMode === 'expected'}
+				aria-pressed={effectiveColorMode === 'expected'}
 				onclick={() => (colorMode = 'expected')}
 			>
 				Expected onset
 			</button>
 			<button
-				class:active={effectiveColorMode === 'change'}
+				aria-pressed={effectiveColorMode === 'change'}
 				disabled={!prevDate}
 				title="Select an issue date after the first to see probability shifts"
 				onclick={() => (colorMode = 'change')}
@@ -1532,13 +1571,15 @@
 	</div>
 
 	{#if effectiveColorMode !== 'change'}
-		<div class="setting">
-			<span class="rail-label">Soonest onset color</span>
-			<div class="mode-toggle">
-				<button class:active={soonestColor === 'yellow'} onclick={() => (soonestColor = 'yellow')}>
+		<div class="setting inline">
+			<span class="setting-label">Soonest</span>
+			<div class="segmented">
+				<button aria-pressed={soonestColor === 'yellow'} onclick={() => (soonestColor = 'yellow')}>
+					<span class="colour-dot" style="background: {windowColor(bins, 0, false)}"></span>
 					Yellow
 				</button>
-				<button class:active={soonestColor === 'purple'} onclick={() => (soonestColor = 'purple')}>
+				<button aria-pressed={soonestColor === 'purple'} onclick={() => (soonestColor = 'purple')}>
+					<span class="colour-dot" style="background: {windowColor(bins, 0, true)}"></span>
 					Purple
 				</button>
 			</div>
@@ -1550,8 +1591,8 @@
 	{/if}
 	{@render opacityControl(ONSET_LAYER)}
 
-	<details class="setting layer-legend">
-		<summary class="rail-label">Legend</summary>
+	<details class="layer-legend">
+		<summary>Legend</summary>
 		<p class="legend-caption">{caption}</p>
 		{#if effectiveColorMode === 'change'}
 			<div class="legend-bar" style="background: {deltaGradient()}"></div>
@@ -1619,10 +1660,10 @@
 	{@const id = layer.overlay.id}
 	{@const note = layerDisplay[id].visible ? fieldGapNote(layer) : null}
 	{#if layer.data.sources.length > 1}
-		<div class="setting">
-			<label class="rail-label" for="layer-model-{id}">Model</label>
+		<div class="setting inline">
+			<label class="setting-label" for="layer-model-{uid}-{id}">Model</label>
 			<select
-				id="layer-model-{id}"
+				id="layer-model-{uid}-{id}"
 				class="rail-select"
 				value={layer.data.source?.model_id}
 				onchange={(e) => (layer.data.model = e.currentTarget.value)}
@@ -1640,8 +1681,8 @@
 	{/if}
 	{#if layer.data.drawn}
 		{@const legend = fieldLegend(layer)}
-		<details class="setting layer-legend">
-			<summary class="rail-label">Legend</summary>
+		<details class="layer-legend">
+			<summary>Legend</summary>
 			<p class="legend-caption">{legend.title}</p>
 			<div class="legend-bar" style="background: {legend.gradient}"></div>
 			<div class="legend-labels">
@@ -1652,39 +1693,142 @@
 	{/if}
 {/snippet}
 
-{#snippet windowPlayButton()}
-	<button
-		class="week-btn"
-		class:active={windowPlayback.playing}
-		aria-label={windowPlayback.playing ? 'Pause the onset windows' : 'Play the onset windows'}
-		onclick={toggleWindowPlay}
-	>
-		{windowPlayback.playing ? '❙❙ Pause' : '▶ Play windows'}
-	</button>
+{#snippet windowPicker()}
+	<div class="dock-row window-row" role="group" aria-label="Forecast window">
+		<span class="dock-label">Window</span>
+		{#if offersDailyView}
+			<div class="segmented">
+				<button aria-pressed={resolution === 'weekly'} onclick={() => (resolution = 'weekly')}>
+					By week
+				</button>
+				<button aria-pressed={resolution === 'daily'} onclick={() => (resolution = 'daily')}>
+					By day
+				</button>
+			</div>
+		{/if}
+		{#if windowInUse && view.resolution === 'weekly'}
+			<div class="segmented window-bins">
+				{#each bins.labels as label, i (label)}
+					<button aria-pressed={i === selectedBin} onclick={() => selectBin(i)}>
+						{label}
+					</button>
+				{/each}
+			</div>
+		{:else if windowInUse}
+			<div class="day-picker">
+				<span class="day-readout">{dayBinLabel(selectedBin)}</span>
+				<span class="day-end"
+					>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span
+				>
+				<input
+					class="rail-range"
+					type="range"
+					min="0"
+					max={bins.laterIndex}
+					step="1"
+					value={selectedBin}
+					aria-label="Forecast day"
+					aria-valuetext={dayBinLabel(selectedBin)}
+					oninput={(e) => selectBin(Number(e.currentTarget.value))}
+				/>
+				<span class="day-end">Later</span>
+			</div>
+		{/if}
+		{#if windowInUse}
+			<button
+				class="dock-btn"
+				class:active={windowPlayback.playing}
+				aria-label={windowPlayback.playing ? 'Pause the onset windows' : 'Play the onset windows'}
+				title={windowPlayback.playing ? 'Pause' : 'Play through the windows'}
+				onclick={toggleWindowPlay}
+			>
+				{windowPlayback.playing ? '❙❙' : '▶'}
+			</button>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet issueTimeline()}
+	{@const dates = forecastFacts?.issue_dates ?? []}
+	<div class="dock-row issue-row" role="group" aria-label="Forecast issue date">
+		<div class="issue-controls">
+			<button
+				class="dock-btn"
+				aria-label="Previous forecast"
+				disabled={dateIndex <= 0}
+				onclick={() => stepDate(-1)}>‹</button
+			>
+			<button class="dock-btn play" aria-label={playing ? 'Pause' : 'Play'} onclick={togglePlay}
+				>{playing ? '❙❙' : '▶'}</button
+			>
+			<button
+				class="dock-btn"
+				aria-label="Next forecast"
+				disabled={dateIndex >= dateCount - 1}
+				onclick={() => stepDate(1)}>›</button
+			>
+		</div>
+		<div class="issue-date">
+			<span class="dock-label">Issued</span>
+			<span class="issue-date-value">{selectedDate ? fmtDate(selectedDate) : '—'}</span>
+		</div>
+		<div class="timeline" style="--played: {timelineFraction(dateIndex, dateCount)}">
+			<div class="timeline-rail" aria-hidden="true">
+				<div class="timeline-played"></div>
+				{#each dates as d, i (d)}
+					<span
+						class="timeline-tick"
+						class:played={i <= dateIndex}
+						style="--at: {timelineFraction(i, dateCount)}"
+					></span>
+				{/each}
+			</div>
+			<input
+				class="timeline-slider"
+				type="range"
+				min="0"
+				max={Math.max(0, dateCount - 1)}
+				step="1"
+				value={Math.max(0, dateIndex)}
+				aria-label="Forecast issued"
+				onpointerdown={pressTimeline}
+				aria-valuetext={selectedDate ? fmtDate(selectedDate) : undefined}
+				oninput={(e) => selectDate(dates[Number(e.currentTarget.value)])}
+			/>
+			<div class="timeline-months" aria-hidden="true">
+				{#each monthMarkers(dates) as m (m.label)}
+					<span style="--at: {timelineFraction(m.i, dateCount)}">{m.label}</span>
+				{/each}
+			</div>
+		</div>
+	</div>
 {/snippet}
 
 <div class="blend-map-wrap" class:fullscreen>
-	<aside class="control-rail" class:collapsed data-tour="forecast-controls">
-		<div class="rail-top">
-			<div class="rail-header">
-				<span class="rail-title">{onsetName}</span>
-				<button class="rail-collapse" aria-label="Hide controls" onclick={() => (collapsed = true)}>
-					«
-				</button>
+	<aside class="control-rail" class:collapsed inert={collapsed} data-tour="forecast-controls">
+		<header class="rail-header">
+			<div class="rail-heading">
+				<span class="rail-title">{railTitle}</span>
+				{#each railSubtitles as line (line)}<span class="rail-subtitle">{line}</span>{/each}
 			</div>
-			{#if data?.onset_definition}
-				<p class="rail-def">
-					{#if data.region_name}<span class="rail-def-region">{data.region_name}</span>{/if}
-					{data.onset_definition}
-				</p>
-			{/if}
-			{#if dataThrough}
-				<p class="rail-def">Data through {formatIssueDate(dataThrough)}</p>
-			{/if}
-		</div>
+			<button
+				class="icon-btn"
+				aria-label="Hide controls"
+				title="Hide controls"
+				onclick={() => (collapsed = true)}
+			>
+				«
+			</button>
+		</header>
+		{#if forecastFacts?.onset_definition}
+			<details class="rail-about">
+				<summary>How onset is defined</summary>
+				<p>{forecastFacts.onset_definition}</p>
+			</details>
+		{/if}
 
-		<div class="rail-group">
-			<span class="rail-label">Layers</span>
+		<section class="rail-section">
+			<h3 class="section-title">Layers</h3>
 			<MapLayerList
 				layers={layerRows}
 				open={openLayer}
@@ -1692,78 +1836,32 @@
 				onOpen={(id) => (openLayer = id)}
 				settings={layerSettings}
 			/>
-		</div>
+		</section>
 
-		{#if (offersDailyView && onsetDisplay.visible) || windowInUse}
-			<div class="rail-group">
-				<span class="rail-label">Forecast window</span>
-				{#if offersDailyView}
-					<div class="mode-toggle">
-						<button class:active={resolution === 'weekly'} onclick={() => (resolution = 'weekly')}>
-							By week
-						</button>
-						<button class:active={resolution === 'daily'} onclick={() => (resolution = 'daily')}>
-							By day
-						</button>
-					</div>
-				{/if}
-				{#if windowInUse && view.resolution === 'weekly'}
-					<div class="week-buttons">
-						{#each bins.labels as label, i (label)}
+		<section class="rail-section">
+			<h3 class="section-title">Map</h3>
+			<div class="setting inline">
+				<label class="setting-label" for="basemap-{uid}">Base map</label>
+				<select id="basemap-{uid}" class="rail-select" bind:value={selectedBasemap}>
+					{#each basemapChoices as style (style.id)}
+						<option value={style.id}>{style.label}</option>
+					{/each}
+				</select>
+			</div>
+			{#if regionId}
+				<div class="setting inline">
+					<span class="setting-label">Borders</span>
+					<div class="segmented">
+						{#each boundaryLevels as level (level)}
 							<button
-								class="week-btn"
-								class:active={i === selectedBin}
-								onclick={() => selectBin(i)}
+								aria-pressed={boundaries.visibleLevels.has(level)}
+								disabled={boundaries.loading.has(level)}
+								onclick={() => boundaries.toggle(level)}
 							>
-								{label}
+								{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
 							</button>
 						{/each}
-						{@render windowPlayButton()}
 					</div>
-				{:else if windowInUse}
-					<span class="day-readout">{dayBinLabel(selectedBin)}</span>
-					<input
-						class="day-slider"
-						type="range"
-						min="0"
-						max={bins.laterIndex}
-						step="1"
-						value={selectedBin}
-						aria-label="Forecast day"
-						aria-valuetext={dayBinLabel(selectedBin)}
-						oninput={(e) => selectBin(Number(e.currentTarget.value))}
-					/>
-					<div class="day-slider-ends">
-						<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
-						<span>Later</span>
-					</div>
-					{@render windowPlayButton()}
-				{/if}
-			</div>
-		{/if}
-
-		<div class="rail-group">
-			<span class="rail-label" id="basemap-label">Base map</span>
-			<select class="rail-select" aria-labelledby="basemap-label" bind:value={selectedBasemap}>
-				{#each basemapChoices as style (style.id)}
-					<option value={style.id}>{style.label}</option>
-				{/each}
-			</select>
-		</div>
-
-		{#if regionId}
-			<div class="rail-group">
-				<span class="rail-label">Admin boundaries</span>
-				<div class="mode-toggle">
-					{#each boundaryLevels as level (level)}
-						<button
-							class:active={boundaries.visibleLevels.has(level)}
-							disabled={boundaries.loading.has(level)}
-							onclick={() => boundaries.toggle(level)}
-						>
-							{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
-						</button>
-					{/each}
 				</div>
 				{#each boundaryLevels as level (level)}
 					{#if boundaries.errors[level]}
@@ -1775,11 +1873,12 @@
 						Boundaries: geoBoundaries ({boundaries.visibleLayers.map((l) => l.label).join('; ')})
 					</p>
 				{/if}
-			</div>
-		{/if}
+			{/if}
+		</section>
 
-		<div class="rail-group">
-			<div class="map-export-actions">
+		<footer class="rail-footer">
+			<h3 class="section-title">Download</h3>
+			<div class="export-actions">
 				{#if exportContext}
 					<MapExportButton
 						map={() => map}
@@ -1789,7 +1888,7 @@
 				{/if}
 				<button
 					type="button"
-					class="csv-export-btn"
+					class="export-btn"
 					disabled={!data || !selectedDate}
 					title="Download forecast briefing table as CSV"
 					onclick={exportCsv}
@@ -1798,7 +1897,7 @@
 				</button>
 				<button
 					type="button"
-					class="csv-export-btn"
+					class="export-btn"
 					disabled={!data || !selectedDate || !mapReady || packingBriefing}
 					title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
 					onclick={exportBriefingPack}
@@ -1809,224 +1908,190 @@
 			{#if briefingError}
 				<p class="briefing-error" role="alert">{briefingError}</p>
 			{/if}
-		</div>
+		</footer>
 	</aside>
 
 	<div class="map-area" data-tour="forecast-map">
-		{#if collapsed}
-			<button class="rail-reopen" aria-label="Show controls" onclick={() => (collapsed = false)}>
-				»
-			</button>
-		{/if}
-		<button
-			class="fullscreen-btn"
-			aria-label={fullscreen ? 'Exit full screen' : 'View full screen'}
-			title={fullscreen ? 'Exit full screen' : 'View full screen'}
-			onclick={() => (fullscreen = !fullscreen)}
-		>
-			{fullscreen ? '⤡' : '⤢'}
-		</button>
-		<div class="map-host" bind:this={mapHost}></div>
-
-		{#if data && data.points.length > 0 && selectedDate && (onsetDisplay.visible || fieldLegends.length > 0)}
-			<div
-				class="map-legend"
-				class:dark={isDark}
-				class:rail-collapsed={collapsed}
-				role="region"
-				aria-label="Map legend"
+		<div class="map-stage">
+			{#if collapsed}
+				<button
+					class="icon-btn rail-reopen"
+					aria-label="Show controls"
+					title="Show controls"
+					onclick={() => (collapsed = false)}
+				>
+					»
+				</button>
+			{/if}
+			<button
+				class="fullscreen-btn"
+				aria-label={fullscreen ? 'Exit full screen' : 'View full screen'}
+				title={fullscreen ? 'Exit full screen' : 'View full screen'}
+				onclick={() => (fullscreen = !fullscreen)}
 			>
-				{#if onsetDisplay.visible}
-					<div class="map-legend-row">
-						<span class="map-legend-title">{inlineLegendTitle}</span>
-						{#if effectiveColorMode === 'change'}
-							<div class="map-legend-ramp">
-								<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
-								<div class="map-legend-bar-wrap">
-									<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
-									<span class="map-legend-mid">0%</span>
+				{fullscreen ? '⤡' : '⤢'}
+			</button>
+			<div class="map-host" bind:this={mapHost}></div>
+			{#if data && data.points.length > 0 && selectedDate && (onsetDisplay.visible || fieldLegends.length > 0)}
+				<div
+					class="map-legend"
+					class:dark={isDark}
+					class:rail-collapsed={collapsed}
+					role="region"
+					aria-label="Map legend"
+				>
+					{#if onsetDisplay.visible}
+						<div class="map-legend-row">
+							<span class="map-legend-title">{inlineLegendTitle}</span>
+							{#if effectiveColorMode === 'change'}
+								<div class="map-legend-ramp">
+									<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
+									<div class="map-legend-bar-wrap">
+										<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
+										<span class="map-legend-mid">0%</span>
+									</div>
+									<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
 								</div>
-								<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
-							</div>
-						{:else if effectiveColorMode === 'window'}
-							<div class="map-legend-ramp">
-								<span class="map-legend-end">0%</span>
-								<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
-								<span class="map-legend-end">{fmtProb(scaleMax)}</span>
-							</div>
-						{:else}
-							<div class="map-legend-ramp">
-								<span class="map-legend-end">Soonest</span>
-								<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
-								<span class="map-legend-end">Later</span>
+							{:else if effectiveColorMode === 'window'}
+								<div class="map-legend-ramp">
+									<span class="map-legend-end">0%</span>
+									<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
+									<span class="map-legend-end">{fmtProb(scaleMax)}</span>
+								</div>
+							{:else}
+								<div class="map-legend-ramp">
+									<span class="map-legend-end">Soonest</span>
+									<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
+									<span class="map-legend-end">Later</span>
+								</div>
+							{/if}
+						</div>
+						{#if effectiveColorMode === 'change' && hasNewToHorizon}
+							<div class="map-legend-passed">
+								<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
+								<span>{noDeltaLabel}</span>
 							</div>
 						{/if}
-					</div>
-					{#if effectiveColorMode === 'change' && hasNewToHorizon}
-						<div class="map-legend-passed">
-							<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
-							<span>{noDeltaLabel}</span>
-						</div>
-					{/if}
-					{#if passedLegendLabel}
-						<div class="map-legend-passed">
-							<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
-							<span>{passedLegendLabel}</span>
-						</div>
-					{/if}
-				{/if}
-				{#each fieldLegends as legend (legend.id)}
-					<div class="map-legend-row">
-						<span class="map-legend-title">{legend.title}</span>
-						<div class="map-legend-ramp">
-							<span class="map-legend-end">{legend.low}</span>
-							<div class="map-legend-bar" style="background: {legend.gradient}"></div>
-							<span class="map-legend-end">{legend.high}</span>
-						</div>
-					</div>
-				{/each}
-			</div>
-		{/if}
-
-		{#if selectedCell && data}
-			<CellInspector
-				point={selectedCell}
-				{bins}
-				issueDates={data.issue_dates}
-				{onsetName}
-				{selectedDate}
-				{soonestColor}
-				onClose={() => (selectedCellKey = null)}
-			/>
-		{/if}
-
-		{#if loading}
-			<div class="overlay muted">Loading blend forecast…</div>
-		{:else if error}
-			<div class="overlay error">{error}</div>
-		{:else if !data?.points.length}
-			<div class="overlay muted">No blend forecast data for this job.</div>
-		{/if}
-
-		{#if boundaryError && data && usesAdm3Polygons(data)}
-			<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
-		{/if}
-
-		{#if tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
-			<MapTooltip x={tooltipX} y={tooltipY} coords={formatLatLon(tooltipLat, tooltipLon)}>
-				{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
-					{@const probs = tooltipProbs}
-					{@const peak = argmax(probs)}
-					{@const top = Math.max(0.01, probs[peak] ?? 0)}
-					<span class="tt-caption">{onsetName} timing</span>
-					<div class="tt-days">
-						{#each bins.labels as label, i (label)}
-							<div
-								class="tt-day"
-								class:active={effectiveColorMode !== 'expected' && i === selectedBin}
-								class:later={i === bins.laterIndex}
-								title="{dayBinLabel(i)}: {fmtProb(probs[i] ?? 0)}"
-							>
-								<div
-									class="tt-bar-fill"
-									style="height: {Math.max(
-										3,
-										((probs[i] ?? 0) / top) * 100
-									)}%; background: {windowColor(bins, i, reversed)}"
-								></div>
+						{#if passedLegendLabel}
+							<div class="map-legend-passed">
+								<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+								<span>{passedLegendLabel}</span>
 							</div>
-						{/each}
-					</div>
-					<span class="tt-summary"
-						>Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}</span
-					>
-					{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
-						<span class="tt-summary">
-							{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}
-						</span>
+						{/if}
 					{/if}
-				{:else if onsetDisplay.visible && tooltipProbs}
-					<span class="tt-caption">{onsetName} timing</span>
-					<div class="tt-spark">
-						{#each bins.labels as label, i (label)}
-							<div
-								class="tt-col"
-								class:active={effectiveColorMode !== 'expected' && i === selectedBin}
-							>
-								<div class="tt-bar-track">
+					{#each fieldLegends as legend (legend.id)}
+						<div class="map-legend-row">
+							<span class="map-legend-title">{legend.title}</span>
+							<div class="map-legend-ramp">
+								<span class="map-legend-end">{legend.low}</span>
+								<div class="map-legend-bar" style="background: {legend.gradient}"></div>
+								<span class="map-legend-end">{legend.high}</span>
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+
+			{#if selectedCell && data}
+				<CellInspector
+					point={selectedCell}
+					{bins}
+					issueDates={data.issue_dates}
+					{onsetName}
+					{selectedDate}
+					{soonestColor}
+					onClose={() => (selectedCellKey = null)}
+				/>
+			{/if}
+
+			{#if loading}
+				<div class="overlay muted">Loading blend forecast…</div>
+			{:else if error}
+				<div class="overlay error">{error}</div>
+			{:else if !data?.points.length}
+				<div class="overlay muted">No blend forecast data for this job.</div>
+			{/if}
+
+			{#if boundaryError && data && usesAdm3Polygons(data)}
+				<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
+			{/if}
+
+			{#if tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
+				<MapTooltip x={tooltipX} y={tooltipY} coords={formatLatLon(tooltipLat, tooltipLon)}>
+					{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
+						{@const probs = tooltipProbs}
+						{@const peak = argmax(probs)}
+						{@const top = Math.max(0.01, probs[peak] ?? 0)}
+						<span class="tt-caption">{onsetName} timing</span>
+						<div class="tt-days">
+							{#each bins.labels as label, i (label)}
+								<div
+									class="tt-day"
+									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
+									class:later={i === bins.laterIndex}
+									title="{dayBinLabel(i)}: {fmtProb(probs[i] ?? 0)}"
+								>
 									<div
 										class="tt-bar-fill"
 										style="height: {Math.max(
 											3,
-											(tooltipProbs[i] ?? 0) * 100
+											((probs[i] ?? 0) / top) * 100
 										)}%; background: {windowColor(bins, i, reversed)}"
 									></div>
 								</div>
-								<span class="tt-val">{fmtProb(tooltipProbs[i] ?? 0)}</span>
-								<span class="tt-lbl">{label}</span>
-							</div>
-						{/each}
-					</div>
-				{/if}
-				{#each tooltipReadings as reading (reading.id)}
-					<span class="tt-summary">{reading.text}</span>
-				{/each}
-				{#if onsetDisplay.visible && tooltipShift && prevDate}
-					<span class="tt-shift">
-						{#if tooltipShift.delta === null}
-							{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
-						{:else}
-							Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
+							{/each}
+						</div>
+						<span class="tt-summary"
+							>Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}</span
+						>
+						{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
+							<span class="tt-summary">
+								{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}
+							</span>
 						{/if}
-					</span>
-				{/if}
-			</MapTooltip>
-		{/if}
+					{:else if onsetDisplay.visible && tooltipProbs}
+						<span class="tt-caption">{onsetName} timing</span>
+						<div class="tt-spark">
+							{#each bins.labels as label, i (label)}
+								<div
+									class="tt-col"
+									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
+								>
+									<div class="tt-bar-track">
+										<div
+											class="tt-bar-fill"
+											style="height: {Math.max(
+												3,
+												(tooltipProbs[i] ?? 0) * 100
+											)}%; background: {windowColor(bins, i, reversed)}"
+										></div>
+									</div>
+									<span class="tt-val">{fmtProb(tooltipProbs[i] ?? 0)}</span>
+									<span class="tt-lbl">{label}</span>
+								</div>
+							{/each}
+						</div>
+					{/if}
+					{#each tooltipReadings as reading (reading.id)}
+						<span class="tt-summary">{reading.text}</span>
+					{/each}
+					{#if onsetDisplay.visible && tooltipShift && prevDate}
+						<span class="tt-shift">
+							{#if tooltipShift.delta === null}
+								{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
+							{:else}
+								Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
+							{/if}
+						</span>
+					{/if}
+				</MapTooltip>
+			{/if}
+		</div>
 
-		{#if dateCount > 0}
-			<div class="scrubber">
-				<div class="scrub-controls">
-					<button
-						class="scrub-btn"
-						aria-label="Previous forecast"
-						disabled={dateIndex <= 0}
-						onclick={() => stepDate(-1)}>‹</button
-					>
-					<button
-						class="scrub-btn play"
-						aria-label={playing ? 'Pause' : 'Play'}
-						onclick={togglePlay}>{playing ? '❙❙' : '▶'}</button
-					>
-					<button
-						class="scrub-btn"
-						aria-label="Next forecast"
-						disabled={dateIndex >= dateCount - 1}
-						onclick={() => stepDate(1)}>›</button
-					>
-				</div>
-				<div class="scrub-meta">
-					<span class="scrub-label">Forecast issued</span>
-					<span class="scrub-date">{selectedDate ? fmtDate(selectedDate) : '—'}</span>
-				</div>
-				<div class="scrub-track">
-					<div class="tl-track"></div>
-					<div
-						class="tl-progress"
-						style="width: {tlWidth(Math.max(0, dateIndex), dateCount)}"
-					></div>
-					{#each monthMarkers(data?.issue_dates ?? []) as m (m.label)}
-						<span class="tl-month" style="left: {tlLeft(m.i, dateCount)}">{m.label}</span>
-					{/each}
-					{#each data?.issue_dates ?? [] as d, i (d)}
-						<button
-							class="tl-tick"
-							class:active={d === selectedDate}
-							style="left: {tlLeft(i, dateCount)}"
-							aria-label={fmtDate(d)}
-							onclick={() => selectDate(d)}
-						></button>
-					{/each}
-				</div>
+		{#if dateCount > 0 || showWindowPicker}
+			<div class="time-dock">
+				{#if dateCount > 0}{@render issueTimeline()}{/if}
+				{#if showWindowPicker}{@render windowPicker()}{/if}
 			</div>
 		{/if}
 	</div>
@@ -2040,16 +2105,25 @@
 		background: var(--color-bg);
 	}
 
-	.map-area {
-		position: relative;
-		flex: 1;
-		min-width: 0;
-	}
-
 	.blend-map-wrap.fullscreen {
 		position: fixed;
 		inset: 0;
 		z-index: 1000;
+	}
+
+	.map-area {
+		container: map-area / inline-size;
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+	}
+
+	/* On short hosts the map keeps a floor and the dock scrolls instead. */
+	.map-stage {
+		position: relative;
+		flex: 1;
+		min-height: min(12rem, 55%);
 	}
 
 	.fullscreen-btn {
@@ -2078,178 +2152,621 @@
 		color: #111;
 	}
 
-	/* Keep the map credit above the date scrubber, which spans the bottom edge. */
-	.map-area:has(.scrubber) :global(.maplibregl-ctrl-bottom-right) {
-		bottom: 3.4rem;
+	/* ---- Controls shared by the rail and the time dock ----------------------- */
+
+	.segmented {
+		display: flex;
+		gap: 0.125rem;
+		min-width: 0;
+		padding: 0.125rem;
+		border-radius: 0.45rem;
+		background: var(--color-surface-muted);
 	}
 
-	.scrubber {
-		position: absolute;
-		bottom: 0;
-		left: 0;
-		right: 0;
-		z-index: 2;
-		display: flex;
+	.segmented button,
+	.choice-list button {
 		align-items: center;
-		gap: 0.9rem;
-		height: 3.4rem;
-		padding: 0 1rem;
-		background: rgba(255, 255, 255, 0.9);
-		backdrop-filter: blur(8px);
-		border-top: 1px solid rgba(0, 0, 0, 0.08);
-		pointer-events: auto;
+		border: none;
+		border-radius: 0.32rem;
+		background: transparent;
+		color: var(--color-text-muted);
+		font: inherit;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		cursor: pointer;
+		transition:
+			background 0.12s,
+			color 0.12s,
+			box-shadow 0.12s;
 	}
 
-	.scrub-controls {
-		display: flex;
-		align-items: center;
-		gap: 0.3rem;
+	.segmented button:hover:not(:disabled, [aria-pressed='true']),
+	.choice-list button:hover:not(:disabled, [aria-pressed='true']) {
+		color: var(--color-text);
+	}
+
+	.segmented button {
+		display: inline-flex;
+		flex: 1 0 auto;
+		justify-content: center;
+		gap: var(--space-1);
+		padding: 0.25rem var(--space-2);
+		white-space: nowrap;
+	}
+
+	.segmented button[aria-pressed='true'] {
+		background: var(--color-surface-raised);
+		color: var(--color-accent);
+		box-shadow: 0 1px 2px rgba(31, 26, 18, 0.16);
+	}
+
+	.segmented button:disabled,
+	.choice-list button:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.segmented button:focus-visible,
+	.choice-list button:focus-visible,
+	.icon-btn:focus-visible,
+	.dock-btn:focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 1px;
+	}
+
+	.colour-dot {
 		flex: none;
+		width: 0.55rem;
+		height: 0.55rem;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
 	}
 
-	.scrub-btn {
-		width: 1.9rem;
-		height: 1.9rem;
+	.rail-range {
+		width: 100%;
+		margin: 0;
+		accent-color: var(--color-accent);
+		cursor: pointer;
+	}
+
+	.rail-select,
+	.export-btn {
+		padding: 0.25rem var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		background: var(--color-surface-raised);
+		color: var(--color-text);
+		font: inherit;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.rail-select {
+		width: 100%;
+	}
+
+	.rail-select:hover,
+	.export-btn:hover:not(:disabled) {
+		border-color: var(--color-text-dim);
+	}
+
+	.export-btn:disabled {
+		cursor: default;
+		opacity: 0.55;
+	}
+
+	.rail-select option {
+		color: #111;
+	}
+
+	.icon-btn,
+	.dock-btn {
+		flex: none;
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		width: 1.75rem;
+		height: 1.75rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
-		background: #fff;
-		color: #444;
-		font-size: 0.9rem;
+		background: var(--color-surface-raised);
+		color: var(--color-text-muted);
+		font-size: 0.85rem;
 		line-height: 1;
 		cursor: pointer;
 		transition:
 			background 0.12s,
 			border-color 0.12s,
-			opacity 0.12s;
+			color 0.12s;
 	}
 
-	.scrub-btn:hover:not(:disabled) {
-		background: var(--color-surface-muted);
+	.icon-btn:hover,
+	.dock-btn:hover:not(:disabled) {
+		color: var(--color-text);
 		border-color: var(--color-text-dim);
-		color: #111;
 	}
 
-	.scrub-btn:disabled {
-		opacity: 0.3;
+	/* ---- Control rail -------------------------------------------------------- */
+
+	.control-rail {
+		--rail-width: 16rem;
+		flex: none;
+		width: var(--rail-width);
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		padding: var(--space-3) var(--space-3) 0;
+		background: var(--color-surface);
+		border-right: 1px solid var(--color-border);
+		overflow-x: hidden;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		transition:
+			width 0.22s ease,
+			padding 0.22s ease;
+	}
+
+	/* Fixed content width, so nothing reflows while the rail slides shut. */
+	.control-rail > :global(*) {
+		min-width: calc(var(--rail-width) - 2 * var(--space-3));
+	}
+
+	.control-rail.collapsed {
+		width: 0;
+		padding-left: 0;
+		padding-right: 0;
+		border-right-width: 0;
+	}
+
+	.rail-header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+
+	.rail-heading {
+		display: flex;
+		flex-direction: column;
+		gap: 0.1rem;
+		min-width: 0;
+	}
+
+	.rail-title {
+		font-family: var(--font-display);
+		font-size: var(--text-size-lead);
+		font-weight: 700;
+		line-height: 1.25;
+		color: var(--color-text);
+	}
+
+	.rail-subtitle {
+		font-size: var(--text-size-caption);
+		line-height: 1.35;
+		color: var(--color-text-muted);
+	}
+
+	.rail-about {
+		margin-top: calc(-1 * var(--space-2));
+		font-size: var(--text-size-caption);
+		line-height: 1.45;
+		color: var(--color-text-muted);
+	}
+
+	.rail-about summary,
+	.layer-legend summary {
+		width: fit-content;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		color: var(--color-accent);
+		cursor: pointer;
+	}
+
+	.rail-about p {
+		margin: var(--space-1) 0 0;
+	}
+
+	.rail-section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.section-title {
+		margin: 0;
+		font-size: var(--text-size-caption);
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--color-text-dim);
+	}
+
+	.setting {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.setting.inline {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.setting.inline > :not(.setting-label, .opacity-value) {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.setting-label {
+		flex: none;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		color: var(--color-text-muted);
+	}
+
+	.setting.inline .setting-label {
+		width: 4rem;
+	}
+
+	.opacity-value {
+		flex: none;
+		min-width: 2.4rem;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+		color: var(--color-text-muted);
+	}
+
+	.choice-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.0625rem;
+	}
+
+	.choice-list button {
+		display: flex;
+		gap: var(--space-2);
+		padding: 0.3rem var(--space-2);
+		text-align: left;
+	}
+
+	.choice-list button::before {
+		content: '';
+		flex: none;
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1.5px var(--color-text-dim);
+	}
+
+	.choice-list button:hover:not(:disabled, [aria-pressed='true']) {
+		background: var(--color-surface-muted);
+	}
+
+	.choice-list button[aria-pressed='true'] {
+		background: var(--color-accent-light);
+		color: var(--color-accent);
+	}
+
+	.choice-list button[aria-pressed='true']::before {
+		background: var(--color-accent);
+		box-shadow: none;
+	}
+
+	.layer-legend[open] summary {
+		margin-bottom: var(--space-2);
+	}
+
+	.rail-footer {
+		position: sticky;
+		bottom: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin-top: auto;
+		padding: var(--space-3) 0;
+		border-top: 1px solid var(--color-border-subtle);
+		background: var(--color-surface);
+	}
+
+	.export-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+
+	.briefing-error {
+		margin: 0;
+		font-size: var(--text-size-caption);
+		line-height: 1.4;
+		color: var(--color-danger);
+	}
+
+	.rail-reopen {
+		position: absolute;
+		top: 0.7rem;
+		left: 0.75rem;
+		z-index: 3;
+		width: 1.9rem;
+		height: 1.9rem;
+		background: rgba(255, 255, 255, 0.92);
+		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+	}
+
+	/* ---- Time dock: when the forecast was issued, and which window it shows ---- */
+
+	/* Narrow maps stack the issue timeline above the window picker; wide ones
+	   set them side by side. */
+	.time-dock {
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border-top: 1px solid var(--color-border);
+		background: var(--color-surface);
+	}
+
+	.dock-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+
+	.dock-label {
+		flex: none;
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		color: var(--color-text-dim);
+	}
+
+	.dock-btn:disabled {
+		opacity: 0.35;
 		cursor: not-allowed;
 	}
 
-	.scrub-btn.play {
+	.dock-btn.play,
+	.dock-btn.active {
 		background: var(--color-accent);
 		border-color: var(--color-accent);
 		color: #fff;
 		font-size: 0.7rem;
 	}
 
-	.scrub-btn.play:hover:not(:disabled) {
+	.dock-btn.play:hover:not(:disabled),
+	.dock-btn.active:hover {
 		background: var(--color-accent-hover);
 		border-color: var(--color-accent-hover);
+		color: #fff;
 	}
 
-	.scrub-meta {
+	.window-row {
+		flex-wrap: wrap;
+	}
+
+	.window-row .segmented {
 		flex: none;
+	}
+
+	.window-row .window-bins {
+		flex: 1 1 12rem;
+		flex-wrap: wrap;
+	}
+
+	.day-picker {
 		display: flex;
-		flex-direction: column;
-		line-height: 1.15;
-		min-width: 4.5rem;
+		flex: 1 1 12rem;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
 	}
 
-	.scrub-label {
-		font-size: 0.56rem;
+	.day-readout {
+		flex: none;
+		min-width: 7.5rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
-	}
-
-	.scrub-date {
-		font-size: 0.95rem;
-		font-weight: 800;
-		color: var(--color-text);
 		font-variant-numeric: tabular-nums;
+		color: var(--color-text);
 	}
 
-	.scrub-track {
-		position: relative;
-		flex: 1;
-		height: 100%;
-	}
-
-	.tl-track {
-		position: absolute;
-		left: 1.4rem;
-		right: 1.4rem;
-		top: 1.35rem;
-		height: 1px;
-		background: rgba(0, 0, 0, 0.12);
-		pointer-events: none;
-	}
-
-	.tl-progress {
-		position: absolute;
-		left: 1.4rem;
-		top: 1.35rem;
-		height: 2px;
-		transform: translateY(-50%);
-		background: var(--color-accent);
-		border-radius: 999px;
-		pointer-events: none;
-	}
-
-	.tl-month {
-		position: absolute;
-		top: 2rem;
-		transform: translateX(-50%);
-		font-size: 0.6rem;
-		font-weight: 700;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
+	.day-end {
+		flex: none;
+		font-size: var(--text-size-caption);
 		color: var(--color-text-dim);
-		pointer-events: none;
+	}
+
+	/* On a narrow map the timeline wraps onto a full line of its own. */
+	.issue-row {
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.issue-controls {
+		display: flex;
+		flex: none;
+		gap: var(--space-1);
+	}
+
+	.issue-date {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		min-width: 3.75rem;
+		line-height: 1.15;
+	}
+
+	.issue-date-value {
+		font-size: var(--text-size-body);
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-text);
 		white-space: nowrap;
 	}
 
-	.tl-tick {
+	/* A native range input carries the scrubbing (drag, click, keys); the rail,
+	   ticks, and month labels under it are drawn in step with its thumb. */
+	.timeline {
+		--thumb: 1rem;
+		--rail-top: 0.6rem;
+		--rail-height: 0.25rem;
+		container: timeline / inline-size;
+		position: relative;
+		flex: 1 1 10rem;
+		min-width: 6rem;
+		height: 2.1rem;
+	}
+
+	.timeline-rail,
+	.timeline-months {
 		position: absolute;
-		top: 1.35rem;
-		width: 1.5rem;
-		height: 1.5rem;
-		transform: translate(-50%, -50%);
-		background: transparent;
-		border: none;
-		padding: 0;
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
+		left: calc(var(--thumb) / 2);
+		right: calc(var(--thumb) / 2);
+		pointer-events: none;
 	}
 
-	.tl-tick::after {
-		content: '';
-		width: 0.4rem;
-		height: 0.4rem;
-		border-radius: 50%;
-		background: rgba(0, 0, 0, 0.18);
-		border: 1px solid rgba(0, 0, 0, 0.12);
-		transition:
-			background 0.1s,
-			transform 0.1s;
+	.timeline-rail {
+		top: var(--rail-top);
+		height: var(--rail-height);
+		border-radius: 999px;
+		background: var(--color-surface-muted);
 	}
 
-	.tl-tick:hover::after {
-		background: rgba(0, 0, 0, 0.4);
-		transform: scale(1.5);
-	}
-
-	.tl-tick.active::after {
-		width: 0.7rem;
-		height: 0.7rem;
+	.timeline-played {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: calc(var(--played) * 100%);
+		border-radius: inherit;
 		background: var(--color-accent);
-		border-color: var(--color-accent);
-		box-shadow: 0 0 0 3px var(--color-accent-border);
+	}
+
+	.timeline-tick {
+		position: absolute;
+		top: 50%;
+		left: calc(var(--at) * 100%);
+		width: 0.125rem;
+		height: 0.5rem;
+		border-radius: 999px;
+		background: var(--color-text-dim);
+		opacity: 0.55;
+		transform: translate(-50%, -50%);
+	}
+
+	.timeline-tick.played {
+		background: var(--color-accent);
+		opacity: 1;
+	}
+
+	.timeline-slider {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: calc(var(--rail-top) + var(--rail-height) / 2 - var(--thumb) / 2);
+		height: var(--thumb);
+		margin: 0;
+		background: transparent;
+		appearance: none;
+		cursor: pointer;
+	}
+
+	.timeline-slider:focus-visible {
+		--thumb-shadow: 0 0 0 3px var(--color-accent-border);
+		outline: none;
+	}
+
+	.timeline-slider::-webkit-slider-runnable-track {
+		height: var(--thumb);
+		background: transparent;
+	}
+
+	.timeline-slider::-moz-range-track {
+		background: transparent;
+	}
+
+	.timeline-slider::-webkit-slider-thumb {
+		box-sizing: border-box;
+		width: var(--thumb);
+		height: var(--thumb);
+		border: 2px solid var(--color-accent);
+		border-radius: 50%;
+		background: var(--color-surface-raised);
+		box-shadow: var(--thumb-shadow, 0 1px 3px rgba(31, 26, 18, 0.3));
+		appearance: none;
+	}
+
+	.timeline-slider::-moz-range-thumb {
+		box-sizing: border-box;
+		width: var(--thumb);
+		height: var(--thumb);
+		border: 2px solid var(--color-accent);
+		border-radius: 50%;
+		background: var(--color-surface-raised);
+		box-shadow: var(--thumb-shadow, 0 1px 3px rgba(31, 26, 18, 0.3));
+	}
+
+	.timeline-months {
+		top: calc(var(--rail-top) + var(--rail-height) + 0.3rem);
+		height: 1rem;
+		overflow: hidden;
+	}
+
+	/* Each label leans back by its own position along the track, so the first
+	   starts at its tick and the last ends at its tick instead of clipping. */
+	.timeline-months span {
+		position: absolute;
+		left: calc(var(--at) * 100%);
+		transform: translateX(calc(var(--at) * -100%));
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		line-height: 1;
+		color: var(--color-text-dim);
+		white-space: nowrap;
+	}
+
+	/* Forced colors drop box-shadows, which carry the thumb's focus ring. */
+	@media (forced-colors: active) {
+		.timeline-slider:focus-visible {
+			outline: 2px solid Highlight;
+			outline-offset: 2px;
+		}
+	}
+
+	/* Too short for one tick per issue: the played rail alone shows progress. */
+	@container timeline (max-width: 9rem) {
+		.timeline-tick {
+			display: none;
+		}
+	}
+
+	@container map-area (min-width: 72rem) {
+		.time-dock {
+			flex-direction: row;
+			align-items: center;
+			gap: var(--space-4);
+		}
+
+		.issue-row {
+			flex: 1 1 auto;
+		}
+
+		.window-row {
+			flex: none;
+			padding-left: var(--space-4);
+			border-left: 1px solid var(--color-border-subtle);
+		}
+	}
+
+	@container map-area (max-width: 30rem) {
+		.window-row .dock-label {
+			display: none;
+		}
 	}
 
 	.map-host {
@@ -2297,7 +2814,7 @@
 	}
 
 	.map-legend-title {
-		font-size: 0.66rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
 		white-space: nowrap;
 	}
@@ -2329,7 +2846,7 @@
 
 	.map-legend-end,
 	.map-legend-mid {
-		font-size: 0.64rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 		color: #46555c;
@@ -2352,7 +2869,7 @@
 		gap: 0.35rem;
 		padding-top: 0.3rem;
 		border-top: 1px solid rgba(31, 43, 52, 0.1);
-		font-size: 0.65rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
 		line-height: 1.25;
 	}
@@ -2518,297 +3035,8 @@
 		box-shadow: inset 0 0 0 1.5px var(--color-accent);
 	}
 
-	.control-rail {
-		flex: none;
-		width: 15.5rem;
-		z-index: 3;
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		padding: 0.9rem;
-		background: var(--color-surface);
-		border-right: 1px solid var(--color-border);
-		overflow-x: hidden;
-		overflow-y: auto;
-		transition:
-			width 0.22s ease,
-			padding 0.22s ease;
-	}
-
-	.control-rail.collapsed {
-		width: 0;
-		padding-left: 0;
-		padding-right: 0;
-		border-right-width: 0;
-	}
-
-	.rail-top {
-		min-width: 13.7rem;
-	}
-
-	.rail-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-
-	.rail-def {
-		margin: 0.45rem 0 0;
-		font-size: 0.64rem;
-		line-height: 1.4;
-		color: var(--color-text-muted);
-	}
-
-	.rail-def-region {
-		display: block;
-		font-size: 0.72rem;
-		font-weight: 800;
-		color: var(--color-text);
-		margin-bottom: 0.15rem;
-	}
-
-	.rail-title {
-		font-size: 0.62rem;
-		font-weight: 800;
-		letter-spacing: 0.09em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
-	}
-
-	.rail-collapse,
-	.rail-reopen {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 1.6rem;
-		height: 1.6rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.35rem;
-		background: #fff;
-		color: #444;
-		font-size: 0.85rem;
-		line-height: 1;
-		cursor: pointer;
-		transition:
-			background 0.12s,
-			border-color 0.12s,
-			color 0.12s;
-	}
-
-	.rail-collapse:hover,
-	.rail-reopen:hover {
-		background: var(--color-surface-muted);
-		border-color: var(--color-text-dim);
-		color: #111;
-	}
-
-	.rail-reopen {
-		position: absolute;
-		top: 0.8rem;
-		left: 0.8rem;
-		z-index: 3;
-		width: 2rem;
-		height: 2rem;
-		background: rgba(255, 255, 255, 0.9);
-		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
-		backdrop-filter: blur(8px);
-	}
-
-	.rail-group {
-		display: flex;
-		flex-direction: column;
-		gap: 0.45rem;
-		min-width: 13.7rem;
-	}
-
-	/* One setting inside a layer's panel. */
-	.setting {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-	}
-
-	.layer-legend summary {
-		cursor: pointer;
-	}
-
-	.layer-legend[open] {
-		gap: 0.45rem;
-	}
-
-	.opacity-row {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.opacity-value {
-		flex: none;
-		min-width: 2.2rem;
-		font-size: 0.66rem;
-		font-weight: 600;
-		text-align: right;
-		color: var(--color-text-muted);
-	}
-
-	.rail-label {
-		font-size: 0.58rem;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
-	}
-
-	.mode-toggle {
-		display: flex;
-		gap: 0.3rem;
-	}
-
-	.mode-toggle button {
-		flex: 1;
-		border: 1px solid var(--color-border);
-		border-radius: 0.35rem;
-		background: #fff;
-		color: var(--color-text-muted);
-		font-size: 0.7rem;
-		font-weight: 700;
-		padding: 0.4rem 0.2rem;
-		cursor: pointer;
-		transition:
-			background 0.12s,
-			color 0.12s,
-			border-color 0.12s;
-	}
-
-	.mode-toggle button:hover:not(:disabled) {
-		color: var(--color-text);
-		border-color: var(--color-text-dim);
-	}
-
-	.mode-toggle button:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
-	}
-
-	.mode-toggle button.active {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: #fff;
-	}
-
-	.map-export-actions {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 0.4rem;
-	}
-
-	.csv-export-btn {
-		padding: 0.25rem 0.7rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.3rem;
-		background: var(--color-surface);
-		color: var(--color-text);
-		font: inherit;
-		font-size: var(--text-size-label);
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.csv-export-btn:hover:not(:disabled) {
-		border-color: var(--color-text-dim);
-	}
-
-	.csv-export-btn:disabled {
-		cursor: default;
-		opacity: 0.6;
-	}
-
-	.briefing-error {
-		margin: 0;
-		font-size: 0.62rem;
-		line-height: 1.4;
-		color: var(--color-danger);
-	}
-
-	.week-buttons {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.3rem;
-	}
-
-	.week-btn {
-		flex: 1 1 3.2rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.3rem;
-		background: #fff;
-		color: var(--color-text-muted);
-		font-size: 0.72rem;
-		font-weight: 700;
-		padding: 0.3rem 0.2rem;
-		cursor: pointer;
-		white-space: nowrap;
-		transition:
-			background 0.12s,
-			color 0.12s,
-			border-color 0.12s;
-	}
-
-	.week-btn:hover {
-		color: var(--color-text);
-		border-color: var(--color-text-dim);
-	}
-
-	.week-btn.active {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: #fff;
-	}
-
-	.day-readout {
-		font-size: 0.78rem;
-		font-weight: 800;
-		font-variant-numeric: tabular-nums;
-		color: var(--color-text);
-	}
-
-	.day-slider {
-		width: 100%;
-		margin: 0;
-		accent-color: var(--color-accent);
-		cursor: pointer;
-	}
-
-	.day-slider-ends {
-		display: flex;
-		justify-content: space-between;
-		font-size: 0.62rem;
-		font-weight: 600;
-		color: var(--color-text-muted);
-	}
-
-	.rail-select {
-		width: 100%;
-		border: 1px solid var(--color-border);
-		border-radius: 0.35rem;
-		background: #fff;
-		color: var(--color-text);
-		font-size: 0.72rem;
-		font-weight: 600;
-		padding: 0.35rem 0.4rem;
-		cursor: pointer;
-	}
-
-	.rail-select:hover {
-		border-color: var(--color-text-dim);
-	}
-
-	.rail-select option {
-		color: #111;
-	}
-
 	.legend-caption {
-		font-size: 0.67rem;
+		font-size: var(--text-size-caption);
 		font-weight: 600;
 		line-height: 1.4;
 		color: var(--color-text-muted);
@@ -2827,14 +3055,14 @@
 
 	.legend-note {
 		margin: 0.35rem 0 0;
-		font-size: 0.62rem;
+		font-size: var(--text-size-caption);
 		line-height: 1.4;
 		color: var(--color-text-muted);
 	}
 
 	.boundary-error {
 		margin: 0.35rem 0 0;
-		font-size: 0.62rem;
+		font-size: var(--text-size-caption);
 		line-height: 1.4;
 		color: var(--color-danger);
 	}
@@ -2843,7 +3071,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.3rem;
-		font-size: 0.66rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
 		color: var(--color-text);
 		white-space: nowrap;
@@ -2880,7 +3108,7 @@
 		justify-content: space-between;
 		align-items: baseline;
 		margin-top: 0.12rem;
-		font-size: 0.72rem;
+		font-size: var(--text-size-caption);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 		color: var(--color-text);

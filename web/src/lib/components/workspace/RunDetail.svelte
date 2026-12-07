@@ -251,11 +251,14 @@
 		visibility: hidden;
 		pointer-events: none;
 	}
-	/* The map fills its host, so the host sets its shape, as on the Forecasts page. */
+	/* The map fills its host, so the host sets its shape, as on the Forecasts page.
+	   Never taller than the visible stage, so its timeline stays on screen. */
 	.forecast-map {
 		position: relative;
 		width: 100%;
 		aspect-ratio: 4 / 3;
+		max-height: var(--stage-height, none);
+		min-height: min(26rem, var(--stage-height, 26rem));
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
 		overflow: hidden;

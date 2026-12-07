@@ -25,6 +25,7 @@
 	};
 
 	let { layers, open, onToggle, onOpen, settings }: Props = $props();
+	const uid = $props.id();
 
 	function toggle(layer: LayerRow, visible: boolean) {
 		onToggle(layer.id, visible);
@@ -50,18 +51,18 @@
 					type="button"
 					class="layer-name"
 					aria-expanded={isOpen}
-					aria-controls="layer-settings-{layer.id}"
+					aria-controls="layer-settings-{uid}-{layer.id}"
 					onclick={() => onOpen(isOpen ? null : layer.id)}
 				>
 					<span class="layer-text">
 						<span class="layer-label">{layer.label}</span>
 						{#if layer.summary}<span class="layer-summary">{layer.summary}</span>{/if}
 					</span>
-					<span class="chevron" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+					<span class="chevron" aria-hidden="true">›</span>
 				</button>
 			</div>
 			{#if isOpen}
-				<div class="layer-settings" id="layer-settings-{layer.id}">
+				<div class="layer-settings" id="layer-settings-{uid}-{layer.id}">
 					{@render settings(layer.id)}
 				</div>
 			{/if}
@@ -73,7 +74,7 @@
 	.layer-list {
 		display: flex;
 		flex-direction: column;
-		gap: 0.35rem;
+		gap: 0.125rem;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -81,33 +82,86 @@
 	.layer {
 		display: flex;
 		flex-direction: column;
-		border: 1px solid var(--color-border);
-		border-radius: 0.4rem;
-		background: var(--color-surface);
+		border: 1px solid transparent;
+		border-radius: 0.5rem;
+		transition:
+			background 0.12s,
+			border-color 0.12s;
+	}
+	.layer:hover:not(.open) {
+		background: var(--color-surface-muted);
 	}
 	.layer.open {
-		border-color: var(--color-accent-border);
+		border-color: var(--color-border-subtle);
+		background: var(--color-surface-raised);
+		box-shadow: 0 1px 3px rgba(31, 26, 18, 0.06);
 	}
 	.layer-row {
 		display: flex;
 		align-items: center;
-		gap: 0.45rem;
-		padding: 0.35rem 0.45rem;
+		gap: var(--space-2);
+		padding: 0.4rem var(--space-2);
 	}
+	/* A checkbox drawn as a switch, matching its role. */
 	.layer-switch {
+		position: relative;
 		flex: none;
+		width: 1.75rem;
+		height: 1rem;
 		margin: 0;
-		accent-color: var(--color-accent);
+		border-radius: 999px;
+		background: var(--color-border);
+		appearance: none;
 		cursor: pointer;
+		transition: background 0.15s;
+	}
+	.layer-switch::after {
+		content: '';
+		position: absolute;
+		top: 0.125rem;
+		left: 0.125rem;
+		width: 0.75rem;
+		height: 0.75rem;
+		border-radius: 50%;
+		background: var(--color-surface-raised);
+		box-shadow: 0 1px 2px rgba(31, 26, 18, 0.3);
+		transition: transform 0.15s;
+	}
+	.layer-switch:checked {
+		background: var(--color-accent);
+	}
+	.layer-switch:checked::after {
+		transform: translateX(0.75rem);
+	}
+	/* Forced colors flatten backgrounds, so the track and knob need a border and system colors. */
+	@media (forced-colors: active) {
+		.layer-switch {
+			border: 1px solid CanvasText;
+		}
+		.layer-switch::after {
+			background: CanvasText;
+		}
+		.layer-switch:checked {
+			background: Highlight;
+		}
+		.layer-switch:checked::after {
+			background: HighlightText;
+		}
+	}
+	.layer-switch:focus-visible,
+	.layer-name:focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
 	}
 	.layer-name {
 		display: flex;
 		flex: 1;
 		align-items: center;
-		gap: 0.4rem;
+		gap: var(--space-2);
 		min-width: 0;
 		padding: 0;
 		border: none;
+		border-radius: 0.25rem;
 		background: none;
 		color: inherit;
 		font: inherit;
@@ -121,29 +175,35 @@
 		min-width: 0;
 	}
 	.layer-label {
-		font-size: 0.76rem;
-		font-weight: 700;
+		font-size: var(--text-size-label);
+		font-weight: 600;
+		line-height: 1.25;
+		color: var(--color-text);
 	}
 	.layer.off .layer-label {
 		color: var(--color-text-muted);
 	}
 	.layer-summary {
 		overflow: hidden;
-		font-size: 0.66rem;
+		font-size: var(--text-size-caption);
 		color: var(--color-text-muted);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.chevron {
 		flex: none;
-		font-size: 0.7rem;
-		color: var(--color-text-muted);
+		font-size: 1rem;
+		line-height: 1;
+		color: var(--color-text-dim);
+		transition: transform 0.15s;
+	}
+	.layer.open .chevron {
+		transform: rotate(90deg);
 	}
 	.layer-settings {
 		display: flex;
 		flex-direction: column;
-		gap: 0.7rem;
-		padding: 0.5rem 0.55rem 0.6rem;
-		border-top: 1px solid var(--color-border);
+		gap: var(--space-3);
+		padding: var(--space-1) var(--space-2) var(--space-3);
 	}
 </style>
