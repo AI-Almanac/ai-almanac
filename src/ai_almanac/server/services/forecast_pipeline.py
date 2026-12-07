@@ -44,9 +44,12 @@ TRAJECTORY_CACHE_VERSION = 1
 # Bumps of TRAJECTORY_CACHE_VERSION for one model started from one init source,
 # for when only those stored trajectories are wrong, so the rest of the store
 # stays warm. Registry ids are stored contracts, so keying on them is safe.
-#   - AIFS2 from GFS -> 2: its v1 rollouts read zeros for the soil, snow,
-#     skin-temperature, column-water and wave fields GFS doesn't publish.
+#   - AIFS and AIFS2 from GFS -> 2: their v1 rollouts read zeros for the soil,
+#     skin-temperature and column-water fields (and, for AIFS2, the snow and
+#     wave fields) GFS doesn't publish.
 TRAJECTORY_CACHE_VERSION_BUMPS: dict[tuple[str, str], int] = {
+    ("aifs", "gfs"): 2,
+    ("aifsens", "gfs"): 2,
     ("aifs2", "gfs"): 2,
     ("aifs2ens", "gfs"): 2,
 }

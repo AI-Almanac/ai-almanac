@@ -411,14 +411,14 @@ def test_store_separates_models_init_sources_and_horizons(tmp_path, other):
 def test_store_misses_after_a_version_bump(tmp_path, monkeypatch):
     from ai_almanac.server.services import forecast_pipeline
 
-    forecast_pipeline.write_stored_trajectory(tmp_path, AIFS_GFS, MAY_4, _trajectory())
+    forecast_pipeline.write_stored_trajectory(tmp_path, FUXI_GFS, MAY_4, _trajectory())
     monkeypatch.setattr(
         forecast_pipeline,
         "TRAJECTORY_CACHE_VERSION",
         forecast_pipeline.TRAJECTORY_CACHE_VERSION + 1,
     )
 
-    assert forecast_pipeline.stored_issue_dates(tmp_path, AIFS_GFS) == set()
+    assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == set()
 
 
 def test_trajectory_key_defaults_to_the_canonical_horizon_and_refuses_empty_ones():
@@ -598,11 +598,11 @@ def test_gcs_store_sweep_lists_the_key_prefix_once_and_reads_dates_from_names(mo
     monkeypatch.setattr(forecast_pipeline, "_gcs_client", lambda: _Client())
 
     missing = forecast_pipeline.unstored_issue_dates(
-        "gs://data-bucket/season-forecasts/", AIFS_GFS, [MAY_4, MAY_7, MAY_11]
+        "gs://data-bucket/season-forecasts/", FUXI_GFS, [MAY_4, MAY_7, MAY_11]
     )
 
     assert missing == [MAY_7]
-    assert listings == [("data-bucket", "season-forecasts/aifs/gfs/v1/lead45d/")]
+    assert listings == [("data-bucket", "season-forecasts/fuxi/gfs/v1/lead45d/")]
 
 
 def _assembled_tp(path: Path):
@@ -884,8 +884,8 @@ def test_a_model_listing_an_unknown_init_source_is_refused():
         )
 
 
-@pytest.mark.parametrize("model_id", ["aifs2", "aifs2ens"])
-def test_packaged_aifs2_models_start_only_from_ifs(model_id):
+@pytest.mark.parametrize("model_id", ["aifs", "aifsens", "aifs2", "aifs2ens"])
+def test_packaged_aifs_models_start_only_from_ifs(model_id):
     from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_models
 
     model = ForecastModel.parse(forecast_model_by_id(get_packaged_forecast_models(), model_id))

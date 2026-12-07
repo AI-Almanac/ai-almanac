@@ -86,7 +86,7 @@ async def test_a_raw_forecast_plans_its_models_season_and_records_no_blend(
     assert forecast.blend_id == ""
     plan = SeasonPlan.parse(config["season_plan"])
     (run,) = plan.runs
-    assert (plan.season, run.member, run.model.registry_id) == (2026, "aifs_v2_india_0_25", "aifs")
+    assert (plan.season, run.member, run.model.registry_id) == (2026, "aifs_v2_india_0_25", "fuxi")
     assert run.issue_dates[-1] == date(2026, 7, 13)
 
 
@@ -132,7 +132,7 @@ async def test_check_forecast_reports_a_cold_season_then_a_cached_one(user_id, m
     assert cold["can_run"] is True and cold["needs_gpu"] is True
     assert cold["season"]["phase"] == "in_season"
     (model,) = cold["models"]
-    assert model["live_model"] == "aifs" and model["season_cache_ready"] is False
+    assert model["live_model"] == "fuxi" and model["season_cache_ready"] is False
     assert len(model["issue_dates_missing"]) == model["issue_dates_planned"] > 0
     assert model["gpu_estimate"]["gpu_minutes"] > 0
 
@@ -166,7 +166,7 @@ async def test_check_forecast_before_the_season_says_when_it_starts(user_id, mon
 
     assert checked["can_run"] is False
     assert "first issue date is 1 May 2026" in checked["reason"]
-    assert checked["models"] == [{"model": "aifs_v2_india_0_25", "live_model": "aifs"}]
+    assert checked["models"] == [{"model": "aifs_v2_india_0_25", "live_model": "fuxi"}]
 
 
 def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
