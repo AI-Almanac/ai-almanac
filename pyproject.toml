@@ -41,7 +41,7 @@ dependencies = [
     "openai>=2.32.0",
     "httpx>=0.28.1",
     "matplotlib>=3.10.9",
-    "cryptography>=48.0.1,<51",
+    "cryptography>=48.0.1,<52",
     "certifi",
     # Floor for a transitive dep: anyio < 4.14.2 is vulnerable.
     "anyio>=4.14.2",
