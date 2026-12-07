@@ -330,6 +330,33 @@ def _trajectory():
     )
 
 
+def _rainy_trajectory(issue_date: dt.date, days: int = 2):
+    """A global-looking rain trajectory: mostly dry, a few heavy cells, and a
+    different pattern for every issue date, the way a real rollout looks."""
+    import numpy as np
+    import xarray as xr
+
+    rng = np.random.default_rng(issue_date.toordinal())
+    rain = rng.gamma(0.3, 0.004, size=(days, 18, 36)).astype("float32")
+    return xr.DataArray(
+        rain,
+        dims=("day", "lat", "lon"),
+        coords={
+            "day": list(range(days)),
+            "lat": np.linspace(85.0, -85.0, 18),
+            "lon": np.arange(0.0, 360.0, 10.0),
+        },
+        name="tp",
+    )
+
+
+def _drizzle_trajectory(issue_date: dt.date):
+    """What AIFS2 started from zero-filled GFS fields produced: ~60 mm on day 1
+    everywhere, deserts included."""
+    trajectory = _rainy_trajectory(issue_date)
+    return trajectory * 0 + 0.06
+
+
 MAY_4, MAY_7, MAY_11 = dt.date(2026, 5, 4), dt.date(2026, 5, 7), dt.date(2026, 5, 11)
 AIFS_GFS = TrajectoryKey("aifs", "gfs")
 FUXI_GFS = TrajectoryKey("fuxi", "gfs")
@@ -458,7 +485,7 @@ def _fake_rollout_env(monkeypatch, source, during_rollout=None):
         if during_rollout:
             during_rollout(issue_date)
         rolled_out.append(issue_date)
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _FakeModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
@@ -724,7 +751,7 @@ def test_roll_out_reports_dates_whose_prefetch_went_unused(tmp_path, monkeypatch
     def rollout_asking_for_the_real_times(model, data, issue_date, *_args):
         for time, variable in real_requests(model, issue_date):
             data(time, variable)
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(
         forecast_pipeline, "_daily_precip_trajectory", rollout_asking_for_the_real_times
@@ -752,7 +779,7 @@ def test_roll_out_carries_on_without_prefetch_when_inputs_cannot_be_predicted(
 
     def rollout_fetching_one_input(model, data, issue_date, *_args):
         data(np.array([np.datetime64(issue_date, "ns")]), np.array(["t2m"]))
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _OpaqueModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
@@ -821,3 +848,119 @@ def test_ensemble_models_roll_out_one_date_per_chunk():
     chunks = chunk_rollouts(plan, {TrajectoryKey("aifsens", "gfs"): may}, 4)
 
     assert [chunk.issue_dates for chunk in chunks] == [(may[0],), (may[1],)]
+
+
+# --- Init sources a model can start from -----------------------------------
+
+IFS_ONLY_AIFS2 = ForecastModel.parse(
+    {"id": "aifs2", "earth2studio_class": "AIFS2", "env": "aifs2", "init_sources": ["ifs"]}
+)
+
+
+def test_a_model_that_cant_start_from_the_init_source_is_refused_by_name():
+    members = {"aifs_v2_india": (IFS_ONLY_AIFS2, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(
+        PlanError, match=r"aifs_v2_india can't start from GFS \(NOAA\).*IFS \(ECMWF\)"
+    ):
+        _plan(members, init_source="gfs")
+    assert _plan(members, init_source="ifs").run("aifs_v2_india").model == IFS_ONLY_AIFS2
+
+
+def test_a_queued_plan_pairing_a_model_with_a_source_it_cant_use_is_refused():
+    plan = _plan(
+        {"aifs2": (IFS_ONLY_AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="ifs"
+    )
+    raw = plan.to_dict() | {"init_source": "gfs"}
+
+    with pytest.raises(PlanError, match="can't start from GFS"):
+        SeasonPlan.parse(json.loads(json.dumps(raw)))
+
+
+def test_a_model_listing_an_unknown_init_source_is_refused():
+    with pytest.raises(PlanError, match="unusable init sources"):
+        ForecastModel.parse(
+            {"id": "aifs2", "earth2studio_class": "AIFS2", "init_sources": ["era5"]}
+        )
+
+
+@pytest.mark.parametrize("model_id", ["aifs2", "aifs2ens"])
+def test_packaged_aifs2_models_start_only_from_ifs(model_id):
+    from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_models
+
+    model = ForecastModel.parse(forecast_model_by_id(get_packaged_forecast_models(), model_id))
+
+    assert model.init_sources == ("ifs",)
+
+
+def test_aifs2_trajectories_stored_before_the_gfs_fix_are_not_served(tmp_path, monkeypatch):
+    from ai_almanac.server.services import forecast_pipeline
+
+    key = TrajectoryKey("aifs2", "gfs")
+    monkeypatch.setattr(forecast_pipeline, "TRAJECTORY_CACHE_VERSION_BUMPS", {})
+    forecast_pipeline.write_stored_trajectory(tmp_path, key, MAY_4, _trajectory())
+    monkeypatch.undo()
+
+    assert forecast_pipeline.stored_issue_dates(tmp_path, key) == set()
+
+
+def test_bumping_aifs2_from_gfs_keeps_its_ifs_trajectories(tmp_path):
+    from ai_almanac.server.services import forecast_pipeline
+
+    key = TrajectoryKey("aifs2", "ifs")
+    forecast_pipeline.write_stored_trajectory(tmp_path, key, MAY_4, _trajectory())
+
+    assert forecast_pipeline.stored_issue_dates(tmp_path, key) == {MAY_4}
+
+
+# --- Rain plausibility --------------------------------------------------------
+
+
+def test_real_looking_rain_from_successive_issue_dates_passes():
+    from ai_almanac.server.services.forecast_pipeline import check_rain_is_plausible, day_one_rain
+
+    check_rain_is_plausible(
+        day_one_rain(_rainy_trajectory(MAY_7)), day_one_rain(_rainy_trajectory(MAY_4))
+    )
+
+
+def test_rain_that_is_nearly_uniform_worldwide_is_refused():
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        check_rain_is_plausible,
+        day_one_rain,
+    )
+
+    with pytest.raises(ImplausibleRainfall, match="nearly uniform"):
+        check_rain_is_plausible(day_one_rain(_drizzle_trajectory(MAY_4)))
+
+
+def test_rain_that_barely_changes_between_issue_dates_is_refused():
+    import numpy as np
+
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        check_rain_is_plausible,
+        day_one_rain,
+    )
+
+    earlier = day_one_rain(_rainy_trajectory(MAY_4))
+    later = earlier * 1.05 + np.random.default_rng(0).normal(0, 1e-5, earlier.shape)
+
+    with pytest.raises(ImplausibleRainfall, match="barely differs"):
+        check_rain_is_plausible(later, earlier)
+
+
+def test_roll_out_stores_no_trajectory_with_implausible_rain(tmp_path, monkeypatch):
+    from ai_almanac.server.services import forecast_pipeline
+
+    _fake_rollout_env(monkeypatch, _RecordingSource())
+    monkeypatch.setattr(
+        forecast_pipeline,
+        "_daily_precip_trajectory",
+        lambda model, data, issue_date, *_args: _drizzle_trajectory(issue_date),
+    )
+
+    with pytest.raises(RuntimeError, match="Issue date 2026-05-04 failed: Day-1 rain is nearly"):
+        forecast_pipeline.roll_out_issue_dates(FUXI_RUN, FUXI_GFS, [MAY_4], tmp_path, tmp_path)
+    assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == set()

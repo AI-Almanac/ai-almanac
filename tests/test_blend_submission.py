@@ -573,11 +573,11 @@ async def test_linking_member_data_after_training_makes_the_blend_forecastable(
         await conn.execute(sa.update(jobs).where(jobs.c.id == blend.id).values(status="complete"))
     assert blend.forecast_models == {}
 
-    await link_forecast_model(aifs_id, "aifs2")
+    await link_forecast_model(aifs_id, "aifs")
     await link_forecast_model(graphcast_id, "graphcast_operational")
 
     listed = (await client.get("/blends", headers=as_new_user)).json()
-    linked = {"aifs_v2_india_0_25": "aifs2", "graphcast_india_0_25": "graphcast_operational"}
+    linked = {"aifs_v2_india_0_25": "aifs", "graphcast_india_0_25": "graphcast_operational"}
     assert next(b for b in listed if b["id"] == blend.id)["forecast_models"] == linked
 
     forecast = await job_submission.create_forecast_for_user(
@@ -744,7 +744,7 @@ async def test_a_forecast_before_the_season_starts_is_refused_at_submission(
         "AIFS v2 India 0.25",
         "gs://data/models/aifs2",
         grid_step=0.25,
-        extra_metadata={"forecast_model_id": "aifs2"},
+        extra_metadata={"forecast_model_id": "aifs"},
     )
     blend = await create_blend_for_user(
         BlendCreate(
@@ -1063,7 +1063,7 @@ async def test_a_forecast_will_not_reread_a_blends_saved_training_files_in_a_pla
     monkeypatch.setattr(job_submission, "utc_today", lambda: JUNE_15)
     obs_id = await seed_source("obs", "IMD India", "gs://data/obs/india", grid_step=0.25)
     aifs_id = await seed_source("model", "AIFS", "gs://data/models/aifs2", grid_step=0.25)
-    await link_forecast_model(aifs_id, "aifs2")
+    await link_forecast_model(aifs_id, "aifs")
     await _owned_by(user_id, obs_id, aifs_id)
     blend = await create_blend_for_user(
         BlendCreate(

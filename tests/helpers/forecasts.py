@@ -34,7 +34,7 @@ async def forecast_a_linked_blend(user_id: str, monkeypatch, today: date) -> tup
     graphcast_id = await seed_source(
         "model", "GraphCast India 0.25", "gs://data/models/graphcast", grid_step=0.25
     )
-    await link_forecast_model(aifs_id, "aifs2")
+    await link_forecast_model(aifs_id, "aifs")
     await link_forecast_model(graphcast_id, "graphcast_operational")
     blend = await job_submission.create_blend_for_user(
         BlendCreate(
@@ -66,5 +66,5 @@ async def live_model_archive(name: str = "AIFS v2 India 0.25") -> str:
         name,
         "gs://data/models/aifs2",
         grid_step=0.25,
-        extra_metadata={"forecast_model_id": "aifs2", "init_days": "0,3"},
+        extra_metadata={"forecast_model_id": "aifs", "init_days": "0,3"},
     )

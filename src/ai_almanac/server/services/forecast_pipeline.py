@@ -41,6 +41,21 @@ from typing import Any
 # with the wrong shape (D4). It is part of the cache key.
 TRAJECTORY_CACHE_VERSION = 1
 
+# Bumps of TRAJECTORY_CACHE_VERSION for one model started from one init source,
+# for when only those stored trajectories are wrong, so the rest of the store
+# stays warm. Registry ids are stored contracts, so keying on them is safe.
+#   - AIFS2 from GFS -> 2: its v1 rollouts read zeros for the soil, snow,
+#     skin-temperature, column-water and wave fields GFS doesn't publish.
+TRAJECTORY_CACHE_VERSION_BUMPS: dict[tuple[str, str], int] = {
+    ("aifs2", "gfs"): 2,
+    ("aifs2ens", "gfs"): 2,
+}
+
+
+def trajectory_cache_version(model_id: str, init_source: str) -> int:
+    return TRAJECTORY_CACHE_VERSION_BUMPS.get((model_id, init_source), TRAJECTORY_CACHE_VERSION)
+
+
 # Canonical rollout horizon for the trajectory store (D4). Real forecasts always
 # store the full 45-day trajectory, so their rollouts never split across lead
 # keys; smoke tests use a shorter TrajectoryKey.lead_day on purpose, under its
@@ -350,11 +365,20 @@ class ForecastModel:
     earth2studio_class: str
     env: str
     ensemble: EnsembleSpec | None
+    # The init sources that publish every field the model reads. earth2studio's
+    # GFS source fills a field GFS doesn't publish with zeros and only logs a
+    # warning, so a model started from a source missing its inputs still runs.
+    init_sources: tuple[str, ...] = tuple(INIT_SOURCES)
 
     def __post_init__(self) -> None:
         # The registry id is a trajectory-store path segment.
         if not _is_plain_identifier(self.registry_id):
             raise PlanError(f"Forecast model id {self.registry_id!r} isn't a plain identifier")
+        if not self.init_sources or not set(self.init_sources) <= set(INIT_SOURCES):
+            raise PlanError(
+                f"Forecast model {self.registry_id!r} lists unusable init sources "
+                f"{list(self.init_sources)}; known: {sorted(INIT_SOURCES)}"
+            )
 
     @classmethod
     def parse(cls, entry: dict) -> ForecastModel:
@@ -365,6 +389,7 @@ class ForecastModel:
                 earth2studio_class=str(entry["earth2studio_class"]),
                 env=str(entry.get("env") or "base"),
                 ensemble=ensemble_config(entry),
+                init_sources=tuple(entry.get("init_sources") or INIT_SOURCES),
             )
         except PlanError:
             raise
@@ -380,6 +405,7 @@ class ForecastModel:
             "id": self.registry_id,
             "earth2studio_class": self.earth2studio_class,
             "env": self.env,
+            "init_sources": list(self.init_sources),
         }
         if self.ensemble is not None:
             out |= {
@@ -463,6 +489,17 @@ class ModelRun:
         }
 
 
+def _unsupported_init_source_message(run: ModelRun, init_source: str) -> str:
+    def display(source_id: str) -> str:
+        return INIT_SOURCES[source_id]["display_name"]
+
+    choices = " or ".join(display(source_id) for source_id in run.model.init_sources)
+    return (
+        f"{run.member} can't start from {display(init_source)} data, which lacks "
+        f"fields its model needs. Start the forecast from {choices} instead."
+    )
+
+
 @dataclass(frozen=True)
 class SeasonPlan:
     """Every member's season rollout for one forecast job, frozen at submission."""
@@ -482,6 +519,9 @@ class SeasonPlan:
             raise PlanError(f"A season plan lists a member twice: {members}")
         if self.lead_day < 1:
             raise PlanError(f"lead_day must be at least 1, got {self.lead_day}")
+        for run in self.runs:
+            if self.init_source not in run.model.init_sources:
+                raise PlanError(_unsupported_init_source_message(run, self.init_source))
 
     @classmethod
     def parse(cls, raw) -> SeasonPlan:
@@ -764,7 +804,7 @@ class TrajectoryKey:
     def prefix(self, store: Path | str) -> str:
         return (
             f"{str(store).rstrip('/')}/{self.model_id}/{self.init_source}"
-            f"/v{TRAJECTORY_CACHE_VERSION}/lead{self.lead_day}d"
+            f"/v{trajectory_cache_version(self.model_id, self.init_source)}/lead{self.lead_day}d"
         )
 
     def uri(self, store: Path | str, issue_date: dt.date) -> str:
@@ -924,6 +964,62 @@ def init_requests(model, issue_date: dt.date) -> list[tuple]:
     ]
 
 
+class ImplausibleRainfall(RuntimeError):
+    """A rollout's rainfall can't be real weather, so it must not be stored."""
+
+
+# Real daily rain is highly skewed: the wettest 1% of cells get tens to
+# hundreds of times the median. A model fed broken inputs instead drizzles
+# about the same amount everywhere, deserts included.
+_UNIFORM_RAIN_SPREAD = 5.0
+# Day-1 rain from two issue dates days apart shares climatology (the ITCZ, the
+# monsoon) but not weather, so the fields correlate weakly. A model that ignores
+# its initial state produces nearly the same field from every date.
+_SAME_RAIN_CORRELATION = 0.9
+
+
+def day_one_rain(trajectory):
+    """The first full model day of a trajectory, as a flat array of cells."""
+    import numpy as np
+
+    return np.asarray(trajectory.sel(day=1).values, dtype="float64").ravel()
+
+
+def rain_is_uniform(day_one) -> bool:
+    """Whether a day's rain is near-uniform in space: the wettest 1% of cells
+    get no more than a few times the median cell (an all-dry day counts)."""
+    import numpy as np
+
+    cells = day_one[np.isfinite(day_one)]
+    median, wettest = np.quantile(cells, [0.5, 0.99])
+    return bool(wettest <= _UNIFORM_RAIN_SPREAD * median)
+
+
+def rain_ignores_issue_date(day_one, other_day_one) -> bool:
+    """Whether two issue dates' day-1 rain is nearly the same field."""
+    import numpy as np
+
+    both = np.isfinite(day_one) & np.isfinite(other_day_one)
+    a, b = day_one[both], other_day_one[both]
+    if a.std() == 0 or b.std() == 0:
+        return bool(np.array_equal(a, b))
+    return bool(np.corrcoef(a, b)[0, 1] >= _SAME_RAIN_CORRELATION)
+
+
+def check_rain_is_plausible(day_one, previous_day_one=None) -> None:
+    """Refuse a rollout whose day-1 rain is spatially uniform, or barely differs
+    from the previous issue date's — the signs of a model fed broken inputs."""
+    if rain_is_uniform(day_one):
+        raise ImplausibleRainfall(
+            "Day-1 rain is nearly uniform worldwide; the model's inputs are likely broken"
+        )
+    if previous_day_one is not None and rain_ignores_issue_date(day_one, previous_day_one):
+        raise ImplausibleRainfall(
+            "Day-1 rain barely differs from the previous issue date's; the model is "
+            "likely ignoring its initial state"
+        )
+
+
 def roll_out_issue_dates(
     run: ModelRun,
     key: TrajectoryKey,
@@ -950,6 +1046,7 @@ def roll_out_issue_dates(
     data = PrefetchingSource(resolve_data_source(key.init_source))
     predicted = _predicted_init_requests(model, issue_dates)
     unused_prefetches = 0
+    previous_day_one = None
     try:
         for i, issue_date in enumerate(issue_dates):
             for upcoming in issue_dates[i : i + 2]:
@@ -966,7 +1063,10 @@ def roll_out_issue_dates(
                     scratch_root,
                     run.model.ensemble,
                 )
+                day_one = day_one_rain(trajectory)
+                check_rain_is_plausible(day_one, previous_day_one)
                 write_stored_trajectory(store, key, issue_date, trajectory)
+                previous_day_one = day_one
             except Exception as exc:
                 # The chunk's caller logs only the message; name the date in it.
                 raise RuntimeError(f"Issue date {issue_date} failed: {exc}") from exc
