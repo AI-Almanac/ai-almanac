@@ -869,14 +869,18 @@ def test_a_model_that_cant_start_from_the_init_source_is_refused_by_name():
     assert _plan(members, init_source="ifs").run("aifs_v2_india").model == IFS_ONLY_AIFS2
 
 
-def test_a_queued_plan_pairing_a_model_with_a_source_it_cant_use_is_refused():
+def test_a_saved_plan_scores_the_same_as_one_saved_before_models_listed_init_sources():
+    from ai_almanac.server.services.job_submission import scores_same_inputs
+
     plan = _plan(
         {"aifs2": (IFS_ONLY_AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="ifs"
     )
-    raw = plan.to_dict() | {"init_source": "gfs"}
+    saved = plan.to_dict()
+    before = json.loads(json.dumps(saved))
+    for run in before["runs"]:
+        run["model"].pop("init_sources", None)
 
-    with pytest.raises(PlanError, match="can't start from GFS"):
-        SeasonPlan.parse(json.loads(json.dumps(raw)))
+    assert scores_same_inputs({"season_plan": saved}, {"season_plan": before})
 
 
 @pytest.mark.parametrize("init_sources", [["era5"], []])
@@ -1035,3 +1039,14 @@ def test_roll_out_stores_no_trajectory_with_implausible_rain(tmp_path, monkeypat
     ):
         forecast_pipeline.roll_out_issue_dates(FUXI_RUN, FUXI_GFS, [MAY_4], tmp_path, tmp_path)
     assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == set()
+
+
+def test_the_local_runner_holds_a_queued_plan_to_the_packaged_registry():
+    from ai_almanac.envs import forecast_entrypoint
+    from ai_almanac.server.services.forecast_pipeline import UnsupportedInitSource
+
+    # AIFS2 here lists no init sources, as a plan queued before they existed.
+    plan = _plan({"aifs2": (AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="gfs")
+
+    with pytest.raises(UnsupportedInitSource, match="aifs2 can't start from GFS"):
+        forecast_entrypoint._season_plan({"season_plan": plan.to_dict()})

@@ -31,7 +31,11 @@ from pathlib import Path
 from ai_almanac.envs.blend_entrypoint import _forecast_files, _load_workflow, _netcdf_files
 from ai_almanac.paths import cache_dir
 from ai_almanac.server.services import forecast_pipeline
-from ai_almanac.server.services.forecast_pipeline import SeasonPlan
+from ai_almanac.server.services.forecast_pipeline import (
+    SeasonPlan,
+    refuse_init_sources_the_registry_rules_out,
+)
+from ai_almanac.settings import get_packaged_forecast_models
 
 
 def _run_season_bundle(plan: SeasonPlan, member: str) -> Path:
@@ -134,6 +138,14 @@ def run_scoring(config: dict, plan: SeasonPlan, staging_dir: Path, output_dir: P
     print("==> Forecast generation complete", flush=True)
 
 
+def _season_plan(config: dict) -> SeasonPlan:
+    """The job's season plan, held to the packaged registry's init sources: a
+    plan queued before models listed them parses as allowing any source."""
+    plan = SeasonPlan.parse(config.get("season_plan"))
+    refuse_init_sources_the_registry_rules_out(plan, get_packaged_forecast_models())
+    return plan
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--phase", choices=["inference", "score"], required=True)
@@ -143,7 +155,7 @@ def main() -> None:
     parser.add_argument("--models", help="Comma-separated model ids for the inference phase.")
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    plan = SeasonPlan.parse(config.get("season_plan"))
+    plan = _season_plan(config)
 
     if args.phase == "inference":
         members = [m for m in (args.models or "").split(",") if m]

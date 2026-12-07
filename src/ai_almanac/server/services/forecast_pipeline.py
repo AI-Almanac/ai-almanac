@@ -371,6 +371,8 @@ class ForecastModel:
     # The init sources that publish every field the model reads. earth2studio's
     # GFS source fills a field GFS doesn't publish with zeros and only logs a
     # warning, so a model started from a source missing its inputs still runs.
+    # Not saved with a plan: a saved plan is a scored input, and runners check
+    # plans against their own registry (refuse_init_sources_the_registry_rules_out).
     init_sources: tuple[str, ...] = tuple(INIT_SOURCES)
 
     def __post_init__(self) -> None:
@@ -410,7 +412,6 @@ class ForecastModel:
             "id": self.registry_id,
             "earth2studio_class": self.earth2studio_class,
             "env": self.env,
-            "init_sources": list(self.init_sources),
         }
         if self.ensemble is not None:
             out |= {
@@ -1251,6 +1252,19 @@ def season_slice(trajectory, issue_date: dt.date, run: ModelRun):
     return trajectory.assign_coords(time=np.datetime64(issue_date)) * run.unit_cvt
 
 
+def _check_stored_rain_follows_issue_date(store, key, reference, issue_date, day_one):
+    """check_rain_follows_issue_date for trajectories already in the store,
+    which every later season would keep reading: the error says which stored
+    trajectories to retire."""
+    try:
+        return check_rain_follows_issue_date(reference, issue_date, day_one)
+    except ImplausibleRainfall as exc:
+        raise ImplausibleRainfall(
+            f"{exc}. The trajectories stored under {key.prefix(store)} are likely wrong; "
+            "bump their version in TRAJECTORY_CACHE_VERSION_BUMPS to roll them out again."
+        ) from exc
+
+
 def assemble_season_netcdf(
     store: Path | str,
     key: TrajectoryKey,
@@ -1285,8 +1299,8 @@ def assemble_season_netcdf(
             # concat runs out of it. open_mfdataset reassembles them lazily below.
             slice_path = scratch_root / f"slice_{i:03d}.nc"
             with open_trajectory(path) as trajectory:
-                reference = check_rain_follows_issue_date(
-                    reference, issue_date, day_one_rain(trajectory)
+                reference = _check_stored_rain_follows_issue_date(
+                    store, key, reference, issue_date, day_one_rain(trajectory)
                 )
                 season_slice(trajectory, issue_date, run).rename("tp").to_netcdf(slice_path)
             if path.parent == downloads:
