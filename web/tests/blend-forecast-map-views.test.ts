@@ -161,6 +161,21 @@ describe('BlendForecastMap control rail header', () => {
 		expect(screen.getByText('Southern Ethiopia')).toBeTruthy();
 		expect(screen.getByRole('slider', { name: 'Forecast issued' })).toBeTruthy();
 	});
+
+	it('steps between issue dates while another view loads', async () => {
+		api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) =>
+			view.resolution === 'daily'
+				? new Promise(() => {})
+				: { ...payload(view, ALL_VIEWS), issue_dates: ['2025-05-01', '2025-06-01'] }
+		);
+		render(BlendForecastMap, { jobId: 'job-1' });
+		await fireEvent.click(await screen.findByText('By day'));
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous forecast' }));
+
+		const timeline = screen.getByRole('slider', { name: 'Forecast issued' });
+		expect(timeline.getAttribute('aria-valuetext')).toBe('May 1');
+	});
 });
 
 describe('BlendForecastMap inline map legend', () => {

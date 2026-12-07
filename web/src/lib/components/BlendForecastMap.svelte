@@ -204,7 +204,7 @@
 
 	// Continuous while playing, so the drawn field blends each issue date into the next.
 	const ISSUES_PER_SECOND = 1.1;
-	const issuePlayback = new Playback(() => data?.issue_dates.length ?? 0, ISSUES_PER_SECOND);
+	const issuePlayback = new Playback(() => issueDates.length, ISSUES_PER_SECOND);
 	const playing = $derived(issuePlayback.playing);
 	// Playing the onset windows within one issue date: the other animation axis.
 	const windowPlayback = new Playback(
@@ -646,8 +646,9 @@
 		return dates.reduce((newest, date) => (date > newest ? date : newest), dates[0] ?? '');
 	}
 
-	const dateIndex = $derived(forecastFacts ? forecastFacts.issue_dates.indexOf(selectedDate) : -1);
-	const dateCount = $derived(forecastFacts?.issue_dates.length ?? 0);
+	const issueDates = $derived(forecastFacts?.issue_dates ?? []);
+	const dateIndex = $derived(forecastFacts ? issueDates.indexOf(selectedDate) : -1);
+	const dateCount = $derived(issueDates.length);
 	const prevDate = $derived(dateIndex > 0 && data ? data.issue_dates[dateIndex - 1] : null);
 	const effectiveColorMode = $derived<'window' | 'expected' | 'change'>(
 		colorMode === 'change' && !prevDate ? 'window' : colorMode
@@ -1234,8 +1235,8 @@
 
 	// While playing, the controls and vector cells follow the nearest issue date.
 	$effect(() => {
-		if (!issuePlayback.playing || !data) return;
-		const nearest = data.issue_dates[Math.round(issuePlayback.position)];
+		if (!issuePlayback.playing) return;
+		const nearest = issueDates[Math.round(issuePlayback.position)];
 		if (nearest && nearest !== untrack(() => selectedDate)) selectedDate = nearest;
 	});
 
@@ -1259,20 +1260,19 @@
 			current: dateIndex,
 			count: dateCount
 		});
-		const date = tapped === null ? null : forecastFacts?.issue_dates[tapped];
+		const date = tapped === null ? null : issueDates[tapped];
 		if (date) selectedDate = date;
 	}
 
 	function stepDate(dir: 1 | -1) {
 		stopAllPlayback();
-		if (!data) return;
-		const next = dateIndex + dir;
-		if (next >= 0 && next < data.issue_dates.length) selectedDate = data.issue_dates[next];
+		const next = issueDates[dateIndex + dir];
+		if (next) selectedDate = next;
 	}
 
 	function togglePlay() {
 		if (issuePlayback.playing) return stopPlay();
-		if (!data?.issue_dates.length) return;
+		if (!issueDates.length) return;
 		stopWindowPlay();
 		issuePlayback.seek(dateIndex);
 		issuePlayback.toggle();
@@ -1281,7 +1281,7 @@
 	function stopPlay() {
 		if (!issuePlayback.playing) return;
 		issuePlayback.stop();
-		const settled = data?.issue_dates[issuePlayback.position];
+		const settled = issueDates[issuePlayback.position];
 		if (settled) selectedDate = settled;
 	}
 
@@ -1803,7 +1803,6 @@
 {/snippet}
 
 {#snippet issueTimeline()}
-	{@const dates = forecastFacts?.issue_dates ?? []}
 	<div class="dock-row issue-row" role="group" aria-label="Forecast issue date">
 		<div class="issue-controls">
 			<button
@@ -1829,7 +1828,7 @@
 		<div class="timeline" style="--played: {timelineFraction(dateIndex, dateCount)}">
 			<div class="timeline-rail" aria-hidden="true">
 				<div class="timeline-played"></div>
-				{#each dates as d, i (d)}
+				{#each issueDates as d, i (d)}
 					<span
 						class="timeline-tick"
 						class:played={i <= dateIndex}
@@ -1847,10 +1846,10 @@
 				aria-label="Forecast issued"
 				onpointerdown={pressTimeline}
 				aria-valuetext={selectedDate ? fmtDate(selectedDate) : undefined}
-				oninput={(e) => selectDate(dates[Number(e.currentTarget.value)])}
+				oninput={(e) => selectDate(issueDates[Number(e.currentTarget.value)])}
 			/>
 			<div class="timeline-months" aria-hidden="true">
-				{#each monthMarkers(dates) as m (m.label)}
+				{#each monthMarkers(issueDates) as m (m.label)}
 					<span style="--at: {timelineFraction(m.i, dateCount)}">{m.label}</span>
 				{/each}
 			</div>
