@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -126,9 +127,13 @@ def map_sources(job_id: str, model_ids: list[str], views: list[ForecastView]) ->
     )
 
 
+_KEY_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*")
+
+
 def is_store_key(key: str) -> bool:
-    """A relative key inside a store: no empty, current or parent segments."""
-    return all(part not in ("", ".", "..") for part in key.split("/"))
+    """A relative key inside a store: plain name segments only, so no empty, current
+    or parent segment and nothing storage would refuse (control bytes, say)."""
+    return all(_KEY_SEGMENT.fullmatch(part) for part in key.split("/"))
 
 
 def write_order(objects: dict[str, bytes]) -> list[str]:

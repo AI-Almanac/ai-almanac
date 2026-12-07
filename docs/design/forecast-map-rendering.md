@@ -232,8 +232,8 @@ Three routes (Phases 2 and 4, as built):
   route. Private jobs stay private; example jobs stay public.
 - **Building.** The instance that publishes a job's outputs
   (`artifacts.publish_pending`) builds its stores in the background
-  (`map_store/job_stores.py`); a store that build has not reached is built on
-  its first read instead.
+  (`map_store/map_builds.py`); a store that build has not reached is built on
+  its first read instead. Deleting a job waits out its running build.
   - Its root `zarr.json` is written last, so its presence marks a complete
     store.
   - A build and first reads in one process wait on one lock for each store.

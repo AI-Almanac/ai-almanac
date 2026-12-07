@@ -17,7 +17,7 @@ import xarray as xr
 import zarr
 
 from ai_almanac.server.services import blend_forecast
-from ai_almanac.server.services.map_store import job_stores, service
+from ai_almanac.server.services.map_store import job_stores, map_builds, service
 from ai_almanac.server.services.map_store.encoding import Encoding
 from ai_almanac.server.services.map_store.fields import (
     IrregularGrid,
@@ -220,19 +220,16 @@ async def test_a_map_store_is_built_once_and_kept(
 async def test_a_published_forecast_has_its_map_built_before_it_is_first_opened(
     client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ai_almanac.server.services.artifacts import publish_pending
-    from ai_almanac.server.services.storage import get_storage
+    from ai_almanac.server.app import _publish_and_build_maps
 
     builds: list[str] = []
     write = service._write_store
     monkeypatch.setattr(service, "_write_store", lambda *a: (builds.append(a[0]), write(*a)))
     job_id = insert_job(user_id, {}, job_type="forecast")
-    season_file = get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc")
-    season_file.parent.mkdir(parents=True, exist_ok=True)
-    _season().to_netcdf(season_file)
+    season_file = _unpublished_season_file(job_id, "fuxi")
 
-    await publish_pending()
-    await asyncio.gather(*job_stores._running)
+    await _publish_and_build_maps()
+    await map_builds.finish_building()
     built_before_opening = list(builds)
     season_file.unlink()
     root = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
@@ -240,6 +237,62 @@ async def test_a_published_forecast_has_its_map_built_before_it_is_first_opened(
     assert built_before_opening == [job_id]
     assert root.status_code == 200
     assert builds == [job_id]
+
+
+def _unpublished_season_file(job_id: str, model: str) -> Path:
+    from ai_almanac.server.services.storage import get_storage
+
+    season_file = get_storage().result_file_path(job_id, "output", f"{model}_season_forecast.nc")
+    season_file.parent.mkdir(parents=True, exist_ok=True)
+    _season().to_netcdf(season_file)
+    return season_file
+
+
+@pytest.mark.asyncio
+async def test_one_map_failing_to_build_still_builds_the_others(
+    user_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services.artifacts import publish_pending
+
+    built: list[str] = []
+    write = service._write_store
+
+    def flaky_write(job_id: str, ref: service.StoreRef, build: service.BuildStore) -> None:
+        if ref.name == "aifs":
+            raise OSError("storage unavailable")
+        write(job_id, ref, build)
+        built.append(ref.name)
+
+    monkeypatch.setattr(service, "_write_store", flaky_write)
+    job_id = insert_job(user_id, {}, job_type="forecast")
+    _unpublished_season_file(job_id, "aifs")
+    _unpublished_season_file(job_id, "fuxi")
+    await publish_pending()
+
+    await map_builds.build_job_stores(job_id)
+
+    assert built == ["fuxi"]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_job_drops_its_map_build_still_waiting_to_run(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services.artifacts import publish_pending
+
+    builds: list[str] = []
+    monkeypatch.setattr(service, "_write_store", lambda *a: builds.append(a[0]))
+    job_id = insert_job(user_id, {}, job_type="forecast")
+    _unpublished_season_file(job_id, "fuxi")
+    await publish_pending()
+
+    async with map_builds._one_build_at_a_time:
+        map_builds.start_building(job_id)
+        deleted = await client.delete(f"/jobs/{job_id}", headers=as_new_user)
+    await map_builds.finish_building()
+
+    assert deleted.status_code == 204
+    assert builds == []
 
 
 @pytest.mark.asyncio
@@ -267,6 +320,9 @@ async def test_a_built_map_is_served_without_looking_up_the_jobs_outputs(
         "raw/fuxi/tp/%2E%2E/%2E%2E/x",
         "raw/fuxi/a//b",
         "onset/weekly_model/weekly/zarr.json",
+        "onset/hourly_model/weekly/zarr.json",
+        "raw/fu%00xi/zarr.json",
+        "raw/fuxi/tp%0A/zarr.json",
     ],
 )
 async def test_unknown_maps_are_not_found(
@@ -509,3 +565,23 @@ async def test_day_level_onset_maps_stay_behind_their_flag(
 
     assert listing.json()["onset"] == []
     assert store.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_built_day_level_onset_map_is_hidden_again_when_its_flag_is_turned_off(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services.storage import get_storage
+
+    job_id = insert_job(user_id, {}, job_type="blend")
+    ref = service.onset_store(blend_forecast.ForecastView("daily_model", "daily"))
+    get_storage().write_derived(job_id, ref.derived_name(service.ROOT_MARKER), b"{}")
+    url = f"/jobs/{job_id}/maps/v1/onset/daily_model/daily/zarr.json"
+
+    monkeypatch.setattr(settings, "enable_day_level_blend", True)
+    shown = await client.get(url, headers=as_new_user)
+    monkeypatch.setattr(settings, "enable_day_level_blend", False)
+    hidden = await client.get(url, headers=as_new_user)
+
+    assert shown.status_code == 200
+    assert hidden.status_code == 404

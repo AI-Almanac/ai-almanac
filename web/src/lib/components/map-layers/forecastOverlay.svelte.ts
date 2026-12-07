@@ -1,23 +1,25 @@
 /**
  * The frames one overlay draws on a forecast's map: the chosen model's field for
  * the issue date and onset window on the map. Nothing is read until the overlay
- * is shown; then the model's store, then its frames.
+ * is shown; then the model's store, then its frames, then the date playback is
+ * moving towards and the dates either side, so stepping through dates never waits
+ * on the network.
  */
 import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '$lib/api';
-import {
-	openFieldStore,
-	robustMax,
-	type FieldFrames,
-	type FieldStore
-} from '$lib/map-fields/fieldStore';
+import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
 import { storeIssueOrder } from '$lib/map-fields/onsetFrames';
 import { leadFrame, sourcesWith, type MapOverlay, type OverlayLead } from './overlays';
+
+// Dates either side of the shown one read ahead, enough to stay ahead of playback.
+const PREFETCH_RADIUS = 3;
 
 export type OverlayWanted = {
 	/** Every model's map store for the forecast; the overlay keeps those that hold it. */
 	sources: RainfallMapSource[];
 	shown: boolean;
 	issueIso: string | null;
+	/** The date playback is moving towards, when it is moving. */
+	nextIssueIso: string | null;
 	lead: OverlayLead | null;
 };
 
@@ -25,21 +27,54 @@ export type OverlayWanted = {
 export type OverlayGap = 'loading' | 'no-issue' | 'no-lead' | 'failed';
 
 type OpenedStore = { url: string; store: FieldStore };
-type FramesKey = { url: string; issue: number; variable: string };
-type LoadedFrames = FramesKey & { frames: FieldFrames };
+/** One model's variable: the field whose issue dates are read. */
+type FieldKey = { url: string; variable: string };
+/** Every issue date of one field read so far, by store index. */
+type ReadDates = { field: string; byIssue: ReadonlyMap<number, FieldFrames> };
 
-function sameFrames(a: FramesKey, b: FramesKey): boolean {
-	return a.url === b.url && a.issue === b.issue && a.variable === b.variable;
+const fieldName = (key: FieldKey) => `${key.url}|${key.variable}`;
+
+/** Issue indices to read after `issue`: the date playback moves to, then the nearest first. */
+export function prefetchOrder(
+	issue: number,
+	count: number,
+	next = -1,
+	radius = PREFETCH_RADIUS
+): number[] {
+	const order = next >= 0 && next !== issue ? [next] : [];
+	for (let d = 1; d <= radius; d++) {
+		if (issue + d < count && issue + d !== next) order.push(issue + d);
+		if (issue - d >= 0 && issue - d !== next) order.push(issue - d);
+	}
+	return order;
+}
+
+/**
+ * The read date nearest `issue`, no further than the read-ahead reaches: drawn in
+ * its place while `issue` itself loads, so stepping a date never blanks the map.
+ */
+export function nearestRead(
+	byIssue: ReadonlyMap<number, FieldFrames>,
+	issue: number,
+	radius = PREFETCH_RADIUS
+): FieldFrames | null {
+	let best: number | null = null;
+	for (const read of byIssue.keys()) {
+		const distance = Math.abs(read - issue);
+		if (distance > radius) continue;
+		if (best === null || distance < Math.abs(best - issue)) best = read;
+	}
+	return best === null ? null : byIssue.get(best)!;
 }
 
 export class ForecastOverlay {
 	/** Null picks the first model that has the overlay. */
 	model = $state<string | null>(null);
 	private opened = $state.raw<OpenedStore | null>(null);
-	private loaded = $state.raw<LoadedFrames | null>(null);
+	private read = $state.raw<ReadDates | null>(null);
 	/** Each failure is kept for what failed, and cleared when it is tried again. */
 	private failedStore = $state<string | null>(null);
-	private failedFrames = $state.raw<FramesKey | null>(null);
+	private failedDate = $state<string | null>(null);
 
 	/** The models that can draw the overlay. */
 	readonly sources = $derived.by(() => sourcesWith(this.overlay, this.wanted().sources));
@@ -49,30 +84,33 @@ export class ForecastOverlay {
 	private readonly store = $derived(
 		this.opened && this.opened.url === this.source?.url ? this.opened.store : null
 	);
-	private readonly storeIssue = $derived.by(() => {
-		const { issueIso } = this.wanted();
-		return this.store && issueIso ? storeIssueOrder(this.store.issueDays, [issueIso])[0] : -1;
-	});
-	/** The issue date's frames for the window's variable; never another date's. */
-	readonly frames = $derived.by(() => {
+	private readonly field = $derived.by((): FieldKey | null => {
 		const { lead } = this.wanted();
-		const loaded = this.loaded;
-		const matches =
-			loaded &&
-			lead &&
-			loaded.url === this.source?.url &&
-			loaded.issue === this.storeIssue &&
-			loaded.variable === lead.variable;
-		return matches ? loaded.frames : null;
+		const url = this.source?.url;
+		return url && lead ? { url, variable: lead.variable } : null;
 	});
+	private readonly storeIssue = $derived.by(() => this.issueIndex(this.wanted().issueIso));
+	private readonly nextStoreIssue = $derived.by(() => this.issueIndex(this.wanted().nextIssueIso));
+	private readonly readDates = $derived.by(() => {
+		const field = this.field;
+		const read = this.read;
+		return field && read?.field === fieldName(field) ? read.byIssue : null;
+	});
+	/** The shown date's frames; never another date's, so readings can be trusted. */
+	readonly frames = $derived(this.readDates?.get(this.storeIssue) ?? null);
+	/** The next date's frames while playback moves towards it; never another date's. */
+	readonly nextFrames = $derived(this.readDates?.get(this.nextStoreIssue) ?? null);
 	/** The frame for the window on the map, or -1 when there is none to draw. */
-	readonly frame = $derived.by(() => {
-		const { lead } = this.wanted();
-		return this.frames && lead ? leadFrame(this.frames, lead) : -1;
+	readonly frame = $derived(this.frameOf(this.frames));
+	/** A nearby date drawn in place of the shown one while it loads; only ever drawn, never read out. */
+	readonly standIn = $derived.by(() => {
+		const dates = this.readDates;
+		if (this.frames || !dates || !this.wanted().shown) return null;
+		const frames = nearestRead(dates, this.storeIssue);
+		const frame = this.frameOf(frames);
+		return frames && frame >= 0 ? { frames, frame } : null;
 	});
 	readonly grid = $derived(this.store?.grid);
-	/** Top of the scale: one issue date's values, so its windows compare. */
-	readonly scaleMax = $derived(this.frames ? Math.max(robustMax(this.frames) ?? 1, 1) : 1);
 	/** Null when the overlay is drawn, or is not shown. */
 	readonly gap = $derived.by((): OverlayGap | null => {
 		const { shown, lead } = this.wanted();
@@ -80,10 +118,9 @@ export class ForecastOverlay {
 		const url = this.source?.url;
 		if (url && this.failedStore === url) return 'failed';
 		if (!lead) return 'no-lead';
-		if (!this.store || !url) return 'loading';
+		if (!this.store || !this.field) return 'loading';
 		if (this.storeIssue < 0) return 'no-issue';
-		const wanted = { url, issue: this.storeIssue, variable: lead.variable };
-		if (this.failedFrames && sameFrames(this.failedFrames, wanted)) return 'failed';
+		if (this.failedDate === this.dateName(this.field, this.storeIssue)) return 'failed';
 		if (!this.frames) return 'loading';
 		return this.frame < 0 ? 'no-lead' : null;
 	});
@@ -106,19 +143,46 @@ export class ForecastOverlay {
 		});
 
 		$effect(() => {
-			const { shown, lead } = this.wanted();
 			const store = this.store;
+			const field = this.field;
 			const issue = this.storeIssue;
-			const url = this.source?.url;
-			if (!shown || !store || !url || !lead || issue < 0) return;
-			const key = { url, issue, variable: lead.variable };
+			const next = this.nextStoreIssue;
+			if (!this.wanted().shown || !store || !field || issue < 0) return;
 			let current = true;
-			this.failedFrames = null;
-			store.frames(lead.variable, issue).then(
-				(frames) => current && (this.loaded = { ...key, frames }),
-				() => current && (this.failedFrames = key)
-			);
+			this.failedDate = null;
+			this.readDate(store, field, issue)
+				.catch(() => current && (this.failedDate = this.dateName(field, issue)))
+				.finally(() => current && this.readAhead(store, field, issue, next));
 			return () => (current = false);
 		});
+	}
+
+	/** Read the dates around the shown one once it is in, so they never slow its first draw. */
+	private readAhead(store: FieldStore, field: FieldKey, issue: number, next: number): void {
+		for (const near of prefetchOrder(issue, store.issueDays.length, next)) {
+			this.readDate(store, field, near).catch(() => undefined);
+		}
+	}
+
+	private frameOf(frames: FieldFrames | null): number {
+		const { lead } = this.wanted();
+		return frames && lead ? leadFrame(frames, lead) : -1;
+	}
+
+	/** Read one date into `read`; a read for a field no longer shown is dropped. */
+	private async readDate(store: FieldStore, field: FieldKey, issue: number): Promise<void> {
+		const frames = await store.frames(field.variable, issue);
+		const name = fieldName(field);
+		const kept = this.read?.field === name ? this.read.byIssue : new Map();
+		if (fieldName(this.field ?? field) !== name) return;
+		this.read = { field: name, byIssue: new Map(kept).set(issue, frames) };
+	}
+
+	private dateName(field: FieldKey, issue: number): string {
+		return `${fieldName(field)}#${issue}`;
+	}
+
+	private issueIndex(iso: string | null): number {
+		return this.store && iso ? storeIssueOrder(this.store.issueDays, [iso])[0] : -1;
 	}
 }

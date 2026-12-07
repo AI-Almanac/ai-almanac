@@ -29,30 +29,28 @@
 	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
 	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
 	import { LIGHT_TILE_BOUNDARY_STYLES } from '$lib/components/metric-map/constants';
-	import { scaleEnd } from '$lib/components/metric-map/colourRange';
-	import { interpolateStops } from '$lib/components/metric-map/gridData';
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
 	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
 		openFieldStore,
-		robustMax,
 		stepHasData,
 		valueAt,
 		type FieldFrames,
 		type FieldStore
 	} from '$lib/map-fields/fieldStore';
 	import { FieldLayer, firstLabelLayerId } from '$lib/map-fields/FieldLayer';
+	import { bandRamp } from '$lib/map-fields/colourBands';
+	import BandLegend from '$lib/components/map-layers/BandLegend.svelte';
 	import { insideArea } from '$lib/map-fields/areaMask';
 	import { Playback } from '$lib/map-fields/playback.svelte';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
-	import { RAINFALL_OVERLAY, type StepUnit } from '$lib/components/map-layers/overlays';
 	import {
-		RAINFALL_STOPS,
-		formatRainfall,
-		leadDayDate,
-		rainfallReading,
-		weekDates
-	} from './season-rainfall';
+		RAINFALL_OVERLAY,
+		fillBands,
+		fillView,
+		type StepUnit
+	} from '$lib/components/map-layers/overlays';
+	import { leadDayDate, rainfallReading, weekDates } from './season-rainfall';
 
 	type Props = {
 		jobId: string;
@@ -69,14 +67,11 @@
 	type Span = 'weekly' | 'daily';
 	const SPAN_UNIT: Record<Span, StepUnit> = { weekly: 'week', daily: 'day' };
 	const VARIABLE = (span: Span) => RAINFALL_OVERLAY.variables[SPAN_UNIT[span]];
-	/** Amounts below these (mm) fade out, so dry ground shows the basemap. */
-	const FADE_BELOW = (span: Span) => RAINFALL_OVERLAY.style.fadeBelow[SPAN_UNIT[span]];
 	const SPAN_OPTIONS: SegmentedTabOption[] = [
 		{ value: 'weekly', label: 'Weekly totals' },
 		{ value: 'daily', label: 'Daily' }
 	];
 	const LAYER_ID = 'season-rainfall-field';
-	const rampColour = (t: number) => interpolateStops(RAINFALL_STOPS, t);
 
 	let mapHost = $state<HTMLDivElement | null>(null);
 	let map: maplibregl.Map | null = null;
@@ -110,7 +105,10 @@
 	const issueIso = $derived(issueIndex >= 0 ? dayToIso(issueDays[issueIndex]) : null);
 	const step = $derived(Math.round(playback.frame));
 	const stepNumber = $derived(frames?.descriptor.step.values[step] ?? step + 1);
-	const scaleMax = $derived(frames ? Math.max(robustMax(frames) ?? 1, 1) : 1);
+	// Drawn like the forecast map's rainfall layer: its fixed colour classes, fade and opacity.
+	const bands = $derived(frames ? fillBands(RAINFALL_OVERLAY.style, frames) : null);
+	const viewOf = (shown: FieldFrames) =>
+		fillView(RAINFALL_OVERLAY.style, shown, playback.frame, { opacity: 1, smooth });
 	const smooth = $derived(smoothChoice ?? frames?.descriptor.display.smooth ?? true);
 	const stepShown = $derived(frames != null && stepHasData(frames, step));
 	const modelOptions = $derived<SegmentedTabOption[]>(
@@ -164,14 +162,8 @@
 	function addLayer(shown: FieldFrames) {
 		if (!map) return;
 		if (map.getLayer(LAYER_ID)) map.removeLayer(LAYER_ID);
-		layer = new FieldLayer(LAYER_ID, shown, rampColour, {
-			frame: playback.frame,
-			smooth,
-			scaleMin: 0,
-			scaleMax,
-			fadeBelow: FADE_BELOW(span),
-			opacity: 0.9
-		});
+		const ramp = bandRamp(fillBands(RAINFALL_OVERLAY.style, shown));
+		layer = new FieldLayer(LAYER_ID, shown, ramp, viewOf(shown));
 		layer.setArea(areaMask);
 		map.addLayer(layer, firstLabelLayerId(map));
 		untrack(() => {
@@ -315,14 +307,12 @@
 	});
 
 	$effect(() => {
-		const view = {
-			frame: playback.frame,
-			smooth,
-			scaleMin: 0,
-			scaleMax,
-			fadeBelow: FADE_BELOW(span)
-		};
-		layer?.setView(view);
+		if (frames) layer?.setView(viewOf(frames));
+	});
+
+	$effect(() => {
+		const shownBands = bands;
+		if (shownBands) untrack(() => layer?.setRamp(bandRamp(shownBands)));
 	});
 
 	$effect(() => {
@@ -341,8 +331,6 @@
 		playback.seek(0);
 		span = next;
 	}
-
-	const legendStops = [0, 0.25, 0.5, 0.75, 1].map(rampColour);
 </script>
 
 <section class="rainfall-map" aria-label="Forecast rainfall">
@@ -434,14 +422,9 @@
 			{/if}
 		</div>
 
-		{#if frames}
+		{#if frames && bands}
 			<div class="legend">
-				<span>{formatRainfall(0)}</span>
-				<span
-					class="ramp"
-					style={`background: linear-gradient(to right, ${legendStops.join(', ')})`}
-				></span>
-				<span>{scaleEnd(formatRainfall(scaleMax), 'high', true)}</span>
+				<BandLegend {bands} units={frames.descriptor.units} />
 			</div>
 		{/if}
 
@@ -580,13 +563,6 @@
 		color: var(--color-text-muted);
 		font-size: var(--text-size-caption);
 		font-variant-numeric: tabular-nums;
-	}
-
-	.ramp {
-		flex: 1 1 8rem;
-		height: 0.5rem;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: 999rem;
 	}
 
 	.pick {

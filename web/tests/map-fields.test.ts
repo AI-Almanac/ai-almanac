@@ -3,7 +3,6 @@ import {
 	MapStoreError,
 	decodeCode,
 	parseDescriptor,
-	robustMax,
 	stepHasData,
 	valueAt,
 	type FieldFrames
@@ -56,11 +55,7 @@ describe('valueAt', () => {
 	});
 });
 
-describe('scale and coverage', () => {
-	it('tops the scale where most cells lie, not at the one extreme cell', () => {
-		expect(robustMax(frames(), 0.8)).toBeCloseTo(decodeCode(128, frames().descriptor.encoding)!);
-	});
-
+describe('coverage', () => {
 	it('knows which steps have data', () => {
 		const shown = frames();
 		shown.codes.fill(0, 6);

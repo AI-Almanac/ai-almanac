@@ -34,6 +34,7 @@ from ai_almanac.server.services.artifact_store import get_artifact_store
 from ai_almanac.server.services.artifacts import list_job_artifacts
 from ai_almanac.server.services.blend_cells import BlendCellMetrics
 from ai_almanac.server.services.blend_forecast import (
+    SUPPORTED_VIEWS,
     ForecastModel,
     ForecastResolution,
     ForecastView,
@@ -55,7 +56,7 @@ from ai_almanac.server.services.job_submission import (
     row_to_job_out,
 )
 from ai_almanac.server.services.ledger import Attribution
-from ai_almanac.server.services.map_store import job_stores
+from ai_almanac.server.services.map_store import job_stores, map_builds
 from ai_almanac.server.services.registry import (
     load_catalog,
     load_model_registry,
@@ -359,7 +360,17 @@ async def get_onset_map_object(
 ) -> Response:
     """Serve one object of a forecast view's onset map store."""
     _require_complete(job)
-    return await _store_response(job_id, map_store.StoreRef("onset", f"{model}/{resolution}"), key)
+    return await _store_response(job_id, _offered_onset_store(model, resolution), key)
+
+
+def _offered_onset_store(model: str, resolution: str) -> map_store.StoreRef:
+    """The onset store a route names, when the deployment offers that view."""
+    view = next(
+        (v for v in SUPPORTED_VIEWS if (v.model, v.resolution) == (model, resolution)), None
+    )
+    if view is None or not is_offered(view, day_level_enabled=settings.enable_day_level_blend):
+        raise _MAP_NOT_FOUND
+    return map_store.onset_store(view)
 
 
 @router.get("/{job_id}/blend-summary")
@@ -568,7 +579,9 @@ async def delete_job(job_id: str, user: CurrentUser):
             resource_id=job_id,
         )
 
-    # Remove the workspace and its files; datasets are untouched.
+    # Remove the workspace and its files; datasets are untouched. A map build still
+    # running would otherwise write the job's maps back after they are removed.
+    await map_builds.stop_building(job_id)
     await asyncio.to_thread(get_artifact_store().delete_job, job_id)
     await workspaces.release_deleted_job(job_id)
 
