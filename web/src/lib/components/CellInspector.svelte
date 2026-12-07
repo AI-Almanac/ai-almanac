@@ -301,7 +301,7 @@
 		position: absolute;
 		top: 0;
 		right: 0;
-		bottom: 3.4rem;
+		bottom: 0;
 		z-index: 4;
 		width: 27rem;
 		display: flex;

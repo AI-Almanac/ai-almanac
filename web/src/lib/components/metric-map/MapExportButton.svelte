@@ -53,20 +53,24 @@
 	}
 
 	button {
-		padding: 0.25rem 0.7rem;
+		padding: 0.25rem var(--space-2);
 		border: 1px solid var(--color-border);
-		border-radius: 0.3rem;
-		background: var(--color-surface);
+		border-radius: 0.4rem;
+		background: var(--color-surface-raised);
 		color: var(--color-text);
 		font: inherit;
-		font-size: var(--text-size-label);
+		font-size: var(--text-size-caption);
 		font-weight: 600;
 		cursor: pointer;
 	}
 
+	button:hover:not(:disabled) {
+		border-color: var(--color-text-dim);
+	}
+
 	button:disabled {
 		cursor: default;
-		opacity: 0.6;
+		opacity: 0.55;
 	}
 
 	p {

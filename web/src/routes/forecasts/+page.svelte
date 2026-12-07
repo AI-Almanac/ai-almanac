@@ -761,10 +761,12 @@
 		gap: 0.6rem;
 	}
 
+	/* Never taller than the screen below the nav, so the map's timeline stays in view. */
 	.map-host {
 		position: relative;
 		width: 100%;
 		aspect-ratio: 16 / 9;
+		max-height: calc(100svh - var(--nav-height, 0rem) - 1rem);
 		border: 1px solid rgba(36, 33, 29, 0.22);
 		border-radius: 0.5rem;
 		overflow: hidden;
