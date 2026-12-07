@@ -21,7 +21,7 @@
 	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
 	import {
 		binAcrossIssues,
-		clearCells,
+		muteCells,
 		storeIssueOrder,
 		type FrameCell
 	} from '$lib/map-fields/onsetFrames';
@@ -244,6 +244,8 @@
 	if (opening.boundaries) boundaries.visibleLevels = new Set(opening.boundaries);
 
 	const EMPTY_PROBS: number[] = [];
+	// Dim enough that the basemap shows through a cell whose forecast is stale.
+	const PASSED_OPACITY = 0.45;
 
 	// Smallest positive gap between unique coordinate values — the native grid
 	// step. Using the min (not the mean) keeps cells from overlapping when the
@@ -280,11 +282,12 @@
 		prevRow: number[] | null = null,
 		date: string = selectedDate
 	): { color: string; opacity: number } {
+		// The field layer beneath draws the chance and the passed cells; the cell stays
+		// for hover and clicks.
+		if (gridMode) return { color: ONSET_PASSED_COLOR, opacity: 0 };
 		// Onset already occurred by this issue date: the forward outlook is stale,
 		// so drain the color to a dim gray rather than show a misleading dot.
-		if (passed) return { color: ONSET_PASSED_COLOR, opacity: 0.45 };
-		// The field layer beneath draws the chance; the cell stays for hover and clicks.
-		if (gridMode) return { color: ONSET_PASSED_COLOR, opacity: 0 };
+		if (passed) return { color: ONSET_PASSED_COLOR, opacity: PASSED_OPACITY };
 		if (effectiveColorMode === 'change' && prevDate) {
 			const d = windowDelta(bins, date, row, prevDate, prevRow, bin).delta;
 			if (d === null) return { color: NO_DELTA_COLOR, opacity: 0.5 };
@@ -825,8 +828,8 @@
 		void openOnsetStore(v).then((store) => (onsetStores = { ...onsetStores, [key]: store }));
 	});
 
-	// Cells whose onset has passed by an issue date draw nothing there, so the
-	// vector cells' grey reads over the basemap as it does without the field layer.
+	// Cells whose onset has passed by an issue date draw grey there, as the vector
+	// cells do without the field layer, and smooth along with the rest of the field.
 	const passedCells = $derived.by((): FrameCell[] => {
 		if (!data) return [];
 		const d = data;
@@ -847,7 +850,7 @@
 		if (!store || !d || windowPlayback.playing) return;
 		let current = true;
 		loadBinFrames(store, d.issue_dates, bin).then(
-			(frames) => current && (gridFrames = { view: key, frames: clearCells(frames, passed) }),
+			(frames) => current && (gridFrames = { view: key, frames: muteCells(frames, passed) }),
 			() => current && (gridFrames = null)
 		);
 		return () => (current = false);
@@ -872,7 +875,7 @@
 				const cleared = passed
 					.filter((cell) => cell.frame === issue)
 					.flatMap((cell) => windows.map((w) => ({ ...cell, frame: w })));
-				leadFrames = { view: key, date, frames: clearCells(frames, cleared) };
+				leadFrames = { view: key, date, frames: muteCells(frames, cleared) };
 			},
 			() => {}
 		);
@@ -891,7 +894,8 @@
 			scaleMin: 0,
 			scaleMax,
 			fadeBelow: 0,
-			opacity: 0.9
+			opacity: 0.9,
+			muted: { colour: ONSET_PASSED_COLOR, opacity: PASSED_OPACITY }
 		};
 	}
 
@@ -910,7 +914,7 @@
 		if (!gridMode || !shownFrames) return removeFieldLayer();
 		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(shownFrames);
 		fieldLayer = new FieldLayer(FIELD_LAYER_ID, shownFrames, onsetRamp(), fieldView());
-		// Beneath the vector cells, which grey out areas whose onset has passed.
+		// Beneath the vector cells, which stay for hover, clicks and outlines.
 		map.addLayer(fieldLayer, map.getLayer('blend-cells') ? 'blend-cells' : undefined);
 	}
 

@@ -280,6 +280,9 @@ A MapLibre `CustomLayerInterface` that uses WebGL2.
     cells do not bleed into "dry" or "zero".
   - The smoothing toggle switches between bilinear and nearest. Category
     variables are always nearest.
+  - Smoothed, the field's edge sits where half the surrounding weight has data:
+    it follows straight cell edges and rounds their corners, so a coarse grid
+    (India's 2° onset cells) shows no staircase.
 - **Interpolate values, then colour.** This is correct for diverging and
   thresholded scales. Interpolating colours is not.
 - **Projection.** Each fragment computes latitude from Web Mercator y
@@ -380,8 +383,9 @@ store, rather than being per job.
    - As built: `BlendForecastMap` draws the selected window's chance from the
      onset store with `FieldLayer`, one frame per issue date
      (`binAcrossIssues`), so issue playback blends forecasts. Cells whose onset
-     has passed are cleared from the frames and stay grey vector cells. The
-     vector cells stay, transparent, for hover, clicks and the inspector.
+     has passed are muted in the frames (`muteCells`): the field layer draws
+     them in the passed grey, smoothed along with the rest. The vector cells
+     stay, transparent, for hover, clicks, outlines and the inspector.
      Shading toggles Cells (default) and Smooth.
    - "Play windows" plays the onset windows within one issue date on the field
      layer (the store's chunk as is), so both playback axes blend.

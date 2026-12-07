@@ -16,6 +16,9 @@ const FRAGMENT = `#version 300 es
 precision highp float;
 precision highp usampler2DArray;
 uniform usampler2DArray u_codes;
+uniform usampler2DArray u_muted;
+uniform bool u_hasMuted;
+uniform vec4 u_mutedColour; // premultiplied
 uniform sampler2D u_ramp;
 uniform vec4 u_grid;      // lon0, lat0, dlon, dlat
 uniform ivec2 u_size;     // nx, ny
@@ -37,40 +40,52 @@ uint codeAt(ivec2 ij, float layer) {
   return inside ? texelFetch(u_codes, ivec3(ij, int(layer)), 0).r : 0u;
 }
 
-// (value, 1) where there is data, (0, 0) where there is none.
-vec2 nearest(vec2 p, float layer) {
-  uint c = codeAt(ivec2(floor(p + 0.5)), layer);
-  return c == 0u ? vec2(0.0) : vec2(decode(c), 1.0);
+// One cell's weighted share of a sample: (value · w, w, 0) where it shows its value,
+// (0, 0, w) where it is muted, and nothing where it has no data.
+vec3 cell(ivec2 ij, float layer, float w) {
+  uint c = codeAt(ij, layer);
+  if (c == 0u) return vec3(0.0);
+  if (u_hasMuted && texelFetch(u_muted, ivec3(ij, int(layer)), 0).r != 0u) return vec3(0.0, 0.0, w);
+  return vec3(decode(c) * w, w, 0.0);
 }
 
-vec2 bilinear(vec2 p, float layer) {
+vec3 nearest(vec2 p, float layer) { return cell(ivec2(floor(p + 0.5)), layer, 1.0); }
+
+vec3 bilinear(vec2 p, float layer) {
   ivec2 i = ivec2(floor(p));
   vec2 f = fract(p);
-  uvec4 c = uvec4(codeAt(i, layer), codeAt(i + ivec2(1, 0), layer),
-                  codeAt(i + ivec2(0, 1), layer), codeAt(i + ivec2(1, 1), layer));
-  vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-  w *= vec4(notEqual(c, uvec4(0u)));
-  float total = dot(w, vec4(1.0));
-  if (total < 1e-4) return vec2(0.0);
-  vec4 v = vec4(decode(c.x), decode(c.y), decode(c.z), decode(c.w));
-  return vec2(dot(v, w) / total, 1.0);
+  return cell(i, layer, (1.0 - f.x) * (1.0 - f.y)) + cell(i + ivec2(1, 0), layer, f.x * (1.0 - f.y))
+       + cell(i + ivec2(0, 1), layer, (1.0 - f.x) * f.y) + cell(i + ivec2(1, 1), layer, f.x * f.y);
 }
 
-vec2 field(vec2 p, float layer) { return u_smooth ? bilinear(p, layer) : nearest(p, layer); }
+vec3 field(vec2 p, float layer) { return u_smooth ? bilinear(p, layer) : nearest(p, layer); }
+
+// A soft step at the halfway point: smoothed, edges between cells blend instead of stepping.
+float threshold(float share) { return u_smooth ? smoothstep(0.35, 0.65, share) : step(0.5, share); }
 
 void main() {
   float lon = v_merc.x * 360.0 - 180.0;
   float lat = degrees(atan(sinh(PI * (1.0 - 2.0 * v_merc.y))));
   vec2 p = vec2((lon - u_grid.x) / u_grid.z, (lat - u_grid.y) / u_grid.w);
-  // A cell with no data stays empty in both modes; smoothing never paints past the data.
-  if (nearest(p, u_frameA).y == 0.0) discard;
-  vec2 a = field(p, u_frameA);
-  vec2 b = field(p, u_frameB);
-  float value = b.y == 0.0 ? a.x : mix(a.x, b.x, u_mix);
-  float t = clamp((value - u_scaleMin) / (u_scaleMax - u_scaleMin), 0.0, 1.0);
-  vec4 colour = texture(u_ramp, vec2(u_sqrt ? sqrt(t) : t, 0.5));
-  float alpha = u_fadeBelow > 0.0 ? smoothstep(0.2 * u_fadeBelow, u_fadeBelow, value) : 1.0;
-  fragColor = vec4(colour.rgb, 1.0) * alpha * u_opacity;
+  vec3 a = field(p, u_frameA);
+  vec3 b = field(p, u_frameB);
+  // A frame with no data here (a short rollout's last days) holds the one before it.
+  vec3 s = b.y + b.z == 0.0 ? a : mix(a, b, u_mix);
+  float coverage = s.y + s.z;
+  // Values only ever come from cells with data; the edge sits where half the
+  // surrounding weight has data, which follows cell edges but rounds their corners.
+  float edge = threshold(coverage);
+  if (edge <= 0.0) discard;
+  float muted = s.y > 0.0 ? threshold(s.z / coverage) : 1.0;
+  vec4 live = vec4(0.0);
+  if (s.y > 0.0) {
+    float value = s.x / s.y;
+    float t = clamp((value - u_scaleMin) / (u_scaleMax - u_scaleMin), 0.0, 1.0);
+    vec4 colour = texture(u_ramp, vec2(u_sqrt ? sqrt(t) : t, 0.5));
+    float alpha = u_fadeBelow > 0.0 ? smoothstep(0.2 * u_fadeBelow, u_fadeBelow, value) : 1.0;
+    live = vec4(colour.rgb, 1.0) * alpha * u_opacity;
+  }
+  fragColor = mix(live, u_mutedColour, muted) * edge;
 }`;
 
 function vertexSource(shaderData: CustomRenderMethodInput['shaderData']): string {
@@ -160,7 +175,15 @@ export type FieldView = {
 	/** Values below this fade out (dry cells); 0 draws everything. */
 	fadeBelow: number;
 	opacity: number;
+	/** How muted cells are drawn; without it they draw nothing. */
+	muted?: { colour: string; opacity: number };
 };
+
+/** A colour as premultiplied RGBA in 0..1, the form the shader blends. */
+function premultiplied(colour: string, opacity: number): [number, number, number, number] {
+	const [r, g, b] = colourBytes(colour);
+	return [(r / 255) * opacity, (g / 255) * opacity, (b / 255) * opacity, opacity];
+}
 
 export class FieldLayer implements CustomLayerInterface {
 	readonly type = 'custom' as const;
@@ -170,6 +193,7 @@ export class FieldLayer implements CustomLayerInterface {
 	private gl?: WebGL2RenderingContext;
 	private programs = new Map<string, WebGLProgram>();
 	private codes?: WebGLTexture;
+	private muted?: WebGLTexture;
 	private ramp?: WebGLTexture;
 	private mesh?: WebGLBuffer;
 	private vertexCount = 0;
@@ -193,6 +217,7 @@ export class FieldLayer implements CustomLayerInterface {
 		this.frames = frames;
 		if (this.gl) {
 			this.uploadCodes(this.gl);
+			this.uploadMuted(this.gl);
 			this.uploadMesh(this.gl);
 		}
 		this.map?.triggerRepaint();
@@ -209,9 +234,11 @@ export class FieldLayer implements CustomLayerInterface {
 		this.map = map;
 		this.gl = gl;
 		this.codes = gl.createTexture()!;
+		this.muted = gl.createTexture()!;
 		this.mesh = gl.createBuffer()!;
 		this.ramp = gl.createTexture()!;
 		this.uploadCodes(gl);
+		this.uploadMuted(gl);
 		this.uploadMesh(gl);
 		this.uploadRamp(gl);
 	}
@@ -250,6 +277,28 @@ export class FieldLayer implements CustomLayerInterface {
 			gl.RED_INTEGER,
 			wide ? gl.UNSIGNED_SHORT : gl.UNSIGNED_BYTE,
 			this.frames.codes
+		);
+		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	}
+
+	/** The muted mask, or one empty texel when no cell is muted (the shader skips it). */
+	private uploadMuted(gl: WebGL2RenderingContext): void {
+		const { nx, ny } = this.frames.grid;
+		const mask = this.frames.muted;
+		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.muted!);
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		gl.texImage3D(
+			gl.TEXTURE_2D_ARRAY,
+			0,
+			gl.R8UI,
+			mask ? nx : 1,
+			mask ? ny : 1,
+			mask ? this.frames.steps : 1,
+			0,
+			gl.RED_INTEGER,
+			gl.UNSIGNED_BYTE,
+			mask ?? new Uint8Array(1)
 		);
 		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 		gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -309,6 +358,10 @@ export class FieldLayer implements CustomLayerInterface {
 		gl.uniform1f(loc('u_scaleMax'), Math.max(this.view.scaleMax, this.view.scaleMin + 1e-6));
 		gl.uniform1f(loc('u_fadeBelow'), this.view.fadeBelow);
 		gl.uniform1f(loc('u_opacity'), this.view.opacity);
+		gl.uniform1i(loc('u_hasMuted'), this.frames.muted ? 1 : 0);
+		const muted = this.view.muted;
+		const [mr, mg, mb, ma] = muted ? premultiplied(muted.colour, muted.opacity) : [0, 0, 0, 0];
+		gl.uniform4f(loc('u_mutedColour'), mr, mg, mb, ma);
 
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.codes!);
@@ -316,6 +369,9 @@ export class FieldLayer implements CustomLayerInterface {
 		gl.activeTexture(gl.TEXTURE1);
 		gl.bindTexture(gl.TEXTURE_2D, this.ramp!);
 		gl.uniform1i(loc('u_ramp'), 1);
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.muted!);
+		gl.uniform1i(loc('u_muted'), 2);
 
 		// MapLibre leaves its own vertex array bound; drawing into it would corrupt its layers.
 		gl.bindVertexArray(null);
@@ -335,6 +391,7 @@ export class FieldLayer implements CustomLayerInterface {
 		this.programs.forEach((p) => gl.deleteProgram(p));
 		this.programs.clear();
 		if (this.codes) gl.deleteTexture(this.codes);
+		if (this.muted) gl.deleteTexture(this.muted);
 		if (this.ramp) gl.deleteTexture(this.ramp);
 		if (this.mesh) gl.deleteBuffer(this.mesh);
 		this.gl = undefined;

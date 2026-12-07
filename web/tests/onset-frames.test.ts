@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { FieldFrames } from '../src/lib/map-fields/fieldStore';
 import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 import { colourBytes } from '../src/lib/map-fields/FieldLayer';
-import { binAcrossIssues, clearCells, storeIssueOrder } from '../src/lib/map-fields/onsetFrames';
+import { binAcrossIssues, muteCells, storeIssueOrder } from '../src/lib/map-fields/onsetFrames';
 
 const descriptor = parseDescriptor('onset_prob', {
 	label: 'Chance of onset',
@@ -48,13 +48,16 @@ describe('onset frames', () => {
 		expect(() => binAcrossIssues([issueFrames(0)], 3)).toThrow(RangeError);
 	});
 
-	it('leaves a cell empty only on the issue dates its onset has passed', () => {
+	it('mutes a cell only on the issue dates its onset has passed, keeping its value', () => {
 		const stacked = binAcrossIssues([issueFrames(0), issueFrames(1)], 0);
 
-		const cleared = clearCells(stacked, [{ frame: 1, lat: 10, lon: 72 }]);
+		const muted = muteCells(stacked, [{ frame: 1, lat: 10, lon: 72 }]);
+		const again = muteCells(muted, [{ frame: 0, lat: 10, lon: 70 }]);
 
-		expect([...cleared.codes]).toEqual([1, 1, 11, 0]);
-		expect([...stacked.codes]).toEqual([1, 1, 11, 11]);
+		expect([...muted.muted!]).toEqual([0, 0, 0, 1]);
+		expect([...again.muted!]).toEqual([1, 0, 0, 1]);
+		expect([...again.codes]).toEqual([1, 1, 11, 11]);
+		expect(stacked.muted).toBeUndefined();
 	});
 });
 

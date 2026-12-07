@@ -32,15 +32,15 @@ export function binAcrossIssues(perIssue: FieldFrames[], bin: number): FieldFram
 
 export type FrameCell = { frame: number; lat: number; lon: number };
 
-/** The frames with the given cells left empty, as if the store had no data there. */
-export function clearCells(frames: FieldFrames, cells: FrameCell[]): FieldFrames {
+/** The frames with the given cells muted: drawn in one flat colour, not their value. */
+export function muteCells(frames: FieldFrames, cells: FrameCell[]): FieldFrames {
 	const { lon0, lat0, dlon, dlat, nx, ny } = frames.grid;
-	const codes = frames.codes.slice();
+	const muted = frames.muted?.slice() ?? new Uint8Array(frames.codes.length);
 	for (const { frame, lat, lon } of cells) {
 		const x = Math.round((lon - lon0) / dlon);
 		const y = Math.round((lat - lat0) / dlat);
 		if (x >= 0 && x < nx && y >= 0 && y < ny && frame >= 0 && frame < frames.steps)
-			codes[(frame * ny + y) * nx + x] = 0;
+			muted[(frame * ny + y) * nx + x] = 1;
 	}
-	return { ...frames, codes };
+	return { ...frames, muted };
 }
