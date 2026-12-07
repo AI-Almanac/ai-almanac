@@ -17,9 +17,20 @@
 		type BlendForecastView,
 		type OnsetMapSource
 	} from '$lib/api';
-	import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
+	import {
+		openFieldStore,
+		valueAt,
+		type FieldFrames,
+		type FieldStore
+	} from '$lib/map-fields/fieldStore';
+	import { insideArea } from '$lib/map-fields/areaMask';
 	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
+	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
+	import { OverlayOnMap, type OverlayDrawing } from './map-layers/overlayOnMap';
+	import { overlayLead, rampGradient, type MapOverlay } from './map-layers/overlays';
+	import { scaleEnd } from '$lib/components/metric-map/colourRange';
+	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
 		binAcrossIssues,
 		muteCells,
@@ -562,6 +573,8 @@
 			if (data) initLayer(data, { fit: false });
 			fieldLayer = null;
 			syncFieldLayer();
+			overlayOnMap.forget();
+			syncOverlay();
 			// setStyle wipes every custom layer, so drop the manager's stale layer
 			// state and re-add the visible boundary levels on top of the cells.
 			boundaries.clearFromMap();
@@ -888,7 +901,7 @@
 	const regionArea = new RegionArea(() => data?.region_id ?? regionId);
 
 	$effect(() => {
-		if (onsetStore) regionArea.load();
+		if (onsetStore || overlays.grid) regionArea.load();
 	});
 
 	const areaMask = $derived(regionArea.maskFor(onsetStore?.grid));
@@ -957,6 +970,93 @@
 		const opacity = gridMode && gridSmooth ? 0 : 0.7;
 		if (mapReady && map?.getLayer('blend-outlines'))
 			map.setPaintProperty('blend-outlines', 'line-opacity', opacity);
+	});
+
+	// ---- Forecast fields over the onset chances ----------------------------------
+	//
+	// One overlay at a time (see map-layers/overlays.ts): the forecast's own field
+	// for the issue date and onset window on the map, drawn above the onset cells
+	// so it shows in every view that picks a window.
+	const OVERLAY_LAYER_ID = 'blend-overlay';
+
+	/** Null draws no overlay. */
+	let overlayId = $state<string | null>(null);
+	const windowOnMap = $derived(effectiveColorMode !== 'expected');
+	const overlays: ForecastOverlay = new ForecastOverlay((): OverlayWanted => ({
+		jobId,
+		overlay: chosenOverlay,
+		issueIso: selectedDate || null,
+		lead: chosenOverlay ? overlayLead(chosenOverlay, bins, selectedBin) : null
+	}));
+	const chosenOverlay: MapOverlay | null = $derived(
+		windowOnMap ? (overlays.available.find((o) => o.id === overlayId) ?? null) : null
+	);
+	const overlayOnMap = new OverlayOnMap(OVERLAY_LAYER_ID);
+	const overlayMask = $derived(regionArea.maskFor(overlays.grid));
+
+	function overlayDrawing(): OverlayDrawing | null {
+		const frames = overlays.frames;
+		if (!chosenOverlay || !overlays.drawn || !frames) return null;
+		return {
+			overlay: chosenOverlay,
+			frames,
+			frame: overlays.frame,
+			scaleMax: overlays.scaleMax,
+			smooth: gridSmooth,
+			area: overlayMask
+		};
+	}
+
+	// Over the onset cells, beneath their outlines, which still mark each cell.
+	function syncOverlay() {
+		if (map) overlayOnMap.draw(map, overlayDrawing(), 'blend-outlines');
+	}
+
+	$effect(() => {
+		if (!mapReady) return;
+		void overlayDrawing();
+		untrack(syncOverlay);
+	});
+
+	/** The overlay's value under the pointer, as drawn; null where none shows. */
+	const tooltipOverlay = $derived.by(() => {
+		const drawing = overlayDrawing();
+		if (!drawing) return null;
+		const value = valueAt(drawing.frames, tooltipLon, tooltipLat, drawing.frame);
+		const mask = drawing.area;
+		const clipped = drawing.smooth && mask != null && !insideArea(mask, tooltipLon, tooltipLat);
+		if (value == null || clipped) return null;
+		const reading = drawing.overlay.reading(value, drawing.frames.descriptor.encoding.max);
+		return `${drawing.overlay.quantity} · ${reading}`;
+	});
+
+	const overlayLegend = $derived.by(() => {
+		if (!chosenOverlay || !overlays.drawn) return null;
+		const model = modelDisplayName(overlays.source?.model_id ?? '');
+		const window = bins.labels[selectedBin]?.toLowerCase() ?? '';
+		return {
+			title: `${model} ${chosenOverlay.quantity.toLowerCase()}, ${window}`,
+			gradient: rampGradient(chosenOverlay.style.stops),
+			low: chosenOverlay.formatValue(0),
+			high: scaleEnd(chosenOverlay.formatValue(overlays.scaleMax), 'high', true)
+		};
+	});
+
+	const overlayGapNote = $derived.by(() => {
+		if (!chosenOverlay) return null;
+		const quantity = chosenOverlay.quantity.toLowerCase();
+		switch (overlays.gap) {
+			case 'no-lead':
+				return selectedBin >= bins.laterIndex
+					? `Layers are shown for set windows, not for “${bins.labels[bins.laterIndex]}”.`
+					: `This forecast’s ${quantity} does not reach this window.`;
+			case 'no-issue':
+				return `This forecast has no ${quantity} for this issue date.`;
+			case 'failed':
+				return `The ${quantity} could not be loaded.`;
+			default:
+				return null;
+		}
 	});
 
 	// While playing, the controls and vector cells follow the nearest issue date.
@@ -1235,6 +1335,8 @@
 	});
 </script>
 
+if (onsetStore || overlays.grid) regionArea.load();
+
 {#snippet windowPlayButton()}
 	<button
 		class="week-btn"
@@ -1346,7 +1448,39 @@
 			</div>
 		{/if}
 
-		{#if gridMode}
+		{#if windowOnMap && overlays.available.length > 0}
+			<div class="rail-group">
+				<label class="rail-label" for="map-layer">Layer</label>
+				<select
+					id="map-layer"
+					class="rail-select"
+					value={overlayId ?? ''}
+					onchange={(e) => (overlayId = e.currentTarget.value || null)}
+				>
+					<option value="">None</option>
+					{#each overlays.available as overlay (overlay.id)}
+						<option value={overlay.id}>{overlay.label}</option>
+					{/each}
+				</select>
+				{#if chosenOverlay && overlays.sources.length > 1}
+					<select
+						class="rail-select"
+						aria-label="Layer model"
+						value={overlays.source?.model_id}
+						onchange={(e) => (overlays.model = e.currentTarget.value)}
+					>
+						{#each overlays.sources as source (source.model_id)}
+							<option value={source.model_id}>{modelDisplayName(source.model_id)}</option>
+						{/each}
+					</select>
+				{/if}
+				{#if overlayGapNote}
+					<p class="legend-note">{overlayGapNote}</p>
+				{/if}
+			</div>
+		{/if}
+
+		{#if gridMode || overlays.drawn}
 			<div class="rail-group">
 				<span class="rail-label">Shading</span>
 				<div class="mode-toggle">
@@ -1509,6 +1643,14 @@
 					{/each}
 				</div>
 			{/if}
+			{#if overlayLegend}
+				<p class="legend-caption">{overlayLegend.title}</p>
+				<div class="legend-bar" style="background: {overlayLegend.gradient}"></div>
+				<div class="legend-labels">
+					<span>{overlayLegend.low}</span>
+					<span>{overlayLegend.high}</span>
+				</div>
+			{/if}
 			<div class="swatch-item passed-note">
 				<span class="swatch" style="background: {ONSET_PASSED_COLOR}"></span>
 				<span>Peak onset window passed</span>
@@ -1574,6 +1716,16 @@
 						</div>
 					{/if}
 				</div>
+				{#if overlayLegend}
+					<div class="map-legend-row">
+						<span class="map-legend-title">{overlayLegend.title}</span>
+						<div class="map-legend-ramp">
+							<span class="map-legend-end">{overlayLegend.low}</span>
+							<div class="map-legend-bar" style="background: {overlayLegend.gradient}"></div>
+							<span class="map-legend-end">{overlayLegend.high}</span>
+						</div>
+					</div>
+				{/if}
 				{#if effectiveColorMode === 'change' && hasNewToHorizon}
 					<div class="map-legend-passed">
 						<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
@@ -1668,6 +1820,9 @@
 							</div>
 						{/each}
 					</div>
+				{/if}
+				{#if tooltipOverlay}
+					<span class="tt-summary">{tooltipOverlay}</span>
 				{/if}
 				{#if tooltipShift && prevDate}
 					<span class="tt-shift">

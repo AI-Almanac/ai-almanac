@@ -26,10 +26,13 @@ vi.mock('maplibre-gl', () => ({
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
-const api = vi.hoisted(() => ({ getBlendForecast: vi.fn() }));
+const api = vi.hoisted(() => ({
+	getBlendForecast: vi.fn(),
+	getRainfallMapSources: vi.fn(async (): Promise<unknown[]> => [])
+}));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
-	return { ...actual, getBlendForecast: api.getBlendForecast };
+	return { ...actual, ...api };
 });
 
 const ALL_VIEWS: BlendForecastView[] = [
@@ -63,6 +66,8 @@ function requestedViews(): BlendForecastView[] {
 
 beforeEach(() => {
 	api.getBlendForecast.mockReset();
+	api.getRainfallMapSources.mockReset();
+	api.getRainfallMapSources.mockResolvedValue([]);
 });
 
 describe('BlendForecastMap views', () => {
@@ -304,5 +309,33 @@ describe('BlendForecastMap inline map legend', () => {
 		});
 		expect(briefingBtn).toBeTruthy();
 		expect(briefingBtn.disabled).toBe(true);
+	});
+});
+
+describe('BlendForecastMap layers', () => {
+	it('offers no layers for a forecast that kept no fields to draw', async () => {
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		await screen.findByText('Week 1');
+		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('job-1'));
+		expect(screen.queryByLabelText('Layer')).toBeNull();
+	});
+
+	it('offers the forecast rainfall while the map shows an onset window', async () => {
+		api.getRainfallMapSources.mockResolvedValue([
+			{ model_id: 'FuXi', url: '/jobs/job-1/maps/v1/raw/FuXi', variables: ['tp', 'tp_week'] }
+		]);
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		const picker = await screen.findByLabelText('Layer');
+		const options = within(picker)
+			.getAllByRole('option')
+			.map((o) => o.textContent);
+		expect(options).toEqual(['None', 'Forecast rainfall']);
+
+		await fireEvent.click(screen.getByText('Expected onset'));
+		expect(screen.queryByLabelText('Layer')).toBeNull();
 	});
 });

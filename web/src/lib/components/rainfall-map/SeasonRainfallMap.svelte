@@ -45,6 +45,7 @@
 	import { insideArea } from '$lib/map-fields/areaMask';
 	import { Playback } from '$lib/map-fields/playback.svelte';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
+	import { RAINFALL_OVERLAY, type StepUnit } from '$lib/components/map-layers/overlays';
 	import {
 		RAINFALL_STOPS,
 		formatRainfall,
@@ -66,9 +67,10 @@
 	const basemapChoices = opening.shortBasemapList ? COMMON_BASEMAPS : BASEMAP_STYLES;
 
 	type Span = 'weekly' | 'daily';
-	const VARIABLE: Record<Span, string> = { weekly: 'tp_week', daily: 'tp' };
+	const SPAN_UNIT: Record<Span, StepUnit> = { weekly: 'week', daily: 'day' };
+	const VARIABLE = (span: Span) => RAINFALL_OVERLAY.variables[SPAN_UNIT[span]];
 	/** Amounts below these (mm) fade out, so dry ground shows the basemap. */
-	const FADE_BELOW: Record<Span, number> = { weekly: 5, daily: 1 };
+	const FADE_BELOW = (span: Span) => RAINFALL_OVERLAY.style.fadeBelow[SPAN_UNIT[span]];
 	const SPAN_OPTIONS: SegmentedTabOption[] = [
 		{ value: 'weekly', label: 'Weekly totals' },
 		{ value: 'daily', label: 'Daily' }
@@ -167,7 +169,7 @@
 			smooth,
 			scaleMin: 0,
 			scaleMax,
-			fadeBelow: FADE_BELOW[span],
+			fadeBelow: FADE_BELOW(span),
 			opacity: 0.9
 		});
 		layer.setArea(areaMask);
@@ -221,7 +223,7 @@
 	// Another issue date or span keeps the current frames on screen until it arrives.
 	$effect(() => {
 		const opened = store;
-		const variable = VARIABLE[span];
+		const variable = VARIABLE(span);
 		const issue = issueIndex;
 		if (!opened || issue < 0) return;
 		let cancelled = false;
@@ -318,7 +320,7 @@
 			smooth,
 			scaleMin: 0,
 			scaleMax,
-			fadeBelow: FADE_BELOW[span]
+			fadeBelow: FADE_BELOW(span)
 		};
 		layer?.setView(view);
 	});

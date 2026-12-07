@@ -220,6 +220,7 @@ stores work as soon as the season file carries the variable.
 | 6 | A generic raw adapter: `raw_forecast_fields` becomes per variable, driven by the registry, rather than `tp`-specific. | S |
 | 7 | An `hour` step unit, in `MapVariable.step_unit` and in `fieldStore.parseDescriptor` (which rejects anything but day and week today). Playback labels read the step unit. | S |
 | 8 | Client: the rainfall map becomes the "Forecast map", with a variable picker and colour maps and legends from descriptors. The component and copy are renamed accordingly. | M |
+| 9 | Each new variable becomes a layer on the onset map: an entry in `MAP_OVERLAYS` (`web/src/lib/components/map-layers/overlays.ts`) naming its store variable per window length, its style and its reading. Forecast rainfall is the first entry. | S |
 
 **Storage**, per variable per model per issue, global, float32 before
 compression:
@@ -245,7 +246,7 @@ keep streaming one slice at a time.
 
 | # | Work item | Size |
 |---|---|---|
-| 1 | In-shader contour lines for `uint16` fields: `fwidth` on the decoded value at `display.isolines.interval`. They can be drawn alone or over a fill. | S |
+| 1 | In-shader contour lines for `uint16` fields: `fwidth` on the decoded value at `display.isolines.interval`. They can be drawn alone or over a fill. | S | On the onset map they are an `isolines` overlay style with its renderer in `overlayOnMap.ts`, and can take a slot of their own beside the one fill.
 | 2 | Labelled contours: a worker runs marching squares on the CPU copy of the current frame and feeds MapLibre `line` and `symbol` layers. They are rebuilt per paused frame, not during playback. | M |
 
 **Depends on:** 6a, with `msl` stored.
@@ -255,7 +256,7 @@ keep streaming one slice at a time.
 | # | Work item | Size |
 |---|---|---|
 | 1 | Descriptor pairing (`kind: vector_u`, `pair: v10`). `fieldStore` loads both arrays of a pair together. | S |
-| 2 | `ParticleLayer`: particle positions in a float texture, advected in a shader from bilinear `u`/`v` (time-blended like `FieldLayer`), and drawn as points. Trails come from an off-screen framebuffer that fades each frame. It must restore MapLibre's GL state (framebuffer, VAO, blend) exactly. | L |
+| 2 | `ParticleLayer`, a `particles` overlay style: particle positions in a float texture, advected in a shader from bilinear `u`/`v` (time-blended like `FieldLayer`), and drawn as points. Trails come from an off-screen framebuffer that fades each frame. It must restore MapLibre's GL state (framebuffer, VAO, blend) exactly. | L |
 | 3 | Particles in the globe projection. Advect in lon/lat and project with `projectTile`. Fading trails across the globe's horizon need care. | M |
 
 **Depends on:** 6a, with `u`/`v` stored.
