@@ -25,14 +25,21 @@ export type OverlayWanted = {
 export type OverlayGap = 'loading' | 'no-issue' | 'no-lead' | 'failed';
 
 type OpenedStore = { url: string; store: FieldStore };
-type LoadedFrames = { url: string; issue: number; variable: string; frames: FieldFrames };
+type FramesKey = { url: string; issue: number; variable: string };
+type LoadedFrames = FramesKey & { frames: FieldFrames };
+
+function sameFrames(a: FramesKey, b: FramesKey): boolean {
+	return a.url === b.url && a.issue === b.issue && a.variable === b.variable;
+}
 
 export class ForecastOverlay {
 	/** Null picks the first model that has the overlay. */
 	model = $state<string | null>(null);
 	private opened = $state.raw<OpenedStore | null>(null);
 	private loaded = $state.raw<LoadedFrames | null>(null);
-	private failedUrl = $state<string | null>(null);
+	/** Each failure is kept for what failed, and cleared when it is tried again. */
+	private failedStore = $state<string | null>(null);
+	private failedFrames = $state.raw<FramesKey | null>(null);
 
 	/** The models that can draw the overlay. */
 	readonly sources = $derived.by(() => sourcesWith(this.overlay, this.wanted().sources));
@@ -70,10 +77,13 @@ export class ForecastOverlay {
 	readonly gap = $derived.by((): OverlayGap | null => {
 		const { shown, lead } = this.wanted();
 		if (!shown) return null;
-		if (this.source && this.failedUrl === this.source.url) return 'failed';
+		const url = this.source?.url;
+		if (url && this.failedStore === url) return 'failed';
 		if (!lead) return 'no-lead';
-		if (!this.store) return 'loading';
+		if (!this.store || !url) return 'loading';
 		if (this.storeIssue < 0) return 'no-issue';
+		const wanted = { url, issue: this.storeIssue, variable: lead.variable };
+		if (this.failedFrames && sameFrames(this.failedFrames, wanted)) return 'failed';
 		if (!this.frames) return 'loading';
 		return this.frame < 0 ? 'no-lead' : null;
 	});
@@ -87,9 +97,10 @@ export class ForecastOverlay {
 			const source = this.source;
 			if (!this.wanted().shown || !source || this.opened?.url === source.url) return;
 			let current = true;
+			this.failedStore = null;
 			openFieldStore(mapStoreUrl(source), source.variables, mapStoreFetch).then(
 				(store) => current && (this.opened = { url: source.url, store }),
-				() => current && (this.failedUrl = source.url)
+				() => current && (this.failedStore = source.url)
 			);
 			return () => (current = false);
 		});
@@ -100,10 +111,12 @@ export class ForecastOverlay {
 			const issue = this.storeIssue;
 			const url = this.source?.url;
 			if (!shown || !store || !url || !lead || issue < 0) return;
+			const key = { url, issue, variable: lead.variable };
 			let current = true;
+			this.failedFrames = null;
 			store.frames(lead.variable, issue).then(
-				(frames) => current && (this.loaded = { url, issue, variable: lead.variable, frames }),
-				() => current && (this.failedUrl = url)
+				(frames) => current && (this.loaded = { ...key, frames }),
+				() => current && (this.failedFrames = key)
 			);
 			return () => (current = false);
 		});

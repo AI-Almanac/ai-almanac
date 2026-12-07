@@ -960,7 +960,7 @@
 			scaleMax,
 			fadeBelow: 0,
 			opacity: 0.9 * onsetDisplay.opacity,
-			muted: { colour: ONSET_PASSED_COLOR, opacity: PASSED_OPACITY }
+			muted: { colour: ONSET_PASSED_COLOR, opacity: PASSED_OPACITY * onsetDisplay.opacity }
 		};
 	}
 
