@@ -12,12 +12,14 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Request,
     status,
 )
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from ai_almanac.server.auth import AdminUser, CurrentUser, OptionalCurrentUser
+from ai_almanac.server.compressed_json import revalidated_json_response
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import (
     blend_cells,
@@ -227,6 +229,7 @@ _EMPTY_BLEND_FORECAST = {"issue_dates": [], "points": [], "onset_threshold": Non
 async def get_blend_forecast(
     job_id: str,
     job: ReadableJob,
+    request: Request,
     model: ForecastModel = "weekly_model",
     resolution: ForecastResolution = "weekly",
 ) -> Response:
@@ -277,11 +280,18 @@ async def get_blend_forecast(
         if artifact
         else None
     )
-    forecast = json.loads(payload) if payload else _EMPTY_BLEND_FORECAST
-    # Serialized directly: FastAPI's encoder is slow on ~100k nested probabilities.
-    return Response(
-        json.dumps({**forecast, **region_context, **views}), media_type="application/json"
+    return await asyncio.to_thread(
+        _blend_forecast_response, payload, {**region_context, **views}, request
     )
+
+
+def _blend_forecast_response(payload: bytes | None, context: dict, request: Request) -> Response:
+    """The stored forecast with this request's context. Serialized directly: FastAPI's
+    encoder is slow on ~100k nested probabilities. Region context is read live, so
+    clients revalidate by ETag rather than cache for a fixed time."""
+    forecast = json.loads(payload) if payload else _EMPTY_BLEND_FORECAST
+    body = json.dumps({**forecast, **context}).encode()
+    return revalidated_json_response(body, request)
 
 
 def _build_blend_forecast(job_id: str, artifact: dict, view: ForecastView) -> bytes | None:

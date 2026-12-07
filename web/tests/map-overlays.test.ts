@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+	RAINFALL_OVERLAY,
+	availableOverlays,
+	leadFrame,
+	overlayLead,
+	sourcesWith
+} from '../src/lib/components/map-layers/overlays';
+import type { RainfallMapSource } from '../src/lib/api';
+import type { FieldFrames } from '../src/lib/map-fields/fieldStore';
+import { DAILY_BINS, WEEKLY_BINS } from '../src/lib/onset';
+
+function framesWithSteps(values: number[]): FieldFrames {
+	return { descriptor: { step: { values } } } as unknown as FieldFrames;
+}
+
+function source(model_id: string, variables: string[]): RainfallMapSource {
+	return { model_id, url: `/jobs/j/maps/v1/raw/${model_id}`, variables };
+}
+
+describe('map overlays', () => {
+	it('offers an overlay only from models whose store holds it at every window length', () => {
+		const sources = [source('FuXi', ['tp', 'tp_week']), source('AIFS', ['tp'])];
+
+		expect(sourcesWith(RAINFALL_OVERLAY, sources).map((s) => s.model_id)).toEqual(['FuXi']);
+		expect(availableOverlays(sources)).toEqual([RAINFALL_OVERLAY]);
+		expect(availableOverlays([source('AIFS', ['tp'])])).toEqual([]);
+	});
+
+	it('reads weekly totals for a week window and daily values for a day', () => {
+		expect(overlayLead(RAINFALL_OVERLAY, WEEKLY_BINS, 0)).toEqual({
+			variable: 'tp_week',
+			step: 1
+		});
+		expect(overlayLead(RAINFALL_OVERLAY, WEEKLY_BINS, 3)).toEqual({
+			variable: 'tp_week',
+			step: 4
+		});
+		expect(overlayLead(RAINFALL_OVERLAY, DAILY_BINS, 4)).toEqual({ variable: 'tp', step: 5 });
+	});
+
+	it('has nothing to draw for the open-ended last window', () => {
+		expect(overlayLead(RAINFALL_OVERLAY, WEEKLY_BINS, WEEKLY_BINS.laterIndex)).toBeNull();
+		expect(overlayLead(RAINFALL_OVERLAY, DAILY_BINS, DAILY_BINS.laterIndex)).toBeNull();
+	});
+
+	it('finds the frame holding the lead, or none past the forecast', () => {
+		const weeks = framesWithSteps([1, 2, 3]);
+		expect(leadFrame(weeks, { variable: 'tp_week', step: 2 })).toBe(1);
+		expect(leadFrame(weeks, { variable: 'tp_week', step: 4 })).toBe(-1);
+		expect(leadFrame(framesWithSteps([0, 1, 2]), { variable: 'tp', step: 1 })).toBe(1);
+	});
+});

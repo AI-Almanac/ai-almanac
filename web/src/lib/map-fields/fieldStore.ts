@@ -45,6 +45,8 @@ export type FieldFrames = {
 	grid: RegularGrid;
 	codes: Uint8Array | Uint16Array;
 	steps: number;
+	/** 1 where a cell draws muted instead of showing its value; laid out like `codes`. */
+	muted?: Uint8Array;
 };
 
 export type FieldStore = {

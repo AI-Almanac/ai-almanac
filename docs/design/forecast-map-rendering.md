@@ -280,6 +280,13 @@ A MapLibre `CustomLayerInterface` that uses WebGL2.
     cells do not bleed into "dry" or "zero".
   - The smoothing toggle switches between bilinear and nearest. Category
     variables are always nearest.
+  - Smoothed, a field with an area outline is clipped to it: the onset and
+    rainfall maps rasterize the region's country border (`adm0`) into a coverage texture over
+    the field's extent (`areaMask.ts`, loaded once per region by
+    `regionArea.svelte.ts`), and the field fills it from the nearest
+    cells. Coarse cells (India's 2° onset grid) rarely follow a coastline, so
+    their own edges would draw a staircase. Without an outline, the smoothed
+    field stops at its cells' edges.
 - **Interpolate values, then colour.** This is correct for diverging and
   thresholded scales. Interpolating colours is not.
 - **Projection.** Each fragment computes latitude from Web Mercator y
@@ -380,8 +387,9 @@ store, rather than being per job.
    - As built: `BlendForecastMap` draws the selected window's chance from the
      onset store with `FieldLayer`, one frame per issue date
      (`binAcrossIssues`), so issue playback blends forecasts. Cells whose onset
-     has passed are cleared from the frames and stay grey vector cells. The
-     vector cells stay, transparent, for hover, clicks and the inspector.
+     has passed are muted in the frames (`muteCells`): the field layer draws
+     them in the passed grey, smoothed along with the rest. The vector cells
+     stay, transparent, for hover, clicks, outlines and the inspector.
      Shading toggles Cells (default) and Smooth.
    - "Play windows" plays the onset windows within one issue date on the field
      layer (the store's chunk as is), so both playback axes blend.
@@ -400,12 +408,14 @@ store, rather than being per job.
    - `BlendForecastMap` grid mode.
    - Feature-state fix for district areas.
    - Then retire `/blend-forecast`'s map use. Keep its CSV paths.
-5. **Global readiness.**
-   - Multiscale levels and viewport chunk loading.
-   - Longitude wrap and poles. Mercator clips at ±85°; the globe projection
-     covers the rest.
-6. **New variables** (after the trajectory-store decision).
-   - Trajectory-store adapter, `ParticleLayer` and isolines.
+5. **Global views** and 6. **New variables** are planned in
+   [forecast-map-global-and-variables.md](forecast-map-global-and-variables.md).
+   - Global stores come from the trajectory store, which is already global,
+     rather than from a job's cropped outputs.
+   - A 1° overview comes first. Full-resolution viewport loading waits for
+     demand.
+   - New variables are recommended ahead of global views.
+   - `/blend-forecast` stays.
 
 ## Spike results (2026-12-04)
 
@@ -416,6 +426,9 @@ file: 8 issues × 46 days × 49×61 at 0.25°. It also resampled that file to
 India size (125×121) and to global size (721×1440) to measure.
 
 Resampling smooths the field, so the India and global sizes are optimistic.
+Real rainfall compresses about 1.7× (the Ethiopia row), so a real global issue
+is closer to 27 MB than 5 MB. Revised sizes are in
+[forecast-map-global-and-variables.md](forecast-map-global-and-variables.md#sizes).
 
 ### Per issue, one model, gzip level 6
 

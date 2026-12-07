@@ -26,10 +26,13 @@ vi.mock('maplibre-gl', () => ({
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
-const api = vi.hoisted(() => ({ getBlendForecast: vi.fn() }));
+const api = vi.hoisted(() => ({
+	getBlendForecast: vi.fn(),
+	getRainfallMapSources: vi.fn(async (): Promise<unknown[]> => [])
+}));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
-	return { ...actual, getBlendForecast: api.getBlendForecast };
+	return { ...actual, ...api };
 });
 
 const ALL_VIEWS: BlendForecastView[] = [
@@ -63,6 +66,8 @@ function requestedViews(): BlendForecastView[] {
 
 beforeEach(() => {
 	api.getBlendForecast.mockReset();
+	api.getRainfallMapSources.mockReset();
+	api.getRainfallMapSources.mockResolvedValue([]);
 });
 
 describe('BlendForecastMap views', () => {
@@ -304,5 +309,61 @@ describe('BlendForecastMap inline map legend', () => {
 		});
 		expect(briefingBtn).toBeTruthy();
 		expect(briefingBtn.disabled).toBe(true);
+	});
+});
+
+describe('BlendForecastMap layers', () => {
+	const ONSET_SWITCH = /Show Chance of/;
+	const fuxi = {
+		model_id: 'FuXi',
+		url: '/jobs/job-1/maps/v1/raw/FuXi',
+		variables: ['tp', 'tp_week']
+	};
+
+	function layerSwitches() {
+		const list = screen.getByRole('list', { name: 'Map layers' });
+		return within(list).getAllByRole('switch') as HTMLInputElement[];
+	}
+
+	it('lists only the onset chances for a forecast that kept no fields to draw', async () => {
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		await screen.findByText('Week 1');
+		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('job-1'));
+		const names = layerSwitches().map((s) => s.getAttribute('aria-label'));
+		expect(names).toEqual(['Show Chance of rainy season onset']);
+	});
+
+	it('lists the forecast rainfall, off until switched on', async () => {
+		api.getRainfallMapSources.mockResolvedValue([fuxi]);
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		const rainfall = await screen.findByRole('switch', { name: 'Show Forecast rainfall' });
+		expect((rainfall as HTMLInputElement).checked).toBe(false);
+		expect(screen.getByRole('switch', { name: ONSET_SWITCH })).toHaveProperty('checked', true);
+	});
+
+	it('keeps the window picker for the rainfall when the onset chances are hidden', async () => {
+		api.getRainfallMapSources.mockResolvedValue([fuxi]);
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		await fireEvent.click(await screen.findByRole('switch', { name: 'Show Forecast rainfall' }));
+		await fireEvent.click(screen.getByRole('switch', { name: ONSET_SWITCH }));
+
+		expect(screen.getByRole('button', { name: 'Week 2' })).toBeTruthy();
+		const legend = screen.queryByRole('region', { name: 'Map legend' });
+		expect(legend && within(legend).queryByText('Week 1 probability')).toBeFalsy();
+	});
+
+	it('drops the window picker when nothing shown draws a window', async () => {
+		serve([ALL_VIEWS[0]]);
+		render(BlendForecastMap, { jobId: 'job-1' });
+
+		await screen.findByRole('button', { name: 'Week 2' });
+		await fireEvent.click(screen.getByText('Expected onset'));
+		expect(screen.queryByRole('button', { name: 'Week 2' })).toBeNull();
 	});
 });
