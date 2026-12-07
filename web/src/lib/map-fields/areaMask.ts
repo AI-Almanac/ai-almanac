@@ -113,3 +113,12 @@ export function rasterizeArea(rings: OutlineRings, bounds: LonLatBounds): AreaMa
 	for (let i = 0; i < coverage.length; i++) coverage[i] = pixels[i * 4 + 3];
 	return { bounds, width, height, coverage };
 }
+
+/** Whether a point lies inside the outline (at least half covered); false off the mask. */
+export function insideArea(mask: AreaMask, lon: number, lat: number): boolean {
+	const { west, south, east, north } = mask.bounds;
+	const x = Math.floor(((lon - west) / (east - west)) * mask.width);
+	const y = Math.floor(((north - lat) / (north - south)) * mask.height);
+	if (x < 0 || y < 0 || x >= mask.width || y >= mask.height) return false;
+	return mask.coverage[y * mask.width + x] >= 128;
+}

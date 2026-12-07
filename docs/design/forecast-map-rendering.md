@@ -280,9 +280,10 @@ A MapLibre `CustomLayerInterface` that uses WebGL2.
     cells do not bleed into "dry" or "zero".
   - The smoothing toggle switches between bilinear and nearest. Category
     variables are always nearest.
-  - Smoothed, a field with an area outline is clipped to it: the onset map
-    rasterizes the region's country border (`adm0`) into a coverage texture over
-    the field's extent (`areaMask.ts`), and the field fills it from the nearest
+  - Smoothed, a field with an area outline is clipped to it: the onset and
+    rainfall maps rasterize the region's country border (`adm0`) into a coverage texture over
+    the field's extent (`areaMask.ts`, loaded once per region by
+    `regionArea.svelte.ts`), and the field fills it from the nearest
     cells. Coarse cells (India's 2° onset grid) rarely follow a coastline, so
     their own edges would draw a staircase. Without an outline, the smoothed
     field stops at its cells' edges.

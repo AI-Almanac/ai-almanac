@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	AreaOutlineError,
 	fieldExtent,
+	insideArea,
 	maskSize,
 	outlineRings
 } from '../src/lib/map-fields/areaMask';
@@ -32,6 +33,27 @@ describe('area outlines', () => {
 			AreaOutlineError
 		);
 		expect(() => outlineRings('not geojson')).toThrow(AreaOutlineError);
+	});
+});
+
+describe('area masks', () => {
+	// 4 x 2 pixels over 0..4 degrees east, 0..2 north; only the north-west pixel is covered.
+	const mask = {
+		bounds: { west: 0, south: 0, east: 4, north: 2 },
+		width: 4,
+		height: 2,
+		coverage: new Uint8Array([255, 0, 0, 0, 0, 0, 0, 0])
+	};
+
+	it('reads coverage with row 0 at the north edge', () => {
+		expect(insideArea(mask, 0.5, 1.5)).toBe(true);
+		expect(insideArea(mask, 0.5, 0.5)).toBe(false);
+		expect(insideArea(mask, 1.5, 1.5)).toBe(false);
+	});
+
+	it('treats points off the mask as outside', () => {
+		expect(insideArea(mask, -1, 1.5)).toBe(false);
+		expect(insideArea(mask, 0.5, 3)).toBe(false);
 	});
 });
 

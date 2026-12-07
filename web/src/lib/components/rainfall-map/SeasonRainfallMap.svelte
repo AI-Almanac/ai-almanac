@@ -42,7 +42,9 @@
 		type FieldStore
 	} from '$lib/map-fields/fieldStore';
 	import { FieldLayer, firstLabelLayerId } from '$lib/map-fields/FieldLayer';
+	import { insideArea } from '$lib/map-fields/areaMask';
 	import { Playback } from '$lib/map-fields/playback.svelte';
+	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import {
 		RAINFALL_STOPS,
 		formatRainfall,
@@ -129,6 +131,18 @@
 	);
 	if (opening.boundaries) outlines.visibleLevels = new Set(opening.boundaries);
 
+	const regionArea = new RegionArea(() => regionId);
+	const areaMask = $derived(regionArea.maskFor(store?.grid));
+
+	$effect(() => {
+		if (store) regionArea.load();
+	});
+
+	$effect(() => {
+		const mask = areaMask;
+		layer?.setArea(mask);
+	});
+
 	function basemapUrl(): string {
 		return (BASEMAP_STYLES.find((s) => s.id === basemap) ?? BASEMAP_STYLES[0]).url;
 	}
@@ -156,6 +170,7 @@
 			fadeBelow: FADE_BELOW[span],
 			opacity: 0.9
 		});
+		layer.setArea(areaMask);
 		map.addLayer(layer, firstLabelLayerId(map));
 		untrack(() => {
 			outlines.clearFromMap();
@@ -250,7 +265,9 @@
 			const shown = frames;
 			const { lng, lat } = event.lngLat;
 			const rainfall = shown ? valueAt(shown, lng, lat, Math.round(playback.frame)) : null;
-			if (!shown || rainfall == null) {
+			// Smoothed, the field is clipped to the region; cells past it are not drawn.
+			const clipped = smooth && areaMask != null && !insideArea(areaMask, lng, lat);
+			if (!shown || rainfall == null || clipped) {
 				hover = null;
 				return;
 			}
