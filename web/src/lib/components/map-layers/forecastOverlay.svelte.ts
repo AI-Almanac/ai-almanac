@@ -1,14 +1,9 @@
 /**
- * The frames an overlay draws on a forecast's map: the chosen model's field for
- * the issue date and onset window on the map. Only the list of models is
- * fetched until an overlay is chosen; then the model's store, then its frames.
+ * The frames one overlay draws on a forecast's map: the chosen model's field for
+ * the issue date and onset window on the map. Nothing is read until the overlay
+ * is shown; then the model's store, then its frames.
  */
-import {
-	getRainfallMapSources,
-	mapStoreFetch,
-	mapStoreUrl,
-	type RainfallMapSource
-} from '$lib/api';
+import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '$lib/api';
 import {
 	openFieldStore,
 	robustMax,
@@ -16,42 +11,31 @@ import {
 	type FieldStore
 } from '$lib/map-fields/fieldStore';
 import { storeIssueOrder } from '$lib/map-fields/onsetFrames';
-import {
-	availableOverlays,
-	leadFrame,
-	sourcesWith,
-	type MapOverlay,
-	type OverlayLead
-} from './overlays';
+import { leadFrame, sourcesWith, type MapOverlay, type OverlayLead } from './overlays';
 
 export type OverlayWanted = {
-	jobId: string;
-	/** Null draws nothing. */
-	overlay: MapOverlay | null;
+	/** Every model's map store for the forecast; the overlay keeps those that hold it. */
+	sources: RainfallMapSource[];
+	shown: boolean;
 	issueIso: string | null;
 	lead: OverlayLead | null;
 };
 
-/** Why a chosen overlay draws nothing. */
+/** Why a shown overlay draws nothing. */
 export type OverlayGap = 'loading' | 'no-issue' | 'no-lead' | 'failed';
 
 type OpenedStore = { url: string; store: FieldStore };
 type LoadedFrames = { url: string; issue: number; variable: string; frames: FieldFrames };
 
 export class ForecastOverlay {
-	private allSources = $state.raw<RainfallMapSource[]>([]);
 	/** Null picks the first model that has the overlay. */
 	model = $state<string | null>(null);
 	private opened = $state.raw<OpenedStore | null>(null);
 	private loaded = $state.raw<LoadedFrames | null>(null);
 	private failedUrl = $state<string | null>(null);
 
-	readonly available = $derived(availableOverlays(this.allSources));
-	/** The models that can draw the chosen overlay. */
-	readonly sources = $derived.by(() => {
-		const { overlay } = this.wanted();
-		return overlay ? sourcesWith(overlay, this.allSources) : [];
-	});
+	/** The models that can draw the overlay. */
+	readonly sources = $derived.by(() => sourcesWith(this.overlay, this.wanted().sources));
 	readonly source = $derived(
 		this.sources.find((s) => s.model_id === this.model) ?? this.sources[0] ?? null
 	);
@@ -82,10 +66,10 @@ export class ForecastOverlay {
 	readonly grid = $derived(this.store?.grid);
 	/** Top of the scale: one issue date's values, so its windows compare. */
 	readonly scaleMax = $derived(this.frames ? Math.max(robustMax(this.frames) ?? 1, 1) : 1);
-	/** Null when the chosen overlay is drawn, or when none is chosen. */
+	/** Null when the overlay is drawn, or is not shown. */
 	readonly gap = $derived.by((): OverlayGap | null => {
-		const { overlay, lead } = this.wanted();
-		if (!overlay) return null;
+		const { shown, lead } = this.wanted();
+		if (!shown) return null;
 		if (this.source && this.failedUrl === this.source.url) return 'failed';
 		if (!lead) return 'no-lead';
 		if (!this.store) return 'loading';
@@ -93,22 +77,15 @@ export class ForecastOverlay {
 		if (!this.frames) return 'loading';
 		return this.frame < 0 ? 'no-lead' : null;
 	});
-	readonly drawn = $derived.by(() => this.wanted().overlay != null && this.gap === null);
+	readonly drawn = $derived.by(() => this.wanted().shown && this.gap === null);
 
-	constructor(private readonly wanted: () => OverlayWanted) {
-		$effect(() => {
-			const { jobId } = this.wanted();
-			let current = true;
-			getRainfallMapSources(jobId).then(
-				(sources) => current && (this.allSources = sources),
-				() => current && (this.allSources = [])
-			);
-			return () => (current = false);
-		});
-
+	constructor(
+		readonly overlay: MapOverlay,
+		private readonly wanted: () => OverlayWanted
+	) {
 		$effect(() => {
 			const source = this.source;
-			if (!source || this.opened?.url === source.url) return;
+			if (!this.wanted().shown || !source || this.opened?.url === source.url) return;
 			let current = true;
 			openFieldStore(mapStoreUrl(source), source.variables, mapStoreFetch).then(
 				(store) => current && (this.opened = { url: source.url, store }),
@@ -118,11 +95,11 @@ export class ForecastOverlay {
 		});
 
 		$effect(() => {
-			const { lead } = this.wanted();
+			const { shown, lead } = this.wanted();
 			const store = this.store;
 			const issue = this.storeIssue;
 			const url = this.source?.url;
-			if (!store || !url || !lead || issue < 0) return;
+			if (!shown || !store || !url || !lead || issue < 0) return;
 			let current = true;
 			store.frames(lead.variable, issue).then(
 				(frames) => current && (this.loaded = { url, issue, variable: lead.variable, frames }),

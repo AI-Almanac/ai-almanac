@@ -8,15 +8,15 @@ import type { AreaMask } from '$lib/map-fields/areaMask';
 import { FieldLayer } from '$lib/map-fields/FieldLayer';
 import type { FieldFrames } from '$lib/map-fields/fieldStore';
 import { interpolateStops } from '$lib/components/metric-map/gridData';
-import { fillView, type MapOverlay } from './overlays';
+import { fillView, type LayerDisplay, type MapOverlay } from './overlays';
 
-/** What to draw: one frame of an overlay's field, smoothed or as cells. */
+/** What to draw: one frame of an overlay's field, as the forecaster has it shown. */
 export type OverlayDrawing = {
 	overlay: MapOverlay;
 	frames: FieldFrames;
 	frame: number;
 	scaleMax: number;
-	smooth: boolean;
+	display: Pick<LayerDisplay, 'opacity' | 'smooth'>;
 	area: AreaMask | null;
 };
 
@@ -29,8 +29,8 @@ export class OverlayOnMap {
 	/** Draw it, beneath `beforeId` when that layer exists; null takes the overlay off. */
 	draw(map: maplibregl.Map, drawing: OverlayDrawing | null, beforeId?: string): void {
 		if (!drawing) return this.remove(map);
-		const { overlay, frames, frame, scaleMax, smooth, area } = drawing;
-		const view = fillView(overlay.style, frames, frame, scaleMax, smooth);
+		const { overlay, frames, frame, scaleMax, display, area } = drawing;
+		const view = fillView(overlay.style, frames, frame, scaleMax, display);
 		if (this.renderer && this.drawnOverlay === overlay && map.getLayer(this.layerId)) {
 			this.renderer.setFrames(frames);
 			this.renderer.setView(view);

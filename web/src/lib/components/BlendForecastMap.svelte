@@ -8,6 +8,7 @@
 		DEFAULT_BLEND_FORECAST_VIEW,
 		getBlendForecast,
 		getOnsetMapSources,
+		getRainfallMapSources,
 		mapStoreFetch,
 		mapStoreUrl,
 		type BlendForecastData,
@@ -15,7 +16,8 @@
 		type BlendForecastPoint,
 		type BlendForecastResolution,
 		type BlendForecastView,
-		type OnsetMapSource
+		type OnsetMapSource,
+		type RainfallMapSource
 	} from '$lib/api';
 	import {
 		openFieldStore,
@@ -27,8 +29,14 @@
 	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
+	import MapLayerList, { type LayerRow } from './map-layers/MapLayerList.svelte';
 	import { OverlayOnMap, type OverlayDrawing } from './map-layers/overlayOnMap';
-	import { overlayLead, rampGradient, type MapOverlay } from './map-layers/overlays';
+	import {
+		MAP_OVERLAYS,
+		overlayLead,
+		rampGradient,
+		type LayerDisplay
+	} from './map-layers/overlays';
 	import { scaleEnd } from '$lib/components/metric-map/colourRange';
 	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
@@ -442,7 +450,7 @@
 			source: 'blend',
 			paint: {
 				'fill-color': ['coalesce', ['feature-state', 'color'], ['get', 'color']],
-				'fill-opacity': ['coalesce', ['feature-state', 'opacity'], ['get', 'opacity']],
+				'fill-opacity': ['*', onsetDisplay.opacity, CELL_OPACITY],
 				'fill-outline-color': dotStroke()
 			}
 		});
@@ -456,6 +464,7 @@
 				'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.45, 7, 1.2]
 			}
 		});
+		applyCellsDisplay();
 		// Outlines shown from the start are drawn once the cells are, so they sit on top.
 		if (opening.boundaries?.length) {
 			untrack(() => {
@@ -545,11 +554,29 @@
 		}
 	}
 
-	// Hide the previous view's cells until the selected view's payload arrives,
-	// so the map never disagrees with the legend and controls.
-	$effect(() => {
-		if (mapReady) setCellsVisible(data != null);
-	});
+	const CELL_OPACITY: maplibregl.ExpressionSpecification = [
+		'coalesce',
+		['feature-state', 'opacity'],
+		['get', 'opacity']
+	];
+
+	// The onset cells follow their layer: hidden with it and faded by its opacity.
+	// They also wait for the selected view's payload, so the map never disagrees
+	// with the legend and controls. Their outlines would draw a grid over a
+	// smoothed field.
+	function applyCellsDisplay() {
+		if (!map) return;
+		const { visible, opacity } = onsetDisplay;
+		setCellsVisible(data != null && visible);
+		if (map.getLayer('blend-cells'))
+			map.setPaintProperty('blend-cells', 'fill-opacity', ['*', opacity, CELL_OPACITY]);
+		if (map.getLayer('blend-outlines'))
+			map.setPaintProperty(
+				'blend-outlines',
+				'line-opacity',
+				gridMode && gridSmooth ? 0 : 0.7 * opacity
+			);
+	}
 
 	$effect(() => {
 		if (mapReady && data && selectedDate) {
@@ -573,8 +600,8 @@
 			if (data) initLayer(data, { fit: false });
 			fieldLayer = null;
 			syncFieldLayer();
-			overlayOnMap.forget();
-			syncOverlay();
+			for (const layer of fieldLayers) layer.onMap.forget();
+			syncFieldLayers();
 			// setStyle wipes every custom layer, so drop the manager's stale layer
 			// state and re-add the visible boundary levels on top of the cells.
 			boundaries.clearFromMap();
@@ -795,8 +822,17 @@
 	let onsetSources: Promise<OnsetMapSource[]> | null = null;
 	let onsetStores = $state.raw<Record<string, FieldStore | null>>({});
 	let gridFrames = $state.raw<{ view: string; frames: FieldFrames } | null>(null);
-	// Onset chances open as cells; smoothing is the forecaster's choice.
-	let gridSmooth = $state(false);
+	// How each map layer is shown. Onset chances open alone and as cells; the
+	// forecast's fields open smoothed, once switched on.
+	const ONSET_LAYER = 'onset';
+	let layerDisplay = $state<Record<string, LayerDisplay>>({
+		[ONSET_LAYER]: { visible: true, opacity: 1, smooth: false },
+		...Object.fromEntries(
+			MAP_OVERLAYS.map((o) => [o.id, { visible: false, opacity: 1, smooth: true }])
+		)
+	});
+	const onsetDisplay = $derived(layerDisplay[ONSET_LAYER]);
+	const gridSmooth = $derived(onsetDisplay.smooth);
 	let fieldLayer: FieldLayer | null = null;
 
 	const onsetStore = $derived(onsetStores[viewKey(view)] ?? null);
@@ -901,7 +937,7 @@
 	const regionArea = new RegionArea(() => data?.region_id ?? regionId);
 
 	$effect(() => {
-		if (onsetStore || overlays.grid) regionArea.load();
+		if (onsetStore || fieldLayers.some((l) => l.data.grid)) regionArea.load();
 	});
 
 	const areaMask = $derived(regionArea.maskFor(onsetStore?.grid));
@@ -923,7 +959,7 @@
 			scaleMin: 0,
 			scaleMax,
 			fadeBelow: 0,
-			opacity: 0.9,
+			opacity: 0.9 * onsetDisplay.opacity,
 			muted: { colour: ONSET_PASSED_COLOR, opacity: PASSED_OPACITY }
 		};
 	}
@@ -940,7 +976,7 @@
 
 	function syncFieldLayer() {
 		if (!map) return;
-		if (!gridMode || !shownFrames) return removeFieldLayer();
+		if (!gridMode || !shownFrames || !onsetDisplay.visible) return removeFieldLayer();
 		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(shownFrames);
 		fieldLayer = new FieldLayer(FIELD_LAYER_ID, shownFrames, onsetRamp(), fieldView());
 		fieldLayer.setArea(areaMask);
@@ -952,6 +988,7 @@
 		if (!mapReady) return;
 		void gridMode;
 		void shownFrames;
+		void onsetDisplay.visible;
 		untrack(syncFieldLayer);
 	});
 
@@ -965,90 +1002,115 @@
 		fieldLayer?.setRamp(ramp);
 	});
 
-	// Cell outlines would draw a grid over a smoothed field.
 	$effect(() => {
-		const opacity = gridMode && gridSmooth ? 0 : 0.7;
-		if (mapReady && map?.getLayer('blend-outlines'))
-			map.setPaintProperty('blend-outlines', 'line-opacity', opacity);
+		if (!mapReady) return;
+		void onsetDisplay.visible;
+		void onsetDisplay.opacity;
+		void gridMode;
+		void gridSmooth;
+		void data;
+		untrack(applyCellsDisplay);
 	});
 
-	// ---- Forecast fields over the onset chances ----------------------------------
+	// ---- The forecast's fields as map layers ---------------------------------------
 	//
-	// One overlay at a time (see map-layers/overlays.ts): the forecast's own field
-	// for the issue date and onset window on the map, drawn above the onset cells
-	// so it shows in every view that picks a window.
-	const OVERLAY_LAYER_ID = 'blend-overlay';
+	// Each layer in map-layers/overlays.ts loads and draws on its own, for the issue
+	// date and window on the map: above the onset cells, beneath their outlines.
+	let fieldSources = $state.raw<RainfallMapSource[]>([]);
 
-	/** Null draws no overlay. */
-	let overlayId = $state<string | null>(null);
-	const windowOnMap = $derived(effectiveColorMode !== 'expected');
-	const overlays: ForecastOverlay = new ForecastOverlay((): OverlayWanted => ({
-		jobId,
-		overlay: chosenOverlay,
-		issueIso: selectedDate || null,
-		lead: chosenOverlay ? overlayLead(chosenOverlay, bins, selectedBin) : null
+	$effect(() => {
+		const id = jobId;
+		let current = true;
+		getRainfallMapSources(id).then(
+			(sources) => current && (fieldSources = sources),
+			() => current && (fieldSources = [])
+		);
+		return () => (current = false);
+	});
+
+	const fieldLayers = MAP_OVERLAYS.map((overlay) => ({
+		overlay,
+		data: new ForecastOverlay(overlay, (): OverlayWanted => ({
+			sources: fieldSources,
+			shown: layerDisplay[overlay.id].visible,
+			issueIso: selectedDate || null,
+			lead: overlayLead(overlay, bins, selectedBin)
+		})),
+		onMap: new OverlayOnMap(`blend-layer-${overlay.id}`)
 	}));
-	const chosenOverlay: MapOverlay | null = $derived(
-		windowOnMap ? (overlays.available.find((o) => o.id === overlayId) ?? null) : null
+	type FieldMapLayer = (typeof fieldLayers)[number];
+
+	/** The layers this forecast has data for, whether shown or not. */
+	const offeredFieldLayers = $derived(fieldLayers.filter((l) => l.data.sources.length > 0));
+	const fieldMasks = $derived(fieldLayers.map((l) => regionArea.maskFor(l.data.grid)));
+	const fieldDrawings = $derived(
+		fieldLayers.map((layer, i): OverlayDrawing | null => {
+			const { data, overlay } = layer;
+			if (!data.drawn || !data.frames) return null;
+			const { opacity, smooth } = layerDisplay[overlay.id];
+			return {
+				overlay,
+				frames: data.frames,
+				frame: data.frame,
+				scaleMax: data.scaleMax,
+				display: { opacity, smooth },
+				area: fieldMasks[i]
+			};
+		})
 	);
-	const overlayOnMap = new OverlayOnMap(OVERLAY_LAYER_ID);
-	const overlayMask = $derived(regionArea.maskFor(overlays.grid));
+	/** Whether a shown layer draws one onset window, so the window picker applies. */
+	const windowInUse = $derived(
+		(onsetDisplay.visible && effectiveColorMode !== 'expected') ||
+			offeredFieldLayers.some((l) => layerDisplay[l.overlay.id].visible)
+	);
 
-	function overlayDrawing(): OverlayDrawing | null {
-		const frames = overlays.frames;
-		if (!chosenOverlay || !overlays.drawn || !frames) return null;
-		return {
-			overlay: chosenOverlay,
-			frames,
-			frame: overlays.frame,
-			scaleMax: overlays.scaleMax,
-			smooth: gridSmooth,
-			area: overlayMask
-		};
-	}
-
-	// Over the onset cells, beneath their outlines, which still mark each cell.
-	function syncOverlay() {
-		if (map) overlayOnMap.draw(map, overlayDrawing(), 'blend-outlines');
+	function syncFieldLayers() {
+		const shown = map;
+		if (!shown) return;
+		fieldLayers.forEach((layer, i) => layer.onMap.draw(shown, fieldDrawings[i], 'blend-outlines'));
 	}
 
 	$effect(() => {
 		if (!mapReady) return;
-		void overlayDrawing();
-		untrack(syncOverlay);
+		void fieldDrawings;
+		untrack(syncFieldLayers);
 	});
 
-	/** The overlay's value under the pointer, as drawn; null where none shows. */
-	const tooltipOverlay = $derived.by(() => {
-		const drawing = overlayDrawing();
-		if (!drawing) return null;
-		const value = valueAt(drawing.frames, tooltipLon, tooltipLat, drawing.frame);
-		const mask = drawing.area;
-		const clipped = drawing.smooth && mask != null && !insideArea(mask, tooltipLon, tooltipLat);
-		if (value == null || clipped) return null;
-		const reading = drawing.overlay.reading(value, drawing.frames.descriptor.encoding.max);
-		return `${drawing.overlay.quantity} · ${reading}`;
-	});
+	/** Each drawn field's value under the pointer, as it is drawn there. */
+	const tooltipReadings = $derived(
+		fieldDrawings.flatMap((drawing) => {
+			if (!drawing) return [];
+			const value = valueAt(drawing.frames, tooltipLon, tooltipLat, drawing.frame);
+			const mask = drawing.area;
+			const clipped =
+				drawing.display.smooth && mask != null && !insideArea(mask, tooltipLon, tooltipLat);
+			if (value == null || clipped) return [];
+			const reading = drawing.overlay.reading(value, drawing.frames.descriptor.encoding.max);
+			return [{ id: drawing.overlay.id, text: `${drawing.overlay.quantity} · ${reading}` }];
+		})
+	);
 
-	const overlayLegend = $derived.by(() => {
-		if (!chosenOverlay || !overlays.drawn) return null;
-		const model = modelDisplayName(overlays.source?.model_id ?? '');
+	function fieldLegend(layer: FieldMapLayer) {
+		const { overlay, data } = layer;
+		const model = modelDisplayName(data.source?.model_id ?? '');
 		const window = bins.labels[selectedBin]?.toLowerCase() ?? '';
 		return {
-			title: `${model} ${chosenOverlay.quantity.toLowerCase()}, ${window}`,
-			gradient: rampGradient(chosenOverlay.style.stops),
-			low: chosenOverlay.formatValue(0),
-			high: scaleEnd(chosenOverlay.formatValue(overlays.scaleMax), 'high', true)
+			id: overlay.id,
+			title: `${model} ${overlay.quantity.toLowerCase()}, ${window}`,
+			gradient: rampGradient(overlay.style.stops),
+			low: overlay.formatValue(0),
+			high: scaleEnd(overlay.formatValue(data.scaleMax), 'high', true)
 		};
-	});
+	}
 
-	const overlayGapNote = $derived.by(() => {
-		if (!chosenOverlay) return null;
-		const quantity = chosenOverlay.quantity.toLowerCase();
-		switch (overlays.gap) {
+	const fieldLegends = $derived(fieldLayers.filter((l) => l.data.drawn).map(fieldLegend));
+
+	function fieldGapNote(layer: FieldMapLayer): string | null {
+		const quantity = layer.overlay.quantity.toLowerCase();
+		switch (layer.data.gap) {
 			case 'no-lead':
 				return selectedBin >= bins.laterIndex
-					? `Layers are shown for set windows, not for “${bins.labels[bins.laterIndex]}”.`
+					? `Shown for set windows, not for “${bins.labels[bins.laterIndex]}”.`
 					: `This forecast’s ${quantity} does not reach this window.`;
 			case 'no-issue':
 				return `This forecast has no ${quantity} for this issue date.`;
@@ -1057,7 +1119,49 @@
 			default:
 				return null;
 		}
-	});
+	}
+
+	const ONSET_VIEW_NAMES = {
+		window: 'By window',
+		expected: 'Expected onset',
+		change: 'Shift vs prev'
+	} as const;
+
+	const onsetSummary = $derived(
+		offersModelChoice && resolution === 'weekly'
+			? `${ONSET_VIEW_NAMES[effectiveColorMode]} · ${weeklyModel === 'daily_model' ? 'Day' : 'Week'}-level blend`
+			: ONSET_VIEW_NAMES[effectiveColorMode]
+	);
+
+	function fieldSummary(layer: FieldMapLayer): string {
+		const model = modelDisplayName(layer.data.source?.model_id ?? '');
+		const missing = layer.data.gap && layer.data.gap !== 'loading';
+		return missing ? `${model} · nothing here` : model;
+	}
+
+	const layerRows = $derived.by((): LayerRow[] => [
+		{
+			id: ONSET_LAYER,
+			label: `Chance of ${onsetName.toLowerCase()}`,
+			summary: onsetSummary,
+			visible: onsetDisplay.visible
+		},
+		...offeredFieldLayers.map((layer) => ({
+			id: layer.overlay.id,
+			label: layer.overlay.label,
+			summary: fieldSummary(layer),
+			visible: layerDisplay[layer.overlay.id].visible
+		}))
+	]);
+	let openLayer = $state<string | null>(ONSET_LAYER);
+
+	function setLayerVisible(id: string, visible: boolean) {
+		layerDisplay[id].visible = visible;
+	}
+
+	function fieldLayerById(id: string): FieldMapLayer | null {
+		return fieldLayers.find((layer) => layer.overlay.id === id) ?? null;
+	}
 
 	// While playing, the controls and vector cells follow the nearest issue date.
 	$effect(() => {
@@ -1335,7 +1439,218 @@
 	});
 </script>
 
-if (onsetStore || overlays.grid) regionArea.load();
+{#snippet layerSettings(id: string)}
+	{#if id === ONSET_LAYER}
+		{@render onsetSettings()}
+	{:else}
+		{@const layer = fieldLayerById(id)}
+		{#if layer}
+			{@render fieldSettings(layer)}
+		{/if}
+	{/if}
+{/snippet}
+
+{#snippet shadingControl(id: string)}
+	<div class="setting">
+		<span class="rail-label">Shading</span>
+		<div class="mode-toggle">
+			<button
+				class:active={!layerDisplay[id].smooth}
+				onclick={() => (layerDisplay[id].smooth = false)}>Cells</button
+			>
+			<button
+				class:active={layerDisplay[id].smooth}
+				onclick={() => (layerDisplay[id].smooth = true)}>Smooth</button
+			>
+		</div>
+	</div>
+{/snippet}
+
+{#snippet opacityControl(id: string)}
+	{@const percent = Math.round(layerDisplay[id].opacity * 100)}
+	<div class="setting">
+		<label class="rail-label" for="opacity-{id}">Opacity</label>
+		<div class="opacity-row">
+			<input
+				id="opacity-{id}"
+				class="day-slider"
+				type="range"
+				min="0"
+				max="100"
+				step="5"
+				value={percent}
+				aria-valuetext="{percent}%"
+				oninput={(e) => (layerDisplay[id].opacity = Number(e.currentTarget.value) / 100)}
+			/>
+			<span class="opacity-value">{percent}%</span>
+		</div>
+	</div>
+{/snippet}
+
+{#snippet onsetSettings()}
+	{#if offersModelChoice && resolution === 'weekly'}
+		<div class="setting">
+			<span class="rail-label">Blend</span>
+			<div class="mode-toggle">
+				<button
+					class:active={weeklyModel === 'weekly_model'}
+					onclick={() => (weeklyModel = 'weekly_model')}
+				>
+					Week-level blend
+				</button>
+				<button
+					class:active={weeklyModel === 'daily_model'}
+					onclick={() => (weeklyModel = 'daily_model')}
+				>
+					Day-level blend
+				</button>
+			</div>
+		</div>
+	{/if}
+
+	<div class="setting">
+		<span class="rail-label">View</span>
+		<div class="mode-toggle">
+			<button class:active={effectiveColorMode === 'window'} onclick={() => (colorMode = 'window')}>
+				By window
+			</button>
+			<button
+				class:active={effectiveColorMode === 'expected'}
+				onclick={() => (colorMode = 'expected')}
+			>
+				Expected onset
+			</button>
+			<button
+				class:active={effectiveColorMode === 'change'}
+				disabled={!prevDate}
+				title="Select an issue date after the first to see probability shifts"
+				onclick={() => (colorMode = 'change')}
+			>
+				Shift vs prev
+			</button>
+		</div>
+	</div>
+
+	{#if effectiveColorMode !== 'change'}
+		<div class="setting">
+			<span class="rail-label">Soonest onset color</span>
+			<div class="mode-toggle">
+				<button class:active={soonestColor === 'yellow'} onclick={() => (soonestColor = 'yellow')}>
+					Yellow
+				</button>
+				<button class:active={soonestColor === 'purple'} onclick={() => (soonestColor = 'purple')}>
+					Purple
+				</button>
+			</div>
+		</div>
+	{/if}
+
+	{#if gridMode}
+		{@render shadingControl(ONSET_LAYER)}
+	{/if}
+	{@render opacityControl(ONSET_LAYER)}
+
+	<details class="setting layer-legend">
+		<summary class="rail-label">Legend</summary>
+		<p class="legend-caption">{caption}</p>
+		{#if effectiveColorMode === 'change'}
+			<div class="legend-bar" style="background: {deltaGradient()}"></div>
+			<div class="legend-ticks">
+				<span></span>
+				<span></span>
+				<span></span>
+			</div>
+			<div class="legend-labels">
+				<span>-{fmtProb(deltaScale)}</span>
+				<span>0%</span>
+				<span>+{fmtProb(deltaScale)}</span>
+			</div>
+			{#if hasNewToHorizon}
+				<div class="swatch-item passed-note">
+					<span class="swatch" style="background: {NO_DELTA_COLOR}"></span>
+					<span>{noDeltaLabel}</span>
+				</div>
+			{/if}
+		{:else if effectiveColorMode === 'window'}
+			<div class="legend-bar" style="background: {probGradient(reversed)}"></div>
+			<div class="legend-ticks">
+				<span></span>
+				<span></span>
+				<span></span>
+			</div>
+			<div class="legend-labels">
+				<span>0%</span>
+				<span>{fmtProb(scaleMax / 2)}</span>
+				<span>{fmtProb(scaleMax)}</span>
+			</div>
+			{#if scaleMax < 1}
+				<p class="legend-note">
+					Daily chances are small, so the scale tops out at this forecast's highest daily chance.
+				</p>
+			{/if}
+		{:else if view.resolution === 'daily'}
+			<div class="legend-bar" style="background: {windowGradient(reversed)}"></div>
+			<div class="legend-labels">
+				<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
+				<span>Later</span>
+			</div>
+		{:else}
+			<div class="window-swatches">
+				{#each bins.labels as label, i (label)}
+					<div class="swatch-item">
+						<span class="swatch" style="background: {windowColor(bins, i, reversed)}"></span>
+						<span>{label}</span>
+					</div>
+				{/each}
+			</div>
+		{/if}
+		<div class="swatch-item passed-note">
+			<span class="swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+			<span>Peak onset window passed</span>
+		</div>
+		<p class="legend-note">
+			Gray means this forecast was issued after onset likely began here, so its outlook no longer
+			applies. {ONSET_ESTIMATE_CAVEAT}
+		</p>
+	</details>
+{/snippet}
+
+{#snippet fieldSettings(layer: FieldMapLayer)}
+	{@const id = layer.overlay.id}
+	{@const note = layerDisplay[id].visible ? fieldGapNote(layer) : null}
+	{#if layer.data.sources.length > 1}
+		<div class="setting">
+			<label class="rail-label" for="layer-model-{id}">Model</label>
+			<select
+				id="layer-model-{id}"
+				class="rail-select"
+				value={layer.data.source?.model_id}
+				onchange={(e) => (layer.data.model = e.currentTarget.value)}
+			>
+				{#each layer.data.sources as source (source.model_id)}
+					<option value={source.model_id}>{modelDisplayName(source.model_id)}</option>
+				{/each}
+			</select>
+		</div>
+	{/if}
+	{@render shadingControl(id)}
+	{@render opacityControl(id)}
+	{#if note}
+		<p class="legend-note">{note}</p>
+	{/if}
+	{#if layer.data.drawn}
+		{@const legend = fieldLegend(layer)}
+		<details class="setting layer-legend">
+			<summary class="rail-label">Legend</summary>
+			<p class="legend-caption">{legend.title}</p>
+			<div class="legend-bar" style="background: {legend.gradient}"></div>
+			<div class="legend-labels">
+				<span>{legend.low}</span>
+				<span>{legend.high}</span>
+			</div>
+		</details>
+	{/if}
+{/snippet}
 
 {#snippet windowPlayButton()}
 	<button
@@ -1368,160 +1683,62 @@ if (onsetStore || overlays.grid) regionArea.load();
 			{/if}
 		</div>
 
-		{#if offersDailyView}
-			<div class="rail-group">
-				<span class="rail-label">Onset timing</span>
-				<div class="mode-toggle">
-					<button class:active={resolution === 'weekly'} onclick={() => (resolution = 'weekly')}>
-						By week
-					</button>
-					<button class:active={resolution === 'daily'} onclick={() => (resolution = 'daily')}>
-						By day
-					</button>
-				</div>
-			</div>
-		{/if}
-
-		{#if offersModelChoice && resolution === 'weekly'}
-			<div class="rail-group">
-				<span class="rail-label">Blend</span>
-				<div class="mode-toggle">
-					<button
-						class:active={weeklyModel === 'weekly_model'}
-						onclick={() => (weeklyModel = 'weekly_model')}
-					>
-						Week-level blend
-					</button>
-					<button
-						class:active={weeklyModel === 'daily_model'}
-						onclick={() => (weeklyModel = 'daily_model')}
-					>
-						Day-level blend
-					</button>
-				</div>
-			</div>
-		{/if}
-
 		<div class="rail-group">
-			<span class="rail-label">View</span>
-			<div class="mode-toggle">
-				<button
-					class:active={effectiveColorMode === 'window'}
-					onclick={() => (colorMode = 'window')}
-				>
-					By window
-				</button>
-				<button
-					class:active={effectiveColorMode === 'expected'}
-					onclick={() => (colorMode = 'expected')}
-				>
-					Expected onset
-				</button>
-				<button
-					class:active={effectiveColorMode === 'change'}
-					disabled={!prevDate}
-					title="Select an issue date after the first to see probability shifts"
-					onclick={() => (colorMode = 'change')}
-				>
-					Shift vs prev
-				</button>
-			</div>
+			<span class="rail-label">Layers</span>
+			<MapLayerList
+				layers={layerRows}
+				open={openLayer}
+				onToggle={setLayerVisible}
+				onOpen={(id) => (openLayer = id)}
+				settings={layerSettings}
+			/>
 		</div>
 
-		{#if effectiveColorMode !== 'change'}
+		{#if (offersDailyView && onsetDisplay.visible) || windowInUse}
 			<div class="rail-group">
-				<span class="rail-label">Soonest onset color</span>
-				<div class="mode-toggle">
-					<button
-						class:active={soonestColor === 'yellow'}
-						onclick={() => (soonestColor = 'yellow')}
-					>
-						Yellow
-					</button>
-					<button
-						class:active={soonestColor === 'purple'}
-						onclick={() => (soonestColor = 'purple')}
-					>
-						Purple
-					</button>
-				</div>
-			</div>
-		{/if}
-
-		{#if windowOnMap && overlays.available.length > 0}
-			<div class="rail-group">
-				<label class="rail-label" for="map-layer">Layer</label>
-				<select
-					id="map-layer"
-					class="rail-select"
-					value={overlayId ?? ''}
-					onchange={(e) => (overlayId = e.currentTarget.value || null)}
-				>
-					<option value="">None</option>
-					{#each overlays.available as overlay (overlay.id)}
-						<option value={overlay.id}>{overlay.label}</option>
-					{/each}
-				</select>
-				{#if chosenOverlay && overlays.sources.length > 1}
-					<select
-						class="rail-select"
-						aria-label="Layer model"
-						value={overlays.source?.model_id}
-						onchange={(e) => (overlays.model = e.currentTarget.value)}
-					>
-						{#each overlays.sources as source (source.model_id)}
-							<option value={source.model_id}>{modelDisplayName(source.model_id)}</option>
-						{/each}
-					</select>
-				{/if}
-				{#if overlayGapNote}
-					<p class="legend-note">{overlayGapNote}</p>
-				{/if}
-			</div>
-		{/if}
-
-		{#if gridMode || overlays.drawn}
-			<div class="rail-group">
-				<span class="rail-label">Shading</span>
-				<div class="mode-toggle">
-					<button class:active={!gridSmooth} onclick={() => (gridSmooth = false)}>Cells</button>
-					<button class:active={gridSmooth} onclick={() => (gridSmooth = true)}>Smooth</button>
-				</div>
-			</div>
-		{/if}
-
-		{#if (effectiveColorMode === 'window' || effectiveColorMode === 'change') && view.resolution === 'weekly'}
-			<div class="rail-group">
-				<span class="rail-label">Onset window</span>
-				<div class="week-buttons">
-					{#each bins.labels as label, i (label)}
-						<button class="week-btn" class:active={i === selectedBin} onclick={() => selectBin(i)}>
-							{label}
+				<span class="rail-label">Forecast window</span>
+				{#if offersDailyView}
+					<div class="mode-toggle">
+						<button class:active={resolution === 'weekly'} onclick={() => (resolution = 'weekly')}>
+							By week
 						</button>
-					{/each}
+						<button class:active={resolution === 'daily'} onclick={() => (resolution = 'daily')}>
+							By day
+						</button>
+					</div>
+				{/if}
+				{#if windowInUse && view.resolution === 'weekly'}
+					<div class="week-buttons">
+						{#each bins.labels as label, i (label)}
+							<button
+								class="week-btn"
+								class:active={i === selectedBin}
+								onclick={() => selectBin(i)}
+							>
+								{label}
+							</button>
+						{/each}
+						{@render windowPlayButton()}
+					</div>
+				{:else if windowInUse}
+					<span class="day-readout">{dayBinLabel(selectedBin)}</span>
+					<input
+						class="day-slider"
+						type="range"
+						min="0"
+						max={bins.laterIndex}
+						step="1"
+						value={selectedBin}
+						aria-label="Forecast day"
+						aria-valuetext={dayBinLabel(selectedBin)}
+						oninput={(e) => selectBin(Number(e.currentTarget.value))}
+					/>
+					<div class="day-slider-ends">
+						<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
+						<span>Later</span>
+					</div>
 					{@render windowPlayButton()}
-				</div>
-			</div>
-		{:else if effectiveColorMode === 'window' || effectiveColorMode === 'change'}
-			<div class="rail-group">
-				<label class="rail-label" for="onset-day">Onset day</label>
-				<span class="day-readout">{dayBinLabel(selectedBin)}</span>
-				<input
-					id="onset-day"
-					class="day-slider"
-					type="range"
-					min="0"
-					max={bins.laterIndex}
-					step="1"
-					value={selectedBin}
-					aria-valuetext={dayBinLabel(selectedBin)}
-					oninput={(e) => selectBin(Number(e.currentTarget.value))}
-				/>
-				<div class="day-slider-ends">
-					<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
-					<span>Later</span>
-				</div>
-				{@render windowPlayButton()}
+				{/if}
 			</div>
 		{/if}
 
@@ -1533,6 +1750,33 @@ if (onsetStore || overlays.grid) regionArea.load();
 				{/each}
 			</select>
 		</div>
+
+		{#if regionId}
+			<div class="rail-group">
+				<span class="rail-label">Admin boundaries</span>
+				<div class="mode-toggle">
+					{#each boundaryLevels as level (level)}
+						<button
+							class:active={boundaries.visibleLevels.has(level)}
+							disabled={boundaries.loading.has(level)}
+							onclick={() => boundaries.toggle(level)}
+						>
+							{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
+						</button>
+					{/each}
+				</div>
+				{#each boundaryLevels as level (level)}
+					{#if boundaries.errors[level]}
+						<p class="boundary-error">{boundaries.errors[level]}</p>
+					{/if}
+				{/each}
+				{#if boundaries.visibleLayers.length > 0}
+					<p class="legend-note">
+						Boundaries: geoBoundaries ({boundaries.visibleLayers.map((l) => l.label).join('; ')})
+					</p>
+				{/if}
+			</div>
+		{/if}
 
 		<div class="rail-group">
 			<div class="map-export-actions">
@@ -1566,105 +1810,6 @@ if (onsetStore || overlays.grid) regionArea.load();
 				<p class="briefing-error" role="alert">{briefingError}</p>
 			{/if}
 		</div>
-
-		{#if regionId}
-			<div class="rail-group">
-				<span class="rail-label">Admin boundaries</span>
-				<div class="mode-toggle">
-					{#each boundaryLevels as level (level)}
-						<button
-							class:active={boundaries.visibleLevels.has(level)}
-							disabled={boundaries.loading.has(level)}
-							onclick={() => boundaries.toggle(level)}
-						>
-							{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
-						</button>
-					{/each}
-				</div>
-				{#each boundaryLevels as level (level)}
-					{#if boundaries.errors[level]}
-						<p class="boundary-error">{boundaries.errors[level]}</p>
-					{/if}
-				{/each}
-			</div>
-		{/if}
-
-		<div class="rail-group rail-legend">
-			<span class="rail-label">Legend</span>
-			<p class="legend-caption">{caption}</p>
-			{#if effectiveColorMode === 'change'}
-				<div class="legend-bar" style="background: {deltaGradient()}"></div>
-				<div class="legend-ticks">
-					<span></span>
-					<span></span>
-					<span></span>
-				</div>
-				<div class="legend-labels">
-					<span>-{fmtProb(deltaScale)}</span>
-					<span>0%</span>
-					<span>+{fmtProb(deltaScale)}</span>
-				</div>
-				{#if hasNewToHorizon}
-					<div class="swatch-item passed-note">
-						<span class="swatch" style="background: {NO_DELTA_COLOR}"></span>
-						<span>{noDeltaLabel}</span>
-					</div>
-				{/if}
-			{:else if effectiveColorMode === 'window'}
-				<div class="legend-bar" style="background: {probGradient(reversed)}"></div>
-				<div class="legend-ticks">
-					<span></span>
-					<span></span>
-					<span></span>
-				</div>
-				<div class="legend-labels">
-					<span>0%</span>
-					<span>{fmtProb(scaleMax / 2)}</span>
-					<span>{fmtProb(scaleMax)}</span>
-				</div>
-				{#if scaleMax < 1}
-					<p class="legend-note">
-						Daily chances are small, so the scale tops out at this forecast's highest daily chance.
-					</p>
-				{/if}
-			{:else if view.resolution === 'daily'}
-				<div class="legend-bar" style="background: {windowGradient(reversed)}"></div>
-				<div class="legend-labels">
-					<span>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span>
-					<span>Later</span>
-				</div>
-			{:else}
-				<div class="window-swatches">
-					{#each bins.labels as label, i (label)}
-						<div class="swatch-item">
-							<span class="swatch" style="background: {windowColor(bins, i, reversed)}"></span>
-							<span>{label}</span>
-						</div>
-					{/each}
-				</div>
-			{/if}
-			{#if overlayLegend}
-				<p class="legend-caption">{overlayLegend.title}</p>
-				<div class="legend-bar" style="background: {overlayLegend.gradient}"></div>
-				<div class="legend-labels">
-					<span>{overlayLegend.low}</span>
-					<span>{overlayLegend.high}</span>
-				</div>
-			{/if}
-			<div class="swatch-item passed-note">
-				<span class="swatch" style="background: {ONSET_PASSED_COLOR}"></span>
-				<span>Peak onset window passed</span>
-			</div>
-			<p class="legend-note">
-				Gray means this forecast was issued after onset likely began here, so its outlook no longer
-				applies. {ONSET_ESTIMATE_CAVEAT}
-			</p>
-			{#if boundaries.visibleLayers.length > 0}
-				<p class="legend-note">
-					Boundaries: geoBoundaries ({boundaries.visibleLayers.map((l) => l.label).join('; ')})
-				</p>
-			{/if}
-		</div>
 	</aside>
 
 	<div class="map-area" data-tour="forecast-map">
@@ -1683,7 +1828,7 @@ if (onsetStore || overlays.grid) regionArea.load();
 		</button>
 		<div class="map-host" bind:this={mapHost}></div>
 
-		{#if data && data.points.length > 0 && selectedDate}
+		{#if data && data.points.length > 0 && selectedDate && (onsetDisplay.visible || fieldLegends.length > 0)}
 			<div
 				class="map-legend"
 				class:dark={isDark}
@@ -1691,53 +1836,55 @@ if (onsetStore || overlays.grid) regionArea.load();
 				role="region"
 				aria-label="Map legend"
 			>
-				<div class="map-legend-row">
-					<span class="map-legend-title">{inlineLegendTitle}</span>
-					{#if effectiveColorMode === 'change'}
-						<div class="map-legend-ramp">
-							<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
-							<div class="map-legend-bar-wrap">
-								<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
-								<span class="map-legend-mid">0%</span>
+				{#if onsetDisplay.visible}
+					<div class="map-legend-row">
+						<span class="map-legend-title">{inlineLegendTitle}</span>
+						{#if effectiveColorMode === 'change'}
+							<div class="map-legend-ramp">
+								<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
+								<div class="map-legend-bar-wrap">
+									<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
+									<span class="map-legend-mid">0%</span>
+								</div>
+								<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
 							</div>
-							<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
-						</div>
-					{:else if effectiveColorMode === 'window'}
-						<div class="map-legend-ramp">
-							<span class="map-legend-end">0%</span>
-							<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
-							<span class="map-legend-end">{fmtProb(scaleMax)}</span>
-						</div>
-					{:else}
-						<div class="map-legend-ramp">
-							<span class="map-legend-end">Soonest</span>
-							<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
-							<span class="map-legend-end">Later</span>
+						{:else if effectiveColorMode === 'window'}
+							<div class="map-legend-ramp">
+								<span class="map-legend-end">0%</span>
+								<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
+								<span class="map-legend-end">{fmtProb(scaleMax)}</span>
+							</div>
+						{:else}
+							<div class="map-legend-ramp">
+								<span class="map-legend-end">Soonest</span>
+								<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
+								<span class="map-legend-end">Later</span>
+							</div>
+						{/if}
+					</div>
+					{#if effectiveColorMode === 'change' && hasNewToHorizon}
+						<div class="map-legend-passed">
+							<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
+							<span>{noDeltaLabel}</span>
 						</div>
 					{/if}
-				</div>
-				{#if overlayLegend}
+					{#if passedLegendLabel}
+						<div class="map-legend-passed">
+							<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+							<span>{passedLegendLabel}</span>
+						</div>
+					{/if}
+				{/if}
+				{#each fieldLegends as legend (legend.id)}
 					<div class="map-legend-row">
-						<span class="map-legend-title">{overlayLegend.title}</span>
+						<span class="map-legend-title">{legend.title}</span>
 						<div class="map-legend-ramp">
-							<span class="map-legend-end">{overlayLegend.low}</span>
-							<div class="map-legend-bar" style="background: {overlayLegend.gradient}"></div>
-							<span class="map-legend-end">{overlayLegend.high}</span>
+							<span class="map-legend-end">{legend.low}</span>
+							<div class="map-legend-bar" style="background: {legend.gradient}"></div>
+							<span class="map-legend-end">{legend.high}</span>
 						</div>
 					</div>
-				{/if}
-				{#if effectiveColorMode === 'change' && hasNewToHorizon}
-					<div class="map-legend-passed">
-						<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
-						<span>{noDeltaLabel}</span>
-					</div>
-				{/if}
-				{#if passedLegendLabel}
-					<div class="map-legend-passed">
-						<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
-						<span>{passedLegendLabel}</span>
-					</div>
-				{/if}
+				{/each}
 			</div>
 		{/if}
 
@@ -1765,9 +1912,9 @@ if (onsetStore || overlays.grid) regionArea.load();
 			<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
 		{/if}
 
-		{#if tooltipVisible && !loading}
+		{#if tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
 			<MapTooltip x={tooltipX} y={tooltipY} coords={formatLatLon(tooltipLat, tooltipLon)}>
-				{#if tooltipProbs && view.resolution === 'daily'}
+				{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
 					{@const probs = tooltipProbs}
 					{@const peak = argmax(probs)}
 					{@const top = Math.max(0.01, probs[peak] ?? 0)}
@@ -1798,7 +1945,7 @@ if (onsetStore || overlays.grid) regionArea.load();
 							{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}
 						</span>
 					{/if}
-				{:else if tooltipProbs}
+				{:else if onsetDisplay.visible && tooltipProbs}
 					<span class="tt-caption">{onsetName} timing</span>
 					<div class="tt-spark">
 						{#each bins.labels as label, i (label)}
@@ -1821,10 +1968,10 @@ if (onsetStore || overlays.grid) regionArea.load();
 						{/each}
 					</div>
 				{/if}
-				{#if tooltipOverlay}
-					<span class="tt-summary">{tooltipOverlay}</span>
-				{/if}
-				{#if tooltipShift && prevDate}
+				{#each tooltipReadings as reading (reading.id)}
+					<span class="tt-summary">{reading.text}</span>
+				{/each}
+				{#if onsetDisplay.visible && tooltipShift && prevDate}
 					<span class="tt-shift">
 						{#if tooltipShift.delta === null}
 							{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
@@ -2373,7 +2520,7 @@ if (onsetStore || overlays.grid) regionArea.load();
 
 	.control-rail {
 		flex: none;
-		width: 14rem;
+		width: 15.5rem;
 		z-index: 3;
 		display: flex;
 		flex-direction: column;
@@ -2396,7 +2543,7 @@ if (onsetStore || overlays.grid) regionArea.load();
 	}
 
 	.rail-top {
-		min-width: 12.2rem;
+		min-width: 13.7rem;
 	}
 
 	.rail-header {
@@ -2471,12 +2618,37 @@ if (onsetStore || overlays.grid) regionArea.load();
 		display: flex;
 		flex-direction: column;
 		gap: 0.45rem;
-		min-width: 12.2rem;
+		min-width: 13.7rem;
 	}
 
-	.rail-legend {
-		padding-top: 0.9rem;
-		border-top: 1px solid var(--color-border);
+	/* One setting inside a layer's panel. */
+	.setting {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.layer-legend summary {
+		cursor: pointer;
+	}
+
+	.layer-legend[open] {
+		gap: 0.45rem;
+	}
+
+	.opacity-row {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.opacity-value {
+		flex: none;
+		min-width: 2.2rem;
+		font-size: 0.66rem;
+		font-weight: 600;
+		text-align: right;
+		color: var(--color-text-muted);
 	}
 
 	.rail-label {

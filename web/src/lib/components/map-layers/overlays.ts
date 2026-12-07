@@ -28,6 +28,14 @@ export type FillStyle = {
 
 export type OverlayStyle = FillStyle;
 
+/** How the forecaster has a layer shown, whatever it draws. */
+export type LayerDisplay = {
+	visible: boolean;
+	/** 0 to 1, over the layer's own opacity. */
+	opacity: number;
+	smooth: boolean;
+};
+
 export type MapOverlay = {
 	id: string;
 	/** What the forecaster picks it by. */
@@ -88,15 +96,15 @@ export function fillView(
 	frames: FieldFrames,
 	frame: number,
 	scaleMax: number,
-	smooth: boolean
+	display: Pick<LayerDisplay, 'opacity' | 'smooth'>
 ): FieldView {
 	return {
 		frame,
-		smooth,
+		smooth: display.smooth,
 		scaleMin: 0,
 		scaleMax,
 		fadeBelow: style.fadeBelow[frames.descriptor.step.unit],
-		opacity: style.opacity
+		opacity: style.opacity * display.opacity
 	};
 }
 
