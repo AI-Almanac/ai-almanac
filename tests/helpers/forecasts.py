@@ -28,9 +28,7 @@ async def forecast_a_linked_blend(user_id: str, monkeypatch, today: date) -> tup
 
     monkeypatch.setattr(job_submission, "utc_today", lambda: today)
     obs_id = await seed_source("obs", "IMD India", "gs://data/obs/india", grid_step=0.25)
-    aifs_id = await seed_source(
-        "model", "AIFS v2 India 0.25", "gs://data/models/aifs2", grid_step=0.25
-    )
+    aifs_id = await seed_source("model", "FuXi India 0.25", "gs://data/models/fuxi", grid_step=0.25)
     graphcast_id = await seed_source(
         "model", "GraphCast India 0.25", "gs://data/models/graphcast", grid_step=0.25
     )
@@ -60,11 +58,11 @@ async def forecast_a_linked_blend(user_id: str, monkeypatch, today: date) -> tup
     return blend.id, forecast.id
 
 
-async def live_model_archive(name: str = "AIFS v2 India 0.25") -> str:
+async def live_model_archive(name: str = "FuXi India 0.25") -> str:
     return await seed_source(
         "model",
         name,
-        "gs://data/models/aifs2",
+        "gs://data/models/fuxi",
         grid_step=0.25,
         extra_metadata={"forecast_model_id": "fuxi", "init_days": "0,3"},
     )

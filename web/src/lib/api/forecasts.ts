@@ -44,6 +44,8 @@ export type ForecastModel = {
 	display_name: string;
 	resolution_deg: number;
 	description: string;
+	/** Init sources this model can start from; absent means any. */
+	init_sources?: string[];
 };
 
 export async function listForecasts(): Promise<Forecast[]> {

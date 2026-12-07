@@ -214,10 +214,16 @@ def _upload_run_log_to_gcs(client, outputs_bucket: str, job_id: str, text: str) 
     )
 
 
+_BUNDLED_MODELS_YAML = Path("/almanac/forecast_models.yaml")
+
+
 def _load_model_registry() -> dict:
+    """The model registry as this process sees it: bundled inside a container,
+    the checkout's copy when deploying or testing from the repo."""
     import yaml
 
-    return yaml.safe_load(Path("/almanac/forecast_models.yaml").read_text())
+    path = _BUNDLED_MODELS_YAML if _BUNDLED_MODELS_YAML.is_file() else FORECAST_MODELS_YAML
+    return yaml.safe_load(path.read_text())
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +287,9 @@ def _trajectory_store(config: dict) -> str:
 def _season_plan(pipeline, config: dict):
     """The job's frozen season plan (see forecast_pipeline.SeasonPlan): which
     model each member runs, on which issue dates, to which horizon."""
-    return pipeline.SeasonPlan.parse(config.get("season_plan"))
+    plan = pipeline.SeasonPlan.parse(config.get("season_plan"))
+    pipeline.refuse_init_sources_the_registry_rules_out(plan, _load_model_registry())
+    return plan
 
 
 def _pipeline_here():

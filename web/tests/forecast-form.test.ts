@@ -7,6 +7,7 @@ import {
 	canSubmit,
 	forecastRequest,
 	runnableModels,
+	sharedInitSources,
 	unlinkedModels,
 	type ForecastFields
 } from '../src/lib/components/forecast-setup/forecast-form';
@@ -126,5 +127,39 @@ describe('ForecastForm unlinked archive link', () => {
 
 		await waitFor(() => expect(button.disabled).toBe(false));
 		expect(button.textContent?.trim()).toBe('Refresh models');
+	});
+});
+
+describe('starting data', () => {
+	const gfs = { id: 'gfs', display_name: 'GFS (NOAA)' };
+	const ifs = { id: 'ifs', display_name: 'IFS (ECMWF)' };
+	const ifsOnly = { id: 'aifs', display_name: 'AIFS', init_sources: ['ifs'] } as ForecastModel;
+	const anySource = { id: 'fuxi', display_name: 'FuXi' } as ForecastModel;
+
+	it('offers only the sources every chosen model can start from', () => {
+		expect(sharedInitSources([ifsOnly, anySource], [gfs, ifs])).toEqual([ifs]);
+		expect(sharedInitSources([anySource], [gfs, ifs])).toEqual([gfs, ifs]);
+	});
+
+	it('moves a blend whose model needs IFS off the GFS default', async () => {
+		const linkedBlend = {
+			...blend,
+			forecast_models: { aifs_eth: 'aifs', fuxi_eth: 'fuxi' }
+		} as unknown as Blend;
+		render(ForecastForm, {
+			blends: [linkedBlend],
+			forecastModels: [ifsOnly, anySource],
+			initSources: [gfs, ifs],
+			startBlendId: linkedBlend.id,
+			startModelNames: ['aifs_eth'],
+			onSubmitted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		const gfsOption = screen.getByRole('option', { name: 'GFS (NOAA)' }) as HTMLOptionElement;
+		await waitFor(() => expect(gfsOption.disabled).toBe(true));
+		expect(
+			(screen.getByRole('option', { name: 'IFS (ECMWF)' }) as HTMLOptionElement).selected
+		).toBe(true);
 	});
 });

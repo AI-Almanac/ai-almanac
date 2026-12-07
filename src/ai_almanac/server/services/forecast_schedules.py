@@ -550,6 +550,9 @@ async def _resolve_spec(
             status_code=400,
             detail=f"{basis.subject} cannot run as a live forecast. " + " ".join(blockers),
         )
+    job_submission.refuse_init_source_the_models_cant_use(
+        basis, request.params.init_source, get_packaged_forecast_models()
+    )
     try:
         return _plan_schedule(body, request, basis, last_run=last_run, today=today)
     except ScheduleValidationError as exc:
@@ -668,14 +671,24 @@ async def _submit_for_schedule(
 ) -> ForecastOut:
     """Submit the target issue date's forecast: a blend replays its season to
     date, a standalone schedule rolls out just that date."""
-    job = await job_submission.build_forecast_job(
-        _forecast_request_from_row(row),
-        row["user_id"],
-        today=target,
-        lead_day=row["lead_day"],
-        issue_dates_override=None if row["blend_id"] else (target,),
-        schedule_id=row["id"],
-    )
+    try:
+        job = await job_submission.build_forecast_job(
+            _forecast_request_from_row(row),
+            row["user_id"],
+            today=target,
+            lead_day=row["lead_day"],
+            issue_dates_override=None if row["blend_id"] else (target,),
+            schedule_id=row["id"],
+        )
+    except HTTPException as exc:
+        # Schedules created before models listed their init sources can't
+        # switch source, so the owner is told to re-create it.
+        refusal = job_submission.init_source_refusal(
+            exc, "This schedule can't run:", "Create a new schedule that starts from {allowed}."
+        )
+        if refusal is None:
+            raise
+        raise refusal from exc
     forecast = await job_submission.submit_forecast_job(
         job,
         row["user_id"],

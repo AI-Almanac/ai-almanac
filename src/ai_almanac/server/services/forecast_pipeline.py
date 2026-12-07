@@ -392,7 +392,9 @@ class ForecastModel:
                 earth2studio_class=str(entry["earth2studio_class"]),
                 env=str(entry.get("env") or "base"),
                 ensemble=ensemble_config(entry),
-                init_sources=tuple(entry.get("init_sources") or INIT_SOURCES),
+                init_sources=tuple(
+                    INIT_SOURCES if entry.get("init_sources") is None else entry["init_sources"]
+                ),
             )
         except PlanError:
             raise
@@ -492,15 +494,39 @@ class ModelRun:
         }
 
 
-def _unsupported_init_source_message(run: ModelRun, init_source: str) -> str:
-    def display(source_id: str) -> str:
-        return INIT_SOURCES[source_id]["display_name"]
+class UnsupportedInitSource(PlanError):
+    """A member's model can't start from the init source a plan names.
 
-    choices = " or ".join(display(source_id) for source_id in run.model.init_sources)
-    return (
-        f"{run.member} can't start from {display(init_source)} data, which lacks "
-        f"fields its model needs. Start the forecast from {choices} instead."
-    )
+    `problem` and `allowed` let each caller word the remedy for what it can
+    change: a new forecast picks another source, a saved one must be re-created.
+    """
+
+    def __init__(self, member: str, init_source: str, allowed: tuple[str, ...]):
+        def display(source_id: str) -> str:
+            return INIT_SOURCES[source_id]["display_name"]
+
+        self.problem = (
+            f"{member} can't start from {display(init_source)} data, which lacks "
+            "fields its model needs."
+        )
+        self.allowed = " or ".join(display(source_id) for source_id in allowed)
+        super().__init__(f"{self.problem} Start the forecast from {self.allowed} instead.")
+
+
+def refuse_unsupported_init_source(member: str, allowed: tuple[str, ...], init_source: str) -> None:
+    if init_source not in allowed:
+        raise UnsupportedInitSource(member, init_source, allowed)
+
+
+def refuse_init_sources_the_registry_rules_out(plan: SeasonPlan, registry: dict) -> None:
+    """Hold a parsed plan to the registry's init sources. A plan queued before
+    models listed them carries none, which parses as "any source", so the
+    registry bundled with the runner has the last word."""
+    entries = {entry.get("id"): entry for entry in registry.get("models") or []}
+    for run in plan.runs:
+        allowed = (entries.get(run.model.registry_id) or {}).get("init_sources")
+        if allowed is not None:
+            refuse_unsupported_init_source(run.member, tuple(allowed), plan.init_source)
 
 
 @dataclass(frozen=True)
@@ -523,8 +549,7 @@ class SeasonPlan:
         if self.lead_day < 1:
             raise PlanError(f"lead_day must be at least 1, got {self.lead_day}")
         for run in self.runs:
-            if self.init_source not in run.model.init_sources:
-                raise PlanError(_unsupported_init_source_message(run, self.init_source))
+            refuse_unsupported_init_source(run.member, run.model.init_sources, self.init_source)
 
     @classmethod
     def parse(cls, raw) -> SeasonPlan:
@@ -979,6 +1004,9 @@ _UNIFORM_RAIN_SPREAD = 5.0
 # monsoon) but not weather, so the fields correlate weakly. A model that ignores
 # its initial state produces nearly the same field from every date.
 _SAME_RAIN_CORRELATION = 0.9
+# The threshold was measured on issue dates 3-4 days apart; closer dates share
+# more of their day-1 weather, so they are not compared.
+_MIN_DAYS_APART_TO_COMPARE = 3
 
 
 def day_one_rain(trajectory):
@@ -994,6 +1022,8 @@ def rain_is_uniform(day_one) -> bool:
     import numpy as np
 
     cells = day_one[np.isfinite(day_one)]
+    if cells.size == 0:
+        return True
     median, wettest = np.quantile(cells, [0.5, 0.99])
     return bool(wettest <= _UNIFORM_RAIN_SPREAD * median)
 
@@ -1009,18 +1039,32 @@ def rain_ignores_issue_date(day_one, other_day_one) -> bool:
     return bool(np.corrcoef(a, b)[0, 1] >= _SAME_RAIN_CORRELATION)
 
 
-def check_rain_is_plausible(day_one, previous_day_one=None) -> None:
-    """Refuse a rollout whose day-1 rain is spatially uniform, or barely differs
-    from the previous issue date's — the signs of a model fed broken inputs."""
+def check_rain_is_plausible(day_one) -> None:
+    """Refuse a rollout whose day-1 rain is missing or spatially uniform — the
+    sign of a model fed broken inputs."""
     if rain_is_uniform(day_one):
         raise ImplausibleRainfall(
-            "Day-1 rain is nearly uniform worldwide; the model's inputs are likely broken"
+            "Day-1 rain is missing or nearly uniform worldwide; the model's inputs "
+            "are likely broken"
         )
-    if previous_day_one is not None and rain_ignores_issue_date(day_one, previous_day_one):
+
+
+def check_rain_follows_issue_date(reference, issue_date: dt.date, day_one):
+    """Refuse day-1 rain that barely differs from the reference issue date's —
+    a model ignoring its initial state. `reference` is an (issue date, day-1
+    rain) pair or None; returns the reference for the next, later date. Dates
+    too close to the reference are passed over, keeping the reference."""
+    if reference is None:
+        return issue_date, day_one
+    reference_date, reference_day_one = reference
+    if abs((issue_date - reference_date).days) < _MIN_DAYS_APART_TO_COMPARE:
+        return reference
+    if rain_ignores_issue_date(day_one, reference_day_one):
         raise ImplausibleRainfall(
-            "Day-1 rain barely differs from the previous issue date's; the model is "
-            "likely ignoring its initial state"
+            f"Day-1 rain for {issue_date} barely differs from {reference_date}'s; the "
+            "model is likely ignoring its initial state"
         )
+    return issue_date, day_one
 
 
 def roll_out_issue_dates(
@@ -1049,7 +1093,7 @@ def roll_out_issue_dates(
     data = PrefetchingSource(resolve_data_source(key.init_source))
     predicted = _predicted_init_requests(model, issue_dates)
     unused_prefetches = 0
-    previous_day_one = None
+    reference = None
     try:
         for i, issue_date in enumerate(issue_dates):
             for upcoming in issue_dates[i : i + 2]:
@@ -1067,9 +1111,9 @@ def roll_out_issue_dates(
                     run.model.ensemble,
                 )
                 day_one = day_one_rain(trajectory)
-                check_rain_is_plausible(day_one, previous_day_one)
+                check_rain_is_plausible(day_one)
+                reference = check_rain_follows_issue_date(reference, issue_date, day_one)
                 write_stored_trajectory(store, key, issue_date, trajectory)
-                previous_day_one = day_one
             except Exception as exc:
                 # The chunk's caller logs only the message; name the date in it.
                 raise RuntimeError(f"Issue date {issue_date} failed: {exc}") from exc
@@ -1230,6 +1274,9 @@ def assemble_season_netcdf(
     # decode and slice write stays on this one.
     started = time.perf_counter()
     slice_paths: list[Path] = []
+    # A rollout chunk only compares the dates it rolled out itself, and an
+    # ensemble chunk holds one date, so the whole season is compared here.
+    reference = None
     with ThreadPoolExecutor(ASSEMBLY_DOWNLOADS) as pool:
         fetched = _map_ahead(pool, fetch, run.issue_dates, ASSEMBLY_DOWNLOADS)
         for i, (issue_date, path) in enumerate(zip(run.issue_dates, fetched, strict=True), start=1):
@@ -1238,6 +1285,9 @@ def assemble_season_netcdf(
             # concat runs out of it. open_mfdataset reassembles them lazily below.
             slice_path = scratch_root / f"slice_{i:03d}.nc"
             with open_trajectory(path) as trajectory:
+                reference = check_rain_follows_issue_date(
+                    reference, issue_date, day_one_rain(trajectory)
+                )
                 season_slice(trajectory, issue_date, run).rename("tp").to_netcdf(slice_path)
             if path.parent == downloads:
                 path.unlink()
