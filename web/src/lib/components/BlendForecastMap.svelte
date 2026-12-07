@@ -20,6 +20,13 @@
 	import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
 	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
 	import {
+		fieldExtent,
+		outlineRings,
+		rasterizeArea,
+		type AreaMask,
+		type OutlineRings
+	} from '$lib/map-fields/areaMask';
+	import {
 		binAcrossIssues,
 		muteCells,
 		storeIssueOrder,
@@ -882,6 +889,38 @@
 		return () => (current = false);
 	});
 
+	// The country the forecast covers. Smoothed, the field is clipped to its border
+	// rather than to the coarse cells, which rarely follow a coastline.
+	let areaOutline = $state.raw<{ region: string; rings: OutlineRings } | null>(null);
+	const areaRegion = $derived(data?.region_id ?? regionId);
+
+	$effect(() => {
+		const region = areaRegion;
+		if (!region || !onsetStore || untrack(() => areaOutline?.region) === region) return;
+		let current = true;
+		getRegionBoundary(region, 'adm0')
+			.then(({ geojson }) => current && (areaOutline = { region, rings: outlineRings(geojson) }))
+			// Without an outline the smoothed field stops at its own cells.
+			.catch(() => {});
+		return () => (current = false);
+	});
+
+	function areaMaskFor(grid: FieldStore['grid'] | undefined): AreaMask | null {
+		if (!grid || !areaOutline || areaOutline.region !== areaRegion) return null;
+		try {
+			return rasterizeArea(areaOutline.rings, fieldExtent(grid));
+		} catch {
+			return null;
+		}
+	}
+
+	const areaMask = $derived(areaMaskFor(onsetStore?.grid));
+
+	$effect(() => {
+		const mask = areaMask;
+		fieldLayer?.setArea(mask);
+	});
+
 	function fieldFrame(): number {
 		if (leadAxis) return windowPlayback.position;
 		return issuePlayback.playing ? issuePlayback.position : Math.max(dateIndex, 0);
@@ -914,6 +953,7 @@
 		if (!gridMode || !shownFrames) return removeFieldLayer();
 		if (fieldLayer && map.getLayer(FIELD_LAYER_ID)) return fieldLayer.setFrames(shownFrames);
 		fieldLayer = new FieldLayer(FIELD_LAYER_ID, shownFrames, onsetRamp(), fieldView());
+		fieldLayer.setArea(areaMask);
 		// Beneath the vector cells, which stay for hover, clicks and outlines.
 		map.addLayer(fieldLayer, map.getLayer('blend-cells') ? 'blend-cells' : undefined);
 	}

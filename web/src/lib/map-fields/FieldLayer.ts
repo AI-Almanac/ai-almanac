@@ -3,11 +3,15 @@
  *
  * Every pixel works out its own latitude and longitude, samples the integer codes
  * around it, decodes them and only then colours the result. So smoothing blends
- * values, never colours, and stops at missing cells instead of bleeding into them.
+ * values, never colours, and never takes a value from a missing or muted cell.
+ * Muted cells (an onset that has already passed) draw in one flat colour.
+ * Smoothed, the field ends at an area outline when it has one (a country's
+ * border) and at its cells' edges when it does not.
  * The same shader runs under Web Mercator and the globe (MapLibre's projectTile).
  */
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, CustomRenderMethodInput } from 'maplibre-gl';
+import { fieldExtent, type AreaMask } from './areaMask';
 import { codeTop, type FieldFrames } from './fieldStore';
 
 const MESH_DIVISIONS = 64;
@@ -20,6 +24,9 @@ uniform usampler2DArray u_muted;
 uniform bool u_hasMuted;
 uniform vec4 u_mutedColour; // premultiplied
 uniform sampler2D u_ramp;
+uniform sampler2D u_area;      // coverage of the area outline, row 0 north
+uniform bool u_clipToArea;
+uniform vec4 u_areaBounds;     // west, south, east, north
 uniform vec4 u_grid;      // lon0, lat0, dlon, dlat
 uniform ivec2 u_size;     // nx, ny
 uniform float u_frameA, u_frameB, u_mix;
@@ -60,8 +67,13 @@ vec3 bilinear(vec2 p, float layer) {
 
 vec3 field(vec2 p, float layer) { return u_smooth ? bilinear(p, layer) : nearest(p, layer); }
 
-// A soft step at the halfway point: smoothed, edges between cells blend instead of stepping.
+// A soft step at the halfway point: smoothed, muted and live cells blend instead of stepping.
 float threshold(float share) { return u_smooth ? smoothstep(0.35, 0.65, share) : step(0.5, share); }
+
+float areaCoverage(float lon, float lat) {
+  vec4 b = u_areaBounds;
+  return texture(u_area, vec2((lon - b.x) / (b.z - b.x), (b.w - lat) / (b.w - b.y))).r;
+}
 
 void main() {
   float lon = v_merc.x * 360.0 - 180.0;
@@ -72,9 +84,11 @@ void main() {
   // A frame with no data here (a short rollout's last days) holds the one before it.
   vec3 s = b.y + b.z == 0.0 ? a : mix(a, b, u_mix);
   float coverage = s.y + s.z;
-  // Values only ever come from cells with data; the edge sits where half the
-  // surrounding weight has data, which follows cell edges but rounds their corners.
-  float edge = threshold(coverage);
+  // Values only ever come from cells with data. Clipped to an area, the field
+  // reaches out to the nearest cells to fill it; otherwise it stops at its cells.
+  vec3 own = nearest(p, u_frameA);
+  float inCells = own.y + own.z > 0.0 ? 1.0 : 0.0;
+  float edge = u_clipToArea ? (coverage > 0.0 ? areaCoverage(lon, lat) : 0.0) : inCells;
   if (edge <= 0.0) discard;
   float muted = s.y > 0.0 ? threshold(s.z / coverage) : 1.0;
   vec4 live = vec4(0.0);
@@ -126,14 +140,10 @@ function link(gl: WebGL2RenderingContext, vertex: string): WebGLProgram {
 	return program;
 }
 
-/** A subdivided quad over the grid's outer cell edges, in Web Mercator [0, 1]
- * coordinates, fine enough for the globe to bend it. */
+/** A subdivided quad over the field's extent, in Web Mercator [0, 1] coordinates,
+ * fine enough for the globe to bend it. */
 export function gridMesh(frames: FieldFrames): Float32Array {
-	const { lon0, lat0, dlon, dlat, nx, ny } = frames.grid;
-	const west = lon0 - dlon / 2;
-	const east = lon0 + dlon * (nx - 0.5);
-	const south = Math.max(lat0 - dlat / 2, -85);
-	const north = Math.min(lat0 + dlat * (ny - 0.5), 85);
+	const { west, east, south, north } = fieldExtent(frames.grid);
 	const corner = (i: number, j: number) => {
 		const m = maplibregl.MercatorCoordinate.fromLngLat([
 			west + ((east - west) * i) / MESH_DIVISIONS,
@@ -194,6 +204,8 @@ export class FieldLayer implements CustomLayerInterface {
 	private programs = new Map<string, WebGLProgram>();
 	private codes?: WebGLTexture;
 	private muted?: WebGLTexture;
+	private area?: WebGLTexture;
+	private areaMask: AreaMask | null = null;
 	private ramp?: WebGLTexture;
 	private mesh?: WebGLBuffer;
 	private vertexCount = 0;
@@ -223,6 +235,13 @@ export class FieldLayer implements CustomLayerInterface {
 		this.map?.triggerRepaint();
 	}
 
+	/** Clip the smoothed field to an area outline, or to its own cells with null. */
+	setArea(mask: AreaMask | null): void {
+		this.areaMask = mask;
+		if (this.gl) this.uploadArea(this.gl);
+		this.map?.triggerRepaint();
+	}
+
 	/** Recolour without re-adding the layer (e.g. a reversed ramp). */
 	setRamp(colourAt: (t: number) => string): void {
 		this.colourAt = colourAt;
@@ -235,12 +254,36 @@ export class FieldLayer implements CustomLayerInterface {
 		this.gl = gl;
 		this.codes = gl.createTexture()!;
 		this.muted = gl.createTexture()!;
+		this.area = gl.createTexture()!;
 		this.mesh = gl.createBuffer()!;
 		this.ramp = gl.createTexture()!;
 		this.uploadCodes(gl);
 		this.uploadMuted(gl);
 		this.uploadMesh(gl);
+		this.uploadArea(gl);
 		this.uploadRamp(gl);
+	}
+
+	/** The area's coverage, filtered so the clipped edge is antialiased; one empty texel without one. */
+	private uploadArea(gl: WebGL2RenderingContext): void {
+		const mask = this.areaMask;
+		gl.bindTexture(gl.TEXTURE_2D, this.area!);
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.R8,
+			mask?.width ?? 1,
+			mask?.height ?? 1,
+			0,
+			gl.RED,
+			gl.UNSIGNED_BYTE,
+			mask?.coverage ?? new Uint8Array(1)
+		);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 	}
 
 	private uploadRamp(gl: WebGL2RenderingContext): void {
@@ -350,10 +393,8 @@ export class FieldLayer implements CustomLayerInterface {
 		gl.uniform1f(loc('u_min'), encoding.min);
 		gl.uniform1f(loc('u_max'), encoding.max);
 		gl.uniform1i(loc('u_sqrt'), encoding.transform === 'sqrt' ? 1 : 0);
-		gl.uniform1i(
-			loc('u_smooth'),
-			this.view.smooth && this.frames.descriptor.kind !== 'category' ? 1 : 0
-		);
+		const smooth = this.view.smooth && this.frames.descriptor.kind !== 'category';
+		gl.uniform1i(loc('u_smooth'), smooth ? 1 : 0);
 		gl.uniform1f(loc('u_scaleMin'), this.view.scaleMin);
 		gl.uniform1f(loc('u_scaleMax'), Math.max(this.view.scaleMax, this.view.scaleMin + 1e-6));
 		gl.uniform1f(loc('u_fadeBelow'), this.view.fadeBelow);
@@ -372,6 +413,15 @@ export class FieldLayer implements CustomLayerInterface {
 		gl.activeTexture(gl.TEXTURE2);
 		gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.muted!);
 		gl.uniform1i(loc('u_muted'), 2);
+		const area = this.areaMask;
+		gl.uniform1i(loc('u_clipToArea'), area && smooth ? 1 : 0);
+		if (area) {
+			const { west, south, east, north } = area.bounds;
+			gl.uniform4f(loc('u_areaBounds'), west, south, east, north);
+		}
+		gl.activeTexture(gl.TEXTURE3);
+		gl.bindTexture(gl.TEXTURE_2D, this.area!);
+		gl.uniform1i(loc('u_area'), 3);
 
 		// MapLibre leaves its own vertex array bound; drawing into it would corrupt its layers.
 		gl.bindVertexArray(null);
@@ -392,6 +442,7 @@ export class FieldLayer implements CustomLayerInterface {
 		this.programs.clear();
 		if (this.codes) gl.deleteTexture(this.codes);
 		if (this.muted) gl.deleteTexture(this.muted);
+		if (this.area) gl.deleteTexture(this.area);
 		if (this.ramp) gl.deleteTexture(this.ramp);
 		if (this.mesh) gl.deleteBuffer(this.mesh);
 		this.gl = undefined;
