@@ -175,7 +175,16 @@ export class ForecastOverlay {
 		const name = fieldName(field);
 		const kept = this.read?.field === name ? this.read.byIssue : new Map();
 		if (fieldName(this.field ?? field) !== name) return;
-		this.read = { field: name, byIssue: new Map(kept).set(issue, frames) };
+		const byIssue = new Map(kept).set(issue, frames);
+		this.read = { field: name, byIssue: this.withinReach(byIssue) };
+	}
+
+	/** Only the dates the shown one can use, so long playback does not keep every date it passed. */
+	private withinReach(byIssue: Map<number, FieldFrames>): Map<number, FieldFrames> {
+		const shown = this.storeIssue;
+		const next = this.nextStoreIssue;
+		const near = (issue: number) => Math.abs(issue - shown) <= PREFETCH_RADIUS || issue === next;
+		return new Map([...byIssue].filter(([issue]) => near(issue)));
 	}
 
 	private dateName(field: FieldKey, issue: number): string {
