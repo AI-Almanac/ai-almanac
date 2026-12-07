@@ -135,27 +135,6 @@ export function stepHasData(frames: FieldFrames, step: number): boolean {
 	return frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA);
 }
 
-/**
- * The value below which `quantile` of every step's cells lie: a colour scale's top
- * that a few extreme cells cannot stretch. Null when there is no data at all.
- */
-export function robustMax(frames: FieldFrames, quantile = 0.98): number | null {
-	const counts = new Map<number, number>();
-	let total = 0;
-	for (const code of frames.codes) {
-		if (code === NODATA) continue;
-		counts.set(code, (counts.get(code) ?? 0) + 1);
-		total++;
-	}
-	if (total === 0) return null;
-	let seen = 0;
-	for (const code of [...counts.keys()].sort((a, b) => a - b)) {
-		seen += counts.get(code)!;
-		if (seen >= quantile * total) return decodeCode(code, frames.descriptor.encoding);
-	}
-	return null;
-}
-
 type Location = zarr.Location<zarr.FetchStore>;
 
 async function readAxis(root: Location, name: string): Promise<number[]> {

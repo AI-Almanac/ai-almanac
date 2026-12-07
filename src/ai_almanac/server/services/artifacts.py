@@ -83,9 +83,9 @@ async def index_job_artifacts(job_id: str, claim: str = "artifacts_published_at"
     return len(artifacts)
 
 
-async def publish_pending() -> None:
+async def publish_pending() -> list[str]:
     """Index artifacts for completed jobs, and for finished day-level blends,
-    that have not been published yet."""
+    that have not been published yet; return the jobs that gained outputs."""
     async with get_db() as conn:
         pending = [
             (job_id, "artifacts_published_at")
@@ -109,11 +109,16 @@ async def publish_pending() -> None:
                 )
             ).fetchall()
         ]
+    published: list[str] = []
     for job_id, claim in pending:
         try:
-            await index_job_artifacts(job_id, claim)
+            indexed = await index_job_artifacts(job_id, claim)
         except Exception as exc:  # noqa: BLE001 — one bad job must not block others
             logger.warning("artifact indexing failed for job %s: %s", job_id, exc)
+            continue
+        if indexed:
+            published.append(job_id)
+    return published
 
 
 async def list_job_artifacts(job_id: str) -> list[dict]:

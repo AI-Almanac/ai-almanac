@@ -10,19 +10,16 @@ import type { RainfallMapSource } from '$lib/api';
 import type { FieldView } from '$lib/map-fields/FieldLayer';
 import type { FieldFrames } from '$lib/map-fields/fieldStore';
 import type { OnsetBins } from '$lib/onset';
-import {
-	RAINFALL_STOPS,
-	formatRainfall,
-	rainfallReading
-} from '$lib/components/rainfall-map/season-rainfall';
+import { bandsTop, type ColourBands } from '$lib/map-fields/colourBands';
+import { RAINFALL_BANDS, rainfallReading } from '$lib/components/rainfall-map/season-rainfall';
 
 export type StepUnit = 'day' | 'week';
 
-/** A colour field; values below `fadeBelow` fade out so what lies beneath shows. */
+/** A field in fixed colour classes by window length; values below the first class
+ * fade out so what lies beneath shows. */
 export type FillStyle = {
 	kind: 'fill';
-	stops: string[];
-	fadeBelow: Record<StepUnit, number>;
+	bands: Record<StepUnit, ColourBands>;
 	opacity: number;
 };
 
@@ -45,8 +42,6 @@ export type MapOverlay = {
 	/** The store variable holding it, by the onset window's length. */
 	variables: Record<StepUnit, string>;
 	style: OverlayStyle;
-	/** A scale end, e.g. `0.0 mm`. */
-	formatValue: (value: number) => string;
 	/** A hovered value; `cap` is the most its encoding can hold. */
 	reading: (value: number, cap: number) => string;
 };
@@ -56,8 +51,7 @@ export const RAINFALL_OVERLAY: MapOverlay = {
 	label: 'Forecast rainfall',
 	quantity: 'Rainfall',
 	variables: { day: 'tp', week: 'tp_week' },
-	style: { kind: 'fill', stops: RAINFALL_STOPS, fadeBelow: { day: 1, week: 5 }, opacity: 0.65 },
-	formatValue: formatRainfall,
+	style: { kind: 'fill', bands: RAINFALL_BANDS, opacity: 0.85 },
 	reading: rainfallReading
 };
 
@@ -90,25 +84,46 @@ export function leadFrame(frames: FieldFrames, lead: OverlayLead): number {
 	return frames.descriptor.step.values.indexOf(lead.step);
 }
 
-/** How a fill draws one frame of its field. */
+/** The colour classes a fill draws a field in, by its step length. */
+export function fillBands(style: FillStyle, frames: FieldFrames): ColourBands {
+	return style.bands[frames.descriptor.step.unit];
+}
+
+/** How a fill draws one frame of its field, on a scale fixed by its colour classes. */
 export function fillView(
 	style: FillStyle,
 	frames: FieldFrames,
 	frame: number,
-	scaleMax: number,
 	display: Pick<LayerDisplay, 'opacity' | 'smooth'>
 ): FieldView {
+	const bands = fillBands(style, frames);
 	return {
 		frame,
 		smooth: display.smooth,
 		scaleMin: 0,
-		scaleMax,
-		fadeBelow: style.fadeBelow[frames.descriptor.step.unit],
+		scaleMax: bandsTop(bands),
+		fadeBelow: bands.edges[0],
 		opacity: style.opacity * display.opacity
 	};
 }
 
-/** A colour ramp as a CSS gradient, for legends. */
-export function rampGradient(stops: string[]): string {
-	return `linear-gradient(to right, ${stops.join(', ')})`;
+/**
+ * The frame to draw at a fractional window position (window playback): part way
+ * from one window's frame to the next's, or held on the first when the next has
+ * none. -1 when the window at the position has none.
+ */
+export function windowPlaybackFrame(
+	overlay: MapOverlay,
+	frames: FieldFrames,
+	bins: OnsetBins,
+	position: number
+): number {
+	const bin = Math.floor(position);
+	const frameOf = (b: number) => {
+		const lead = overlayLead(overlay, bins, b);
+		return lead ? leadFrame(frames, lead) : -1;
+	};
+	const from = frameOf(bin);
+	if (from < 0) return -1;
+	return frameOf(bin + 1) === from + 1 ? from + (position - bin) : from;
 }

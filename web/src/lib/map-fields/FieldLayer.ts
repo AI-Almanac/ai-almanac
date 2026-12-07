@@ -15,6 +15,8 @@ import { fieldExtent, type AreaMask } from './areaMask';
 import { codeTop, type FieldFrames } from './fieldStore';
 
 const MESH_DIVISIONS = 64;
+// Fine enough that a colour class edge falls within a fraction of a unit.
+const RAMP_TEXELS = 1024;
 
 const FRAGMENT = `#version 300 es
 precision highp float;
@@ -95,8 +97,8 @@ void main() {
   if (s.y > 0.0) {
     float value = s.x / s.y;
     float t = clamp((value - u_scaleMin) / (u_scaleMax - u_scaleMin), 0.0, 1.0);
-    vec4 colour = texture(u_ramp, vec2(u_sqrt ? sqrt(t) : t, 0.5));
-    float alpha = u_fadeBelow > 0.0 ? smoothstep(0.2 * u_fadeBelow, u_fadeBelow, value) : 1.0;
+    vec4 colour = texture(u_ramp, vec2(t, 0.5));
+    float alpha = u_fadeBelow > 0.0 ? smoothstep(0.9 * u_fadeBelow, u_fadeBelow, value) : 1.0;
     live = vec4(colour.rgb, 1.0) * alpha * u_opacity;
   }
   fragColor = mix(live, u_mutedColour, muted) * edge;
@@ -140,6 +142,17 @@ function link(gl: WebGL2RenderingContext, vertex: string): WebGLProgram {
 	return program;
 }
 
+function sameGridExtent(a: FieldFrames['grid'], b: FieldFrames['grid']): boolean {
+	return (
+		a.lon0 === b.lon0 &&
+		a.lat0 === b.lat0 &&
+		a.dlon === b.dlon &&
+		a.dlat === b.dlat &&
+		a.nx === b.nx &&
+		a.ny === b.ny
+	);
+}
+
 /** A subdivided quad over the field's extent, in Web Mercator [0, 1] coordinates,
  * fine enough for the globe to bend it. */
 export function gridMesh(frames: FieldFrames): Float32Array {
@@ -171,8 +184,9 @@ export function colourBytes(css: string): [number, number, number] {
 }
 
 function rampPixels(colourAt: (t: number) => string): Uint8Array {
-	const pixels = new Uint8Array(256 * 4);
-	for (let i = 0; i < 256; i++) pixels.set([...colourBytes(colourAt(i / 255)), 255], i * 4);
+	const pixels = new Uint8Array(RAMP_TEXELS * 4);
+	for (let i = 0; i < RAMP_TEXELS; i++)
+		pixels.set([...colourBytes(colourAt(i / (RAMP_TEXELS - 1))), 255], i * 4);
 	return pixels;
 }
 
@@ -182,7 +196,7 @@ export type FieldView = {
 	smooth: boolean;
 	scaleMin: number;
 	scaleMax: number;
-	/** Values below this fade out (dry cells); 0 draws everything. */
+	/** Values below this are not drawn, softened only just under it; 0 draws everything. */
 	fadeBelow: number;
 	opacity: number;
 	/** How muted cells are drawn; without it they draw nothing. */
@@ -226,11 +240,12 @@ export class FieldLayer implements CustomLayerInterface {
 
 	/** Show another issue date or variable on the same grid without re-adding the layer. */
 	setFrames(frames: FieldFrames): void {
+		const sameExtent = sameGridExtent(this.frames.grid, frames.grid);
 		this.frames = frames;
 		if (this.gl) {
 			this.uploadCodes(this.gl);
 			this.uploadMuted(this.gl);
-			this.uploadMesh(this.gl);
+			if (!sameExtent) this.uploadMesh(this.gl);
 		}
 		this.map?.triggerRepaint();
 	}
@@ -292,7 +307,7 @@ export class FieldLayer implements CustomLayerInterface {
 			gl.TEXTURE_2D,
 			0,
 			gl.RGBA8,
-			256,
+			RAMP_TEXELS,
 			1,
 			0,
 			gl.RGBA,

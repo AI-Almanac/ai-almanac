@@ -230,15 +230,20 @@ Three routes (Phases 2 and 4, as built):
 
 - **Authorization.** It goes through the same job authorization as every job
   route. Private jobs stay private; example jobs stay public.
-- **Building (Phase 2, as built).** The store is built on first read.
+- **Building.** The instance that publishes a job's outputs
+  (`artifacts.publish_pending`) builds its stores in the background
+  (`map_store/map_builds.py`); a store that build has not reached is built on
+  its first read instead. Deleting a job waits out its running build.
   - Its root `zarr.json` is written last, so its presence marks a complete
     store.
-  - Concurrent first reads in one process wait on a lock for each store.
+  - A build and first reads in one process wait on one lock for each store.
     Duplicate builds across instances are rare, and harmless: the output is
     deterministic and each object is written atomically.
-  - Regional builds take about 100 ms.
-  - Building at completion (from `artifacts.publish_pending`) waits for
-    Phase 5, where global builds take about 10 s per issue.
+  - Reads of a complete store go straight to storage, without looking up the
+    job's outputs.
+  - An India-size season (32 issues × 46 days, 104 MB uncompressed) takes
+    about 1.8 s locally, mostly reading the season file; encoding is about
+    130 ms. Built at publication, the first map read takes about 5 ms.
 - **Compression.** Chunks use the Zarr `gzip` (or `zstd`) codec, so there is
   no transport compression to configure.
   - Metadata is small JSON.
@@ -371,7 +376,7 @@ store, rather than being per job.
      correction.
    - Measure store size, load time and frame time against today's routes.
 2. **Server map store for raw rainfall.** Done (2026-12-04); building at
-   completion is deferred to Phase 5.
+   publication added 2026-12-07.
    - Variable registry, encodings, chunk layout and season-file adapter.
    - Build at completion and on first read; the `/maps` route.
    - Tests:

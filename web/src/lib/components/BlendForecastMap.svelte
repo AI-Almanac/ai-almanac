@@ -30,14 +30,16 @@
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
 	import MapLayerList, { type LayerRow } from './map-layers/MapLayerList.svelte';
-	import { OverlayOnMap, type OverlayDrawing } from './map-layers/overlayOnMap';
+	import BandLegend from './map-layers/BandLegend.svelte';
+	import { OverlayOnMap, type OverlayDrawing, type OverlayMotion } from './map-layers/overlayOnMap';
 	import {
 		MAP_OVERLAYS,
+		fillBands,
 		overlayLead,
-		rampGradient,
-		type LayerDisplay
+		windowPlaybackFrame,
+		type LayerDisplay,
+		type MapOverlay
 	} from './map-layers/overlays';
-	import { scaleEnd } from '$lib/components/metric-map/colourRange';
 	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
 		binAcrossIssues,
@@ -1028,36 +1030,76 @@
 		return () => (current = false);
 	});
 
+	// While playing dates, overlays draw the date playback last passed and blend it into
+	// the next; the controls meanwhile follow the nearest date.
+	const overlayIssueIndex = $derived(
+		issuePlayback.playing ? Math.floor(issuePlayback.position) : dateIndex
+	);
+	const overlayIssueIso = $derived(data?.issue_dates[overlayIssueIndex] ?? (selectedDate || null));
+	const overlayNextIssueIso = $derived(
+		issuePlayback.playing ? (data?.issue_dates[overlayIssueIndex + 1] ?? null) : null
+	);
+	// Likewise while playing windows: the window last passed, blending into the next.
+	const overlayBin = $derived(
+		windowPlayback.playing ? Math.floor(windowPlayback.position) : selectedBin
+	);
+	const anyPlaying = $derived(issuePlayback.playing || windowPlayback.playing);
+
 	const fieldLayers = MAP_OVERLAYS.map((overlay) => ({
 		overlay,
 		data: new ForecastOverlay(overlay, (): OverlayWanted => ({
 			sources: fieldSources,
 			shown: layerDisplay[overlay.id].visible,
-			issueIso: selectedDate || null,
-			lead: overlayLead(overlay, bins, selectedBin)
+			issueIso: overlayIssueIso,
+			nextIssueIso: overlayNextIssueIso,
+			lead: overlayLead(overlay, bins, overlayBin)
 		})),
 		onMap: new OverlayOnMap(`blend-layer-${overlay.id}`)
 	}));
 	type FieldMapLayer = (typeof fieldLayers)[number];
+
+	/** The frames a layer draws: the shown date's, or a nearby date's while those load. */
+	function drawnFrames(
+		field: FieldMapLayer['data']
+	): { frames: FieldFrames; frame: number } | null {
+		if (field.drawn && field.frames) return { frames: field.frames, frame: field.frame };
+		return field.standIn;
+	}
+
+	/** Where playback is for one layer; read every animation frame, so kept out of the drawings. */
+	function overlayMotion({ data: field, overlay }: FieldMapLayer): OverlayMotion {
+		return { frame: windowPlaybackPosition(field, overlay), nextShare: issuePlayback.position % 1 };
+	}
+
+	/** The window's frame; while playing windows, part way into the next window's. */
+	function windowPlaybackPosition(field: FieldMapLayer['data'], overlay: MapOverlay): number {
+		const drawn = drawnFrames(field);
+		if (!drawn) return -1;
+		if (!windowPlayback.playing) return drawn.frame;
+		const frame = windowPlaybackFrame(overlay, drawn.frames, bins, windowPlayback.position);
+		return frame < 0 ? drawn.frame : frame;
+	}
 
 	/** The layers this forecast has data for, whether shown or not. */
 	const offeredFieldLayers = $derived(fieldLayers.filter((l) => l.data.sources.length > 0));
 	const fieldMasks = $derived(fieldLayers.map((l) => regionArea.maskFor(l.data.grid)));
 	const fieldDrawings = $derived(
 		fieldLayers.map((layer, i): OverlayDrawing | null => {
-			const { data, overlay } = layer;
-			if (!data.drawn || !data.frames) return null;
+			const { data: field, overlay } = layer;
+			const drawn = drawnFrames(field);
+			if (!drawn) return null;
 			const { opacity, smooth } = layerDisplay[overlay.id];
 			return {
 				overlay,
-				frames: data.frames,
-				frame: data.frame,
-				scaleMax: data.scaleMax,
+				frames: drawn.frames,
+				frame: drawn.frame,
+				next: issuePlayback.playing && field.drawn ? field.nextFrames : null,
 				display: { opacity, smooth },
 				area: fieldMasks[i]
 			};
 		})
 	);
+	const fieldMotions = $derived(fieldLayers.map(overlayMotion));
 	/** Whether a shown layer draws one onset window, so the window picker applies. */
 	const windowInUse = $derived(
 		(onsetDisplay.visible && effectiveColorMode !== 'expected') ||
@@ -1067,19 +1109,25 @@
 	function syncFieldLayers() {
 		const shown = map;
 		if (!shown) return;
-		fieldLayers.forEach((layer, i) => layer.onMap.draw(shown, fieldDrawings[i], 'blend-outlines'));
+		fieldLayers.forEach((layer, i) =>
+			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], 'blend-outlines')
+		);
 	}
 
 	$effect(() => {
 		if (!mapReady) return;
 		void fieldDrawings;
+		void fieldMotions;
 		untrack(syncFieldLayers);
 	});
 
-	/** Each drawn field's value under the pointer, as it is drawn there. */
+	/**
+	 * Each drawn field's value under the pointer. Only the shown date's own frames are
+	 * read out, and none while playing, when what is drawn sits between two dates or windows.
+	 */
 	const tooltipReadings = $derived(
-		fieldDrawings.flatMap((drawing) => {
-			if (!drawing) return [];
+		fieldDrawings.flatMap((drawing, i) => {
+			if (!drawing || anyPlaying || !fieldLayers[i].data.drawn) return [];
 			const value = valueAt(drawing.frames, tooltipLon, tooltipLat, drawing.frame);
 			const mask = drawing.area;
 			const clipped =
@@ -1094,16 +1142,16 @@
 		const { overlay, data } = layer;
 		const model = modelDisplayName(data.source?.model_id ?? '');
 		const window = bins.labels[selectedBin]?.toLowerCase() ?? '';
+		const frames = drawnFrames(data)?.frames;
 		return {
 			id: overlay.id,
 			title: `${model} ${overlay.quantity.toLowerCase()}, ${window}`,
-			gradient: rampGradient(overlay.style.stops),
-			low: overlay.formatValue(0),
-			high: scaleEnd(overlay.formatValue(data.scaleMax), 'high', true)
+			bands: frames ? fillBands(overlay.style, frames) : null,
+			units: frames?.descriptor.units ?? ''
 		};
 	}
 
-	const fieldLegends = $derived(fieldLayers.filter((l) => l.data.drawn).map(fieldLegend));
+	const fieldLegends = $derived(fieldLayers.filter((l) => drawnFrames(l.data)).map(fieldLegend));
 
 	function fieldGapNote(layer: FieldMapLayer): string | null {
 		const quantity = layer.overlay.quantity.toLowerCase();
@@ -1116,6 +1164,10 @@
 				return `This forecast has no ${quantity} for this issue date.`;
 			case 'failed':
 				return `The ${quantity} could not be loaded.`;
+			case 'loading':
+				return layer.data.standIn
+					? `Showing a nearby issue date while this date’s ${quantity} loads.`
+					: null;
 			default:
 				return null;
 		}
@@ -1289,6 +1341,10 @@
 
 	async function exportBriefingPack() {
 		if (!map || !data || !selectedDate || packingBriefing) return;
+		if (fieldLayers.some((l) => l.data.standIn)) {
+			briefingError = 'The map is still loading this issue date. Try again in a moment.';
+			return;
+		}
 		// Snapshot reactive inputs before awaiting map capture so mid-export view
 		// changes cannot mix map.png from one state with CSV/HTML from another.
 		const snapshotData = data;
@@ -1643,11 +1699,9 @@
 		<details class="setting layer-legend">
 			<summary class="rail-label">Legend</summary>
 			<p class="legend-caption">{legend.title}</p>
-			<div class="legend-bar" style="background: {legend.gradient}"></div>
-			<div class="legend-labels">
-				<span>{legend.low}</span>
-				<span>{legend.high}</span>
-			</div>
+			{#if legend.bands}
+				<BandLegend bands={legend.bands} units={legend.units} />
+			{/if}
 		</details>
 	{/if}
 {/snippet}
@@ -1878,11 +1932,11 @@
 				{#each fieldLegends as legend (legend.id)}
 					<div class="map-legend-row">
 						<span class="map-legend-title">{legend.title}</span>
-						<div class="map-legend-ramp">
-							<span class="map-legend-end">{legend.low}</span>
-							<div class="map-legend-bar" style="background: {legend.gradient}"></div>
-							<span class="map-legend-end">{legend.high}</span>
-						</div>
+						{#if legend.bands}
+							<div class="map-legend-bands">
+								<BandLegend bands={legend.bands} units={legend.units} />
+							</div>
+						{/if}
 					</div>
 				{/each}
 			</div>
@@ -2300,6 +2354,12 @@
 		font-size: 0.66rem;
 		font-weight: 700;
 		white-space: nowrap;
+	}
+
+	.map-legend-bands {
+		display: flex;
+		flex: 1 1 14rem;
+		min-width: 0;
 	}
 
 	.map-legend-ramp {
