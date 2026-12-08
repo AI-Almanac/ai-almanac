@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from fastapi import HTTPException
+
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import job_submission, trajectory_sets
 from ai_almanac.server.services.forecast_models import live_forecast_compatibility
@@ -75,9 +77,20 @@ async def check_forecast(body: ForecastCreate, user_id: str) -> dict:
     if reason:
         return {**result, "can_run": False, "reason": reason}
 
-    plan = job_submission.plan_live_season(
-        basis.forecast_model_ids, basis.sources_by_name, registry, season, body.params, today=today
-    )
+    try:
+        plan = job_submission.plan_live_season(
+            basis.forecast_model_ids,
+            basis.sources_by_name,
+            registry,
+            season,
+            body.params,
+            today=today,
+        )
+    except HTTPException as exc:
+        # A plan the season can't support (409) is an answer, not a failure.
+        if exc.status_code != 409:
+            raise
+        return {**result, "can_run": False, "reason": exc.detail}
     caches = await _cache_reports(plan)
     return {
         **result,

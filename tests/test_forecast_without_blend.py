@@ -169,6 +169,27 @@ async def test_check_forecast_before_the_season_says_when_it_starts(user_id, mon
     assert checked["models"] == [{"model": "fuxi_india_0_25", "live_model": "fuxi"}]
 
 
+@pytest.mark.asyncio
+async def test_check_forecast_says_why_a_model_cant_start_this_season(user_id, monkeypatch):
+    from ai_almanac.server.services.job_submission import ForecastParams
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await seed_source(
+        "model",
+        "AIFS2 India 0.25",
+        "gs://data/models/aifs2",
+        grid_step=0.25,
+        extra_metadata={"forecast_model_id": "aifs2", "init_days": "0,3"},
+    )
+
+    checked = await forecast_checks.check_forecast(
+        ForecastCreate(models=[source_id], params=ForecastParams(init_source="ifs")), user_id
+    )
+
+    assert checked["can_run"] is False
+    assert "can't start from IFS (ECMWF) data before 13 May 2026" in checked["reason"]
+
+
 def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
     from ai_almanac.server.services import job_workload
 
@@ -274,3 +295,34 @@ async def test_a_saved_forecast_whose_model_now_needs_ifs_says_to_create_a_new_o
         "This forecast can't be updated: fuxi_india_0_25 can't start from GFS (NOAA) data, "
         "which lacks fields its model needs. Create a new forecast that starts from IFS (ECMWF)."
     )
+
+
+@pytest.mark.asyncio
+async def test_a_saved_forecast_whose_model_cant_start_this_season_says_to_leave_it_out(
+    user_id, _stub_runner, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from ai_almanac.server.services.job_submission import ForecastParams
+    from tests.helpers.records import link_forecast_model
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await live_model_archive()
+    forecast = await job_submission.create_forecast_for_user(
+        ForecastCreate(models=[source_id], params=ForecastParams(init_source="ifs")),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+    await link_forecast_model(source_id, "aifs2")
+
+    with pytest.raises(HTTPException) as refused:
+        await job_submission.refresh_forecast_for_user(
+            forecast.id, user_id, attribution=Attribution.by_user(user_id)
+        )
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail.startswith(
+        "This forecast can't be updated: fuxi_india_0_25 can't start from IFS (ECMWF) data "
+        "before 13 May 2026"
+    )
+    assert refused.value.detail.endswith("Create a new one without fuxi_india_0_25.")

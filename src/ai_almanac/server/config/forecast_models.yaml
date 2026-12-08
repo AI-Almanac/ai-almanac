@@ -70,6 +70,9 @@ models:
     # GFS publishes none of the soil, snow, skin-temperature, column-water or
     # ocean-wave fields AIFS2 reads, so it starts only from IFS analyses.
     init_sources: [ifs]
+    # ECMWF's open data first carried the wave-spectrum fields AIFS2 reads in
+    # the 2026-05-12 18Z run, and each issue date also reads the previous 18Z.
+    first_issue_dates: {ifs: 2026-05-13}
     gpu: "A100-80GB"
     resolution_deg: 0.25
     description: "ECMWF AIFS-Single v2."
@@ -86,6 +89,9 @@ models:
     # GFS publishes none of the soil, snow, skin-temperature, column-water or
     # ocean-wave fields AIFS2 reads, so it starts only from IFS analyses.
     init_sources: [ifs]
+    # ECMWF's open data first carried the wave-spectrum fields AIFS2 reads in
+    # the 2026-05-12 18Z run, and each issue date also reads the previous 18Z.
+    first_issue_dates: {ifs: 2026-05-13}
     ensemble: true
     nensemble: 8
     gpu: "A100-80GB"
