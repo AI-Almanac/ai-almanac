@@ -93,7 +93,9 @@ def bias(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
 
 def acc(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
     """Anomaly correlation against each cell's own mean over the period — with no
-    separate climatology this is the temporal Pearson correlation."""
+    separate climatology this is the temporal Pearson correlation. It matches
+    the values earth2studio's `acc` gave before (zero climatology, then each
+    field centered on its mean over time), so earlier runs stay comparable."""
     model_anomaly = model_da - model_da.mean("time")
     obs_anomaly = obs_da - obs_da.mean("time")
     covariance = (model_anomaly * obs_anomaly).sum("time")
