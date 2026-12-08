@@ -25,16 +25,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import modal
-
-if TYPE_CHECKING:
-    import xarray as xr
 
 app = modal.App("almanac-romp")
 
@@ -54,7 +49,6 @@ ROMP_IMAGE_URI = os.environ.get(
 )
 GCR_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCR_SECRET_NAME", "gcr-credentials")
 GCP_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCP_SECRET_NAME", "gcp-service-account")
-E2S_SECRET_NAME = os.environ.get("ALMANAC_MODAL_E2S_SECRET_NAME", "")
 
 # ROMP scores ensembles and the climatology reference single-threaded, which at
 # 0.25° over India runs past 2h. Billed on actual runtime, not the ceiling.
@@ -212,17 +206,17 @@ romp_image = modal.Image.from_registry(
 )
 
 gcp_secret = modal.Secret.from_name(GCP_SECRET_NAME) if ENABLE_GCS_FUNCTIONS else None
-e2s_secret = modal.Secret.from_name(E2S_SECRET_NAME) if E2S_SECRET_NAME else None
 
 _SERVICES_DIR = Path(__file__).resolve().parents[1] / "src/ai_almanac/server/services"
-E2S_METRICS_RUNNER = _SERVICES_DIR / "e2s.py"
+EXTENDED_METRICS_RUNNER = _SERVICES_DIR / "extended_metrics.py"
 FOCUS_AREA_MODULE = _SERVICES_DIR / "focus_area.py"
 ROMP_SETTINGS_MODULE = _SERVICES_DIR / "romp.py"
 
-# Extends the ROMP image with earth2studio for metrics and public data readers.
+# Extends the ROMP image with the ERA5 ARCO reader's stack, dask for the
+# rainfall metrics' open_mfdataset, and the bundled scripts.
 benchmark_image = (
-    romp_image.pip_install("earth2studio[data]", "gcsfs", "zarr", "pydantic")
-    .add_local_file(E2S_METRICS_RUNNER, "/almanac/e2s_metrics_runner.py")
+    romp_image.pip_install("dask", "gcsfs", "zarr", "pydantic")
+    .add_local_file(EXTENDED_METRICS_RUNNER, "/almanac/extended_metrics.py")
     .add_local_file(FOCUS_AREA_MODULE, "/almanac/focus_area.py")
     .add_local_file(ROMP_SETTINGS_MODULE, "/almanac/almanac_romp.py")
     .add_local_python_source("ai_almanac_tools")
@@ -351,20 +345,6 @@ def _size_summary(obj) -> str:
     return ", ".join(f"{name}={value}" for name, value in sizes.items())
 
 
-def _configure_cdsapi_from_env() -> None:
-    """Materialize CDSAPI_URL/CDSAPI_KEY into the rc file cdsapi expects."""
-    cdsapi_key = os.environ.get("CDSAPI_KEY")
-    if not cdsapi_key:
-        return
-
-    cdsapi_url = os.environ.get("CDSAPI_URL", "https://cds.climate.copernicus.eu/api")
-    rc_path = Path(os.environ.get("CDSAPI_RC", str(Path.home() / ".cdsapirc")))
-    rc_path.parent.mkdir(parents=True, exist_ok=True)
-    rc_path.write_text(f"url: {cdsapi_url}\nkey: {cdsapi_key}\n")
-    rc_path.chmod(0o600)
-    os.environ["CDSAPI_RC"] = str(rc_path)
-
-
 def _required_obs_date_ranges(
     romp_params: dict,
     dataset_config: dict,
@@ -395,44 +375,12 @@ def _required_obs_date_ranges(
     ]
 
 
-def _daily_dates(ranges: list[tuple[datetime, datetime]]) -> list[datetime]:
-    dates: list[datetime] = []
-    seen: set[datetime] = set()
-    for start, end in ranges:
-        current = start
-        while current <= end:
-            if current not in seen:
-                seen.add(current)
-                dates.append(current)
-            current += timedelta(days=1)
-    return sorted(dates)
-
-
-def _monthly_date_ranges(
-    start: datetime,
-    end: datetime,
-) -> list[tuple[int, int, list[str]]]:
-    current = datetime(start.year, start.month, 1)
-    result: list[tuple[int, int, list[str]]] = []
-    while current <= end:
-        if current.month == 12:
-            next_month = datetime(current.year + 1, 1, 1)
-        else:
-            next_month = datetime(current.year, current.month + 1, 1)
-        month_start = max(start, current)
-        month_end = min(end, next_month - timedelta(days=1))
-        days = [f"{day:02d}" for day in range(month_start.day, month_end.day + 1)]
-        result.append((current.year, current.month, days))
-        current = next_month
-    return result
-
-
 def _remote_obs_provider(config: dict) -> str:
     return str(config.get("provider", "local")).lower()
 
 
 def _uses_remote_obs(config: dict) -> bool:
-    return _remote_obs_provider(config) in {"earth2studio", "era5_arco"}
+    return _remote_obs_provider(config) == "era5_arco"
 
 
 def _fetch_remote_obs(dataset_config: dict, romp_params: dict, local_obs: Path) -> None:
@@ -441,81 +389,7 @@ def _fetch_remote_obs(dataset_config: dict, romp_params: dict, local_obs: Path) 
     if provider == "era5_arco":
         _fetch_era5_daily_precip_from_arco(dataset_config, romp_params, local_obs)
         return
-    if provider == "earth2studio":
-        _fetch_e2s_obs(dataset_config, romp_params, local_obs)
-        return
     raise ValueError(f"Unsupported remote obs provider: {provider!r}")
-
-
-def _fetch_e2s_obs(dataset_config: dict, romp_params: dict, local_obs: Path) -> None:
-    """Fetch obs via earth2studio DataSource and write annual {year}.nc files."""
-    import importlib
-    from collections import defaultdict
-
-    import pandas as pd
-    import xarray as xr
-
-    configured_class_name = dataset_config.get("e2s_class", "CDS")
-    data_source_aliases = {
-        # Earth2Studio exposes ERA5 reanalysis through the CDS data source.
-        "ERA5": "CDS",
-    }
-    e2s_class_name = data_source_aliases.get(configured_class_name, configured_class_name)
-    precip_var = dataset_config.get("precip_var", "tp")
-    unit_cvt = float(dataset_config.get("unit_cvt", 1.0))
-    obs_var = romp_params.get("obs_var", "RAINFALL")
-    lat_bounds = dataset_config.get("lat_bounds")
-    lon_bounds = dataset_config.get("lon_bounds")
-    ranges = _required_obs_date_ranges(romp_params, dataset_config)
-    dates = _daily_dates(ranges)
-
-    _log(f"==> Fetching e2s obs ({e2s_class_name}, var={precip_var}): {len(dates)} dates")
-    _configure_cdsapi_from_env()
-
-    if e2s_class_name == "CDS" and precip_var in {"tp", "total_precipitation"}:
-        _fetch_era5_daily_precip_from_cds(
-            dataset_config=dataset_config,
-            romp_params=romp_params,
-            local_obs=local_obs,
-            ranges=ranges,
-        )
-        return
-
-    data_module = importlib.import_module("earth2studio.data")
-    try:
-        DataSource = getattr(data_module, e2s_class_name)
-    except AttributeError as exc:
-        available = ", ".join(sorted(name for name in dir(data_module) if name[:1].isupper()))
-        raise AttributeError(
-            f"Earth2Studio data source {configured_class_name!r} resolved to "
-            f"{e2s_class_name!r}, but it is not available. Available sources: {available}"
-        ) from exc
-    data_source = DataSource()
-
-    by_year: dict[int, list] = defaultdict(list)
-    chunk = 365
-    for i in range(0, len(dates), chunk):
-        batch = dates[i : i + chunk]
-        _log(f"  e2s batch: {batch[0].date()} to {batch[-1].date()}")
-        da = data_source(batch, [precip_var])  # (time, variable, lat, lon)
-        _log(f"  e2s batch loaded: {_size_summary(da)}")
-        da = da * unit_cvt
-
-        lat_dim = "lat" if "lat" in da.dims else "latitude"
-        lon_dim = "lon" if "lon" in da.dims else "longitude"
-        if lat_bounds:
-            da = da.sel({lat_dim: slice(*lat_bounds)})
-        if lon_bounds:
-            da = da.sel({lon_dim: slice(*lon_bounds)})
-
-        precip = da.sel(variable=precip_var).drop_vars("variable")
-        for t_val in precip.time.values:
-            year = pd.Timestamp(t_val).year
-            by_year[year].append(precip.sel(time=t_val))
-
-    for year, slices in sorted(by_year.items()):
-        by_year[year] = [_canonicalize_data_array(xr.concat(slices, dim="time"), obs_var)]
-    _write_romp_daily_obs_files(by_year, obs_var, local_obs)
 
 
 def _write_romp_daily_obs_files(by_year: dict[int, list], obs_var: str, local_obs: Path) -> None:
@@ -537,10 +411,6 @@ def _write_romp_daily_obs_files(by_year: dict[int, list], obs_var: str, local_ob
         _log(f"  saving {out_path.name}: {_size_summary(out_ds)}")
         out_ds.to_netcdf(out_path)
         _log(f"  wrote: {out_path.name} ({out_ds.sizes.get('TIME', 0)} days)")
-
-
-def _write_romp_daily_obs_file(year: int, da, obs_var: str, local_obs: Path) -> None:
-    _write_romp_daily_obs_files({year: [da]}, obs_var, local_obs)
 
 
 @contextmanager
@@ -626,137 +496,6 @@ def _fetch_era5_daily_precip_from_arco(
                 path.unlink(missing_ok=True)
             del datasets, parts
             gc.collect()
-
-
-def _fetch_cds_month(
-    client,
-    dataset_name: str,
-    year: int,
-    month: int,
-    days: list[str],
-    window_start: datetime,
-    window_end: datetime,
-    unit_cvt: float,
-    lat_bounds,
-    lon_bounds,
-    local_obs: Path,
-) -> xr.DataArray:
-    """Download one month from CDS, load it into memory, and delete all temp files."""
-    import shutil
-
-    import xarray as xr
-
-    request: dict = {
-        "product_type": "reanalysis",
-        "variable": ["total_precipitation"],
-        "year": str(year),
-        "month": [f"{month:02d}"],
-        "day": days,
-        "daily_statistic": "daily_sum",
-        "time_zone": "utc+00:00",
-        "frequency": "1_hourly",
-        "data_format": "netcdf",
-        "download_format": "zip",
-    }
-    if lat_bounds and lon_bounds:
-        south, north = min(lat_bounds), max(lat_bounds)
-        west, east = min(lon_bounds), max(lon_bounds)
-        request["area"] = [north, west, south, east]
-
-    target = local_obs / f"era5_daily_precip_{year}_{month:02d}.zip"
-    extract_dir = local_obs / f"era5_daily_precip_{year}_{month:02d}"
-    print(
-        f"  requesting {year}-{month:02d}: {len(days)} days, area={request.get('area', 'global')}"
-    )
-
-    try:
-        client.retrieve(dataset_name, request, str(target))
-
-        nc_files: list[Path] = []
-        if zipfile.is_zipfile(target):
-            extract_dir.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(target) as archive:
-                archive.extractall(extract_dir)
-            nc_files = sorted(extract_dir.glob("*.nc"))
-        else:
-            nc_files = [target]
-
-        if not nc_files:
-            raise RuntimeError(
-                f"CDS daily precipitation request for {year}-{month:02d} returned no NetCDF files"
-            )
-
-        datasets = [xr.open_dataset(path) for path in nc_files]
-        try:
-            ds = xr.merge(datasets) if len(datasets) > 1 else datasets[0]
-            data_var = "tp" if "tp" in ds.data_vars else "total_precipitation"
-            if data_var not in ds.data_vars:
-                data_var = next(iter(ds.data_vars))
-            da = _canonicalize_data_array(ds[data_var].astype(float), data_var)
-            da = da.sel(time=slice(window_start, window_end)) * unit_cvt
-            return da.load()
-        finally:
-            for ds_part in datasets:
-                ds_part.close()
-    finally:
-        # Delete temp files immediately so disk usage doesn't accumulate across months.
-        target.unlink(missing_ok=True)
-        if extract_dir.exists():
-            shutil.rmtree(extract_dir)
-
-
-def _fetch_era5_daily_precip_from_cds(
-    dataset_config: dict,
-    romp_params: dict,
-    local_obs: Path,
-    ranges: list[tuple[datetime, datetime]],
-) -> None:
-    """Fetch ERA5 daily total precipitation directly from CDS daily statistics."""
-    import gc
-
-    import cdsapi
-
-    obs_var = romp_params.get("obs_var", "RAINFALL")
-    unit_cvt = float(dataset_config.get("unit_cvt", 1000.0))
-    lat_bounds = dataset_config.get("lat_bounds")
-    lon_bounds = dataset_config.get("lon_bounds")
-
-    client = cdsapi.Client()
-    dataset_name = "derived-era5-single-levels-daily-statistics"
-    first_start = min(start for start, _ in ranges)
-    last_end = max(end for _, end in ranges)
-    print(
-        "==> Fetching ERA5 daily total precipitation from CDS daily statistics "
-        f"({first_start.date()} to {last_end.date()})"
-    )
-
-    # Group months by year so each year's data can be written and freed before
-    # the next year begins. Each entry is (window_start, window_end, month, days).
-    months_by_year: dict[int, list[tuple[datetime, datetime, int, list[str]]]] = {}
-    for start, end in ranges:
-        for year, month, days in _monthly_date_ranges(start, end):
-            months_by_year.setdefault(year, []).append((start, end, month, days))
-
-    for year in sorted(months_by_year):
-        year_parts = []
-        for window_start, window_end, month, days in months_by_year[year]:
-            da = _fetch_cds_month(
-                client,
-                dataset_name,
-                year,
-                month,
-                days,
-                window_start,
-                window_end,
-                unit_cvt,
-                lat_bounds,
-                lon_bounds,
-                local_obs,
-            )
-            year_parts.append(da)
-        _write_romp_daily_obs_files({year: year_parts}, obs_var, local_obs)
-        del year_parts
-        gc.collect()
 
 
 def _canonical_dim_name(name: str) -> str:
@@ -956,12 +695,12 @@ def _run_staged_benchmark(
     _run_romp_entry(env, local_out)
     if config.get("compute_e2s_metrics"):
         try:
-            metrics_code = _run_subprocess(["python3", "/almanac/e2s_metrics_runner.py"], env=env)
+            metrics_code = _run_subprocess(["python3", "/almanac/extended_metrics.py"], env=env)
             if metrics_code != 0:
-                raise RuntimeError(f"Earth2Studio metrics exited with code {metrics_code}")
+                raise RuntimeError(f"Rainfall verification metrics exited with code {metrics_code}")
         except Exception as exc:
             print(
-                "WARNING: Earth2Studio metrics failed; "
+                "WARNING: Rainfall verification metrics failed; "
                 f"ROMP outputs are still available. Error: {exc}"
             )
 
@@ -1071,7 +810,7 @@ if ENABLE_GCS_FUNCTIONS:
         cpu=(6, 12),
         memory=(16384, 32768),
         timeout=BENCHMARK_TIMEOUT_S,
-        secrets=[secret for secret in (gcp_secret, e2s_secret) if secret is not None],
+        secrets=[gcp_secret] if gcp_secret is not None else [],
     )
     def run_benchmark(job_id: str, config: dict, outputs_bucket: str) -> None:
         """
@@ -1080,7 +819,6 @@ if ENABLE_GCS_FUNCTIONS:
 
         Required secrets:
           gcp-service-account — SERVICE_ACCOUNT_JSON
-          e2s-credentials     — CDSAPI_KEY (only needed for Earth2Studio/CDS datasets)
         """
         import io as _io
         import sys
@@ -1140,9 +878,9 @@ def run_benchmark_local(
     Run a benchmark from backend-supplied local inputs and return result files.
 
     This dev path intentionally avoids GCS and GCP secrets. It expects the
-    backend to package local model files, plus local obs files for non-E2S
-    datasets, into a tarball with top-level `model/` and optional `obs/`
-    directories. For E2S datasets, obs are fetched inside Modal.
+    backend to package local model files, plus local obs files, into a tarball
+    with top-level `model/` and optional `obs/` directories. Remote-provider
+    datasets (ERA5 ARCO) fetch their obs inside Modal.
     """
     import io as _io
     import sys

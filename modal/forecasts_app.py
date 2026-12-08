@@ -82,8 +82,27 @@ _INFERENCE_EXTRAS = {
 }
 
 
+# Keep in sync with src/ai_almanac/envs/forecast.pixi.toml.
+EARTH2STUDIO_VERSION = "1.0.0"
+# The graphcast/gencast extras require weathernext, which is not on PyPI;
+# earth2studio's own uv sources name this rev, but installers never read a
+# dependency's sources. uv also refuses weathernext's own git dependency unless
+# it is named directly.
+WEATHERNEXT_REQUIREMENTS = (
+    "weathernext @ git+https://github.com/google-deepmind/weathernext.git"
+    "@9c034db1ff412d5db6cbe6bb0c5c9afc5a267719",
+    "gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1",
+)
+
+
+def _earth2studio_requirements(extras: list[str]) -> list[str]:
+    requirements = [f"'earth2studio[{','.join(extras)}]=={EARTH2STUDIO_VERSION}'"]
+    if {"gencast", "graphcast"} & set(extras):
+        requirements += [f"'{requirement}'" for requirement in WEATHERNEXT_REQUIREMENTS]
+    return requirements
+
+
 def _inference_image(extras: list[str]) -> modal.Image:
-    spec = ",".join(extras)
     return (
         modal.Image.from_registry("nvcr.io/nvidia/pytorch:25.12-py3")
         .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
@@ -99,13 +118,9 @@ def _inference_image(extras: list[str]) -> modal.Image:
         .run_commands(
             "python -m pip install --upgrade uv",
             "unset PIP_CONSTRAINT && uv pip install --system --break-system-packages "
-            # Main SHA, not a release: 0.17.0 lacks the AIFS2/AIFS2ENS time-forcing
-            # fix (earth2studio PR #1009). Re-pin to 0.18.0 once tagged. Keep in
-            # sync with src/ai_almanac/envs/forecast.pixi.toml.
-            f"'earth2studio[{spec}] @ git+https://github.com/NVIDIA/earth2studio.git"
-            "@96a9bd607013783da8560fbb7a0bb13a00018b66'",
+            + " ".join(_earth2studio_requirements(extras)),
             "unset PIP_CONSTRAINT && uv pip install --system --break-system-packages "
-            "google-cloud-storage numpy 'xarray<2026.0.0' zarr gcsfs 'h5netcdf[h5py]' onnxruntime-gpu pyyaml",
+            "google-cloud-storage numpy 'xarray<=2026.2.0' zarr gcsfs 'h5netcdf[h5py]' onnxruntime-gpu pyyaml",
         )
         .add_local_file(FORECAST_MODELS_YAML, "/almanac/forecast_models.yaml")
         .add_local_file(FORECAST_PIPELINE_PY, "/almanac/forecast_pipeline.py")
@@ -127,7 +142,7 @@ cpu_image = (
         # engine here as it did in the inference image.
         "netCDF4<1.7.3",
         "numpy",
-        "xarray<2026.0.0",
+        "xarray<=2026.2.0",
         "zarr",
         "pyyaml",
         # Lets this image rebuild a GPU container's exception, so a failed

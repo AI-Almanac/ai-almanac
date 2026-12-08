@@ -30,7 +30,7 @@ def test_the_bundled_pipeline_builds_store_keys_when_loaded_by_path(forecasts_ap
     key = pipeline.TrajectoryKey("fuxi", "gfs", lead_day=2)
 
     assert key.uri("gs://bucket/season-forecasts", dt.date(2026, 5, 4)) == (
-        "gs://bucket/season-forecasts/fuxi/gfs/v1/lead2d/2026-05-04.nc"
+        "gs://bucket/season-forecasts/fuxi/gfs/v2/lead2d/2026-05-04.nc"
     )
 
 

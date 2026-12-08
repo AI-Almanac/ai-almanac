@@ -17,7 +17,7 @@ SERVER = Path(__file__).resolve().parents[1] / "src" / "ai_almanac" / "server"
 OWN_PROCESS = {
     "services/forecast_pipeline.py",
     "services/stub_outputs.py",
-    "services/e2s.py",
+    "services/extended_metrics.py",
 }
 # Scripts here run inside the code sandbox.
 SANDBOX_SCRIPTS = Path("sandbox_scripts")

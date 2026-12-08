@@ -39,19 +39,21 @@ from typing import Any
 # Bump when the reduction logic, units, or on-disk schema of a cached
 # trajectory changes so stale entries become misses instead of being served
 # with the wrong shape (D4). It is part of the cache key.
-TRAJECTORY_CACHE_VERSION = 1
+#   - 2: earth2studio 1.0 rollouts (GraphCast forcing refresh fixed, rain left
+#     NaN at lead 0 instead of copied from the init data).
+TRAJECTORY_CACHE_VERSION = 2
 
 # Bumps of TRAJECTORY_CACHE_VERSION for one model started from one init source,
 # for when only those stored trajectories are wrong, so the rest of the store
 # stays warm. Registry ids are stored contracts, so keying on them is safe.
-#   - AIFS and AIFS2 from GFS -> 2: their v1 rollouts read zeros for the soil,
+#   - AIFS and AIFS2 from GFS: their v1 rollouts read zeros for the soil,
 #     skin-temperature and column-water fields (and, for AIFS2, the snow and
-#     wave fields) GFS doesn't publish.
+#     wave fields) GFS doesn't publish. 3 keeps them ahead of the v2 default.
 TRAJECTORY_CACHE_VERSION_BUMPS: dict[tuple[str, str], int] = {
-    ("aifs", "gfs"): 2,
-    ("aifsens", "gfs"): 2,
-    ("aifs2", "gfs"): 2,
-    ("aifs2ens", "gfs"): 2,
+    ("aifs", "gfs"): 3,
+    ("aifsens", "gfs"): 3,
+    ("aifs2", "gfs"): 3,
+    ("aifs2ens", "gfs"): 3,
 }
 
 
@@ -1068,11 +1070,12 @@ def init_requests(model, issue_date: dt.date) -> list[tuple]:
     earth2studio.data.fetch_data)."""
     import numpy as np
 
-    coords = model.input_coords()
+    signature = model.input_coords()
+    variables = signature.coords["variable"].values
     init_time = np.datetime64(issue_date, "ns")
     return [
-        (np.array([init_time + lead], dtype="datetime64[ns]"), coords["variable"])
-        for lead in coords["lead_time"]
+        (np.array([init_time + lead], dtype="datetime64[ns]"), variables)
+        for lead in signature.coords["lead_time"].values
     ]
 
 
@@ -1477,9 +1480,10 @@ def variable_candidates(variable: str) -> tuple[str, ...]:
         "q850": ("q850",),
         "z500": ("z500",),
         # AIFS/FuXi/GraphCastSmall name their precip output "tp06" (6h
-        # accumulation); GenCastMini's 12h-step output is "tp12". None of the
-        # registered models expose a plain "tp".
-        "tp": ("tp06", "tp12", "tp"),
+        # accumulation). The 12h-step WeatherNext models (GenCastMini,
+        # GraphCastOperational) use earth2studio's temporal-statistic label
+        # "tp:sum:12h" since 1.0, "tp12" before it.
+        "tp": ("tp06", "tp12", "tp:sum:6h", "tp:sum:12h", "tp"),
     }
     return known.get(variable, (variable,))
 

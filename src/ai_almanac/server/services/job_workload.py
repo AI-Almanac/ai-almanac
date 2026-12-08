@@ -58,10 +58,10 @@ def _run_pixi(job_id: str, config: dict) -> None:
 
     if config.get("compute_e2s_metrics"):
         print("==> Starting rainfall verification metrics...", flush=True)
-        e2s_script = Path(__file__).with_name("e2s.py")
-        e2s_process = pixi_run(["python", str(e2s_script)], env=process_env)
+        metrics_script = Path(__file__).with_name("extended_metrics.py")
+        metrics_process = pixi_run(["python", str(metrics_script)], env=process_env)
         try:
-            _stream_process(e2s_process)
+            _stream_process(metrics_process)
         except subprocess.CalledProcessError as exc:
             print(
                 f"WARNING: Rainfall verification metrics exited with code {exc.returncode}; "
