@@ -933,18 +933,95 @@ AIFS2_WITH_WAVES = ForecastModel.parse(
 END_OF_JULY_2026 = dt.date(2026, 7, 31)
 
 
-def test_a_season_starting_before_the_source_published_the_models_fields_is_refused():
+def test_a_season_starts_where_the_source_began_publishing_the_models_fields():
+    members = {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))}
+
+    plan = _plan(members, today=END_OF_JULY_2026, init_source="ifs")
+
+    assert min(plan.run("aifs_v2").issue_dates) >= dt.date(2026, 5, 13)
+
+
+def test_a_first_issue_date_picked_before_the_source_published_the_models_fields_is_refused():
     members = {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))}
 
     with pytest.raises(
         PlanError,
         match=r"aifs_v2 can't start from IFS \(ECMWF\) data before 13 May 2026.*start on 4 May 2026",
     ):
-        _plan(members, today=END_OF_JULY_2026, init_source="ifs")
-    later = _plan(
-        members, today=END_OF_JULY_2026, init_source="ifs", season_start_month_day="05-13"
+        _plan(
+            members,
+            today=END_OF_JULY_2026,
+            init_source="ifs",
+            first_issue_date=dt.date(2026, 5, 4),
+        )
+
+
+def test_a_season_that_ended_before_the_source_published_the_models_fields_is_refused():
+    members = {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(PlanError, match=r"aifs_v2 can't start .* before 13 May 2026"):
+        _plan(members, today=dt.date(2025, 7, 31), init_source="ifs")
+
+
+def test_the_refusal_names_the_model_and_the_first_date_it_can_start():
+    named = ForecastModel.parse(
+        {
+            "id": "aifs2",
+            "display_name": "AIFS2",
+            "earth2studio_class": "AIFS2",
+            "init_sources": ["ifs"],
+            "first_issue_dates": {"ifs": "2026-05-13"},
+        }
     )
-    assert min(later.run("aifs_v2").issue_dates) >= dt.date(2026, 5, 13)
+    members = {"aifs_v2": (named, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(
+        PlanError,
+        match=r"^AIFS2 can't start .* Start the issue dates on 13 May 2026 or later, or leave AIFS2",
+    ):
+        _plan(
+            members,
+            today=END_OF_JULY_2026,
+            init_source="ifs",
+            first_issue_date=dt.date(2026, 5, 4),
+        )
+
+
+def test_a_forecast_covers_only_the_issue_dates_it_asks_for():
+    members = {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))}
+
+    plan = _plan(
+        members,
+        today=END_OF_JULY_2026,
+        init_source="ifs",
+        first_issue_date=dt.date(2026, 5, 13),
+        last_issue_date=dt.date(2026, 6, 30),
+    )
+
+    dates = plan.run("aifs_v2").issue_dates
+    assert dates[0] >= dt.date(2026, 5, 13) and dates[-1] <= dt.date(2026, 6, 30)
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "refusal"),
+    [
+        (dt.date(2026, 4, 1), None, "first issue date, 1 April 2026, is outside the season"),
+        (None, dt.date(2026, 8, 15), "last issue date, 15 August 2026, is outside the season"),
+        (dt.date(2026, 6, 2), dt.date(2026, 6, 4), "no issue dates fall between"),
+    ],
+)
+def test_issue_dates_outside_the_season_or_holding_none_are_refused(first, last, refusal):
+    # Mondays only, so 2-4 June 2026 (Tue-Thu) holds no issue date.
+    members = {"fuxi": (FUXI, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(PlanError, match=refusal):
+        _plan(
+            members,
+            today=END_OF_JULY_2026,
+            last_issue_month_day="07-31",
+            first_issue_date=first,
+            last_issue_date=last,
+        )
 
 
 def test_a_first_issue_date_only_limits_its_own_init_source():
@@ -1185,7 +1262,7 @@ def test_the_local_runner_holds_a_queued_plan_to_the_packaged_registry():
     # AIFS2 here lists no init sources, as a plan queued before they existed.
     plan = _plan({"aifs2": (AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="gfs")
 
-    with pytest.raises(UnsupportedInitSource, match="aifs2 can't start from GFS"):
+    with pytest.raises(UnsupportedInitSource, match="AIFS2 can't start from GFS"):
         forecast_entrypoint._season_plan({"season_plan": plan.to_dict()})
 
 

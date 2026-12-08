@@ -3,7 +3,8 @@
  * the request the setup form sends.
  */
 import type { Blend } from '$lib/api/blends';
-import type { ForecastCreate, ForecastModel } from '$lib/api/forecasts';
+import type { ForecastCheck, ForecastCreate, ForecastModel } from '$lib/api/forecasts';
+import type { SeasonWindow } from '$lib/api/workspace-settings';
 
 export type RunnableModel = {
 	/** The blend's name for the model: what is submitted, since it keys the blend's formula. */
@@ -48,16 +49,23 @@ export function unlinkedModels(blend: Blend | null): string[] {
 	return blend.model_names.filter((name) => !(name in linked));
 }
 
+/** Whether the forecast is scored against a trained blend or runs its models alone. */
+export type ForecastBasisKind = 'blend' | 'standalone';
+
 export type ForecastFields = {
+	basis: ForecastBasisKind;
 	blendId: string;
+	/** The blend's names for the members to run. */
 	modelNames: string[];
+	/** Live forecast model ids, for a forecast run without a blend. */
+	standaloneModelIds: string[];
 	initSource: string;
-	/** Free text; blank means the latest conditions available. */
-	initTime: string;
-	/** Undefined or NaN when the field is empty: the whole season to date. */
-	maxIssueDates: number | undefined;
-	/** Undefined or NaN when the field is empty: this year's season. */
+	season: SeasonWindow | null;
+	/** Undefined or NaN when the field is empty: this year's season, followed on update. */
 	seasonYear: number | undefined;
+	/** ISO dates; blank leaves that end to the server: the season's own, or where init data begins. */
+	firstIssueDate: string;
+	lastIssueDate: string;
 };
 
 function entered(value: number | undefined): value is number {
@@ -65,6 +73,7 @@ function entered(value: number | undefined): value is number {
 }
 
 export function canSubmit(fields: ForecastFields, blend: Blend | null): boolean {
+	if (fields.basis === 'standalone') return fields.standaloneModelIds.length > 0;
 	return (
 		fields.blendId !== '' && fields.modelNames.length > 0 && unlinkedModels(blend).length === 0
 	);
@@ -72,17 +81,46 @@ export function canSubmit(fields: ForecastFields, blend: Blend | null): boolean 
 
 /** The request for these fields, leaving out every setting left at its default. */
 export function forecastRequest(fields: ForecastFields): ForecastCreate {
-	const initTime = fields.initTime.trim();
 	const initSource = fields.initSource.trim();
 	const params: ForecastCreate['params'] = {
-		...(initTime ? { init_time: initTime } : {}),
 		...(initSource ? { init_source: initSource } : {}),
-		...(entered(fields.maxIssueDates) ? { max_issue_dates: fields.maxIssueDates } : {})
+		...(fields.firstIssueDate ? { first_issue_date: fields.firstIssueDate } : {}),
+		...(fields.lastIssueDate ? { last_issue_date: fields.lastIssueDate } : {})
 	};
+	const basis =
+		fields.basis === 'blend'
+			? { blend_id: fields.blendId, forecast_model_ids: fields.modelNames }
+			: { models: fields.standaloneModelIds };
 	return {
-		blend_id: fields.blendId,
-		forecast_model_ids: fields.modelNames,
+		...basis,
+		...(fields.season ? { season: fields.season } : {}),
 		...(entered(fields.seasonYear) ? { season_year: fields.seasonYear } : {}),
 		...(Object.keys(params).length ? { params } : {})
+	};
+}
+
+export type ModelReadiness = { name: string; ready: boolean; toGenerate: number };
+
+export type CheckSummary = {
+	issueDates: number;
+	gpuMinutes: number;
+	models: ModelReadiness[];
+};
+
+/** What a passed check says the forecast will do, with each model by its display name. */
+export function checkSummary(check: ForecastCheck, forecastModels: ForecastModel[]): CheckSummary {
+	const models = check.models.map((entry) => ({
+		name:
+			forecastModels.find((model) => model.id === entry.live_model)?.display_name ?? entry.model,
+		ready: entry.season_cache_ready === true,
+		toGenerate: entry.issue_dates_missing?.length ?? 0
+	}));
+	return {
+		issueDates: Math.max(0, ...check.models.map((entry) => entry.issue_dates_planned ?? 0)),
+		gpuMinutes: check.models.reduce(
+			(total, entry) => total + (entry.gpu_estimate?.gpu_minutes ?? 0),
+			0
+		),
+		models
 	};
 }

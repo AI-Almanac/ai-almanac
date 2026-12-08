@@ -704,7 +704,7 @@ async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused
 
     assert response.status_code == 422
     assert response.json()["detail"] == (
-        "fuxi can't start from GFS (NOAA) data, which lacks fields its model needs. "
+        "AIFS2 can't start from GFS (NOAA) data, which lacks fields its model needs. "
         "Schedule it from IFS (ECMWF) instead."
     )
     assert submitted == []

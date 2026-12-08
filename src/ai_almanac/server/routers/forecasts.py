@@ -20,7 +20,12 @@ from ai_almanac.server.auth import (
     require_forecasting,
 )
 from ai_almanac.server.db import get_db
-from ai_almanac.server.services import forecast_schedules, job_access, trajectory_sets
+from ai_almanac.server.services import (
+    forecast_checks,
+    forecast_schedules,
+    job_access,
+    trajectory_sets,
+)
 from ai_almanac.server.services.forecast_models import (
     load_forecast_model_registry,
     load_init_sources,
@@ -46,6 +51,12 @@ router = APIRouter(
 @router.post("", response_model=ForecastOut, status_code=status.HTTP_201_CREATED)
 async def create_forecast(body: ForecastCreate, user: CurrentUser):
     return await create_forecast_for_user(body, user.id, attribution=Attribution.by_user(user.id))
+
+
+@router.post("/check", response_model=forecast_checks.ForecastCheckOut)
+async def check_forecast(body: ForecastCreate, user: CurrentUser):
+    """What a forecast would plan and cost, or why it can't run. Submits nothing."""
+    return await forecast_checks.check_forecast(body, user.id)
 
 
 @router.post(

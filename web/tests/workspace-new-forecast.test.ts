@@ -7,7 +7,8 @@ const api = vi.hoisted(() => ({
 	listBlends: vi.fn(),
 	getForecastModels: vi.fn(),
 	getInitSources: vi.fn(),
-	createForecast: vi.fn()
+	createForecast: vi.fn(),
+	checkForecast: vi.fn()
 }));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
@@ -44,12 +45,13 @@ beforeEach(() => {
 	api.getForecastModels.mockResolvedValue([{ id: 'aifs', display_name: 'AIFS' }]);
 	api.getInitSources.mockResolvedValue([{ id: 'gfs', display_name: 'GFS analysis' }]);
 	api.createForecast.mockResolvedValue({ id: 'forecast-9' });
+	api.checkForecast.mockResolvedValue({ season: null, models: [], can_run: true });
 });
 
-function renderPanel(jobs: WorkspaceJob[] = blendJobs) {
+function renderPanel(jobs: WorkspaceJob[] = blendJobs, seasonYear: number | null = null) {
 	const onStarted = vi.fn().mockResolvedValue(undefined);
 	const onCancel = vi.fn();
-	render(NewForecastPanel, { jobs, onStarted, onCancel });
+	render(NewForecastPanel, { jobs, seasonYear, onStarted, onCancel });
 	return { onStarted, onCancel };
 }
 
@@ -73,8 +75,8 @@ describe('NewForecastPanel', () => {
 		).toBe(true);
 	});
 
-	it('runs the forecast and hands it to the workspace', async () => {
-		const { onStarted } = renderPanel();
+	it('runs the forecast for the workspace’s season year and hands it to the workspace', async () => {
+		const { onStarted } = renderPanel(blendJobs, 2025);
 
 		await fireEvent.click(await screen.findByLabelText('AIFS'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Run forecast' }));
@@ -83,6 +85,7 @@ describe('NewForecastPanel', () => {
 		expect(api.createForecast).toHaveBeenCalledWith({
 			blend_id: 'blend-2',
 			forecast_model_ids: ['aifs_eth'],
+			season_year: 2025,
 			params: { init_source: 'gfs' }
 		});
 	});

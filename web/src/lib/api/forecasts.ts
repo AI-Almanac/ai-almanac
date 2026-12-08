@@ -20,24 +20,14 @@ export type Forecast = {
 	run_id?: string | null;
 };
 
-export type ForecastParams = {
-	init_time?: string | null;
-	// Which archived analysis a live rollout initializes from (part of the
-	// trajectory's identity). Defaults to "gfs" server-side.
-	init_source?: string | null;
-	// Smoke-test knob: shrink the season-long scoring loop to the most recent N
-	// issue dates. Unset means the whole season-to-date.
-	max_issue_dates?: number | null;
-};
-
-export type ForecastCreate = {
-	blend_id: string;
-	forecast_model_ids?: string[];
-	// The season to forecast; unset means this year's. A past year forecasts an ended
-	// season again.
-	season_year?: number | null;
+// The generated schema marks fields the server defaults as required; a request may leave them out.
+export type ForecastParams = Partial<components['schemas']['ForecastParams']>;
+export type ForecastCreate = Omit<components['schemas']['ForecastCreate'], 'params'> & {
 	params?: ForecastParams;
 };
+/** What a forecast would plan and cost, or why it can't run. */
+export type ForecastCheck = components['schemas']['ForecastCheckOut'];
+export type SeasonState = components['schemas']['SeasonState'];
 
 export type ForecastModel = {
 	id: string;
@@ -54,6 +44,13 @@ export async function listForecasts(): Promise<Forecast[]> {
 
 export async function createForecast(body: ForecastCreate): Promise<Forecast> {
 	return request<Forecast>('/forecasts', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function checkForecast(body: ForecastCreate): Promise<ForecastCheck> {
+	return request<ForecastCheck>('/forecasts/check', {
+		method: 'POST',
+		body: JSON.stringify(body)
+	});
 }
 
 // The outcome of updating a forecast: a new run, or — when nothing the forecast

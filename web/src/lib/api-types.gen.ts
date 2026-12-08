@@ -976,6 +976,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/forecasts/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Forecast
+         * @description What a forecast would plan and cost, or why it can't run. Submits nothing.
+         */
+        post: operations["check_forecast_forecasts_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/forecasts/{forecast_id}/refresh": {
         parameters: {
             query?: never;
@@ -3217,6 +3237,24 @@ export interface components {
             } | null;
         };
         /**
+         * ForecastCheckOut
+         * @description What check_forecast reports, as the REST route returns it.
+         */
+        ForecastCheckOut: {
+            season: components["schemas"]["SeasonState"];
+            /** Models */
+            models: components["schemas"]["ModelCheckOut"][];
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Scores Against Blend */
+            scores_against_blend?: boolean | null;
+            /** Needs Gpu */
+            needs_gpu?: boolean | null;
+            starts_for_init_data?: components["schemas"]["InitDataStart"] | null;
+        };
+        /**
          * ForecastCreate
          * @description A forecast request: a trained blend to score, or model archives to run raw.
          *
@@ -3305,6 +3343,10 @@ export interface components {
              * @default gfs
              */
             init_source: string;
+            /** First Issue Date */
+            first_issue_date?: string | null;
+            /** Last Issue Date */
+            last_issue_date?: string | null;
             /** Max Issue Dates */
             max_issue_dates?: number | null;
         };
@@ -3414,6 +3456,19 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InitDataStart
+         * @description The first issue date a model's init source carries every field it reads.
+         */
+        InitDataStart: {
+            /** Model */
+            model: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
         };
         /** JobCellResponse */
         JobCellResponse: {
@@ -3676,6 +3731,25 @@ export interface components {
             p90: number;
             /** Unit */
             unit: string;
+        };
+        /** ModelCheckOut */
+        ModelCheckOut: {
+            /** Model */
+            model: string;
+            /** Live Model */
+            live_model?: string | null;
+            /** Cannot Run Live */
+            cannot_run_live?: string | null;
+            /** Season Cache Ready */
+            season_cache_ready?: boolean | null;
+            /** Issue Dates Planned */
+            issue_dates_planned?: number | null;
+            /**
+             * Issue Dates Missing
+             * @default []
+             */
+            issue_dates_missing: string[];
+            gpu_estimate?: components["schemas"]["RolloutEstimate"] | null;
         };
         /**
          * ModelNotShown
@@ -4057,6 +4131,20 @@ export interface components {
             ruleset_name?: string | null;
             /** Ruleset Version */
             ruleset_version?: number | null;
+        };
+        /**
+         * RolloutEstimate
+         * @description Rough cost of rolling out one model's missing issue dates.
+         */
+        RolloutEstimate: {
+            /** Issue Dates */
+            issue_dates: number;
+            /** Containers */
+            containers: number;
+            /** Gpu Minutes */
+            gpu_minutes: number;
+            /** Wall Minutes */
+            wall_minutes: number;
         };
         /** RompParams */
         RompParams: {
@@ -4591,6 +4679,43 @@ export interface components {
              * @default 0
              */
             errors: number;
+        };
+        /**
+         * SeasonState
+         * @description Where one season stands on a given day: the season a forecast plans.
+         */
+        SeasonState: {
+            window: components["schemas"]["SeasonWindow"];
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "in_season" | "ended";
+            /** Year */
+            year: number;
+            /**
+             * First Issue Date
+             * Format: date
+             */
+            first_issue_date: string;
+            /**
+             * Last Issue Date
+             * Format: date
+             */
+            last_issue_date: string;
+            /** Issued Through */
+            issued_through: string | null;
+            /** Days Until Start */
+            days_until_start?: number | null;
+            /** Next Season Start */
+            next_season_start?: string | null;
+            /**
+             * Re Forecast
+             * @default false
+             */
+            re_forecast: boolean;
+            /** Summary */
+            readonly summary: string;
         };
         /** SeasonSummary */
         SeasonSummary: {
@@ -7124,6 +7249,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_forecast_forecasts_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForecastCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastCheckOut"];
                 };
             };
             /** @description Validation Error */
