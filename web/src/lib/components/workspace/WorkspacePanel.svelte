@@ -18,6 +18,8 @@
 		area?: FocusAreaValue | null;
 		/** The workspace's season; seeds onset dates for a new blend and schedule dates. */
 		season?: SeasonWindow | null;
+		/** The year of the season the workspace works on; unset, the current year. */
+		seasonYear?: number | null;
 		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
 		workspacePlace?: string | null;
 		/** Runs were started from a panel; resolves once they are in the workspace. */
@@ -32,6 +34,7 @@
 		jobs,
 		area = null,
 		season = null,
+		seasonYear = null,
 		workspacePlace = null,
 		onStarted,
 		loadAddableJobs,
@@ -54,6 +57,7 @@
 				{jobs}
 				draft={request.draft}
 				seasonWindow={season}
+				{seasonYear}
 				{onStarted}
 				onCancel={onClose}
 			/>

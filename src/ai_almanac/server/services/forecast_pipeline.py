@@ -30,7 +30,7 @@ import tarfile
 import tempfile
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -398,6 +398,13 @@ class ForecastModel:
     # like init_sources.
     # Left out of the hash (a dict has none), so plans stay hashable.
     first_issue_dates: Mapping[str, dt.date] = field(default_factory=dict, hash=False)
+    # What refusals call the model. Not saved with a plan, and left out of
+    # equality so a parsed plan still equals the one it was saved from.
+    display_name: str = field(default="", compare=False)
+
+    def name_for(self, member: str) -> str:
+        """What a refusal calls the member running this model."""
+        return self.display_name or member
 
     def __post_init__(self) -> None:
         # The registry id is a trajectory-store path segment.
@@ -427,6 +434,7 @@ class ForecastModel:
                     INIT_SOURCES if entry.get("init_sources") is None else entry["init_sources"]
                 ),
                 first_issue_dates=_parse_first_issue_dates(entry.get("first_issue_dates")),
+                display_name=str(entry.get("display_name") or ""),
             )
         except PlanError:
             raise
@@ -564,11 +572,11 @@ def refuse_unsupported_init_source(member: str, allowed: tuple[str, ...], init_s
 def refuse_a_run_its_model_rules_out(run: ModelRun, model: ForecastModel, init_source: str) -> None:
     """Refuse a run whose model can't start from `init_source`, or not on every
     one of the run's issue dates."""
-    refuse_unsupported_init_source(run.member, model.init_sources, init_source)
+    refuse_unsupported_init_source(model.name_for(run.member), model.init_sources, init_source)
     first = model.first_issue_dates.get(init_source)
     earliest = min(run.issue_dates)
     if first is not None and earliest < first:
-        raise IssueDatesBeforeInitData(run.member, init_source, first, earliest)
+        raise IssueDatesBeforeInitData(model.name_for(run.member), init_source, first, earliest)
 
 
 class IssueDatesBeforeInitData(PlanError):
@@ -584,9 +592,12 @@ class IssueDatesBeforeInitData(PlanError):
         self.problem = (
             f"{member} can't start from {_source_name(init_source)} data "
             f"before {_readable_date(first)}, when it began publishing every field the "
-            f"model needs, and this season's issue dates start on {_readable_date(earliest)}."
+            f"model needs, and this forecast's issue dates start on {_readable_date(earliest)}."
         )
-        super().__init__(f"{self.problem} Leave it out of this forecast.")
+        super().__init__(
+            f"{self.problem} Start the issue dates on {_readable_date(first)} or later, "
+            f"or leave {member} out of this forecast."
+        )
 
 
 def _readable_date(day: dt.date) -> str:
@@ -605,6 +616,7 @@ def refuse_init_sources_the_registry_rules_out(plan: SeasonPlan, registry: dict)
             run.model,
             init_sources=tuple(entry.get("init_sources") or run.model.init_sources),
             first_issue_dates=_parse_first_issue_dates(entry.get("first_issue_dates")),
+            display_name=str(entry.get("display_name") or run.model.display_name),
         )
         refuse_a_run_its_model_rules_out(run, model, plan.init_source)
 
@@ -694,6 +706,8 @@ def plan_season(
     today: dt.date,
     last_issue_month_day: str | None = None,
     max_issue_dates: int | None = None,
+    first_issue_date: dt.date | None = None,
+    last_issue_date: dt.date | None = None,
     lead_day: int = CANONICAL_LEAD_DAY,
 ) -> SeasonPlan:
     """Resolve each member's season rollout. Pure: the clock is `today`.
@@ -710,8 +724,12 @@ def plan_season(
     climatology grid is daily, so any date within the season scores. When no
     archive has a schedule, each member keeps its weekday fallback.
 
-    `max_issue_dates` keeps only the most recent N dates — a smoke-test knob, as
-    is a `lead_day` shorter than the canonical horizon.
+    `first_issue_date` and `last_issue_date` keep the dates between them, and
+    must fall inside the season. Left unset, the first issue date is where
+    every member's init data begins (init_data_start_in_season), so a model
+    whose source began publishing its fields partway through starts there.
+    `max_issue_dates` then keeps only the most recent N dates — a smoke-test
+    knob, as is a `lead_day` shorter than the canonical horizon.
     """
     if max_issue_dates is not None and max_issue_dates < 1:
         raise PlanError(f"max_issue_dates must be at least 1, got {max_issue_dates}")
@@ -720,6 +738,19 @@ def plan_season(
         _parse_season_start(last_issue_month_day, season, "The last issue date")
         if last_issue_month_day is not None
         else None
+    )
+    season_first = _date_in(season, season_start)
+    season_last = _date_in(season, last_issue) if last_issue is not None else None
+    if first_issue_date is None:
+        start = init_data_start_in_season(
+            ((member, model) for member, (model, _) in members.items()),
+            init_source,
+            season_first,
+            season_last or _date_in(season, "12-31"),
+        )
+        first_issue_date = start.date if start else None
+    issue_range = IssueDateRange.inside_season(
+        first_issue_date, last_issue_date, season_first, season_last
     )
     shared_month_days = sorted(
         {entry for _, layout in members.values() for entry in layout.init_month_days}
@@ -734,10 +765,89 @@ def plan_season(
             today=today,
             last_issue_month_day=last_issue,
         )
+        kept = issue_range.keep(dates)
+        if dates and not kept:
+            raise PlanError(f"no issue dates fall {issue_range.described()} so far this season.")
+        dates = kept
         if max_issue_dates is not None:
             dates = dates[-max_issue_dates:]
         runs.append(ModelRun(member, model, layout.unit_cvt, layout.spatial_bounds, tuple(dates)))
     return SeasonPlan(season, init_source, lead_day, tuple(runs))
+
+
+@dataclass(frozen=True)
+class InitDataStart:
+    """The first issue date a model's init source carries every field it reads."""
+
+    model: str
+    date: dt.date
+
+
+def init_data_start_in_season(
+    models: Iterable[tuple[str, ForecastModel]],
+    init_source: str,
+    season_first: dt.date,
+    season_last: dt.date,
+) -> InitDataStart | None:
+    """Where the latest-starting model's init data begins, when that is after
+    the season starts and not after it ends; None when every model can start
+    with the season, or none can start in it at all (which planning refuses)."""
+    starts = [
+        InitDataStart(model.name_for(member), model.first_issue_dates[init_source])
+        for member, model in models
+        if init_source in model.first_issue_dates
+    ]
+    latest = max(starts, key=lambda start: start.date, default=None)
+    if latest is None or not season_first < latest.date <= season_last:
+        return None
+    return latest
+
+
+@dataclass(frozen=True)
+class IssueDateRange:
+    """The part of a season a forecast covers; an open end runs to the season's own."""
+
+    first: dt.date | None = None
+    last: dt.date | None = None
+
+    @classmethod
+    def inside_season(
+        cls,
+        first: dt.date | None,
+        last: dt.date | None,
+        season_start: dt.date,
+        season_last: dt.date | None,
+    ) -> IssueDateRange:
+        """The range, refused when it reaches outside the season. Its order is
+        checked where a request is parsed (ForecastParams)."""
+        season = (
+            f"this season runs from {_readable_date(season_start)} to {_readable_date(season_last)}"
+            if season_last is not None
+            else f"this season starts on {_readable_date(season_start)}"
+        )
+        for label, day in (("first", first), ("last", last)):
+            if day is None:
+                continue
+            if day < season_start or (season_last is not None and day > season_last):
+                raise PlanError(
+                    f"the {label} issue date, {_readable_date(day)}, is outside the season: "
+                    f"{season}."
+                )
+        return cls(first, last)
+
+    def keep(self, dates: list[dt.date]) -> list[dt.date]:
+        return [
+            day
+            for day in dates
+            if (self.first is None or day >= self.first) and (self.last is None or day <= self.last)
+        ]
+
+    def described(self) -> str:
+        if self.first and self.last:
+            return f"between {_readable_date(self.first)} and {_readable_date(self.last)}"
+        if self.first:
+            return f"on or after {_readable_date(self.first)}"
+        return f"on or before {_readable_date(self.last)}"
 
 
 def _daily_precip_trajectory(

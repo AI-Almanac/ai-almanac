@@ -1223,9 +1223,21 @@ class ForecastParams(BaseModel):
     # of a trajectory's identity (D6) — a GFS rollout is a different asset than
     # the same date from ERA5 — so it keys the shared trajectory store.
     init_source: Annotated[str, AfterValidator(parse_init_source)] = "gfs"
+    # The part of the season to forecast; an open end runs to the season's own.
+    first_issue_date: date | None = None
+    last_issue_date: date | None = None
     # Smoke-test knob: shrink the season-long scoring loop to the most recent N
     # issue dates. Unset means the whole season-to-date.
     max_issue_dates: Annotated[int, Field(ge=1)] | None = None
+
+    @model_validator(mode="after")
+    def _range_in_order(self) -> Self:
+        first, last = self.first_issue_date, self.last_issue_date
+        if first is not None and last is not None and first > last:
+            raise ValueError(
+                f"the first issue date, {first.isoformat()}, is after the last, {last.isoformat()}"
+            )
+        return self
 
 
 def utc_today() -> date:
@@ -1278,6 +1290,8 @@ def plan_live_season(
             init_source=params.init_source,
             today=today,
             max_issue_dates=params.max_issue_dates,
+            first_issue_date=params.first_issue_date,
+            last_issue_date=params.last_issue_date,
             lead_day=lead_day,
         )
     except PlanError as exc:
@@ -1307,7 +1321,7 @@ def refuse_init_source_the_models_cant_use(
     for name in basis.forecast_model_ids:
         try:
             model = member_forecast_model(name, basis.sources_by_name.get(name) or {}, registry)
-            refuse_unsupported_init_source(name, model.init_sources, init_source)
+            refuse_unsupported_init_source(model.name_for(name), model.init_sources, init_source)
         except UnsupportedInitSource as exc:
             raise HTTPException(
                 status_code=422, detail=f"{exc.problem} Schedule it from {exc.allowed} instead."
@@ -1719,6 +1733,7 @@ async def build_forecast_job(
         "season": body.season.model_dump() if body.season else None,
         "init_source": plan.init_source,
         "max_issue_dates": body.params.max_issue_dates,
+        **body.params.model_dump(mode="json", include={"first_issue_date", "last_issue_date"}),
         "region_id": basis.region_id,
         "init_time": body.params.init_time,
         "lead_hours": lead_hours,
@@ -1969,6 +1984,8 @@ def _saved_forecast_params(cfg: dict) -> ForecastParams:
             init_source=cfg.get("init_source") or "gfs",
             # Older jobs saved 0 to mean "no trim", which None now means.
             max_issue_dates=cfg.get("max_issue_dates") or None,
+            first_issue_date=cfg.get("first_issue_date"),
+            last_issue_date=cfg.get("last_issue_date"),
             lead_hours=cfg.get("lead_hours"),
             variables=cfg.get("variables"),
         )

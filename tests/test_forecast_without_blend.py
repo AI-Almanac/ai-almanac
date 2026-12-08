@@ -170,7 +170,7 @@ async def test_check_forecast_before_the_season_says_when_it_starts(user_id, mon
 
 
 @pytest.mark.asyncio
-async def test_check_forecast_says_why_a_model_cant_start_this_season(user_id, monkeypatch):
+async def test_check_forecast_starts_where_a_models_init_data_does(user_id, monkeypatch):
     from ai_almanac.server.services.job_submission import ForecastParams
 
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
@@ -186,8 +186,70 @@ async def test_check_forecast_says_why_a_model_cant_start_this_season(user_id, m
         ForecastCreate(models=[source_id], params=ForecastParams(init_source="ifs")), user_id
     )
 
-    assert checked["can_run"] is False
-    assert "can't start from IFS (ECMWF) data before 13 May 2026" in checked["reason"]
+    assert checked["can_run"] is True
+    assert checked["starts_for_init_data"] == {"model": "AIFS2", "date": "2026-05-13"}
+
+    earlier = await forecast_checks.check_forecast(
+        ForecastCreate(
+            models=[source_id],
+            params=ForecastParams(init_source="ifs", first_issue_date=date(2026, 5, 4)),
+        ),
+        user_id,
+    )
+
+    assert earlier["can_run"] is False
+    assert "AIFS2 can't start from IFS (ECMWF) data before 13 May 2026" in earlier["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_forecasts_issue_dates_are_kept_when_it_is_updated(
+    user_id, _stub_runner, monkeypatch
+):
+    from ai_almanac.server.services.job_submission import ForecastParams
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await live_model_archive()
+    first, last = date(2026, 5, 10), date(2026, 6, 1)
+
+    forecast = await job_submission.create_forecast_for_user(
+        ForecastCreate(
+            models=[source_id],
+            params=ForecastParams(first_issue_date=first, last_issue_date=last),
+        ),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+
+    config = await _saved_config(forecast.id)
+    (run,) = SeasonPlan.parse(config["season_plan"]).runs
+    assert first <= run.issue_dates[0] and run.issue_dates[-1] <= last
+    replayed = job_submission.saved_forecast_request(config, run_id=None).params
+    assert (replayed.first_issue_date, replayed.last_issue_date) == (first, last)
+
+
+@pytest.mark.asyncio
+async def test_the_check_route_says_what_a_forecast_would_run(
+    client, as_new_user, user_id, monkeypatch
+):
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await live_model_archive()
+
+    checked = await client.post(
+        "/forecasts/check", json={"models": [source_id]}, headers=as_new_user
+    )
+    backwards = await client.post(
+        "/forecasts/check",
+        json={
+            "models": [source_id],
+            "params": {"first_issue_date": "2026-06-02", "last_issue_date": "2026-06-01"},
+        },
+        headers=as_new_user,
+    )
+
+    assert checked.status_code == 200
+    body = checked.json()
+    assert body["can_run"] is True and body["season"]["first_issue_date"] == "2026-05-01"
+    assert backwards.status_code == 422
 
 
 def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
@@ -292,7 +354,7 @@ async def test_a_saved_forecast_whose_model_now_needs_ifs_says_to_create_a_new_o
 
     assert refused.value.status_code == 409
     assert refused.value.detail == (
-        "This forecast can't be updated: fuxi_india_0_25 can't start from GFS (NOAA) data, "
+        "This forecast can't be updated: AIFS2 can't start from GFS (NOAA) data, "
         "which lacks fields its model needs. Create a new forecast that starts from IFS (ECMWF)."
     )
 
@@ -309,7 +371,10 @@ async def test_a_saved_forecast_whose_model_cant_start_this_season_says_to_leave
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
     source_id = await live_model_archive()
     forecast = await job_submission.create_forecast_for_user(
-        ForecastCreate(models=[source_id], params=ForecastParams(init_source="ifs")),
+        ForecastCreate(
+            models=[source_id],
+            params=ForecastParams(init_source="ifs", first_issue_date=date(2026, 5, 4)),
+        ),
         user_id,
         attribution=Attribution.by_user(user_id),
     )
@@ -322,7 +387,6 @@ async def test_a_saved_forecast_whose_model_cant_start_this_season_says_to_leave
 
     assert refused.value.status_code == 409
     assert refused.value.detail.startswith(
-        "This forecast can't be updated: fuxi_india_0_25 can't start from IFS (ECMWF) data "
-        "before 13 May 2026"
+        "This forecast can't be updated: AIFS2 can't start from IFS (ECMWF) data before 13 May 2026"
     )
-    assert refused.value.detail.endswith("Create a new one without fuxi_india_0_25.")
+    assert refused.value.detail.endswith("Create a new one without AIFS2.")

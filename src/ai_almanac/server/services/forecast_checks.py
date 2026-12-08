@@ -8,15 +8,47 @@ season cache already holds every issue date, and the GPU time the rest needs.
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date
 
 from fastapi import HTTPException
+from pydantic import BaseModel
 
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import job_submission, trajectory_sets
 from ai_almanac.server.services.forecast_models import live_forecast_compatibility
-from ai_almanac.server.services.forecast_pipeline import SeasonPlan, estimate_rollout
+from ai_almanac.server.services.forecast_pipeline import (
+    InitDataStart,
+    RolloutEstimate,
+    SeasonPlan,
+    estimate_rollout,
+    init_data_start_in_season,
+)
 from ai_almanac.server.services.job_submission import ForecastBasis, ForecastCreate
-from ai_almanac.server.services.seasons import resolve_season
+from ai_almanac.server.services.seasons import SeasonState, resolve_season
+
+
+class ModelCheckOut(BaseModel):
+    model: str
+    live_model: str | None = None
+    cannot_run_live: str | None = None
+    season_cache_ready: bool | None = None
+    issue_dates_planned: int | None = None
+    issue_dates_missing: list[date] = []
+    gpu_estimate: RolloutEstimate | None = None
+
+
+class ForecastCheckOut(BaseModel):
+    """What check_forecast reports, as the REST route returns it."""
+
+    season: SeasonState
+    models: list[ModelCheckOut]
+    can_run: bool
+    reason: str | None = None
+    scores_against_blend: bool | None = None
+    needs_gpu: bool | None = None
+    # Set when the forecast starts after the season does because a model's init
+    # data begins later, and no first issue date was asked for.
+    starts_for_init_data: InitDataStart | None = None
 
 
 def _live_model(name: str, basis: ForecastBasis, registry: dict) -> dict:
@@ -101,4 +133,20 @@ async def check_forecast(body: ForecastCreate, user_id: str) -> dict:
         )
         > 0,
         "models": [{**models[name], **caches[name]} for name in basis.forecast_model_ids],
+        "starts_for_init_data": _start_moved_for_init_data(plan, season, body),
     }
+
+
+def _start_moved_for_init_data(
+    plan: SeasonPlan, season: SeasonState, body: ForecastCreate
+) -> dict | None:
+    """The moved start, JSON-ready like the rest of the check (the assistant reads it too)."""
+    if body.params.first_issue_date is not None:
+        return None
+    start = init_data_start_in_season(
+        ((run.member, run.model) for run in plan.runs),
+        plan.init_source,
+        season.first_issue_date,
+        season.last_issue_date,
+    )
+    return {"model": start.model, "date": start.date.isoformat()} if start else None

@@ -1,24 +1,31 @@
 <script lang="ts">
 	import { failureMessage } from '$lib/api/core';
 	import {
+		checkForecast,
 		createForecast,
 		createForecastSchedule,
 		previewForecastSchedule,
 		type Blend,
 		type Forecast,
+		type ForecastCheck,
 		type ForecastModel,
 		type ForecastScheduleOut,
 		type ForecastSchedulePreviewOut,
-		type InitSource
+		type InitSource,
+		type SeasonState
 	} from '$lib/api';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
+	import { SEASON_YEARS } from '$lib/workspace/season-form';
+	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
 		canSubmit,
+		checkSummary,
 		forecastRequest,
 		runnableModels,
 		sharedInitSources,
 		unlinkedModels,
+		type ForecastBasisKind,
 		type ForecastFields
 	} from './forecast-form';
 	import ScheduleCadenceFields from './ScheduleCadenceFields.svelte';
@@ -42,8 +49,10 @@
 		startBlendId?: string;
 		/** The models picked to begin with; ones the opening blend cannot run are dropped. */
 		startModelNames?: string[];
-		/** Season window used to default schedule start and end dates. */
+		/** The workspace season: what a forecast runs over, and where schedule dates start. */
 		defaultSeasonWindow?: SeasonWindow | null;
+		/** The workspace's season year; unset, the current year. */
+		startSeasonYear?: number | null;
 		onSubmitted: (forecast: Forecast) => void | Promise<void>;
 		onScheduleCreated?: (schedule: ForecastScheduleOut) => void | Promise<void>;
 		onCancel: () => void;
@@ -58,6 +67,7 @@
 		startBlendId = '',
 		startModelNames = [],
 		defaultSeasonWindow = null,
+		startSeasonYear = null,
 		onSubmitted,
 		onScheduleCreated,
 		onCancel,
@@ -72,27 +82,29 @@
 	// svelte-ignore state_referenced_locally
 	let modelNames = $state<string[]>(startModelNames);
 	let initSource = $state('gfs');
-	let initTime = $state('');
-	// A number input binds a number, or undefined while it is empty.
-	let maxIssueDates = $state<number | undefined>(undefined);
-	let seasonYear = $state<number | undefined>(undefined);
+	// A number input binds a number, or undefined while it is empty. Left empty, the server
+	// plans this year's season, and an update follows the season under way.
+	// svelte-ignore state_referenced_locally
+	let seasonYear = $state<number | undefined>(startSeasonYear ?? undefined);
+	// Blank until someone picks a date; the server then starts where every model's init data does.
+	let pickedFirstIssueDate = $state('');
+	let lastIssueDate = $state('');
 	let submitting = $state(false);
 	let submitError = $state<string | null>(null);
 	let refreshing = $state(false);
 
 	type Mode = 'once' | 'schedule';
-	type TargetKind = ScheduleFormFields['targetKind'];
 	const MODE_OPTIONS = [
 		{ value: 'once', label: 'Run once' },
 		{ value: 'schedule', label: 'Schedule automatic updates' }
 	];
-	const TARGET_OPTIONS = [
+	const BASIS_OPTIONS = [
 		{ value: 'blend', label: 'Trained blend' },
-		{ value: 'standalone', label: 'Standalone models' }
+		{ value: 'standalone', label: 'Models only' }
 	];
 
 	let mode = $state<Mode>('once');
-	let targetKind = $state<TargetKind>('blend');
+	let basis = $state<ForecastBasisKind>('blend');
 	let scheduleName = $state('');
 	let standaloneModelIds = $state<string[]>([]);
 	let cadenceKind = $state<StandaloneCadence>('weekly');
@@ -108,26 +120,47 @@
 	let previewLoading = $state(false);
 	let previewError = $state<string | null>(null);
 
+	// The latest check and the request it answered; a check of an older request is not shown.
+	let answered = $state<({ key: string } & Settled<ForecastCheck>) | null>(null);
+	// The season the last check planned; it bounds the issue dates.
+	let checkedSeason = $state<SeasonState | null>(null);
+
 	const schedulingMode = $derived(mode === 'schedule');
-	const usesBlend = $derived(!schedulingMode || targetKind === 'blend');
+	const usesBlend = $derived(basis === 'blend');
 	const targetNote = $derived(
 		usesBlend
 			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
-			: 'Runs each chosen model forward from the latest conditions on its own, without blending.'
+			: 'Runs each chosen model forward from the latest conditions on its own and shows its rainfall, without blending.'
 	);
 	const blend = $derived(blends.find((candidate) => candidate.id === blendId) ?? null);
 	const runnable = $derived(runnableModels(blend, forecastModels));
 	const unlinked = $derived(unlinkedModels(blend));
+
+	const chosenModels = $derived(
+		usesBlend
+			? runnable
+					.filter((entry) => modelNames.length === 0 || modelNames.includes(entry.name))
+					.map((entry) => entry.model)
+			: forecastModels.filter((model) => standaloneModelIds.includes(model.id))
+	);
+	const usableInitSources = $derived(sharedInitSources(chosenModels, initSources));
+	const initSourceName = $derived(
+		initSources.find((source) => source.id === initSource)?.display_name ?? initSource
+	);
+
 	const fields = $derived<ForecastFields>({
+		basis,
 		blendId,
 		modelNames,
+		standaloneModelIds,
 		initSource,
-		initTime,
-		maxIssueDates,
-		seasonYear
+		season: defaultSeasonWindow,
+		seasonYear,
+		firstIssueDate: pickedFirstIssueDate,
+		lastIssueDate
 	});
 	const scheduleFields = $derived<ScheduleFormFields>({
-		targetKind,
+		targetKind: basis,
 		name: scheduleName,
 		blendId,
 		modelNames,
@@ -144,16 +177,17 @@
 		seasonWindow: defaultSeasonWindow
 	});
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
-	const valid = $derived(schedulingMode ? validSchedule : canSubmit(fields, blend));
-
-	const chosenModels = $derived(
-		usesBlend
-			? runnable
-					.filter((entry) => modelNames.length === 0 || modelNames.includes(entry.name))
-					.map((entry) => entry.model)
-			: forecastModels.filter((model) => standaloneModelIds.includes(model.id))
+	const validOnce = $derived(canSubmit(fields, blend));
+	const requestKey = $derived(JSON.stringify(forecastRequest(fields)));
+	const current = $derived(answered?.key === requestKey ? answered : null);
+	const currentCheck = $derived(current?.value ?? null);
+	const startsForInitData = $derived(currentCheck?.starts_for_init_data ?? null);
+	const summary = $derived(
+		currentCheck?.can_run ? checkSummary(currentCheck, forecastModels) : null
 	);
-	const usableInitSources = $derived(sharedInitSources(chosenModels, initSources));
+	const valid = $derived(
+		schedulingMode ? validSchedule : validOnce && currentCheck?.can_run !== false
+	);
 
 	// Some models can't start from every source (AIFS needs IFS), so the pick
 	// moves to one every chosen model can use.
@@ -172,11 +206,25 @@
 		}
 	});
 
-	// With no blend to follow, a schedule can only run standalone models.
+	// With no blend to follow, a forecast can only run models on their own.
 	$effect(() => {
-		if (schedulingMode && blends.length === 0 && forecastModels.length > 0) {
-			targetKind = 'standalone';
+		if (blends.length === 0 && forecastModels.length > 0) {
+			basis = 'standalone';
 		}
+	});
+
+	// Debounced check of a one-off forecast: its season, issue dates and cost, or why it can't run.
+	// It follows only the request's text, so a change that leaves the request as it was asks nothing.
+	$effect(() => {
+		if (schedulingMode || !validOnce || answered?.key === requestKey) return;
+		const key = requestKey;
+		return debouncedLoad(
+			() => checkForecast(JSON.parse(key)),
+			(outcome) => {
+				answered = { key, ...outcome };
+				if (outcome.value) checkedSeason = outcome.value.season;
+			}
+		);
 	});
 
 	// Live schedule preview (debounced) to surface cadence & GPU resource warnings.
@@ -188,30 +236,26 @@
 			return;
 		}
 		const req = buildSchedulePreviewRequest(scheduleFields);
-		let cancelled = false;
 		previewLoading = true;
-		const timer = setTimeout(async () => {
-			try {
-				const res = await previewForecastSchedule(req);
-				if (cancelled) return;
-				preview = res;
-				previewError = null;
-			} catch (err) {
-				if (cancelled) return;
-				preview = null;
-				previewError = failureMessage(err);
-			} finally {
-				if (!cancelled) previewLoading = false;
+		return debouncedLoad(
+			() => previewForecastSchedule(req),
+			(outcome) => {
+				preview = outcome.value;
+				previewError = outcome.error;
+				previewLoading = false;
 			}
-		}, 250);
-		return () => {
-			cancelled = true;
-			clearTimeout(timer);
-		};
+		);
 	});
 
 	function toggled(picked: string[], value: string): string[] {
 		return picked.includes(value) ? picked.filter((p) => p !== value) : [...picked, value];
+	}
+
+	/** Dates picked for one season mean nothing in another. */
+	function seasonYearChanged() {
+		pickedFirstIssueDate = '';
+		lastIssueDate = '';
+		checkedSeason = null;
 	}
 
 	async function refresh() {
@@ -249,24 +293,24 @@
 </script>
 
 <div class="form">
-	{#if scheduling.enabled}
-		<div class="toggle-bar">
+	<div class="toggle-bar">
+		{#if scheduling.enabled}
 			<SegmentedTabs
 				options={MODE_OPTIONS}
 				value={mode}
 				onSelect={(value) => (mode = value as Mode)}
 				ariaLabel="Forecast run mode"
 			/>
-			{#if schedulingMode && forecastModels.length > 0}
-				<SegmentedTabs
-					options={TARGET_OPTIONS}
-					value={targetKind}
-					onSelect={(value) => (targetKind = value as TargetKind)}
-					ariaLabel="Schedule target"
-				/>
-			{/if}
-		</div>
-	{/if}
+		{/if}
+		{#if forecastModels.length > 0}
+			<SegmentedTabs
+				options={BASIS_OPTIONS}
+				value={basis}
+				onSelect={(value) => (basis = value as ForecastBasisKind)}
+				ariaLabel="What to forecast with"
+			/>
+		{/if}
+	</div>
 
 	<p class="muted">{targetNote}</p>
 
@@ -339,8 +383,8 @@
 			{/if}
 		</fieldset>
 	{:else if !usesBlend}
-		<fieldset class="field">
-			<legend>Standalone forecast models</legend>
+		<fieldset class="field" data-tour="forecast-models">
+			<legend>Forecast models</legend>
 			<div class="model-grid">
 				{#each forecastModels as model (model.id)}
 					<label class="checkbox">
@@ -354,39 +398,61 @@
 				{/each}
 			</div>
 			{#if standaloneModelIds.length === 0}
-				<p class="muted">Select at least one model to schedule.</p>
+				<p class="muted">Select at least one model.</p>
 			{/if}
 		</fieldset>
 	{/if}
 
-	{#if !schedulingMode && blend}
-		<details class="advanced">
-			<summary>Advanced</summary>
-			<label class="field">
-				<span>Init time (UTC)</span>
-				<input type="text" bind:value={initTime} placeholder="defaults to latest available" />
-			</label>
-			<label class="field">
-				<span>Max season issue dates</span>
-				<input
-					type="number"
-					min="1"
-					bind:value={maxIssueDates}
-					placeholder="defaults to the whole season-to-date"
-				/>
-			</label>
-			<label class="field">
-				<span>Season year</span>
-				<input
-					type="number"
-					min="1900"
-					max="2200"
-					bind:value={seasonYear}
-					placeholder="defaults to this year's season"
-				/>
-				<p class="muted">Choose a past year to forecast a season that has ended again.</p>
-			</label>
-		</details>
+	<label class="field">
+		<span>Season year</span>
+		<input
+			type="number"
+			min={SEASON_YEARS.min}
+			max={SEASON_YEARS.max}
+			bind:value={seasonYear}
+			placeholder={String(checkedSeason?.year ?? new Date().getUTCFullYear())}
+			onchange={seasonYearChanged}
+		/>
+		<p class="muted">
+			{checkedSeason && !schedulingMode
+				? checkedSeason.summary
+				: 'Choose a past year to forecast a season that has ended again.'}
+		</p>
+	</label>
+
+	{#if !schedulingMode}
+		<fieldset class="field">
+			<legend>Issue dates</legend>
+			<div class="date-range">
+				<label class="field">
+					<span>From</span>
+					<input
+						type="date"
+						value={pickedFirstIssueDate || startsForInitData?.date || ''}
+						min={checkedSeason?.first_issue_date}
+						max={lastIssueDate || checkedSeason?.last_issue_date}
+						oninput={(event) => (pickedFirstIssueDate = event.currentTarget.value)}
+					/>
+				</label>
+				<label class="field">
+					<span>To</span>
+					<input
+						type="date"
+						bind:value={lastIssueDate}
+						min={pickedFirstIssueDate || checkedSeason?.first_issue_date}
+						max={checkedSeason?.last_issue_date}
+					/>
+				</label>
+			</div>
+			<p class="muted">
+				{#if startsForInitData}
+					{startsForInitData.model} has {initSourceName} data from
+					{formatScheduleDay(startsForInitData.date)}, so the forecast starts there.
+				{:else}
+					Leave blank to cover the whole season to date.
+				{/if}
+			</p>
+		</fieldset>
 	{/if}
 
 	{#if schedulingMode}
@@ -398,7 +464,7 @@
 			bind:noEndDate
 			bind:startDate
 			startEditable
-			locked={targetKind === 'blend'}
+			locked={basis === 'blend'}
 		/>
 
 		{#if previewLoading}
@@ -428,6 +494,26 @@
 			</div>
 		{:else if previewError}
 			<p class="muted">{previewError}</p>
+		{/if}
+	{:else if validOnce}
+		{#if currentCheck && !currentCheck.can_run}
+			<p class="error" role="alert">{currentCheck.reason}</p>
+		{:else if summary}
+			<div class="preview" aria-label="Before you run">
+				<div class="preview-summary">
+					<strong>{summary.issueDates} issue dates</strong>
+					{#each summary.models as model (model.name)}
+						<span>
+							{model.name}: {model.ready ? 'already generated' : `${model.toGenerate} to generate`}
+						</span>
+					{/each}
+					{#if summary.gpuMinutes > 0}<span>~{summary.gpuMinutes} GPU-min</span>{/if}
+				</div>
+			</div>
+		{:else if current?.error}
+			<p class="muted">{current.error}</p>
+		{:else}
+			<p class="muted">Checking the forecast…</p>
 		{/if}
 	{/if}
 
@@ -528,17 +614,13 @@
 		font-size: 0.9rem;
 		color: var(--color-text);
 	}
-	.advanced summary {
-		cursor: pointer;
-		font-weight: 700;
-		font-size: 0.85rem;
-		color: var(--color-text);
-	}
-	.advanced[open] {
+	.date-range {
 		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		margin-top: 0.5rem;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+	}
+	.date-range .field {
+		flex: 1 1 12rem;
 	}
 	.form-actions {
 		display: flex;

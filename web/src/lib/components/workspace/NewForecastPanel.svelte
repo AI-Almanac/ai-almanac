@@ -23,12 +23,21 @@
 		draft?: ForecastDraft;
 		/** The workspace season, which a new schedule's dates start from. */
 		seasonWindow?: SeasonWindow | null;
+		/** The workspace's season year, which the forecast's season year starts from. */
+		seasonYear?: number | null;
 		/** The forecast has been submitted; resolves once it is in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
 		onCancel: () => void;
 	}
 
-	let { jobs, draft, seasonWindow = null, onStarted, onCancel }: Props = $props();
+	let {
+		jobs,
+		draft,
+		seasonWindow = null,
+		seasonYear = null,
+		onStarted,
+		onCancel
+	}: Props = $props();
 
 	let blends = $state<Blend[]>([]);
 	let forecastModels = $state<ForecastModel[]>([]);
@@ -103,6 +112,7 @@
 		{startBlendId}
 		startModelNames={draft?.models}
 		defaultSeasonWindow={seasonWindow}
+		startSeasonYear={seasonYear}
 		onSubmitted={submitted}
 		onScheduleCreated={onCancel}
 		onRefresh={refreshChoices}
