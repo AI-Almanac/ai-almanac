@@ -917,6 +917,104 @@ def test_packaged_aifs_models_start_only_from_ifs(model_id):
     assert model.init_sources == ("ifs",)
 
 
+# --- Issue dates before an init source published a model's fields ------------
+
+AIFS2_WITH_WAVES = ForecastModel.parse(
+    {
+        "id": "aifs2",
+        "earth2studio_class": "AIFS2",
+        "init_sources": ["ifs"],
+        "first_issue_dates": {"ifs": "2026-05-13"},
+    }
+)
+END_OF_JULY_2026 = dt.date(2026, 7, 31)
+
+
+def test_a_season_starting_before_the_source_published_the_models_fields_is_refused():
+    members = {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(
+        PlanError,
+        match=r"aifs_v2 can't start from IFS \(ECMWF\) data before 13 May 2026.*start on 4 May 2026",
+    ):
+        _plan(members, today=END_OF_JULY_2026, init_source="ifs")
+    later = _plan(
+        members, today=END_OF_JULY_2026, init_source="ifs", season_start_month_day="05-13"
+    )
+    assert min(later.run("aifs_v2").issue_dates) >= dt.date(2026, 5, 13)
+
+
+def test_a_first_issue_date_only_limits_its_own_init_source():
+    model = ForecastModel.parse(
+        {"id": "fuxi", "earth2studio_class": "FuXi", "first_issue_dates": {"ifs": "2026-05-13"}}
+    )
+    members = {"fuxi": (model, ArchiveLayout.parse({"init_days": "0"}))}
+
+    assert _plan(members, today=END_OF_JULY_2026, init_source="gfs").run("fuxi")
+
+
+def test_a_saved_plan_is_held_to_the_registrys_first_issue_dates():
+    from ai_almanac.server.services.forecast_pipeline import (
+        IssueDatesBeforeInitData,
+        refuse_init_sources_the_registry_rules_out,
+    )
+
+    # Saved plans carry no first issue dates, so they parse as "any date".
+    saved = SeasonPlan(
+        2026, "ifs", 45, (ModelRun("aifs2", AIFS2, 1.0, None, (MAY_4, dt.date(2026, 5, 18))),)
+    )
+    registry = {"models": [{"id": "aifs2", "first_issue_dates": {"ifs": "2026-05-13"}}]}
+
+    with pytest.raises(IssueDatesBeforeInitData, match="before 13 May 2026"):
+        refuse_init_sources_the_registry_rules_out(saved, registry)
+
+
+@pytest.mark.parametrize("model_id", ["aifs2", "aifs2ens"])
+def test_packaged_aifs2_models_start_from_ifs_once_it_published_wave_fields(model_id):
+    from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_models
+
+    model = ForecastModel.parse(forecast_model_by_id(get_packaged_forecast_models(), model_id))
+
+    assert model.first_issue_dates == {"ifs": dt.date(2026, 5, 13)}
+
+
+def test_a_plan_whose_model_has_first_issue_dates_can_key_a_cache():
+    plan = _plan(
+        {"aifs_v2": (AIFS2_WITH_WAVES, ArchiveLayout.parse({"init_days": "0"}))},
+        today=END_OF_JULY_2026,
+        init_source="ifs",
+        season_start_month_day="05-13",
+    )
+
+    assert {plan: "cached"}[plan] == "cached"
+
+
+@pytest.mark.parametrize("raw", [["ifs", "2026-05-13"], {"ifs": "13 May"}])
+def test_unreadable_first_issue_dates_are_refused_as_a_plan_error(raw):
+    from ai_almanac.server.services.forecast_pipeline import (
+        refuse_init_sources_the_registry_rules_out,
+    )
+
+    plan = _plan({"aifs2": (AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="ifs")
+
+    with pytest.raises(PlanError, match="first_issue_dates must map"):
+        refuse_init_sources_the_registry_rules_out(
+            plan, {"models": [{"id": "aifs2", "first_issue_dates": raw}]}
+        )
+
+
+def test_first_issue_dates_for_a_source_the_model_cant_use_are_refused():
+    with pytest.raises(PlanError, match="doesn't list"):
+        ForecastModel.parse(
+            {
+                "id": "aifs2",
+                "earth2studio_class": "AIFS2",
+                "init_sources": ["ifs"],
+                "first_issue_dates": {"gfs": "2026-05-13"},
+            }
+        )
+
+
 @pytest.mark.parametrize("model_id", ["aifs", "aifsens", "aifs2", "aifs2ens"])
 def test_aifs_gfs_trajectories_stored_before_the_gfs_fix_are_not_served(
     tmp_path, monkeypatch, model_id
@@ -1022,6 +1120,42 @@ def test_assembly_refuses_a_season_whose_rain_ignores_the_issue_date(tmp_path):
         assemble_season_netcdf(
             tmp_path / "store", FUXI_GFS, FUXI_RUN, tmp_path / "scratch", tmp_path / "2026.nc"
         )
+
+
+def test_a_rollout_failing_without_a_message_names_the_error(tmp_path, monkeypatch):
+    from ai_almanac.server.services import forecast_pipeline
+
+    class FSTimeoutError(Exception):
+        pass
+
+    def time_out(*_args):
+        raise FSTimeoutError()
+
+    _fake_rollout_env(monkeypatch, _RecordingSource())
+    monkeypatch.setattr(forecast_pipeline, "_daily_precip_trajectory", time_out)
+
+    with pytest.raises(RuntimeError, match="Issue date 2026-05-04 failed: FSTimeoutError$"):
+        forecast_pipeline.roll_out_issue_dates(FUXI_RUN, FUXI_GFS, [MAY_4], tmp_path, tmp_path)
+
+
+def test_ifs_starts_from_googles_mirror_with_a_budget_for_throttled_downloads(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    from ai_almanac.server.services.forecast_pipeline import resolve_data_source
+
+    built = {}
+    data = ModuleType("earth2studio.data")
+    data.IFS = lambda **options: built.update(options)
+    package = ModuleType("earth2studio")
+    package.data = data
+    monkeypatch.setitem(sys.modules, "earth2studio", package)
+    monkeypatch.setitem(sys.modules, "earth2studio.data", data)
+
+    resolve_data_source("ifs")
+
+    assert built["source"] == "google"
+    assert built["async_timeout"] > 600
 
 
 def test_roll_out_stores_no_trajectory_with_implausible_rain(tmp_path, monkeypatch):

@@ -32,7 +32,7 @@ import time
 from collections import deque
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +79,8 @@ CANONICAL_LEAD_DAY = 45
 # (soil, precip, ...) over a season-to-date:
 #   - GFS: NOAA operational analysis (2021->present). The default — proven in
 #     production for the registered models.
-#   - IFS: ECMWF HRES operational analysis (2024-03->present).
+#   - IFS: ECMWF HRES operational analysis (2024-03->present), read from
+#     Google's copy of ECMWF open data (DATA_SOURCE_OPTIONS).
 #
 # ERA5 is intentionally absent: NCAR_ERA5 (free, live) has no precip in its
 # lexicon so it can't init precip models, and ARCO (free, complete) is frozen
@@ -107,9 +108,24 @@ INIT_DATA_FEEDS: dict[str, InitDataFeed] = {
         "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{ymd}/00/atmos/gfs.t00z.pgrb2.0p25.f000", 4
     ),
     "ifs": InitDataFeed(
-        "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{ymd}/00z/ifs/0p25/oper/{ymd}000000-0h-oper-fc.grib2",
+        "https://storage.googleapis.com/ecmwf-open-data/{ymd}/00z/ifs/0p25/oper/{ymd}000000-0h-oper-fc.grib2",
         6,
     ),
+}
+
+# Keyed like INIT_SOURCES: constructor options for a source's earth2studio class.
+DATA_SOURCE_OPTIONS: dict[str, dict] = {
+    "ifs": {
+        # Google's copy of ECMWF open data, the mirror INIT_DATA_FEEDS checks:
+        # the same files as the AWS bucket, which throttled whole seasons of
+        # IFS rollouts with 503s.
+        "source": "google",
+        # earth2studio downloads each IFS field on its own and waits 120 s after
+        # every 503, so its default 600 s budget for one init time runs out after
+        # a few throttled fields. Four dates of two init times each still fit a
+        # rollout container's 6 h.
+        "async_timeout": 30 * 60,
+    },
 }
 
 
@@ -132,7 +148,8 @@ def resolve_data_source(init_source: str):
     # No disk cache: every init date is fetched once (the trajectory store is
     # the cache), and on Modal the default cache root is the weights Volume, so
     # cached init data would be uploaded on every commit.
-    return getattr(e2s_data, entry["earth2studio_class"])(cache=False)
+    source_class = getattr(e2s_data, entry["earth2studio_class"])
+    return source_class(cache=False, **DATA_SOURCE_OPTIONS.get(name, {}))
 
 
 def load_model(model_class: str):
@@ -374,6 +391,11 @@ class ForecastModel:
     # Not saved with a plan: a saved plan is a scored input, and runners check
     # plans against their own registry (refuse_init_sources_the_registry_rules_out).
     init_sources: tuple[str, ...] = tuple(INIT_SOURCES)
+    # {init source: first issue date} for sources that began publishing a field
+    # the model reads partway through their history. Not saved with a plan,
+    # like init_sources.
+    # Left out of the hash (a dict has none), so plans stay hashable.
+    first_issue_dates: Mapping[str, dt.date] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         # The registry id is a trajectory-store path segment.
@@ -383,6 +405,11 @@ class ForecastModel:
             raise PlanError(
                 f"Forecast model {self.registry_id!r} lists unusable init sources "
                 f"{list(self.init_sources)}; known: {sorted(INIT_SOURCES)}"
+            )
+        if not set(self.first_issue_dates) <= set(self.init_sources):
+            raise PlanError(
+                f"Forecast model {self.registry_id!r} gives first issue dates for init "
+                f"sources it doesn't list: {sorted(set(self.first_issue_dates) - set(self.init_sources))}"
             )
 
     @classmethod
@@ -397,6 +424,7 @@ class ForecastModel:
                 init_sources=tuple(
                     INIT_SOURCES if entry.get("init_sources") is None else entry["init_sources"]
                 ),
+                first_issue_dates=_parse_first_issue_dates(entry.get("first_issue_dates")),
             )
         except PlanError:
             raise
@@ -420,6 +448,17 @@ class ForecastModel:
                 "nensemble_batch": self.ensemble.batch_size,
             }
         return out
+
+
+def _parse_first_issue_dates(raw) -> dict[str, dt.date]:
+    try:
+        return {
+            str(source): dt.date.fromisoformat(str(day)) for source, day in dict(raw or {}).items()
+        }
+    except (TypeError, ValueError) as exc:
+        raise PlanError(
+            f"first_issue_dates must map init sources to ISO dates, got {raw!r}"
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -495,6 +534,10 @@ class ModelRun:
         }
 
 
+def _source_name(source_id: str) -> str:
+    return INIT_SOURCES[source_id]["display_name"]
+
+
 class UnsupportedInitSource(PlanError):
     """A member's model can't start from the init source a plan names.
 
@@ -503,14 +546,11 @@ class UnsupportedInitSource(PlanError):
     """
 
     def __init__(self, member: str, init_source: str, allowed: tuple[str, ...]):
-        def display(source_id: str) -> str:
-            return INIT_SOURCES[source_id]["display_name"]
-
         self.problem = (
-            f"{member} can't start from {display(init_source)} data, which lacks "
+            f"{member} can't start from {_source_name(init_source)} data, which lacks "
             "fields its model needs."
         )
-        self.allowed = " or ".join(display(source_id) for source_id in allowed)
+        self.allowed = " or ".join(_source_name(source_id) for source_id in allowed)
         super().__init__(f"{self.problem} Start the forecast from {self.allowed} instead.")
 
 
@@ -519,15 +559,52 @@ def refuse_unsupported_init_source(member: str, allowed: tuple[str, ...], init_s
         raise UnsupportedInitSource(member, init_source, allowed)
 
 
+def refuse_a_run_its_model_rules_out(run: ModelRun, model: ForecastModel, init_source: str) -> None:
+    """Refuse a run whose model can't start from `init_source`, or not on every
+    one of the run's issue dates."""
+    refuse_unsupported_init_source(run.member, model.init_sources, init_source)
+    first = model.first_issue_dates.get(init_source)
+    earliest = min(run.issue_dates)
+    if first is not None and earliest < first:
+        raise IssueDatesBeforeInitData(run.member, init_source, first, earliest)
+
+
+class IssueDatesBeforeInitData(PlanError):
+    """A member's season starts before its init source published every field
+    its model reads.
+
+    `problem` and `member` let a caller that can't change the forecast (a saved
+    one, a schedule) word its own remedy, as with UnsupportedInitSource.
+    """
+
+    def __init__(self, member: str, init_source: str, first: dt.date, earliest: dt.date):
+        self.member = member
+        self.problem = (
+            f"{member} can't start from {_source_name(init_source)} data "
+            f"before {_readable_date(first)}, when it began publishing every field the "
+            f"model needs, and this season's issue dates start on {_readable_date(earliest)}."
+        )
+        super().__init__(f"{self.problem} Leave it out of this forecast.")
+
+
+def _readable_date(day: dt.date) -> str:
+    return f"{day.day} {day:%B %Y}"
+
+
 def refuse_init_sources_the_registry_rules_out(plan: SeasonPlan, registry: dict) -> None:
-    """Hold a parsed plan to the registry's init sources. A plan queued before
-    models listed them carries none, which parses as "any source", so the
-    registry bundled with the runner has the last word."""
+    """Hold a parsed plan to the registry's init sources and their first issue
+    dates. A saved plan carries neither (a plan queued before models listed
+    them parses as "any source, any date"), so the registry bundled with the
+    runner has the last word."""
     entries = {entry.get("id"): entry for entry in registry.get("models") or []}
     for run in plan.runs:
-        allowed = (entries.get(run.model.registry_id) or {}).get("init_sources")
-        if allowed is not None:
-            refuse_unsupported_init_source(run.member, tuple(allowed), plan.init_source)
+        entry = entries.get(run.model.registry_id) or {}
+        model = replace(
+            run.model,
+            init_sources=tuple(entry.get("init_sources") or run.model.init_sources),
+            first_issue_dates=_parse_first_issue_dates(entry.get("first_issue_dates")),
+        )
+        refuse_a_run_its_model_rules_out(run, model, plan.init_source)
 
 
 @dataclass(frozen=True)
@@ -550,7 +627,7 @@ class SeasonPlan:
         if self.lead_day < 1:
             raise PlanError(f"lead_day must be at least 1, got {self.lead_day}")
         for run in self.runs:
-            refuse_unsupported_init_source(run.member, run.model.init_sources, self.init_source)
+            refuse_a_run_its_model_rules_out(run, run.model, self.init_source)
 
     @classmethod
     def parse(cls, raw) -> SeasonPlan:
@@ -979,6 +1056,12 @@ class PrefetchingSource:
         return future.result()
 
 
+def failure_reason(exc: BaseException) -> str:
+    """An exception's message, or its type when it has none (a download
+    timeout raises a bare FSTimeoutError)."""
+    return str(exc) or type(exc).__name__
+
+
 def init_requests(model, issue_date: dt.date) -> list[tuple]:
     """The (time, variable) calls earth2studio's workflows make to a data source
     to initialize `model` at `issue_date` — one per input lead time (see
@@ -1117,7 +1200,9 @@ def roll_out_issue_dates(
                 write_stored_trajectory(store, key, issue_date, trajectory)
             except Exception as exc:
                 # The chunk's caller logs only the message; name the date in it.
-                raise RuntimeError(f"Issue date {issue_date} failed: {exc}") from exc
+                raise RuntimeError(
+                    f"Issue date {issue_date} failed: {failure_reason(exc)}"
+                ) from exc
             if data.discard(predicted.get(issue_date, [])):
                 unused_prefetches += 1
                 print("    warning: prefetched init data went unused", flush=True)
