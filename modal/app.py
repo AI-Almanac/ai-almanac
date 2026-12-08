@@ -212,9 +212,10 @@ EXTENDED_METRICS_RUNNER = _SERVICES_DIR / "extended_metrics.py"
 FOCUS_AREA_MODULE = _SERVICES_DIR / "focus_area.py"
 ROMP_SETTINGS_MODULE = _SERVICES_DIR / "romp.py"
 
-# Extends the ROMP image with the ERA5 ARCO reader's stack and the bundled scripts.
+# Extends the ROMP image with the ERA5 ARCO reader's stack, dask for the
+# rainfall metrics' open_mfdataset, and the bundled scripts.
 benchmark_image = (
-    romp_image.pip_install("gcsfs", "zarr", "pydantic")
+    romp_image.pip_install("dask", "gcsfs", "zarr", "pydantic")
     .add_local_file(EXTENDED_METRICS_RUNNER, "/almanac/extended_metrics.py")
     .add_local_file(FOCUS_AREA_MODULE, "/almanac/focus_area.py")
     .add_local_file(ROMP_SETTINGS_MODULE, "/almanac/almanac_romp.py")
