@@ -445,11 +445,14 @@ class _FakeModel:
 
     def input_coords(self):
         import numpy as np
+        import xarray as xr
 
-        return {
-            "variable": np.array(["t2m", "tp06"]),
-            "lead_time": np.array([np.timedelta64(-6, "h"), np.timedelta64(0, "h")]),
-        }
+        lead_times = np.array([-6, 0], dtype="timedelta64[h]").astype("timedelta64[ns]")
+        return xr.DataArray(
+            np.empty((2, 2)),
+            dims=("lead_time", "variable"),
+            coords={"lead_time": lead_times, "variable": ["t2m", "tp06"]},
+        )
 
 
 class _RecordingSource:
@@ -602,7 +605,7 @@ def test_gcs_store_sweep_lists_the_key_prefix_once_and_reads_dates_from_names(mo
     )
 
     assert missing == [MAY_7]
-    assert listings == [("data-bucket", "season-forecasts/fuxi/gfs/v1/lead45d/")]
+    assert listings == [("data-bucket", "season-forecasts/fuxi/gfs/v2/lead45d/")]
 
 
 def _assembled_tp(path: Path):
@@ -1050,3 +1053,21 @@ def test_the_local_runner_holds_a_queued_plan_to_the_packaged_registry():
 
     with pytest.raises(UnsupportedInitSource, match="aifs2 can't start from GFS"):
         forecast_entrypoint._season_plan({"season_plan": plan.to_dict()})
+
+
+def test_rainfall_is_found_under_the_12_hour_statistic_label_earth2studio_1_uses() -> None:
+    import numpy as np
+    import xarray as xr
+
+    from ai_almanac.server.services.forecast_pipeline import select_variable
+
+    dataset = xr.Dataset(
+        {
+            "t2m": ("lead_time", np.zeros(2)),
+            "tp:sum:12h": ("lead_time", np.array([0.0, 0.004])),
+        }
+    )
+
+    rain = select_variable(dataset, "tp")
+
+    assert rain.name == "tp:sum:12h"

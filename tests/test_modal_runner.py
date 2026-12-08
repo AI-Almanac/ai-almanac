@@ -113,7 +113,7 @@ def test_preflight_requires_outputs_bucket() -> None:
             {
                 "obs_dir": "",
                 "model_dir": "gs://data/models/fuxi",
-                "dataset_config": {"provider": "earth2studio"},
+                "dataset_config": {"provider": "era5_arco"},
             },
             id="remote-obs-provider-needs-no-obs-dir",
         ),

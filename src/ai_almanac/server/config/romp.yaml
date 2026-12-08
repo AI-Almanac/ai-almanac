@@ -99,7 +99,7 @@ metrics:
         Calibration of probability forecasts: how closely forecast
         probabilities match observed frequencies.
 
-# Extended metrics computed via earth2studio data pipeline (RMSE, ACC, etc.).
+# Extended metrics (RMSE, MAE, bias, ACC) computed by services/extended_metrics.py.
 # These are merged with ROMP metrics in the API response.
 e2s_metrics:
   - id: rmse

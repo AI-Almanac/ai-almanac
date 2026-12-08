@@ -1,28 +1,22 @@
-"""Earth2Studio spatial metrics — RMSE, MAE, ACC, bias.
+"""Gridded rainfall verification metrics — RMSE, MAE, bias, ACC per grid cell.
 
-This optional script runs as a subprocess when Earth2Studio is installed in a
-custom benchmark environment. The base Pixi environment contains ROMP only;
-failure to run this optional phase does not fail the ROMP benchmark.
+Runs as a subprocess after ROMP's onset scoring, with xarray alone, so it runs
+in the benchmark environment as is. Failure does not fail the ROMP benchmark.
+The output file name (`e2s_spatial_metrics_*.nc`) and the `compute_e2s_metrics`
+job setting are stored contracts from when Earth2Studio computed these, so they
+keep their names.
 
 Inputs (from ROMP_* env vars):
   ROMP_OBS_DIR / ROMP_MODEL_DIR — directories of yearly `.nc` files
   ROMP_DIR_OUT                  — where to write `e2s_spatial_metrics_*.nc`
   ROMP_MODEL_NAME               — included in output filenames + attrs
   ROMP_OBS_VAR / ROMP_MODEL_VAR — variable names within the NetCDF files
-  ROMP_TIME_START / ROMP_TIME_END — optional ISO date clip
-
-Obs fetching note: the pre-rearchitecture stack had ARCO-ERA5 / CDS download
-helpers that pulled observation data on-demand at job time. Local installs
-expect obs files to be pre-staged in `ROMP_OBS_DIR` — users either point at
-already-downloaded ERA5 data or use the synthetic `testdata/` bundles. The
-ARCO/CDS fetch path will return when the local UI exposes a "download obs"
-step that runs once per dataset rather than once per job.
+  ROMP_START_DATE / ROMP_END_DATE — optional ISO date clip
 """
 
 from __future__ import annotations
 
 import os
-from collections import OrderedDict
 from pathlib import Path
 
 import xarray as xr
@@ -78,49 +72,47 @@ def _clip_time_range(da: xr.DataArray) -> xr.DataArray:
     return da
 
 
-def _with_e2s_variable_dim(da: xr.DataArray, variable_name: str) -> xr.DataArray:
-    if "variable" in da.dims:
-        return da.transpose("time", "variable", "lat", "lon")
-    return da.expand_dims(variable=[variable_name]).transpose("time", "variable", "lat", "lon")
+def _paired(model_da: xr.DataArray, obs_da: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
+    """Both fields masked to the samples where both are present, so every metric
+    at a cell is computed over the same days."""
+    both = model_da.notnull() & obs_da.notnull()
+    return model_da.where(both), obs_da.where(both)
 
 
-def _to_e2s_tensor_and_coords(da: xr.DataArray):
-    import torch
-
-    coords = OrderedDict((dim, da.coords[dim].values) for dim in da.dims)
-    tensor = torch.as_tensor(da.values, dtype=torch.float32)
-    return tensor, coords
+def rmse(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
+    return ((model_da - obs_da) ** 2).mean("time") ** 0.5
 
 
-def _spatial_data_array_from_e2s(result, coords, metric_name: str) -> xr.DataArray:
-    values = result.detach().cpu().numpy()
-    dims = list(coords)
-    da = xr.DataArray(
-        values,
-        coords={dim: coords[dim] for dim in dims},
-        dims=dims,
-        name=metric_name,
+def mae(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
+    return abs(model_da - obs_da).mean("time")
+
+
+def bias(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
+    return (model_da - obs_da).mean("time")
+
+
+def acc(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.DataArray:
+    """Anomaly correlation against each cell's own mean over the period — with no
+    separate climatology this is the temporal Pearson correlation."""
+    model_anomaly = model_da - model_da.mean("time")
+    obs_anomaly = obs_da - obs_da.mean("time")
+    covariance = (model_anomaly * obs_anomaly).sum("time")
+    spread = ((model_anomaly**2).sum("time") * (obs_anomaly**2).sum("time")) ** 0.5
+    return covariance / spread.where(spread > 0)
+
+
+SPATIAL_METRICS = {"rmse": rmse, "mae": mae, "bias": bias, "acc": acc}
+
+
+def spatial_metrics(model_da: xr.DataArray, obs_da: xr.DataArray) -> xr.Dataset:
+    """Each metric over time at every grid cell, as (lat, lon) fields."""
+    model_da, obs_da = _paired(model_da, obs_da)
+    return xr.Dataset(
+        {
+            name: metric(model_da, obs_da).transpose("lat", "lon").rename(name)
+            for name, metric in SPATIAL_METRICS.items()
+        }
     )
-    if "variable" in da.dims:
-        da = da.isel(variable=0, drop=True)
-    return da.transpose("lat", "lon")
-
-
-def _compute_e2s_spatial_statistic(metric_name: str, model_da: xr.DataArray, obs_da: xr.DataArray):
-    from earth2studio import statistics
-
-    model_tensor, model_coords = _to_e2s_tensor_and_coords(model_da)
-    obs_tensor, obs_coords = _to_e2s_tensor_and_coords(obs_da)
-
-    if metric_name == "bias":
-        statistic = statistics.mean(["time"])
-        result, coords = statistic(model_tensor - obs_tensor, model_coords)
-    else:
-        statistic_cls = getattr(statistics, metric_name)
-        statistic = statistic_cls(["time"])
-        result, coords = statistic(model_tensor, model_coords, obs_tensor, obs_coords)
-
-    return _spatial_data_array_from_e2s(result, coords, metric_name)
 
 
 def main() -> None:
@@ -134,9 +126,11 @@ def main() -> None:
     obs_files = sorted(obs_dir.glob("*.nc"))
     model_files = sorted(model_dir.glob("*.nc"))
     if not obs_files or not model_files:
-        raise RuntimeError("Cannot compute Earth2Studio metrics without obs and model NetCDF files")
+        raise RuntimeError(
+            "Cannot compute rainfall verification metrics without obs and model NetCDF files"
+        )
 
-    print("==> Computing Earth2Studio metrics (RMSE, MAE, ACC, bias)...")
+    print("==> Computing rainfall verification metrics (RMSE, MAE, ACC, bias)...")
     obs_ds = xr.open_mfdataset(obs_files, combine="by_coords")
     model_ds = xr.open_mfdataset(model_files, combine="by_coords")
     try:
@@ -148,23 +142,15 @@ def main() -> None:
 
         obs_da, model_da = xr.align(obs_da, model_da, join="inner")
         if obs_da.sizes.get("time", 0) == 0:
-            raise RuntimeError("No overlapping time steps for Earth2Studio metrics")
+            raise RuntimeError("No overlapping time steps for rainfall verification metrics")
 
-        obs_da = _with_e2s_variable_dim(obs_da, "precipitation")
-        model_da = _with_e2s_variable_dim(model_da, "precipitation")
-
-        out_ds = xr.Dataset(
-            {
-                metric: _compute_e2s_spatial_statistic(metric, model_da, obs_da)
-                for metric in ("rmse", "mae", "bias", "acc")
-            }
-        )
+        out_ds = spatial_metrics(model_da, obs_da)
         out_ds.attrs["model"] = model_name
         out_ds.attrs["verification_window"] = "all"
 
         out_path = out_dir / f"e2s_spatial_metrics_{model_name}_all.nc"
         out_ds.to_netcdf(out_path)
-        print(f"Earth2Studio metrics saved to: {out_path}")
+        print(f"Rainfall verification metrics saved to: {out_path}")
     finally:
         obs_ds.close()
         model_ds.close()
