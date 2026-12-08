@@ -232,6 +232,19 @@ def test_a_failed_chunk_fails_every_member_sharing_its_model(season):
     assert "2020-05-04" in failures["fuxi_india_wide"]  # names the failed chunk's dates
 
 
+def test_a_chunk_failing_without_a_message_names_the_error(season):
+    rollouts = season.gpus()
+
+    def time_out(*_args):
+        raise TimeoutError()
+
+    rollouts._roll_out = time_out
+
+    failures = season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY))
+
+    assert failures["fuxi"].startswith("TimeoutError (2020-05-04")
+
+
 def test_a_model_with_no_rollout_image_is_refused_by_name(season):
     season.gpus()
 
@@ -451,3 +464,30 @@ def test_a_failed_rollout_skips_assembling_the_other_members(season, monkeypatch
     assert bundles == {}
     assert assembled == []
     assert failures == {"fuxi (season)": "GPU fell over"}
+
+
+def test_the_run_log_says_why_each_member_failed(season, monkeypatch):
+    """The GPU containers' own output stays in Modal, so the run log users see
+    has to carry each failure's reason itself."""
+    from google.cloud import storage
+
+    uploaded: dict[str, str] = {}
+    monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
+    monkeypatch.setattr(storage, "Client", lambda: object())
+    monkeypatch.setattr(
+        season.app,
+        "_upload_run_log_to_gcs",
+        lambda client, bucket, job_id, log: uploaded.update(log=log),
+    )
+    monkeypatch.setattr(
+        season.app.roll_out_missing_dates,
+        "remote",
+        lambda config: {"fuxi": "Issue date 2020-05-04 failed: FSTimeoutError"},
+    )
+
+    with pytest.raises(RuntimeError, match="fuxi"):
+        season.app.run_forecast.local(
+            "job-1", season.config(FUXI_ONLY) | {"blend_config_snapshot": None}, "out"
+        )
+
+    assert "fuxi (season) failed: Issue date 2020-05-04 failed: FSTimeoutError" in uploaded["log"]

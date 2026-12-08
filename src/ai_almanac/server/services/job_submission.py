@@ -64,6 +64,7 @@ from ai_almanac.server.services.forecast_pipeline import (
     CANONICAL_LEAD_DAY,
     ArchiveLayout,
     ForecastModel,
+    IssueDatesBeforeInitData,
     ModelRun,
     PlanError,
     SeasonPlan,
@@ -1284,16 +1285,18 @@ def plan_live_season(
 
 
 def init_source_refusal(exc: HTTPException, lead: str, remedy: str) -> HTTPException | None:
-    """A planning refusal reworded for a caller that can't choose another init
-    source, such as a saved forecast or a schedule, or None when the refusal is
-    about something else. `remedy` may name the usable sources as {allowed}."""
+    """A planning refusal reworded for a caller that can't change its init
+    source or models, such as a saved forecast or a schedule, or None when the
+    refusal is about something else. `remedy` may name the usable sources as
+    {allowed}; a model that can't start this season is to be left out instead."""
     cause = exc.__cause__
-    if not isinstance(cause, UnsupportedInitSource):
+    if isinstance(cause, UnsupportedInitSource):
+        detail = f"{lead} {cause.problem} {remedy.format(allowed=cause.allowed)}"
+    elif isinstance(cause, IssueDatesBeforeInitData):
+        detail = f"{lead} {cause.problem} Create a new one without {cause.member}."
+    else:
         return None
-    return HTTPException(
-        status_code=409,
-        detail=f"{lead} {cause.problem} {remedy.format(allowed=cause.allowed)}",
-    )
+    return HTTPException(status_code=409, detail=detail)
 
 
 def refuse_init_source_the_models_cant_use(

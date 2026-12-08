@@ -130,6 +130,9 @@ cpu_image = (
         "xarray<2026.0.0",
         "zarr",
         "pyyaml",
+        # Lets this image rebuild a GPU container's exception, so a failed
+        # rollout reports its own message instead of a deserialization error.
+        "tblib",
     )
     .add_local_file(FORECAST_MODELS_YAML, "/almanac/forecast_models.yaml")
     .add_local_file(FORECAST_PIPELINE_PY, "/almanac/forecast_pipeline.py")
@@ -474,7 +477,9 @@ def roll_out_missing_dates(config: dict) -> dict[str, str]:
                 dates = ", ".join(d.isoformat() for d in chunk.issue_dates)
                 # The GPU container's own log lives in Modal; name the chunk here.
                 print(f"==> [{chunk.member}] rollout chunk failed ({dates}): {exc!r}")
-                failed_keys.setdefault(plan.key(plan.run(chunk.member)), f"{exc} ({dates})")
+                failed_keys.setdefault(
+                    plan.key(plan.run(chunk.member)), f"{pipeline.failure_reason(exc)} ({dates})"
+                )
                 traceback.print_exc()
             pending.pop(0)
     finally:
@@ -529,7 +534,10 @@ def _season_bundles(job_id: str, plan, config: dict, failures: dict[str, str]) -
         failures["rollouts"] = str(exc)
         traceback.print_exc()
         return {}
-    failures.update({f"{member} (season)": error for member, error in rollout_failures.items()})
+    for member, error in rollout_failures.items():
+        # The GPU container's own log stays in Modal; put its reason in this one.
+        print(f"==> {member} (season) failed: {error}")
+        failures[f"{member} (season)"] = error
     if rollout_failures:
         # Scoring needs every member, so assembling the rest would be wasted.
         return {}
