@@ -473,7 +473,7 @@ def test_the_run_log_says_why_each_member_failed(season, monkeypatch):
 
     uploaded: dict[str, str] = {}
     monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
-    monkeypatch.setattr(storage, "Client", lambda: object())
+    monkeypatch.setattr(storage, "Client", object)
     monkeypatch.setattr(
         season.app,
         "_upload_run_log_to_gcs",
