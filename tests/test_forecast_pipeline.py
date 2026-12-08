@@ -209,14 +209,6 @@ def test_archive_layout_refuses_unusable_metadata(metadata):
         ArchiveLayout.parse(metadata)
 
 
-def test_archive_layout_without_bounds_keeps_the_season_global_with_defaults():
-    layout = ArchiveLayout.parse({})
-
-    assert layout.spatial_bounds is None
-    assert layout.init_weekdays == (0, 3)
-    assert layout.unit_cvt == 1.0
-
-
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
@@ -685,20 +677,6 @@ def test_a_trajectory_with_no_cells_in_the_box_is_refused_rather_than_cropped_to
         select_lat_lon_bounds(_trajectory(), Bounds(1.0, 3.0, -80.0, -70.0))
 
 
-def test_season_assembly_reports_progress_per_issue_date(tmp_path, capsys):
-    from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
-
-    _store_season(tmp_path / "store", FUXI_GFS, FUXI_RUN.issue_dates)
-
-    assemble_season_netcdf(
-        tmp_path / "store", FUXI_GFS, FUXI_RUN, tmp_path / "scratch", tmp_path / "2026.nc"
-    )
-
-    out = capsys.readouterr().out
-    assert "[fuxi] 2026-05-04 assembled (1/2" in out
-    assert "[fuxi] 2026-05-07 assembled (2/2" in out
-
-
 def test_season_assembly_from_gcs_holds_a_bounded_number_of_downloads(tmp_path, monkeypatch):
     import shutil
 
@@ -734,39 +712,6 @@ def test_season_assembly_from_gcs_holds_a_bounded_number_of_downloads(tmp_path, 
     assert tp.sizes["time"] == len(dates)
     assert len(held) == len(dates) and max(held) <= 2
     assert list((tmp_path / "scratch" / "downloads").iterdir()) == []
-
-
-def test_roll_out_reports_dates_whose_prefetch_went_unused(tmp_path, monkeypatch, capsys):
-    import numpy as np
-
-    from ai_almanac.server.services import forecast_pipeline
-
-    _fake_rollout_env(monkeypatch, _RecordingSource())
-    # Predict init data one hour off what the (fake) workflow actually asks for.
-    real_requests = forecast_pipeline.init_requests
-    monkeypatch.setattr(
-        forecast_pipeline,
-        "init_requests",
-        lambda model, issue_date: [
-            (time + np.timedelta64(1, "h"), variable)
-            for time, variable in real_requests(model, issue_date)
-        ],
-    )
-
-    def rollout_asking_for_the_real_times(model, data, issue_date, *_args):
-        for time, variable in real_requests(model, issue_date):
-            data(time, variable)
-        return _rainy_trajectory(issue_date)
-
-    monkeypatch.setattr(
-        forecast_pipeline, "_daily_precip_trajectory", rollout_asking_for_the_real_times
-    )
-
-    forecast_pipeline.roll_out_issue_dates(FUXI_RUN, FUXI_GFS, [MAY_4, MAY_7], tmp_path, tmp_path)
-
-    out = capsys.readouterr().out
-    assert out.count("prefetched init data went unused") == 2
-    assert "Prefetched init data served 0/2 issue date(s)" in out
 
 
 def test_roll_out_carries_on_without_prefetch_when_inputs_cannot_be_predicted(

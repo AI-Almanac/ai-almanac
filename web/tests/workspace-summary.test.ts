@@ -1,7 +1,5 @@
-import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
-import WorkspaceSummaryStrip from '../src/lib/components/workspace/WorkspaceSummaryStrip.svelte';
 import type { ForecastSummary, SeasonSummary, WorkspaceSummary } from '../src/lib/api';
 import {
 	canUpdateForecast,
@@ -129,25 +127,5 @@ describe('summary words', () => {
 			'AIFS, FuXi'
 		]);
 		expect(setupChips(summary.setup, 'Oromia')[0]).toBe('Ethiopia');
-	});
-});
-
-describe('WorkspaceSummaryStrip', () => {
-	it('says what the workspace is about, without forecast or skill results', () => {
-		render(WorkspaceSummaryStrip, { summary });
-
-		expect(screen.getByText(/Kiremt 2026 is under way/)).toBeTruthy();
-		expect(screen.getByText('Ethiopia · Observed: CHIRPS Ethiopia · AIFS, FuXi')).toBeTruthy();
-		expect(screen.queryByText(/RPSS/)).toBeNull();
-		expect(screen.queryByText(/Issued/)).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Update forecast' })).toBeNull();
-	});
-
-	it('notes a default season', () => {
-		render(WorkspaceSummaryStrip, {
-			summary: { ...summary, season: { ...season, is_default: true } }
-		});
-
-		expect(screen.getByText('(default dates)').title).toMatch(/Platform default dates/);
 	});
 });

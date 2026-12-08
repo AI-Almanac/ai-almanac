@@ -8,7 +8,11 @@ uses them at the bottom.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
+import shutil
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -264,7 +268,32 @@ def column_words(column: str) -> str:
 # The imperative edge: these read files and write PNGs, so callers run them in a thread.
 
 
+def _ensure_writable_mplconfigdir() -> None:
+    """Keep matplotlib's font cache in a stable writable dir when ~/.matplotlib is read-only."""
+    if os.environ.get("MPLCONFIGDIR"):
+        return
+    default_dir = Path.home() / ".matplotlib"
+    writable = (
+        os.access(default_dir, os.W_OK) if default_dir.exists() else os.access(Path.home(), os.W_OK)
+    )
+    if writable:
+        return
+    uid = getattr(os, "getuid", lambda: 0)()
+    cache_dir = Path(tempfile.gettempdir()) / f"ai-almanac-mpl-{uid}"
+    if cache_dir.is_symlink():
+        return
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if hasattr(os, "getuid") and cache_dir.stat().st_uid != uid:
+        return
+    if not any(cache_dir.glob("fontlist-*.json")) and default_dir.is_dir():
+        for fontlist in default_dir.glob("fontlist-*.json"):
+            with contextlib.suppress(OSError):
+                shutil.copy2(fontlist, cache_dir / fontlist.name)
+    os.environ["MPLCONFIGDIR"] = str(cache_dir)
+
+
 def _pyplot():
+    _ensure_writable_mplconfigdir()
     import matplotlib
 
     matplotlib.use("Agg")

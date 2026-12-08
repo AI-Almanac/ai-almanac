@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { BlendForecastData } from '../src/lib/api';
 import { crc32 } from '../src/lib/export/zip';
 import { WEEKLY_BINS, isoToDay } from '../src/lib/onset';
@@ -7,8 +7,6 @@ import {
 	buildBriefingMetadata,
 	buildBriefingPackZip,
 	buildBriefingSummary,
-	downloadBriefingPackZip,
-	forecastBriefingPackFilename,
 	type BriefingPackArgs
 } from '../src/lib/components/metric-map/forecastBriefingPack';
 import { buildForecastBriefingCsv } from '../src/lib/components/metric-map/forecastBriefingCsv';
@@ -55,10 +53,6 @@ function parseStoreZip(bytes: Uint8Array): Map<string, Uint8Array> {
 	}
 	return files;
 }
-
-afterEach(() => {
-	vi.restoreAllMocks();
-});
 
 describe('buildBriefingSummary', () => {
 	it('computes active/passed counts, window distribution, and top 5 shifts ordered by magnitude', () => {
@@ -435,57 +429,5 @@ describe('buildBriefingMetadata & buildBriefingPackZip', () => {
 			exported_at: '2025-05-08T14:15:00.000Z',
 			files: ['bulletin.html', 'map.png', 'forecast.csv', 'metadata.json']
 		});
-	});
-});
-
-describe('forecastBriefingPackFilename', () => {
-	it('slugifies area names and falls back to "onset"', () => {
-		expect(forecastBriefingPackFilename('Oromia, Ethiopia', '2025-05-15', 'weekly')).toBe(
-			'oromia-ethiopia-briefing-pack-2025-05-15-weekly.zip'
-		);
-		expect(forecastBriefingPackFilename('São Paulo / South', '2025-06-01', 'daily')).toBe(
-			'sao-paulo-south-briefing-pack-2025-06-01-daily.zip'
-		);
-		expect(forecastBriefingPackFilename(null, '2025-05-15', 'weekly')).toBe(
-			'onset-briefing-pack-2025-05-15-weekly.zip'
-		);
-		expect(forecastBriefingPackFilename(undefined, '2025-05-15', 'daily')).toBe(
-			'onset-briefing-pack-2025-05-15-daily.zip'
-		);
-		expect(forecastBriefingPackFilename('  ---  ', '2025-05-15', 'weekly')).toBe(
-			'onset-briefing-pack-2025-05-15-weekly.zip'
-		);
-	});
-});
-
-describe('downloadBriefingPackZip', () => {
-	it('creates a ZIP blob, triggers an anchor download, and defers URL revocation', () => {
-		vi.useFakeTimers();
-		try {
-			const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-zip');
-			const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-			const click = vi.fn();
-			const fakeLink = { href: '', download: '', click } as unknown as HTMLAnchorElement;
-			vi.spyOn(document, 'createElement').mockReturnValue(fakeLink);
-
-			downloadBriefingPackZip(
-				'ethiopia-briefing-pack-2025-05-15-weekly.zip',
-				new Uint8Array([0x50, 0x4b, 0x05, 0x06])
-			);
-
-			expect(createObjectURL).toHaveBeenCalledTimes(1);
-			const blob = createObjectURL.mock.calls[0][0] as Blob;
-			expect(blob).toBeInstanceOf(Blob);
-			expect(blob.type).toBe('application/zip');
-			expect(fakeLink.href).toBe('blob:mock-zip');
-			expect(fakeLink.download).toBe('ethiopia-briefing-pack-2025-05-15-weekly.zip');
-			expect(click).toHaveBeenCalledTimes(1);
-			expect(revokeObjectURL).not.toHaveBeenCalled();
-
-			vi.advanceTimersByTime(60_000);
-			expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-zip');
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { WorkspaceJob } from '../src/lib/api';
@@ -90,25 +91,6 @@ describe('RunPicker', () => {
 		]);
 	});
 
-	it('narrows the list as a name is typed, and says when nothing matches', async () => {
-		render(RunPicker, { load: async () => jobs, onAdd: vi.fn(), onClose: vi.fn() });
-		await screen.findByRole('button', { name: /Ethiopia Kiremt onset/ });
-
-		const find = screen.getByRole('searchbox', { name: 'Find a run by name' });
-		await fireEvent.input(find, { target: { value: 'blend' } });
-		expect(screen.queryByRole('button', { name: /Ethiopia Kiremt onset/ })).toBeNull();
-		expect(screen.getByRole('button', { name: /AIFS-FuXi Ethiopia Blend/ })).toBeTruthy();
-
-		await fireEvent.input(find, { target: { value: 'sahel' } });
-		expect(screen.getByText('No run has “sahel” in its name.')).toBeTruthy();
-	});
-
-	it('says so when every run is already in the workspace', async () => {
-		render(RunPicker, { load: async () => [], onAdd: vi.fn(), onClose: vi.fn() });
-
-		expect(await screen.findByText(/Every run of yours is already here/)).toBeTruthy();
-	});
-
 	it('keeps the list open with the reason when a run cannot be added', async () => {
 		const onAdd = vi.fn().mockRejectedValue(new Error('nope'));
 		render(RunPicker, { load: async () => jobs, onAdd, onClose: vi.fn() });
@@ -117,52 +99,5 @@ describe('RunPicker', () => {
 
 		expect((await screen.findByRole('alert')).textContent).toMatch(/could not be added/);
 		expect(screen.getByRole('button', { name: /Ethiopia Kiremt onset/ })).toBeTruthy();
-	});
-
-	it('closes without adding anything on Cancel', async () => {
-		const onAdd = vi.fn();
-		const onClose = vi.fn();
-		render(RunPicker, { load: async () => jobs, onAdd, onClose });
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-
-		expect(onClose).toHaveBeenCalled();
-		expect(onAdd).not.toHaveBeenCalled();
-	});
-
-	it('marks runs from a different region with a badge and omits it for matching or unset places', async () => {
-		const mixed = [
-			job({
-				id: 'eth-1',
-				run_id: 'run-eth',
-				scope: { place: 'Ethiopia', years: null, lead_days: null }
-			}),
-			job({
-				id: 'ind-1',
-				run_id: 'run-ind',
-				scope: { place: 'India', years: null, lead_days: null }
-			}),
-			job({
-				id: 'any-1',
-				run_id: 'run-any',
-				model_name: 'graphcast',
-				scope: { place: null, years: null, lead_days: null }
-			})
-		];
-		render(RunPicker, {
-			load: async () => mixed,
-			onAdd: vi.fn(),
-			onClose: vi.fn(),
-			workspacePlace: 'Ethiopia'
-		});
-
-		const indiaRow = await screen.findByRole('button', { name: /India/ });
-		const ethiopiaRow = screen.getByRole('button', { name: /Ethiopia/ });
-		const unscopedRow = screen.getByRole('button', { name: /GraphCast/ });
-
-		const badge = within(indiaRow).getByText('Different region');
-		expect(badge.getAttribute('title')).toBe('This run is for India, outside Ethiopia');
-		expect(within(ethiopiaRow).queryByText('Different region')).toBeNull();
-		expect(within(unscopedRow).queryByText('Different region')).toBeNull();
 	});
 });

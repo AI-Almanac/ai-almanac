@@ -12,6 +12,7 @@ import {
 	stageMapView,
 	yearsWords
 } from '../src/lib/components/metric-map/stage-map';
+import { studyAreaWords } from '../src/lib/workspace/study-area';
 import { metricsFor } from './fixtures/workspace';
 
 const SCORES = [
@@ -160,5 +161,22 @@ describe('the area and years an exported map names', () => {
 			'2020'
 		);
 		expect(yearsWords([{ params: {} }])).toBeNull();
+	});
+
+	it('formats study-area boxes with hemispheres, truncates long place lists, and handles unset', () => {
+		expect(studyAreaWords({ lat_min: 8, lat_max: 12, lon_min: 36, lon_max: 40 })).toBe(
+			'Box 8–12°N, 36–40°E'
+		);
+		expect(studyAreaWords({ lat_min: -5, lat_max: 3, lon_min: -10, lon_max: -2 })).toBe(
+			'Box 5°S–3°N, 10–2°W'
+		);
+		expect(
+			studyAreaWords({
+				level: 'adm2',
+				units: ['Awi', 'Bale', 'Borena', 'Gedeo', 'Guji'],
+				iso: 'ETH'
+			})
+		).toBe('Awi, Bale, Borena +2 more');
+		expect(studyAreaWords(null)).toBe('Not set');
 	});
 });

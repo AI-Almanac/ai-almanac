@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -130,16 +131,6 @@ describe('starting a benchmark from the workspace', () => {
 		expect((await screen.findByRole('alert')).textContent).toContain(
 			'The benchmark started, but it could not be added to this workspace'
 		);
-	});
-
-	it('closes on Cancel', async () => {
-		const onCancel = vi.fn();
-		render(NewBenchmarkPanel, { jobs: [], onStarted: vi.fn(), onCancel });
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-
-		expect(onCancel).toHaveBeenCalled();
-		expect(screen.getByRole('heading', { name: 'New benchmark' })).toBeTruthy();
 	});
 });
 

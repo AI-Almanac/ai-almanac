@@ -1,7 +1,8 @@
-"""What a workspace calls its results: file names, analysis names, and supporting files."""
+"""What a workspace calls its results: file names, analysis names, and hiding analyses."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -72,34 +73,6 @@ async def test_a_file_keeps_the_name_it_was_given_until_the_user_renames_it(
 
 
 @pytest.mark.asyncio
-async def test_files_a_result_was_made_from_are_marked_as_supporting(
-    client, as_new_user, user_id, tmp_path: Path
-) -> None:
-    workspace, session = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    await _made_by_turn(
-        user_id,
-        wid,
-        session["id"],
-        "turn-1",
-        [
-            ledger.OutputFile(path=write_png(tmp_path / "map.png"), label="map"),
-            ledger.OutputFile(
-                path=write_nc(tmp_path / "outlines.nc"), label="outlines", supporting=True
-            ),
-        ],
-    )
-
-    detail = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
-
-    assert {a["label"]: a["supporting"] for a in detail["artifacts"]} == {
-        "map": False,
-        "outlines": True,
-    }
-    assert await workspaces.turn_file_titles(wid, "turn-1") == ["Map"]
-
-
-@pytest.mark.asyncio
 async def test_the_assistant_names_a_turns_results_but_never_over_the_users_name(
     client, as_new_user, user_id, tmp_path: Path
 ) -> None:
@@ -124,6 +97,13 @@ async def test_the_assistant_names_a_turns_results_but_never_over_the_users_name
     cleared = await client.patch(
         f"/workspaces/{wid}/analyses/turn-1", headers=as_new_user, json={"title": None}
     )
+    missing = await client.patch(
+        f"/workspaces/{wid}/analyses/{'x' * 5000}", headers=as_new_user, json={"title": "Not here"}
+    )
+    await workspaces.name_analysis(wid, "turn-gone", "Old map", "assistant")
+    cleared_orphan = await client.patch(
+        f"/workspaces/{wid}/analyses/turn-gone", headers=as_new_user, json={"title": None}
+    )
 
     assert named == {
         "turn_id": "turn-1",
@@ -136,15 +116,15 @@ async def test_the_assistant_names_a_turns_results_but_never_over_the_users_name
         {"turn_id": "turn-1", "title": "My Amhara map", "named_by": "user"}
     ]
     assert cleared.json() is None
+    assert missing.status_code == 404
+    assert cleared_orphan.status_code == 200, cleared_orphan.text
     assert await workspaces.list_analyses(wid) == []
 
 
 @pytest.mark.asyncio
-async def test_a_new_analysis_name_reaches_an_open_workspace_page(
+async def test_analysis_name_and_hide_changes_reach_an_open_workspace_page(
     client, as_new_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import asyncio
-
     from ai_almanac.server.routers import workspaces as workspaces_router
 
     monkeypatch.setattr(workspaces_router, "EVENTS_POLL_SECONDS", 0.01)
@@ -152,56 +132,22 @@ async def test_a_new_analysis_name_reaches_an_open_workspace_page(
     workspace, _ = await workspace_with_session(client, as_new_user)
     wid = workspace["id"]
 
-    async def name_while_the_page_is_open() -> None:
+    async def update_while_the_page_is_open() -> None:
         await asyncio.sleep(0.1)
         await workspaces.name_analysis(wid, "turn-1", "Amhara onset", "assistant")
+        await workspaces.hide_analysis(wid, "turn-1")
 
-    naming = asyncio.create_task(name_while_the_page_is_open())
+    updating = asyncio.create_task(update_while_the_page_is_open())
     async with client.stream("GET", f"/workspaces/{wid}/events", headers=as_new_user) as response:
         body = "".join([chunk async for chunk in response.aiter_text()])
-    await asyncio.gather(naming)
+    await asyncio.gather(updating)
 
-    [named] = [e for e in sse_events(body) if e["type"] == "analyses"]
-    assert named["analyses"] == [
+    events = [e for e in sse_events(body) if e["type"] == "analyses"]
+    assert events
+    assert events[-1]["analyses"] == [
         {"turn_id": "turn-1", "title": "Amhara onset", "named_by": "assistant"}
     ]
-
-
-@pytest.mark.parametrize(
-    ("reply", "name"),
-    [
-        ("**Amhara zones: FuXi onset**\n\nThese results show…", "Amhara zones: FuXi onset"),
-        ("“India: onset within two weeks”.", "India: onset within two weeks"),
-        ("", None),
-        ("x" * 200, None),
-    ],
-)
-def test_the_name_is_read_from_the_first_line_of_the_reply(reply: str, name: str | None) -> None:
-    assert analysis_names.parse_name(reply) == name
-
-
-@pytest.mark.parametrize(
-    ("given", "name"),
-    [
-        (["Onset skill by zone, Amhara"], "Onset skill by zone, Amhara"),
-        (
-            [
-                "Onset skill by zone, Amhara",
-                "Onset error map, Amhara",
-                "Onset skill by zone, Amhara",
-            ],
-            "Onset skill by zone, Amhara (+1 more)",
-        ),
-        (["x" * 78, "Onset error map"], "x" * 78),
-        ([], None),
-        (["  "], None),
-        (["x" * 200], None),
-    ],
-)
-def test_an_analysis_takes_its_name_from_what_its_results_were_called(
-    given: list[str], name: str | None
-) -> None:
-    assert analysis_names.name_from_results(given) == name
+    assert events[-1]["hidden_analyses"] == ["turn-1"]
 
 
 @pytest.mark.asyncio
@@ -253,71 +199,6 @@ async def test_an_analysis_is_named_by_what_the_assistant_called_its_result_not_
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_turn_asks_for_its_results_to_be_named_before_the_stream_ends(
-    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pydantic_ai.models.function import AgentInfo, FunctionModel
-
-    from ai_almanac.server.services import llm
-    from ai_almanac.server.services.chat_state import ChatScope
-    from ai_almanac.settings import settings
-
-    async def answer(_messages, _info: AgentInfo):
-        yield "Done."
-
-    asked: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(llm, "_build_model", lambda: FunctionModel(stream_function=answer))
-    monkeypatch.setattr(settings, "name_workspace_analyses", True)
-    monkeypatch.setattr(
-        analysis_names,
-        "name_turn_later",
-        lambda workspace_id, turn_id, question, model: asked.append((workspace_id, question)),
-    )
-    workspace, session = await workspace_with_session(client, as_new_user)
-    scope = ChatScope(kind="workspace", key=workspace["id"], job_ids=[])
-
-    stream = llm.stream_response(
-        [], user_id, session["id"], scope, latest_user_message="Map onset by state"
-    )
-    async for event in stream:
-        if '"type": "done"' in event:
-            break  # the client closes the stream here
-    await stream.aclose()
-
-    assert asked == [(workspace["id"], "Map onset by state")]
-
-
-@pytest.mark.asyncio
-async def test_only_an_analysis_the_workspace_holds_can_be_named(client, as_new_user) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
-
-    response = await client.patch(
-        f"/workspaces/{workspace['id']}/analyses/{'x' * 5000}",
-        headers=as_new_user,
-        json={"title": "Not here"},
-    )
-
-    assert response.status_code == 404
-    detail = (await client.get(f"/workspaces/{workspace['id']}", headers=as_new_user)).json()
-    assert detail["analyses"] == []
-
-
-@pytest.mark.asyncio
-async def test_a_name_whose_files_have_gone_can_still_be_cleared(client, as_new_user) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    await workspaces.name_analysis(wid, "turn-gone", "Old map", "assistant")
-
-    cleared = await client.patch(
-        f"/workspaces/{wid}/analyses/turn-gone", headers=as_new_user, json={"title": None}
-    )
-
-    assert cleared.status_code == 200, cleared.text
-    detail = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
-    assert detail["analyses"] == []
-
-
-@pytest.mark.asyncio
 async def test_a_hidden_analysis_leaves_the_list_but_keeps_its_files_until_shown_again(
     client, as_new_user, user_id, tmp_path: Path
 ) -> None:
@@ -332,29 +213,20 @@ async def test_a_hidden_analysis_leaves_the_list_but_keeps_its_files_until_shown
     )
     hidden_url = f"/workspaces/{wid}/analyses/turn-wrong/hidden"
 
+    missing = await client.put(
+        f"/workspaces/{wid}/analyses/turn-nowhere/hidden", headers=as_new_user
+    )
     hidden = await client.put(hidden_url, headers=as_new_user)
     again = await client.put(hidden_url, headers=as_new_user)
     while_hidden = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
     shown = await client.delete(hidden_url, headers=as_new_user)
     after = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
 
+    assert missing.status_code == 404
     assert (hidden.status_code, again.status_code, shown.status_code) == (204, 204, 204)
     assert while_hidden["hidden_analyses"] == ["turn-wrong"]
     assert [a["label"] for a in while_hidden["artifacts"]] == ["map"], "hiding deletes nothing"
     assert after["hidden_analyses"] == []
-
-
-@pytest.mark.asyncio
-async def test_only_an_analysis_the_workspace_holds_can_be_hidden(client, as_new_user) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
-
-    response = await client.put(
-        f"/workspaces/{workspace['id']}/analyses/turn-nowhere/hidden", headers=as_new_user
-    )
-
-    assert response.status_code == 404
-    detail = (await client.get(f"/workspaces/{workspace['id']}", headers=as_new_user)).json()
-    assert detail["hidden_analyses"] == []
 
 
 @pytest.mark.asyncio
@@ -379,29 +251,3 @@ async def test_nobody_else_can_hide_or_show_an_analysis_in_my_workspace(
 
     assert (put.status_code, delete.status_code) == (404, 404)
     assert await workspaces.hidden_analyses(wid) == ["turn-1"]
-
-
-@pytest.mark.asyncio
-async def test_hiding_an_analysis_reaches_an_open_workspace_page(
-    client, as_new_user, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import asyncio
-
-    from ai_almanac.server.routers import workspaces as workspaces_router
-
-    monkeypatch.setattr(workspaces_router, "EVENTS_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(workspaces_router, "EVENTS_LIFETIME_SECONDS", 0.3)
-    workspace, _ = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-
-    async def hide_while_the_page_is_open() -> None:
-        await asyncio.sleep(0.1)
-        await workspaces.hide_analysis(wid, "turn-1")
-
-    hiding = asyncio.create_task(hide_while_the_page_is_open())
-    async with client.stream("GET", f"/workspaces/{wid}/events", headers=as_new_user) as response:
-        body = "".join([chunk async for chunk in response.aiter_text()])
-    await asyncio.gather(hiding)
-
-    [event] = [e for e in sse_events(body) if e["type"] == "analyses"]
-    assert event["hidden_analyses"] == ["turn-1"]

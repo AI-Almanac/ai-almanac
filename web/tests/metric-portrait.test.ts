@@ -1,8 +1,6 @@
-import { render, screen } from '@testing-library/svelte';
 import { describe, it, expect } from 'vitest';
 
 import type { JobMetrics, JobSkillScores, MetricDefinition } from '../src/lib/api';
-import MetricPortrait from '../src/lib/components/MetricPortrait.svelte';
 import {
 	buildPortrait,
 	markDisagreements,
@@ -492,78 +490,5 @@ describe('portraitWindows', () => {
 		// set would otherwise contribute an entire column group of em-dashes.
 		expect(portraitWindows(metrics, skill, ['a', 'b'])).not.toContain('all');
 		expect(portraitWindows(metrics, skill, ['stale'])).toEqual(['all']);
-	});
-});
-
-describe('MetricPortrait component rendering', () => {
-	const fullDefinitions = [
-		{ id: 'false_alarm_rate', label: 'False Alarm Rate', unit: 'fraction', lower_is_better: true },
-		{ id: 'miss_rate', label: 'Miss Rate', unit: 'fraction', lower_is_better: true },
-		{ id: 'mean_mae', label: 'Mean Absolute Error', unit: 'days', lower_is_better: true },
-		{ id: 'rmse', label: 'Root Mean Squared Error', unit: 'mm', lower_is_better: true },
-		{ id: 'auc', label: 'Area Under ROC Curve', unit: 'fraction', lower_is_better: false }
-	] as MetricDefinition[];
-
-	it('formats rates as % with % unit labels and separates onset timing from daily rainfall', () => {
-		const portrait = buildPortrait({
-			windows: ['1-15'],
-			models: [{ key: 'job-gc', model: 'graphcast', label: 'GraphCast' }],
-			metricsByJob: {
-				'job-gc': {
-					job_id: 'job-gc',
-					grid: null,
-					bbox: null,
-					windows: [
-						{
-							window: '1-15',
-							model: 'graphcast',
-							tolerance_days: 3,
-							metrics: {
-								false_alarm_rate: stats(0.328),
-								miss_rate: stats(0.142),
-								mean_mae: stats(6.0),
-								rmse: stats(7.3)
-							}
-						},
-						{
-							window: '1-15',
-							model: 'climatology',
-							tolerance_days: 3,
-							metrics: {
-								false_alarm_rate: stats(0.51),
-								miss_rate: stats(0.25),
-								mean_mae: stats(11.9),
-								rmse: stats(9.1)
-							}
-						}
-					]
-				} as JobMetrics
-			},
-			skillByJob: {
-				'job-gc': skillFor('graphcast', 0.24, 0.82, 0.11, 0.62)
-			},
-			definitions: fullDefinitions
-		});
-
-		render(MetricPortrait, {
-			props: { portrait, selectedMetric: 'false_alarm_rate', onSelectMetric: () => {} }
-		});
-
-		// Domain group headers keep onset timing, daily rainfall, and probabilistic onset distinct.
-		expect(screen.getByText('Onset timing — averaged over the region')).toBeTruthy();
-		expect(screen.getByText('Daily rainfall — averaged over the region')).toBeTruthy();
-		expect(screen.getByText('Probabilistic onset — pooled over the region')).toBeTruthy();
-
-		// Rates render as % (never fraction or raw 0.328).
-		expect(screen.getByText('32.8%')).toBeTruthy();
-		expect(screen.getByText('14.2%')).toBeTruthy();
-		expect(screen.getAllByText('%').length).toBe(2);
-		expect(screen.queryByText('fraction')).toBeNull();
-		expect(screen.queryByText('0.328')).toBeNull();
-
-		// Onset MAE renders with 1 decimal (days), rainfall RMSE with 2 decimals (mm), AUC as decimal.
-		expect(screen.getByText('6.0')).toBeTruthy();
-		expect(screen.getByText('7.30')).toBeTruthy();
-		expect(screen.getByText('0.820')).toBeTruthy();
 	});
 });

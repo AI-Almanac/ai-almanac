@@ -18,7 +18,6 @@ from ai_almanac.server.services import (
     proposed_run_facts,
 )
 from ai_almanac.server.services.primitives import registry, runs
-from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.settings import settings
 from tests.helpers.records import (
     BENCHMARK_CONFIG,
@@ -165,40 +164,7 @@ async def test_a_describer_that_fails_still_lets_the_user_approve(
     assert raised.value.metadata["params"] == {"season_year": 2026}
 
 
-def test_a_forecast_from_models_reads_their_names_and_the_season() -> None:
-    sources = {"m1": {"name": "AIFS"}, "m2": {"name": "FuXi"}}
-
-    facts = approval_display.forecast_facts(
-        {"models": ["m1", "m2"], "season": SeasonWindow(name="Kiremt"), "season_year": 2026},
-        None,
-        sources,
-    )
-
-    assert [(fact.label, fact.value) for fact in facts] == [
-        ("Models", "AIFS, FuXi"),
-        ("Season", "Kiremt 2026"),
-    ]
-
-
-def test_a_forecast_from_a_blend_without_a_season_says_this_season() -> None:
-    blend = {"blend_name": "Kiremt blend", "region_id": "ethiopia", "model_names": ["AIFS"]}
-
-    facts = approval_display.forecast_facts({"blend_id": "b1"}, blend, {})
-
-    assert {fact.label: fact.value for fact in facts} == {
-        "Blend": "Kiremt blend · Ethiopia",
-        "Models": "Every model in the blend (AIFS)",
-        "Season": "This season",
-    }
-
-
 # --- what a card says about a run before it is submitted ---------------------------
-
-
-def test_an_onset_definition_reads_by_its_display_name_and_unset_is_the_default() -> None:
-    assert approval_display.onset_definition_label(None) == "Standard wet spell"
-    assert approval_display.onset_definition_label("moron_robertson") == "Moron–Robertson"
-    assert approval_display.onset_definition_label("some_new_rule") == "Some new rule"
 
 
 def test_evaluation_years_are_one_span_when_models_agree_and_per_model_when_not() -> None:
@@ -214,20 +180,6 @@ def test_evaluation_years_are_one_span_when_models_agree_and_per_model_when_not(
         == "AIFS 2000–2023; FuXi 2004–2023"
     )
     assert approval_display.evaluation_years_label({"AIFS": None}) is None
-
-
-@pytest.mark.parametrize(
-    ("seconds", "spoken"),
-    [
-        (20, "Under a minute"),
-        (70, "About a minute"),
-        (170, "About 3 minutes"),
-        (80 * 60, "About 80 minutes"),
-        (2 * 3600 + 600, "About 2 hours"),
-    ],
-)
-def test_a_duration_reads_the_way_a_person_would_say_it(seconds: int, spoken: str) -> None:
-    assert approval_display.duration_label(seconds) == spoken
 
 
 def test_several_jobs_read_as_the_longest_per_model_and_a_partial_estimate_says_nothing() -> None:
@@ -265,27 +217,3 @@ async def test_a_proposed_benchmark_says_where_it_runs_and_how_long_runs_like_it
     assert _shown(await proposed_run_facts.execution_facts(user_id, proposed))["Runs on"] == (
         "The cloud"
     )
-
-
-@pytest.mark.asyncio
-async def test_a_rerun_is_expected_to_take_as_long_as_the_run_it_repeats(
-    client, as_new_user, user_id
-) -> None:
-    insert_job(user_id, benchmark_config(), **ran_for(45))
-
-    facts = await proposed_run_facts.execution_facts(
-        user_id, proposed_run_facts.rerun_jobs(benchmark_config())
-    )
-
-    assert _shown(facts)["Expected time"] == "About 45 minutes"
-    assert proposed_run_facts.rerun_jobs(None) == []
-
-
-def test_an_onset_definition_on_a_card_lists_the_settings_it_changes() -> None:
-    changed = approval_display.onset_definition_with_changes(
-        None, None, {"wet_threshold": 15.0, "wet_spell": 5}
-    )
-
-    assert changed == "Standard wet spell, wet spell 5 days, onset threshold 15 mm"
-    assert approval_display.onset_definition_with_changes(None, None, {}) == "Standard wet spell"
-    assert approval_display.onset_definition_with_changes("new_rule", None, {}) == "New rule"

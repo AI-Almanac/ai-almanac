@@ -1,5 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { linkTarget, opensLink, renderMarkdown } from '../src/lib/chat/markdown';
+import {
+	artifactRefFromHref,
+	linkTarget,
+	opensLink,
+	renderMarkdown
+} from '../src/lib/chat/markdown';
 
 describe('a clicked workspace link', () => {
 	const host = document.createElement('div');
@@ -82,5 +88,35 @@ describe('a workspace link in a sentence', () => {
 		expect(opensLink(new KeyboardEvent('keydown', { key: 'Enter' }))).toBe(true);
 		expect(opensLink(new KeyboardEvent('keydown', { key: ' ' }))).toBe(true);
 		expect(opensLink(new KeyboardEvent('keydown', { key: 'a' }))).toBe(false);
+	});
+});
+
+describe('artifact links', () => {
+	it('recognises only artifact links', () => {
+		expect(artifactRefFromHref('artifact:onset-map')).toBe('onset-map');
+		expect(artifactRefFromHref('https://example.com')).toBeNull();
+		expect(artifactRefFromHref('artifact:')).toBeNull();
+	});
+
+	it('renders artifact links as plain text when they cannot be opened', () => {
+		const html = renderMarkdown('See [the map](artifact:onset-map).');
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+
+		expect(doc.body.textContent?.trim()).toBe('See the map.');
+		expect(doc.querySelector('[role="button"], button, a')).toBeNull();
+	});
+
+	it('cannot be used to inject markup', () => {
+		const label = 'a"onmouseover="alert(1)"<b>';
+		const html = renderMarkdown(`[x](artifact:${label})`, { openArtifactLinks: true });
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+
+		expect(doc.querySelector('[onmouseover], b')).toBeNull();
+		expect(doc.querySelector('[data-artifact-ref]')?.getAttribute('data-artifact-ref')).toBe(label);
+	});
+
+	it('leaves ordinary links alone', () => {
+		const html = renderMarkdown('[docs](https://example.com)', { openArtifactLinks: true });
+		expect(html).toContain('href="https://example.com"');
 	});
 });

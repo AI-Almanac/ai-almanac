@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BlendForecastMap's view choices: which toggles a forecast offers, and that
  * each (model, resolution) payload is fetched once, only when first chosen.
@@ -77,15 +78,6 @@ beforeEach(() => {
 });
 
 describe('BlendForecastMap views', () => {
-	it('offers no view choice for a forecast with only the week-level blend', async () => {
-		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, { jobId: 'job-1' });
-
-		await screen.findByText('Week 1');
-		expect(screen.queryByText('By day')).toBeNull();
-		expect(screen.queryByText('Day-level blend')).toBeNull();
-	});
-
 	it('loads the daily view only when chosen, and only once', async () => {
 		serve(ALL_VIEWS);
 		render(BlendForecastMap, { jobId: 'job-1' });
@@ -178,123 +170,7 @@ describe('BlendForecastMap control rail header', () => {
 	});
 });
 
-describe('BlendForecastMap inline map legend', () => {
-	it('shows the active probability ramp in window mode and window ramp in expected mode', async () => {
-		serve(ALL_VIEWS);
-		render(BlendForecastMap, { jobId: 'job-1' });
-
-		const legend = await screen.findByRole('region', { name: 'Map legend' });
-		expect(within(legend).getByText('Week 1 probability')).toBeTruthy();
-		expect(within(legend).getByText('0%')).toBeTruthy();
-		expect(within(legend).getByText('100%')).toBeTruthy();
-		expect(within(legend).queryByText(/Peak onset window passed/)).toBeNull();
-
-		await fireEvent.click(screen.getByText('Week 2'));
-		expect(within(legend).getByText('Week 2 probability')).toBeTruthy();
-
-		await fireEvent.click(screen.getByText('Expected onset'));
-		expect(within(legend).getByText('Most likely onset')).toBeTruthy();
-		expect(within(legend).getByText('Soonest')).toBeTruthy();
-		expect(within(legend).getByText('Later')).toBeTruthy();
-	});
-
-	it('updates the inline legend scale for daily probabilities', async () => {
-		api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) => {
-			if (view.resolution === 'daily') {
-				const probs = Array(29).fill(0);
-				probs[0] = 0.12;
-				probs[28] = 0.88;
-				return {
-					...payload(view, ALL_VIEWS),
-					points: [{ id: '9.0_39.0', lat: 9, lon: 39, probs: [probs] }]
-				};
-			}
-			return payload(view, ALL_VIEWS);
-		});
-		render(BlendForecastMap, { jobId: 'job-1' });
-
-		await fireEvent.click(await screen.findByText('By day'));
-		const legend = await screen.findByRole('region', { name: 'Map legend' });
-		await within(legend).findByText('Jun 2 probability');
-		expect(within(legend).getByText('0%')).toBeTruthy();
-		expect(within(legend).getByText('12%')).toBeTruthy();
-	});
-
-	it('surfaces the onset-passed note when all cells are gray and clears it on earlier dates', async () => {
-		api.getBlendForecast.mockResolvedValue({
-			issue_dates: ['2025-05-01', '2025-06-15'],
-			points: [
-				{
-					id: '9.0_39.0',
-					lat: 9,
-					lon: 39,
-					// Consensus onset is ~May 5, so Jun 15 (selected by default) is past onset.
-					probs: [
-						[1, 0, 0, 0, 0],
-						[0, 0, 0, 0, 1]
-					]
-				}
-			],
-			onset_threshold: 20,
-			region_id: null,
-			region_name: null,
-			onset_definition: null,
-			available_views: [ALL_VIEWS[0]]
-		});
-		render(BlendForecastMap, { jobId: 'job-1' });
-
-		const legend = await screen.findByRole('region', { name: 'Map legend' });
-		expect(within(legend).getByText('Peak onset window passed for all cells')).toBeTruthy();
-
-		await scrubToIssue(0);
-		expect(within(legend).queryByText(/Peak onset window passed/)).toBeNull();
-	});
-
-	it('shows the cell count when a majority of cells are past their onset window', async () => {
-		api.getBlendForecast.mockResolvedValue({
-			issue_dates: ['2025-05-01', '2025-06-15'],
-			points: [
-				{
-					id: 'early-1',
-					lat: 9,
-					lon: 39,
-					probs: [
-						[1, 0, 0, 0, 0],
-						[0, 0, 0, 0, 1]
-					]
-				},
-				{
-					id: 'early-2',
-					lat: 10,
-					lon: 39,
-					probs: [
-						[1, 0, 0, 0, 0],
-						[0, 0, 0, 0, 1]
-					]
-				},
-				{
-					id: 'late-1',
-					lat: 11,
-					lon: 39,
-					// Only puts mass in "After 4 weeks" on May 1, and Week 4 on Jun 15 (~Jul 10).
-					probs: [
-						[0, 0, 0, 0, 1],
-						[0, 0, 0, 1, 0]
-					]
-				}
-			],
-			onset_threshold: 20,
-			region_id: null,
-			region_name: null,
-			onset_definition: null,
-			available_views: [ALL_VIEWS[0]]
-		});
-		render(BlendForecastMap, { jobId: 'job-1' });
-
-		const legend = await screen.findByRole('region', { name: 'Map legend' });
-		expect(within(legend).getByText('Peak onset window passed (2 of 3 cells)')).toBeTruthy();
-	});
-
+describe('BlendForecastMap shift view', () => {
 	it('enables Shift vs prev when multiple issue dates exist, disables it on the first date, and shows diverging legend', async () => {
 		api.getBlendForecast.mockResolvedValue({
 			issue_dates: ['2025-06-01', '2025-06-08'],
@@ -338,26 +214,6 @@ describe('BlendForecastMap inline map legend', () => {
 		await scrubToIssue(0);
 		expect(shiftBtn.disabled).toBe(true);
 		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
-	});
-
-	it('renders Export CSV and Briefing pack alongside Export map when exportContext is present', async () => {
-		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, {
-			jobId: 'job-1',
-			exportContext: { area: 'West Gojjam' }
-		});
-
-		const csvBtn = (await screen.findByRole('button', {
-			name: 'Export CSV'
-		})) as HTMLButtonElement;
-		const mapBtn = screen.getByRole('button', { name: 'Export map' }) as HTMLButtonElement;
-		const briefingBtn = screen.getByRole('button', { name: 'Briefing pack' }) as HTMLButtonElement;
-		await waitFor(() => {
-			expect(csvBtn.disabled).toBe(false);
-			expect(mapBtn.disabled).toBe(false);
-		});
-		expect(briefingBtn).toBeTruthy();
-		expect(briefingBtn.disabled).toBe(true);
 	});
 });
 

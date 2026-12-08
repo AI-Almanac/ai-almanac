@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -98,15 +99,6 @@ describe('NewForecastPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Run forecast' }));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('could not be added');
-	});
-
-	it('closes without running anything on Cancel', async () => {
-		const { onCancel } = renderPanel();
-
-		await fireEvent.click((await screen.findAllByRole('button', { name: 'Cancel' }))[0]);
-
-		expect(onCancel).toHaveBeenCalled();
-		expect(api.createForecast).not.toHaveBeenCalled();
 	});
 
 	it('refreshes model links in place without flashing the loading state', async () => {

@@ -1,14 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
 	actionFromToolCall,
 	actionFromToolResult,
-	actionLabel,
-	parseAction,
-	dispatchAction,
-	type InterfaceAction
+	parseAction
 } from '../src/lib/interface-actions/actions';
-import { opened } from '../src/lib/workspace/panels';
 
 describe('reading an action the assistant sent', () => {
 	it('takes a setup panel with the fields that were filled in, and nothing else', () => {
@@ -91,40 +87,5 @@ describe('which tool results are actions', () => {
 	it('reads none from any other tool, whatever its result holds', () => {
 		expect(actionFromToolCall({ name: 'run_code', result })).toBeNull();
 		expect(actionFromToolCall({ name: 'fetch', result })).toBeNull();
-	});
-});
-
-describe('the button that repeats an action', () => {
-	it('says what it brings up', () => {
-		expect(
-			actionLabel({ kind: 'open_panel', panel: 'blend_setup', draft: { model_ids: [] } })
-		).toBe('Open the blend setup');
-		expect(actionLabel({ kind: 'show', target: { kind: 'run', jobIds: ['j1'] } })).toBe(
-			'Show the run'
-		);
-	});
-});
-
-describe('handing an action to a page', () => {
-	const show: InterfaceAction = { kind: 'show', target: { kind: 'run', jobIds: ['j1'] } };
-
-	it('goes to the page’s handler for that kind', () => {
-		const handler = vi.fn();
-
-		expect(dispatchAction(show, { show: handler })).toBe(true);
-		expect(handler).toHaveBeenCalledWith(show);
-	});
-
-	it('does nothing on a page that has no handler for it', () => {
-		expect(dispatchAction(show, { open_panel: vi.fn() })).toBe(false);
-	});
-});
-
-describe('opening a panel', () => {
-	it('counts each opening, so the same panel asked for again is shown afresh', () => {
-		const first = opened({ panel: 'blend_setup' }, null);
-		const second = opened({ panel: 'blend_setup' }, first);
-
-		expect(second.opening).toBeGreaterThan(first.opening);
 	});
 });

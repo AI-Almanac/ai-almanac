@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * The raw forecast rainfall map: which map store and frames it reads for the
  * model, span, week and issue date chosen, and what it says about them.

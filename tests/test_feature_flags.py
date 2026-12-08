@@ -112,7 +112,7 @@ async def test_workspaces_audience_hides_workspaces_from_everyone_outside_it(
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_conversation_is_gone_once_its_owner_leaves_the_audience(
+async def test_every_way_into_a_workspace_conversation_closes_once_its_owner_leaves_the_audience(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "workspaces_audience", "everyone")
@@ -123,32 +123,7 @@ async def test_a_workspace_conversation_is_gone_once_its_owner_leaves_the_audien
     scope = {"kind": "workspace", "key": workspace["id"], "title": "Season review"}
     session = await client.post("/chat/sessions", json={"scope": scope}, headers=headers)
     assert session.status_code == 201
-
-    monkeypatch.setattr(settings, "workspaces_audience", "admins")
-
-    again = await client.post("/chat/sessions", json={"scope": scope}, headers=headers)
-    assert again.status_code == 404
-    message = await client.post(
-        f"/chat/sessions/{session.json()['id']}/message",
-        json={"content": "What changed since last week?"},
-        headers=headers,
-    )
-    assert message.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_every_way_into_a_workspace_conversation_closes_once_its_owner_leaves_the_audience(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "workspaces_audience", "everyone")
-    headers = _caller_headers(monkeypatch, "user")
-    workspace = (
-        await client.post("/workspaces", json={"name": "Season review"}, headers=headers)
-    ).json()
-    scope = {"kind": "workspace", "key": workspace["id"], "title": "Season review"}
-    session_id = (
-        await client.post("/chat/sessions", json={"scope": scope}, headers=headers)
-    ).json()["id"]
+    session_id = session.json()["id"]
     url = f"/chat/sessions/{session_id}"
 
     monkeypatch.setattr(settings, "workspaces_audience", "admins")
@@ -156,6 +131,12 @@ async def test_every_way_into_a_workspace_conversation_closes_once_its_owner_lea
     listed = await client.get("/chat/sessions", headers=headers)
     assert session_id not in {item["id"] for item in listed.json()}
     attempts = {
+        "create another": await client.post(
+            "/chat/sessions", json={"scope": scope}, headers=headers
+        ),
+        "message": await client.post(
+            f"{url}/message", json={"content": "What changed since last week?"}, headers=headers
+        ),
         "read": await client.get(url, headers=headers),
         "job events": await client.get(f"{url}/job-events", headers=headers),
         "rename": await client.patch(url, json={"title": "Renamed"}, headers=headers),

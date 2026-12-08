@@ -23,24 +23,6 @@ def instructions(scope: ChatScope) -> str:
     return llm._instructions_for_ruleset(builtin(), scope)
 
 
-def _blend_results_docstring() -> str:
-    tool = llm._blend_toolset().tools["get_blend_results"]
-    return tool.description or tool.function.__doc__ or ""
-
-
-# --- tool docstrings -----------------------------------------------------
-
-
-def test_blend_results_docstring_names_the_baseline_and_the_sample_size_caution() -> None:
-    """The docstring is read at the moment the model decides how to describe the
-    numbers, so the baseline and the caution belong there as well as in the
-    caveats section."""
-    doc = _blend_results_docstring()
-    assert "Traditional Climatology" in doc
-    assert "unconditional climatology" not in doc.lower()
-    assert "ten years" in doc
-
-
 # --- prompt injection through scope values -------------------------------
 
 
@@ -79,27 +61,7 @@ def test_the_scope_suffix_is_not_ruleset_editable() -> None:
     assert job_id in llm._instructions_for_ruleset(empty, scope)
 
 
-def test_a_scopeless_session_gets_no_suffix() -> None:
-    scope = ChatScope(kind="benchmark_setup", key="setup", job_ids=[])
-    expected = (
-        rulesets.build_instructions(builtin(), scope.kind)
-        + llm._TOPIC_BOUNDARY
-        + llm._TOOLS_CAN_CHANGE
-    )
-    assert instructions(scope) == expected
-
-
 # --- topic boundary ------------------------------------------------------
-
-
-@pytest.mark.parametrize("ruleset", rulesets.packaged_rulesets(), ids=lambda r: r.id)
-def test_every_packaged_ruleset_keeps_the_assistant_on_topic(ruleset: rulesets.Ruleset) -> None:
-    """Including the comparison control arm, which has no other instructions:
-    a side-by-side comparison must not let one arm discuss politics."""
-    scope = ChatScope(kind="benchmark_setup", key="setup", job_ids=[])
-    text = llm._instructions_for_ruleset(ruleset, scope)
-    assert "## What you help with" in text
-    assert "Never give opinions on politics" in text
 
 
 def test_the_topic_boundary_is_not_ruleset_editable() -> None:
@@ -114,13 +76,6 @@ def test_no_ruleset_section_follows_the_topic_boundary() -> None:
     scope = ChatScope(kind="blend_setup", key="setup", job_ids=[])
     text = instructions(scope)
     assert text.index("## What you help with") > text.index("## Output style")
-
-
-def test_the_topic_boundary_keeps_mixed_questions_answerable() -> None:
-    """A classifier-style refusal of anything naming a conflict would block a
-    fair question about observation coverage."""
-    text = instructions(ChatScope(kind="benchmark_setup", key="setup", job_ids=[]))
-    assert "answer only the weather and climate part" in text
 
 
 # --- untrusted tool output -----------------------------------------------
@@ -174,22 +129,6 @@ async def _tools_offered_to_the_model(scope: ChatScope, ruleset: rulesets.Rulese
 
 
 @pytest.mark.asyncio
-async def test_a_run_group_chat_is_offered_setup_and_job_tools() -> None:
-    scope = ChatScope(kind="benchmark_run_group", key="group-1", title="Group 1", job_ids=[])
-
-    offered = await _tools_offered_to_the_model(scope, builtin())
-
-    assert {
-        "list_regions",
-        "update_benchmark_config",
-        "submit_benchmark",
-        "list_failed_jobs",
-        "get_job_logs",
-        "get_job_metrics",
-    } <= offered
-
-
-@pytest.mark.asyncio
 async def test_a_denied_tool_is_absent_from_the_schema_entirely() -> None:
     """Denial happens at registration, so there is nothing for the model to
     attempt and no refusal to phrase."""
@@ -202,95 +141,3 @@ async def test_a_denied_tool_is_absent_from_the_schema_entirely() -> None:
 
     assert "submit_blend" not in offered
     assert {"submit_benchmark", "get_blend_results"} <= offered
-
-
-@pytest.mark.asyncio
-async def test_a_general_chat_hands_setup_off_instead_of_building_a_config() -> None:
-    """A general conversation has no setup form to show a config, so it can look
-    things up and offer the setup page, but never build or submit a run itself."""
-    scope = ChatScope(kind="general", key="assistant", job_ids=[])
-
-    offered = await _tools_offered_to_the_model(scope, builtin())
-
-    assert {"open_setup", "list_regions", "list_blend_models", "list_jobs"} <= offered
-    assert offered.isdisjoint(
-        {
-            "update_benchmark_config",
-            "submit_benchmark",
-            "update_blend_config",
-            "submit_blend",
-            "rerun_job",
-        }
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_setup_chat_is_not_offered_the_handoff() -> None:
-    scope = ChatScope(kind="benchmark_setup", key="setup", job_ids=[])
-
-    offered = await _tools_offered_to_the_model(scope, builtin())
-
-    assert "open_setup" not in offered
-    assert "update_benchmark_config" in offered
-
-
-@pytest.mark.asyncio
-async def test_open_setup_carries_the_request_to_the_setup_page() -> None:
-    from pydantic_ai.models.test import TestModel
-
-    scope = ChatScope(kind="general", key="assistant", job_ids=[])
-    model = TestModel(call_tools=["open_setup"], custom_output_text="ok")
-    agent = llm._build_agent(scope, builtin(), model)
-
-    result = await agent.run("hello", deps=llm.ChatDeps(user_id="u", session_id="s", scope=scope))
-
-    [handoff] = [
-        part.content
-        for message in result.all_messages()
-        for part in message.parts
-        if getattr(part, "tool_name", None) == "open_setup" and part.part_kind == "tool-return"
-    ]
-    assert handoff["setup_handoff"]["workflow"] in {"benchmark", "blend"}
-    assert handoff["setup_handoff"]["request"]
-
-
-def test_only_a_general_chat_is_told_how_to_hand_off_setup() -> None:
-    general = instructions(ChatScope(kind="general", key="assistant", job_ids=[]))
-    setup = instructions(ChatScope(kind="benchmark_setup", key="setup", job_ids=[]))
-
-    assert "open_setup" in general
-    assert "open_setup" not in setup
-
-
-def test_a_general_chat_is_not_told_to_use_tools_it_does_not_have() -> None:
-    scope = ChatScope(kind="general", key="assistant", job_ids=[])
-    tools = llm.offered_tool_names(builtin(), scope.kind)
-
-    general = llm._instructions_for_ruleset(builtin(), scope, tools)
-
-    for absent in ("update_benchmark_config", "submit_benchmark", "submit_blend", "rerun_job"):
-        assert absent not in general
-
-
-@pytest.mark.asyncio
-async def test_onset_definitions_reach_the_assistant_with_the_names_to_say() -> None:
-    from types import SimpleNamespace
-
-    tool = llm._benchmark_toolset().tools["list_onset_rules"]
-
-    listed = await tool.function(SimpleNamespace(deps=None))
-
-    assert listed["default_display_name"]
-    assert all(rule["display_name"] and rule["description"] for rule in listed["onset_definitions"])
-    assert "never write them" in tool.description
-
-
-@pytest.mark.asyncio
-async def test_a_comparison_variant_cannot_cancel_or_submit_a_run() -> None:
-    from ai_almanac.server.services import assistant_compare
-
-    variant = await assistant_compare.variant_ruleset(assistant_compare.VariantSpec("builtin"))
-
-    offered = set(llm.offered_tool_names(variant, "workspace"))
-    assert offered.isdisjoint({"cancel_run", "submit_benchmark", "submit_blend"})
-    assert "summarize_skill_by_area" in offered

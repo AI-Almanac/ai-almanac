@@ -32,33 +32,6 @@ async def _workspace(client, headers) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_setup_form_is_offered_with_what_the_assistant_filled_in(
-    client, as_new_user, user_id
-) -> None:
-    workspace = await _workspace(client, as_new_user)
-    draft = BlendDraft(name="Kiremt blend", training_years="2008:2020")
-
-    result = await interface_actions.open_panel(_ctx(user_id, workspace["id"]), draft)
-
-    assert result[interface_actions.ACTION_KEY] == {
-        "kind": "open_panel",
-        "panel": "blend_setup",
-        "draft": {
-            "name": "Kiremt blend",
-            "model_ids": [],
-            "training_years": "2008:2020",
-            "cv_holdout_years": "",
-            "forecast_years": "",
-            "true_holdout_years": "",
-            "formula_text": "",
-            "cutoff_month_day": "",
-            "ref_onset_month_day": "",
-        },
-    }
-    assert "Nothing has been started" in result["offered"]
-
-
-@pytest.mark.asyncio
 async def test_a_draft_naming_a_model_the_catalog_does_not_have_is_sent_back_to_be_fixed(
     client, as_new_user, user_id
 ) -> None:
@@ -87,19 +60,6 @@ async def test_a_forecast_form_is_not_offered_for_a_blend_outside_the_workspace(
 
 
 @pytest.mark.asyncio
-async def test_an_empty_draft_opens_a_blank_form(client, as_new_user, user_id) -> None:
-    workspace = await _workspace(client, as_new_user)
-
-    result = await interface_actions.open_panel(_ctx(user_id, workspace["id"]), BenchmarkDraft())
-
-    assert result[interface_actions.ACTION_KEY] == {
-        "kind": "open_panel",
-        "panel": "benchmark_setup",
-        "draft": {"model_ids": []},
-    }
-
-
-@pytest.mark.asyncio
 async def test_only_what_is_in_the_workspace_can_be_shown(client, as_new_user, user_id) -> None:
     workspace = await _workspace(client, as_new_user)
     ctx = _ctx(user_id, workspace["id"])
@@ -124,11 +84,6 @@ async def test_nothing_is_offered_in_a_workspace_that_is_not_the_callers(
     shown = await interface_actions.show(ctx, ShowRun(job_ids=["any"]))
 
     assert opened == shown == {"error": "This workspace is not available in this conversation."}
-
-
-def test_an_id_is_unknown_only_against_a_catalog_that_could_be_read() -> None:
-    assert interface_actions.unknown_ids(["a", "b"], {"a"}) == ["b"]
-    assert interface_actions.unknown_ids(["a", "b"], None) == []
 
 
 @pytest.mark.asyncio

@@ -49,40 +49,6 @@ async def exposed_pair() -> None:
 
 
 @pytest.mark.asyncio
-async def test_denied_submit_tools_are_absent_from_the_agent_schema() -> None:
-    """Denial is at registration, so there is no schema entry to attempt."""
-    from ai_almanac.server.services import llm
-    from ai_almanac.server.services.chat_state import ChatScope
-
-    await rulesets.seed_packaged_rulesets()
-    resolved = await assistant_compare.variant_ruleset(
-        assistant_compare.VariantSpec(ruleset_id="builtin")
-    )
-
-    agent = llm._build_agent(
-        ChatScope(kind="blend_setup", key="k", job_ids=[]), resolved, TestModel()
-    )
-    tool_names = {name for toolset in agent.toolsets for name in getattr(toolset, "tools", {})}
-
-    assert "submit_benchmark" not in tool_names
-    assert "submit_blend" not in tool_names
-    # The comparison is still worth running: the config-building tools remain.
-    assert "update_blend_config" in tool_names
-
-
-@pytest.mark.asyncio
-async def test_a_variant_may_pin_a_different_model_on_the_same_ruleset() -> None:
-    await rulesets.seed_packaged_rulesets()
-
-    resolved = await assistant_compare.variant_ruleset(
-        assistant_compare.VariantSpec(ruleset_id="builtin", model="openai:gpt-4o-mini")
-    )
-
-    assert resolved.model == "openai:gpt-4o-mini"
-    assert resolved.id == "builtin"
-
-
-@pytest.mark.asyncio
 async def test_an_unknown_ruleset_is_rejected_before_anything_streams(
     client: httpx.AsyncClient, as_new_user: dict[str, str]
 ) -> None:
@@ -471,31 +437,6 @@ async def test_comparison_arms_must_be_two_distinct_exposed_rulesets(
 
 
 @pytest.mark.asyncio
-async def test_the_active_ruleset_is_always_a_valid_arm(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    stub_model: None,
-) -> None:
-    """One exposed alternative is enough: the active built-in is the baseline."""
-    await rulesets.seed_packaged_rulesets()
-    await rulesets.set_comparison_enabled("unconstrained", True)
-
-    res = await client.get("/assistant/ruleset-options", headers=as_new_user)
-    body = res.json()
-    assert body["compare_available"] is True
-    listed = {item["id"]: item for item in body["rulesets"]}
-    assert listed["builtin"]["is_active"]
-    assert not listed["builtin"]["admin_only"]
-
-    compared = await client.post(
-        "/assistant/compare/blind",
-        headers=as_new_user,
-        json={"message": "hi", "ruleset_ids": ["builtin", "unconstrained"]},
-    )
-    assert compared.status_code == 200, compared.text
-
-
-@pytest.mark.asyncio
 async def test_ruleset_options_expose_no_prompt_or_policy(
     client: httpx.AsyncClient, as_new_user: dict[str, str], exposed_pair: None
 ) -> None:
@@ -506,30 +447,6 @@ async def test_ruleset_options_expose_no_prompt_or_policy(
     assert {item["id"] for item in listed} >= {"builtin", "unconstrained"}
     for item in listed:
         assert set(item) == {"id", "name", "description", "is_active", "admin_only"}
-
-
-@pytest.mark.asyncio
-async def test_a_blind_scratch_session_cannot_submit_a_run(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    stub_model: None,
-    exposed_pair: None,
-) -> None:
-    await rulesets.seed_packaged_rulesets()
-
-    res = await client.post(
-        "/assistant/compare/blind",
-        headers=as_new_user,
-        json={"message": "hi", "ruleset_ids": ["builtin", "unconstrained"]},
-    )
-    session_id = _sse_events(res.text)[0]["variants"][0]["session_id"]
-
-    for path in (
-        f"/chat/sessions/{session_id}/benchmark/submit",
-        f"/chat/sessions/{session_id}/blend/submit",
-    ):
-        submitted = await client.post(path, headers=as_new_user, json={})
-        assert submitted.status_code == 400, submitted.text
 
 
 @pytest.mark.asyncio

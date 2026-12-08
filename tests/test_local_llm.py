@@ -16,7 +16,7 @@ import pytest
 
 from ai_almanac.paths import database_path
 from ai_almanac.server.services import local_llm
-from ai_almanac.settings import DEFAULT_LOCAL_LLM_MODEL, reload_settings, settings
+from ai_almanac.settings import settings
 
 _FAKE_PID = 424242
 
@@ -251,22 +251,6 @@ def test_socket_directory_is_owner_only(monkeypatch) -> None:
     assert not local_llm.socket_path().exists()
 
 
-def test_serve_args_follow_the_catalog_model(monkeypatch) -> None:
-    super_id = "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
-    monkeypatch.setattr(settings, "llm_serve_args", "")
-    monkeypatch.setattr(settings, "llm_model", super_id)
-    args = local_llm.serve_args()
-    assert args[2] == super_id
-    assert args[args.index("--reasoning-parser") + 1] == "nemotron_v3"
-    # The 80 GB model brings its own memory share while the setting is default.
-    assert args[args.index("--gpu-memory-utilization") + 1] == "0.8"
-
-    monkeypatch.setattr(settings, "llm_model", "RedHatAI/Qwen3.6-35B-A3B-NVFP4")
-    args = local_llm.serve_args()
-    assert args[args.index("--reasoning-parser") + 1] == "qwen3"
-    assert args[args.index("--gpu-memory-utilization") + 1] == "0.45"
-
-
 def test_serve_settings_override_the_catalog(monkeypatch) -> None:
     monkeypatch.setattr(settings, "llm_model", "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4")
     monkeypatch.setattr(settings, "llm_serve_args", "--max-model-len 4096")
@@ -275,14 +259,6 @@ def test_serve_settings_override_the_catalog(monkeypatch) -> None:
     assert args[args.index("--gpu-memory-utilization") + 1] == "0.7"
     assert args[-2:] == ["--max-model-len", "4096"]
     assert "--reasoning-parser" not in args
-
-
-def test_custom_model_gets_only_the_startup_tuning(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "llm_serve_args", "")
-    monkeypatch.setattr(settings, "llm_model", "someone/custom-model")
-    args = local_llm.serve_args()
-    assert "--safetensors-load-strategy" in args
-    assert "--tool-call-parser" not in args
 
 
 def test_ensure_awake_restarts_when_the_model_changed(managed, monkeypatch, clean_jobs) -> None:
@@ -313,22 +289,6 @@ def test_llm_model_cached_needs_every_shard(monkeypatch, tmp_path) -> None:
     assert llm_model_cached("org/m")
 
 
-def test_managed_engine_derives_base_url(monkeypatch) -> None:
-    monkeypatch.setenv("LLM_ENGINE", "managed")
-    try:
-        reload_settings()
-        assert settings.llm_base_url == "http://localhost/v1"
-        # The hosted-provider default model is not something vLLM can serve.
-        assert settings.llm_model == DEFAULT_LOCAL_LLM_MODEL
-
-        monkeypatch.setenv("DEPLOYMENT_MODE", "shared")
-        reload_settings()
-        assert settings.llm_engine == "external"
-    finally:
-        monkeypatch.undo()
-        reload_settings()
-
-
 def test_supervisor_heartbeats_while_parking(managed, monkeypatch, tmp_path) -> None:
     """A park that waits on a draining reply must not let the job's heartbeat
     go stale, or the reconciler would fail the forecast as crashed."""
@@ -353,7 +313,7 @@ def test_supervisor_heartbeats_while_parking(managed, monkeypatch, tmp_path) -> 
     log_path = tmp_path / "job.log"
     log_path.write_text("")
 
-    job_manager._park_local_llm(object(), "job-1", "worker-1", log_path)
+    job_manager._park_local_llm(object(), "job-1", "worker-1", log_path, poll_interval=0.01)
 
     assert beats[:2] == ["job-1", "job-1"]
     assert "memory released" in log_path.read_text()

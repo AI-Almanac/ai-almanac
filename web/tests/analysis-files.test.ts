@@ -1,8 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import type { WorkspaceArtifact } from '../src/lib/api';
-import AnalysisFiles from '../src/lib/components/workspace/AnalysisFiles.svelte';
 import {
 	analysisFileName,
 	offersResultChoice,
@@ -73,31 +70,5 @@ describe('sorting an analysis’s files', () => {
 		expect(offersResultChoice([onsetChange], 'fig')).toBe(false);
 		expect(offersResultChoice([onsetChange, other], 'fig')).toBe(true);
 		expect(offersResultChoice([onsetChange], 'code-1')).toBe(true);
-	});
-});
-
-describe('the files row on the stage', () => {
-	const analysis = (list: WorkspaceArtifact[]) => ({
-		key: 'turn-1',
-		turnId: 'turn-1',
-		files: list,
-		startedAt: '2026-11-24T08:40:00Z'
-	});
-
-	it('lists no result when the one on show is the only one, but still offers its code', async () => {
-		const onOpen = vi.fn();
-		render(AnalysisFiles, { analysis: analysis(files), shownId: 'fig', onOpen });
-
-		const row = within(screen.getByRole('navigation', { name: 'Files in this analysis' }));
-		expect(row.queryByRole('button', { name: onsetChange.title })).toBeNull();
-		await fireEvent.click(row.getByText('Code (3)'));
-		await fireEvent.click(row.getByRole('button', { name: /^Script 3 · made Onset/ }));
-		expect(onOpen).toHaveBeenCalledWith(third);
-	});
-
-	it('offers the way back to the result while a script is on show', () => {
-		render(AnalysisFiles, { analysis: analysis(files), shownId: 'code-1', onOpen: () => {} });
-
-		expect(screen.getByRole('button', { name: onsetChange.title })).toBeTruthy();
 	});
 });

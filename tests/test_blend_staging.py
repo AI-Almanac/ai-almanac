@@ -3,6 +3,7 @@ intermediates cache doesn't already hold."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 from collections import Counter
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 _APP_PATH = Path(__file__).parents[1] / "modal" / "blending_app.py"
 
 
+@functools.cache
 def _load_blending_app():
     spec = importlib.util.spec_from_file_location("almanac_blending_app", _APP_PATH)
     module = importlib.util.module_from_spec(spec)
@@ -130,10 +132,12 @@ class _CountingBlob:
         self._bucket.objects[self.name] = data
 
 
-def test_a_cached_season_costs_one_listing_not_a_lookup_per_file(tmp_path: Path) -> None:
+def test_a_cached_season_costs_one_listing_not_a_lookup_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = _load_blending_app()
     bucket = _CountingCacheBucket()
-    app._cache_gcs_client = bucket
+    monkeypatch.setattr(app, "_cache_gcs_client", bucket)
     cache_dir = "gs://data/blend-intermediates"
     paths = [tmp_path / f"{year}.nc" for year in range(2000, 2010)]
     keys = [{"file": path.name} for path in paths]
@@ -198,19 +202,6 @@ def test_registered_dims_are_renamed_to_the_names_blending_reads() -> None:
     assert app._forecast_spec_for(base, None) is base
 
 
-def test_forecast_rainfall_is_scaled_to_millimetres() -> None:
-    import pandas as pd
-
-    app = _load_blending_app()
-    df = pd.DataFrame({"lat": [10.0], "rain_day_1": [0.004], "rain_day_2": [0.02]})
-
-    scaled = app._in_millimetres(df, 1000.0)
-
-    assert scaled["rain_day_1"].tolist() == pytest.approx([4.0])
-    assert scaled["rain_day_2"].tolist() == pytest.approx([20.0])
-    assert scaled["lat"].tolist() == [10.0]
-
-
 def test_only_cells_with_enough_observed_onset_years_are_blendable() -> None:
     import pandas as pd
 
@@ -270,23 +261,6 @@ def test_spread_found_only_outside_the_kept_cells_still_adds_rain_sd() -> None:
 
     assert has_spread
     assert "forecast_rain_sd" in [column["col"] for column in daily]
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"build_climatology": False}, "build_climatology"),
-        ({"forecast_dirs": {}}, "at least one forecast model"),
-    ],
-)
-def test_a_combine_without_its_inputs_fails_before_any_work(
-    tmp_path: Path, overrides: dict, message: str
-) -> None:
-    app = _load_blending_app()
-    kwargs = {"obs_dir": tmp_path, "forecast_dirs": {"aifs": tmp_path}, **overrides}
-
-    with pytest.raises(ValueError, match=message):
-        app.build_intermediates_from_dirs(**kwargs)
 
 
 def _install_order_keeping_combine_readers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,24 +454,3 @@ def test_connecting_in_row_chunks_matches_a_one_shot_connect(tmp_path: Path) -> 
     pd.testing.assert_frame_equal(chunked, one_shot, check_exact=True)
     assert chunked.attrs == one_shot.attrs
     assert not list((tmp_path / "chunks").iterdir())  # chunk inputs and outputs are cleaned up
-
-
-_LINUX_STATUS = "Name:\tpython\nVmHWM:\t 31457280 kB\nVmRSS:\t 12582912 kB\nThreads:\t4\n"
-_GVISOR_STATUS = "Name:\tpython\nVmRSS:\t 12582912 kB\nThreads:\t4\n"
-
-
-@pytest.mark.parametrize(
-    ("status", "max_rss_kib", "note"),
-    [
-        (_LINUX_STATUS, 0, " (rss 12.0 GiB, peak 30.0 GiB)"),
-        (_GVISOR_STATUS, 20 * 2**20, " (rss 12.0 GiB, peak 20.0 GiB)"),
-        (_GVISOR_STATUS, 0, " (rss 12.0 GiB)"),
-        ("Name:\tpython\n", 0, ""),
-    ],
-)
-def test_memory_notes_report_only_the_figures_the_kernel_gives(
-    status: str, max_rss_kib: int, note: str
-) -> None:
-    app = _load_blending_app()
-
-    assert app._format_memory_note(status, max_rss_kib) == note

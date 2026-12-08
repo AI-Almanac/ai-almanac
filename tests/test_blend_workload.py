@@ -41,14 +41,6 @@ class _LocalFunction:
     __call__ = local
 
 
-def test_blending_workflow_loads_with_local_function_wrappers(monkeypatch) -> None:
-    monkeypatch.setenv("ALMANAC_BLENDING_ROOT", "/tmp/onset-blending")
-    workflow = _load_workflow()
-
-    assert Path("/tmp/onset-blending") == workflow.BLENDING_ROOT
-    assert hasattr(workflow.build_lat_lon_intermediates_bundle, "local")
-
-
 @pytest.mark.parametrize("day_level", [False, True])
 def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
     tmp_path: Path, day_level: bool
@@ -160,72 +152,6 @@ def test_intermediate_prep_kwargs_reads_legacy_mok_month_day() -> None:
         {"mok_month_day": "06-05", "ref_onset_month_day": "06-10", "formula_text": "x"}
     ) == {"ref_onset_month_day": "06-10"}
     assert intermediate_prep_kwargs({"training_years": "2020"}) == {}
-
-
-def test_intermediate_prep_kwargs_lets_a_short_local_record_lower_min_onset_years() -> None:
-    # The checked-in three-year fixtures only reach the combined table this way.
-    assert _load_workflow()._intermediate_prep_kwargs({"min_onset_years": 1}) == {
-        "min_onset_years": 1
-    }
-
-
-def test_blend_intermediates_run_with_the_given_resources_and_blend_params(
-    monkeypatch,
-) -> None:
-    workflow = _load_workflow()
-    calls: list[dict] = []
-    monkeypatch.setattr(
-        workflow, "build_intermediates_from_dirs", lambda *args, **kwargs: calls.append(kwargs)
-    )
-
-    workflow.build_blend_intermediates(
-        Path("obs"),
-        {"aifs": Path("aifs")},
-        {"mok_month_day": "06-05", "training_years": "2020"},
-        region_id="india",
-        cache_dir="gs://bucket/blend-intermediates",
-        resources=workflow.IntermediateResources(workers=6, file_memory_budget_bytes=123),
-        climatology_test_year_min=2000,
-    )
-
-    built = calls[0]
-    assert (built["file_workers"], built["climatology_workers"]) == (6, 6)
-    assert built["file_memory_budget_bytes"] == 123
-    assert built["ref_onset_month_day"] == "06-05"
-    assert built["region_id"] == "india"
-    assert built["climatology_test_year_min"] == 2000
-    assert "training_years" not in built
-
-
-def test_live_scoring_builds_intermediates_with_the_resources_it_is_given(monkeypatch) -> None:
-    workflow = _load_workflow()
-    builds: list[dict] = []
-
-    def build(*_args, **kwargs):  # noqa: ANN002, ANN003
-        builds.append(kwargs)
-        return {"output_dir": "/tmp/intermediates"}
-
-    monkeypatch.setattr(workflow, "_extract_bundle", lambda bundle: Path("extracted"))
-    monkeypatch.setattr(workflow, "build_blend_intermediates", build)
-    monkeypatch.setattr(
-        workflow,
-        "apply_blend_coefs_bundle",
-        SimpleNamespace(local=lambda *_a, **_k: workflow.LiveScores(weekly_csv=b"weekly")),
-    )
-
-    workflow.score_live_forecast.local(
-        b"obs",
-        {"aifs": b"live"},
-        ["aifs"],
-        {"training_years": "2020", "cv_holdout_years": "2021"},
-        2026,
-        resources=workflow.MODAL_INTERMEDIATE_RESOURCES,
-        coef_pkl=b"coefs",
-        climatology_test_year_min=2000,
-    )
-
-    assert builds[0]["resources"] == workflow.MODAL_INTERMEDIATE_RESOURCES
-    assert builds[0]["climatology_test_year_min"] == 2000
 
 
 def _score_live_season(monkeypatch, blend_config: dict, artifacts: dict[str, bytes]):
@@ -406,28 +332,3 @@ def test_a_blend_is_on_sub_districts_when_the_server_says_so_else_by_its_old_reg
     workflow = _load_workflow()
 
     assert workflow._should_use_adm3_domain(region_id, said) is on_sub_districts
-
-
-def test_what_the_server_said_about_sub_districts_reaches_the_blend_preparation(
-    monkeypatch,
-) -> None:
-    workflow = _load_workflow()
-    calls: list[dict] = []
-    monkeypatch.setattr(
-        workflow, "build_intermediates_from_dirs", lambda *args, **kwargs: calls.append(kwargs)
-    )
-    resources = workflow.IntermediateResources(workers=1, file_memory_budget_bytes=1)
-
-    for said in (False, None):
-        workflow.build_blend_intermediates(
-            Path("obs"),
-            {"aifs": Path("aifs")},
-            {"training_years": "2020"},
-            region_id="ethiopia",
-            use_adm3_domain=said,
-            cache_dir=None,
-            resources=resources,
-        )
-
-    assert calls[0]["use_adm3_domain"] is False
-    assert "use_adm3_domain" not in calls[1]

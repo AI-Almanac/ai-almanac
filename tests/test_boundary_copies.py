@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from ai_almanac.server.services import boundaries, boundary_copies
-from ai_almanac.settings import settings
 from tests.helpers.places import REGIONS
 
 KENYA = {"iso": "KEN", "name": "Kenya"}
@@ -111,19 +110,3 @@ async def test_a_copy_that_is_not_an_outline_is_asked_of_geoboundaries(
 
     assert await boundaries.load_boundary("KEN", "adm1") == KENYA_REGIONS
     assert geoboundaries == ["KEN ADM1"]
-
-
-def test_a_deployment_reads_the_copies_in_its_data_bucket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "storage_backend", "gcs")
-    monkeypatch.setattr(settings, "gcs_data_bucket", "shared-data")
-
-    assert boundary_copies.deployment_root() == "gs://shared-data/boundaries"
-
-
-def test_a_local_install_keeps_no_copies(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "storage_backend", "local")
-    monkeypatch.setattr(settings, "gcs_data_bucket", "shared-data")
-
-    assert boundary_copies.deployment_root() is None

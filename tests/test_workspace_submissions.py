@@ -23,8 +23,9 @@ from ai_almanac.server.services import (
     provenance,
     workspaces,
 )
-from ai_almanac.server.services.focus_area import FocusUnits
+from ai_almanac.server.services.focus_area import FocusBox, FocusUnits
 from ai_almanac.server.services.primitives import registry, runs
+from ai_almanac.server.services.primitives import workspace as workspace_tools
 from ai_almanac.settings import settings
 from tests.helpers import ledger_reads
 from tests.helpers.records import insert_job
@@ -250,3 +251,52 @@ def test_a_blend_trains_day_level_probabilities_only_where_the_deployment_allows
     monkeypatch.setattr(settings, "enable_day_level_blend", enabled)
 
     assert job_submission.trains_day_level_blend(requested) is trains
+
+
+KENYA = FocusUnits(level="adm0", units=["Kenya"], iso="KEN")
+HIGHLANDS = {"lat_min": 8.0, "lat_max": 12.0, "lon_min": 36.0, "lon_max": 40.0}
+
+
+async def _card_params(tool, ctx, spec) -> dict:
+    with pytest.raises(ApprovalRequired) as asked:
+        await tool(ctx, spec=spec)
+    return asked.value.metadata["params"]["spec"]
+
+
+async def _in_kenya(client, as_new_user, user_id):
+    workspace, session = await workspace_with_session(client, as_new_user)
+    ctx = tool_ctx(user_id, session["id"], workspace["id"])
+    await workspace_tools.set_workspace_area(ctx, area=KENYA)
+    return ctx
+
+
+@pytest.mark.asyncio
+async def test_a_blend_is_put_to_the_user_over_the_workspaces_area_unless_it_names_its_own(
+    client, as_new_user, user_id
+) -> None:
+    ctx = await _in_kenya(client, as_new_user, user_id)
+    unnamed = await india_blend_spec("2020,2021")
+    own = unnamed.model_copy(update={"focus_area": FocusBox(**HIGHLANDS)})
+
+    taken = await _card_params(runs.submit_blend, ctx, unnamed)
+    kept = await _card_params(runs.submit_blend, ctx, own)
+
+    assert taken["focus_area"]["units"] == ["Kenya"]
+    assert FocusBox(**kept["focus_area"]) == FocusBox(**HIGHLANDS)
+
+
+@pytest.mark.asyncio
+async def test_a_benchmark_is_put_to_the_user_over_the_workspaces_area_unless_it_names_its_own(
+    client, as_new_user, user_id
+) -> None:
+    ctx = await _in_kenya(client, as_new_user, user_id)
+    unnamed = runs.BenchmarkSpec(dataset_id="obs", model_ids=["model"])
+    own = runs.BenchmarkSpec(
+        dataset_id="obs", model_ids=["model"], advanced_params={"focus_area": HIGHLANDS}
+    )
+
+    taken = await _card_params(runs.submit_benchmark, ctx, unnamed)
+    kept = await _card_params(runs.submit_benchmark, ctx, own)
+
+    assert taken["advanced_params"]["focus_area"]["units"] == ["Kenya"]
+    assert FocusBox(**kept["advanced_params"]["focus_area"]) == FocusBox(**HIGHLANDS)

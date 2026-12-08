@@ -197,6 +197,11 @@ async def test_a_zone_table_and_its_outlines_enter_the_workspace_and_map_togethe
     assert mapped.get("error") is None, mapped
     assert mapped["workspace_artifacts"][0]["kind"] == "figure"
 
+    non_numeric = await figures.plot_area_map(
+        ctx, table=table["label"], areas=outlines["label"], column="most_likely"
+    )
+    assert "cannot be mapped" in non_numeric["error"]
+
 
 @pytest.mark.asyncio
 async def test_unknown_areas_and_unanswerable_windows_are_refused(

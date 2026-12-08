@@ -53,6 +53,9 @@ async def test_a_raw_forecast_has_no_blended_results_and_points_to_its_seasons(
     ctx = tool_ctx(user_id, session["id"], workspace["id"])
     source_id = await live_model_archive()
 
+    refused = await runs.run_forecast(ctx)
+    assert "exactly one of blend_id" in refused["error"]
+
     ran = await approve(runs.run_forecast, ctx, models=[source_id])
     assert ran["blended"] is False and ran["season"]["phase"] == "in_season"
     async with get_db() as conn:
@@ -65,17 +68,6 @@ async def test_a_raw_forecast_has_no_blended_results_and_points_to_its_seasons(
     assert results["blended"] is False
     assert "no blended probabilities" in results["message"]
     assert "_season_forecast" in results["message"]
-
-
-@pytest.mark.asyncio
-async def test_a_forecast_naming_neither_a_blend_nor_models_is_refused_before_approval(
-    client, as_new_user, user_id
-):
-    workspace, session = await workspace_with_session(client, as_new_user)
-
-    refused = await runs.run_forecast(tool_ctx(user_id, session["id"], workspace["id"]))
-
-    assert "exactly one of blend_id" in refused["error"]
 
 
 KIREMT = SeasonWindow(name="Kiremt", onset_search_start="05-01", last_issue_date="07-31")
@@ -92,39 +84,25 @@ async def _workspace_in_kiremt(client, as_new_user, user_id):
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_forecast_uses_the_workspace_season(
-    client, as_new_user, user_id, monkeypatch
-):
-    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 11, 5))
-    workspace, session = await _workspace_in_kiremt(client, as_new_user, user_id)
-    source_id = await live_model_archive()
-
-    checked = await runs.check_forecast(
-        tool_ctx(user_id, session["id"], workspace["id"]), models=[source_id]
-    )
-
-    assert checked["can_run"] is False
-    assert checked["season"]["summary"].startswith("Kiremt 2026 ended on 31 July 2026")
-
-
-@pytest.mark.asyncio
-async def test_a_workspace_forecast_plans_the_season_year_the_workspace_chose(
+async def test_a_workspace_forecast_uses_the_workspace_season_and_chosen_year(
     client, as_new_user, user_id, monkeypatch
 ):
     from ai_almanac.server.services import workspace_settings
 
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 11, 5))
     workspace, session = await _workspace_in_kiremt(client, as_new_user, user_id)
+    source_id = await live_model_archive()
+    ctx = tool_ctx(user_id, session["id"], workspace["id"])
+
+    checked = await runs.check_forecast(ctx, models=[source_id])
+    assert checked["can_run"] is False
+    assert checked["season"]["summary"].startswith("Kiremt 2026 ended on 31 July 2026")
+
     await workspace_settings.update_settings(
         workspace["id"], workspace_settings.WorkspaceSettings(season_year=2025)
     )
-    source_id = await live_model_archive()
-
-    checked = await runs.check_forecast(
-        tool_ctx(user_id, session["id"], workspace["id"]), models=[source_id]
-    )
-
-    assert checked["season"]["year"] == 2025
+    checked_2025 = await runs.check_forecast(ctx, models=[source_id])
+    assert checked_2025["season"]["year"] == 2025
 
 
 @pytest.mark.asyncio

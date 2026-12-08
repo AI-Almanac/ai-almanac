@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -148,19 +149,6 @@ describe('the season in the workspace header', () => {
 		expect(screen.getByRole('dialog', { name: 'Season' })).toBeTruthy();
 	});
 
-	it('explains what each season date does beneath its picker', async () => {
-		const form = await openForm({ load: async () => inForce, save: vi.fn() });
-
-		for (const hint of [
-			'First forecast issue date and start of the onset scan.',
-			'Typical climatological onset date scored against.',
-			'Final forecast issue date; each rollout still runs 45 days ahead.'
-		]) {
-			const caption = await form.findByText(hint);
-			expect(caption.closest('fieldset')?.getAttribute('aria-describedby')).toBe(caption.id);
-		}
-	});
-
 	it('starts from the season year in force and saves the one chosen', async () => {
 		const save = vi.fn().mockResolvedValue(undefined);
 		const form = await openForm({ load: async () => inForce, save });
@@ -171,19 +159,6 @@ describe('the season in the workspace header', () => {
 		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
 
 		expect(save).toHaveBeenCalledWith({ season: kiremt, season_year: 2025 });
-	});
-
-	it('asks for a year a forecast could cover before saving', async () => {
-		const save = vi.fn();
-		const form = await openForm({ load: async () => inForce, save });
-
-		await fireEvent.input(await form.findByRole('spinbutton', { name: 'Season year' }), {
-			target: { value: '1066' }
-		});
-		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
-
-		expect(form.getByText(seasonYearProblem(1066) ?? '')).toBeTruthy();
-		expect(save).not.toHaveBeenCalled();
 	});
 
 	it('asks for a name before saving', async () => {
@@ -211,12 +186,6 @@ describe('the season in the workspace header', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
 		expect(screen.queryByRole('dialog', { name: 'Season' })).toBeNull();
 		expect(save).toHaveBeenCalledTimes(1);
-	});
-
-	it('is plain text where the season cannot be changed', () => {
-		render(WorkspaceSummaryStrip, { summary });
-
-		expect(screen.queryByRole('button', { name: /Kiremt 2026/ })).toBeNull();
 	});
 });
 

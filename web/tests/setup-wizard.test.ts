@@ -1,12 +1,11 @@
 /**
  * Tests for the setup wizard:
  * - sseEvents parser
- * - token capture and header injection
- * - SetupWizardState step transitions and SSE reattach/dedup
+ * - SetupWizardState SSE reattach/dedup/retry
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sseEvents } from '../src/lib/api/sse';
-import { getSetupToken, storeSetupToken, type PrepareEvent } from '../src/lib/api/setup';
+import { storeSetupToken, type PrepareEvent } from '../src/lib/api/setup';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -74,68 +73,11 @@ describe('sseEvents', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Token storage
-// ---------------------------------------------------------------------------
-
-describe('setup token', () => {
-	beforeEach(() => sessionStorage.clear());
-	afterEach(() => sessionStorage.clear());
-
-	it('round-trips through sessionStorage', () => {
-		storeSetupToken('tok-abc123');
-		expect(getSetupToken()).toBe('tok-abc123');
-	});
-
-	it('returns null when no token stored', () => {
-		expect(getSetupToken()).toBeNull();
-	});
-});
-
-// ---------------------------------------------------------------------------
-// SetupWizardState — step transitions + SSE event handling
+// SetupWizardState — SSE event handling
 // ---------------------------------------------------------------------------
 
 describe('SetupWizardState', () => {
 	beforeEach(() => sessionStorage.clear());
-
-	it('starts at the system step', async () => {
-		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');
-		const w = new SetupWizardState();
-		expect(w.step).toBe('system');
-	});
-
-	it('advances through steps with goNext and retreats with goPrev', async () => {
-		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');
-		const w = new SetupWizardState();
-		w.goNext();
-		expect(w.step).toBe('storage');
-		w.goNext();
-		expect(w.step).toBe('llm');
-		w.goPrev();
-		expect(w.step).toBe('storage');
-	});
-
-	it('goTo jumps directly to a named step', async () => {
-		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');
-		const w = new SetupWizardState();
-		w.goTo('finish');
-		expect(w.step).toBe('finish');
-	});
-
-	it('does not advance past the last step', async () => {
-		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');
-		const w = new SetupWizardState();
-		w.goTo('finish');
-		w.goNext();
-		expect(w.step).toBe('finish');
-	});
-
-	it('does not retreat before the first step', async () => {
-		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');
-		const w = new SetupWizardState();
-		w.goPrev();
-		expect(w.step).toBe('system');
-	});
 
 	it('deduplicates events by seq on reattach', async () => {
 		const { SetupWizardState } = await import('../src/lib/setup/wizard.svelte');

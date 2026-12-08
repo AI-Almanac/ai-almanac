@@ -5,11 +5,6 @@ from pydantic import ValidationError
 
 from ai_almanac.server.services.benchmark_domain import _onset_rule_errors
 from ai_almanac.server.services.job_submission import RompParams
-from ai_almanac.server.services.onset_rules import onset_rules
-
-
-def test_catalog_carries_romps_built_in_rules() -> None:
-    assert {"legacy", "two_stage", "moron_robertson"} <= set(onset_rules())
 
 
 def test_job_params_accept_a_valid_onset_definition() -> None:

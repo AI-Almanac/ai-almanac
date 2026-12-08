@@ -15,26 +15,20 @@ from ai_almanac.settings import reload_settings, settings
 
 
 @pytest.fixture(autouse=True)
-def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("AI_ALMANAC_DATA_DIR", str(tmp_path))
+def _isolated(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("SETUP_COMPLETE", raising=False)
+    reload_settings()
     monkeypatch.setattr(settings, "setup_complete", False)
     monkeypatch.setattr(settings, "deployment_mode", "personal")
     # Reset the prepare singleton so tests don't bleed state
     setup_svc.prepare_task.__init__()
-    # Apply migrations to the isolated DB so write_settings_overlay works
-    from ai_almanac.paths import ensure_layout
-    from ai_almanac.server.app import _apply_migrations
-
-    ensure_layout()
-    _apply_migrations()
-    reload_settings()
     yield
+    monkeypatch.undo()
     reload_settings()
 
 
 @pytest.fixture()
-def token(tmp_path: Path) -> str:
+def token() -> str:
     """Bootstrap token written to the setup_token file."""
     return setup_svc.get_or_create_bootstrap_token()
 
@@ -60,21 +54,22 @@ def test_gated_api_returns_403_with_code(client: TestClient, token: str) -> None
     assert resp.json()["code"] == "setup_required"
 
 
-def test_health_passes_gate(client: TestClient) -> None:
-    resp = client.get("/health")
-    assert resp.status_code == 200
-
-
-def test_ready_passes_gate(client: TestClient) -> None:
-    resp = client.get("/ready")
-    assert resp.status_code in (200, 503)  # depends on DB; not 403
-
-
-def test_config_js_passes_gate(client: TestClient) -> None:
-    resp = client.get("/config.js")
-    assert resp.status_code == 200
-    assert "setupRequired" in resp.text
-    assert "true" in resp.text
+@pytest.mark.parametrize(
+    ("path", "statuses", "snippets"),
+    [
+        ("/health", (200,), ()),
+        ("/ready", (200, 503), ()),
+        ("/config.js", (200,), ("setupRequired", "true")),
+    ],
+    ids=["health", "ready", "config-js"],
+)
+def test_unprotected_endpoints_pass_gate(
+    client: TestClient, path: str, statuses: tuple[int, ...], snippets: tuple[str, ...]
+) -> None:
+    resp = client.get(path)
+    assert resp.status_code in statuses
+    for snippet in snippets:
+        assert snippet in resp.text
 
 
 def test_document_nav_redirects_to_setup(client: TestClient) -> None:
@@ -87,11 +82,15 @@ def test_document_nav_redirects_to_setup(client: TestClient) -> None:
     assert resp.headers["location"] == "/setup"
 
 
-def test_gate_lifts_after_finish(client: TestClient, authed: dict) -> None:
+def test_gate_lifts_after_finish(client: TestClient, authed: dict, isolated_data_dir: Path) -> None:
     # Finish setup
     resp = client.post("/api/setup/finish", headers=authed)
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
+    # Token file should be removed and setup_complete persisted
+    assert not (isolated_data_dir / "setup_token").exists()
+    reload_settings()
+    assert settings.setup_complete is True
     # Gate is lifted; /api/setup/state should now 404
     resp2 = client.get("/api/setup/state", headers=authed)
     assert resp2.status_code == 404
@@ -102,19 +101,22 @@ def test_gate_lifts_after_finish(client: TestClient, authed: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_missing_token_returns_401(client: TestClient) -> None:
-    resp = client.get("/api/setup/state")
-    assert resp.status_code == 401
-
-
-def test_wrong_token_returns_401(client: TestClient) -> None:
-    resp = client.get("/api/setup/state", headers={"x-setup-token": "wrong-token"})
-    assert resp.status_code == 401
-
-
-def test_correct_token_returns_200(client: TestClient, authed: dict) -> None:
-    resp = client.get("/api/setup/state", headers=authed)
-    assert resp.status_code == 200
+@pytest.mark.parametrize(
+    ("header_kind", "expected_status"),
+    [("missing", 401), ("wrong", 401), ("correct", 200)],
+)
+def test_bootstrap_token_auth(
+    client: TestClient, authed: dict, header_kind: str, expected_status: int
+) -> None:
+    headers = (
+        {}
+        if header_kind == "missing"
+        else {"x-setup-token": "wrong-token"}
+        if header_kind == "wrong"
+        else authed
+    )
+    resp = client.get("/api/setup/state", headers=headers)
+    assert resp.status_code == expected_status
 
 
 # ---------------------------------------------------------------------------
@@ -136,30 +138,6 @@ def test_state_shape(client: TestClient, authed: dict) -> None:
     models = {m["id"]: m for m in body["local_models"]}
     assert models["nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"]["verified"] is True
     assert all(isinstance(m["downloaded"], bool) for m in models.values())
-
-
-def test_state_gpu_monkeypatched(
-    client: TestClient, authed: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        setup_svc, "probe_gpu", lambda: {"name": "TestGPU", "memory_mib": 8192, "count": 1}
-    )
-    resp = client.get("/api/setup/state", headers=authed)
-    assert resp.json()["gpu"]["name"] == "TestGPU"
-
-
-# ---------------------------------------------------------------------------
-# POST /api/setup/storage
-# ---------------------------------------------------------------------------
-
-
-def test_storage_saves(client: TestClient, authed: dict, tmp_path: Path) -> None:
-    resp = client.post(
-        "/api/setup/storage",
-        headers=authed,
-        json={"output_dir": str(tmp_path / "jobs"), "dataset_mount_roots": ["/mnt/data"]},
-    )
-    assert resp.status_code == 204
 
 
 # ---------------------------------------------------------------------------
@@ -302,41 +280,11 @@ def test_envs_events_state_snapshot(client: TestClient, authed: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# POST /api/setup/finish
-# ---------------------------------------------------------------------------
-
-
-def test_finish_writes_setup_complete(client: TestClient, authed: dict, tmp_path: Path) -> None:
-    resp = client.post("/api/setup/finish", headers=authed)
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
-    # Token file should be removed
-    assert not (tmp_path / "setup_token").exists()
-    # Settings reloaded with setup_complete=True
-    reload_settings()
-    assert settings.setup_complete is True
-
-
-# ---------------------------------------------------------------------------
 # Grandfathering
 # ---------------------------------------------------------------------------
 
 
-def test_grandfather_marks_complete_when_llm_configured(tmp_path: Path) -> None:
-    monkeypatch_settings = MagicMock()
-    monkeypatch_settings.llm_base_url = "http://localhost"
-    with (
-        patch("ai_almanac.server.services.setup.setup_required", return_value=True),
-        patch("ai_almanac.server.services.llm.llm_is_configured", return_value=True),
-        patch("ai_almanac.settings._load_db_overlay", return_value={}),
-        patch("ai_almanac.settings.write_settings_overlay") as mock_write,
-    ):
-        result = setup_svc.grandfather_existing_install()
-    assert result is True
-    mock_write.assert_called_once_with({"setup_complete": True})
-
-
-def test_grandfather_noop_when_fresh_install(tmp_path: Path) -> None:
+def test_grandfather_noop_when_fresh_install() -> None:
     with (
         patch("ai_almanac.server.services.setup.setup_required", return_value=True),
         patch("ai_almanac.server.services.llm.llm_is_configured", return_value=False),

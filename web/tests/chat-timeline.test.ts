@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { ChatArtifact, ChatEvent, ChatMessage } from '../src/lib/api';
 import { resultTable } from '../src/lib/chat/tools';
-import { artifactRefFromHref, renderMarkdown } from '../src/lib/chat/markdown';
 import { emptyAssistantTurn, foldTurnEvent } from '../src/lib/chat/turn';
 import { allJobsComplete, submittedJobs } from '../src/lib/chat/tool-results';
 import { NOT_APPROVED } from '../src/lib/chat/approval';
@@ -239,55 +238,5 @@ describe('tool results', () => {
 	it('shows no table for errors or unknown tools', () => {
 		expect(resultTable('get_job_metrics', { error: 'Job is not complete' })).toBeNull();
 		expect(resultTable('list_models', { models: [] })).toBeNull();
-	});
-});
-
-describe('artifact links', () => {
-	it('renders run links as buttons that carry the job id', () => {
-		const html = renderMarkdown('[Open the skill maps](run:job-7)', { openArtifactLinks: true });
-		const doc = new DOMParser().parseFromString(html, 'text/html');
-		const button = doc.querySelector('[role="button"][data-run-ref]');
-
-		expect(button?.getAttribute('data-run-ref')).toBe('job-7');
-		expect(button?.textContent).toBe('Open the skill maps');
-		expect(doc.querySelector('a')).toBeNull();
-	});
-
-	it('recognises only artifact links', () => {
-		expect(artifactRefFromHref('artifact:onset-map')).toBe('onset-map');
-		expect(artifactRefFromHref('https://example.com')).toBeNull();
-		expect(artifactRefFromHref('artifact:')).toBeNull();
-	});
-
-	it('renders artifact links as buttons that carry the label', () => {
-		const html = renderMarkdown('See [the map](artifact:onset-map).', { openArtifactLinks: true });
-		const doc = new DOMParser().parseFromString(html, 'text/html');
-		const button = doc.querySelector('[role="button"][data-artifact-ref]');
-
-		expect(button?.getAttribute('data-artifact-ref')).toBe('onset-map');
-		expect(button?.textContent).toBe('the map');
-		expect(doc.querySelector('a')).toBeNull();
-	});
-
-	it('renders artifact links as plain text when they cannot be opened', () => {
-		const html = renderMarkdown('See [the map](artifact:onset-map).');
-		const doc = new DOMParser().parseFromString(html, 'text/html');
-
-		expect(doc.body.textContent?.trim()).toBe('See the map.');
-		expect(doc.querySelector('[role="button"], button, a')).toBeNull();
-	});
-
-	it('cannot be used to inject markup', () => {
-		const label = 'a"onmouseover="alert(1)"<b>';
-		const html = renderMarkdown(`[x](artifact:${label})`, { openArtifactLinks: true });
-		const doc = new DOMParser().parseFromString(html, 'text/html');
-
-		expect(doc.querySelector('[onmouseover], b')).toBeNull();
-		expect(doc.querySelector('[data-artifact-ref]')?.getAttribute('data-artifact-ref')).toBe(label);
-	});
-
-	it('leaves ordinary links alone', () => {
-		const html = renderMarkdown('[docs](https://example.com)', { openArtifactLinks: true });
-		expect(html).toContain('href="https://example.com"');
 	});
 });

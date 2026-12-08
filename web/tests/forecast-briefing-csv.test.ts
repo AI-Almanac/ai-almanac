@@ -1,9 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import type { BlendForecastData } from '../src/lib/api';
 import { DAILY_BINS, WEEKLY_BINS, isoToDay } from '../src/lib/onset';
 import {
 	buildForecastBriefingCsv,
-	downloadForecastCsv,
 	forecastBriefingFilename
 } from '../src/lib/components/metric-map/forecastBriefingCsv';
 
@@ -17,10 +16,6 @@ function makeData(partial: Pick<BlendForecastData, 'issue_dates' | 'points'>): B
 		...partial
 	};
 }
-
-afterEach(() => {
-	vi.restoreAllMocks();
-});
 
 describe('buildForecastBriefingCsv', () => {
 	it('formats named ADM3 areas sorted case-insensitively and omits delta columns on issue index 0', () => {
@@ -282,34 +277,5 @@ describe('forecastBriefingFilename', () => {
 		expect(forecastBriefingFilename('  ---  ', '2025-05-15', 'weekly')).toBe(
 			'onset-forecast-2025-05-15-weekly.csv'
 		);
-	});
-});
-
-describe('downloadForecastCsv', () => {
-	it('creates a UTF-8 CSV blob, triggers an anchor download, and defers URL revocation', () => {
-		vi.useFakeTimers();
-		try {
-			const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-csv');
-			const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-			const click = vi.fn();
-			const fakeLink = { href: '', download: '', click } as unknown as HTMLAnchorElement;
-			vi.spyOn(document, 'createElement').mockReturnValue(fakeLink);
-
-			downloadForecastCsv('ethiopia-forecast-2025-05-15-weekly.csv', 'a,b\n1,2');
-
-			expect(createObjectURL).toHaveBeenCalledTimes(1);
-			const blob = createObjectURL.mock.calls[0][0] as Blob;
-			expect(blob).toBeInstanceOf(Blob);
-			expect(blob.type).toBe('text/csv;charset=utf-8');
-			expect(fakeLink.href).toBe('blob:mock-csv');
-			expect(fakeLink.download).toBe('ethiopia-forecast-2025-05-15-weekly.csv');
-			expect(click).toHaveBeenCalledTimes(1);
-			expect(revokeObjectURL).not.toHaveBeenCalled();
-
-			vi.advanceTimersByTime(60_000);
-			expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-csv');
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 });

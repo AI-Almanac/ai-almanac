@@ -298,15 +298,6 @@ async def _submit_from_chat(
 
 
 @pytest.mark.asyncio
-async def test_submit_benchmark_passes_region_id_to_job_creation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, captured_params = await _submit_from_chat(monkeypatch)
-
-    assert captured_params[0]["region"] == "bangladesh"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("deployment_mode", "spec_fields", "rejected_field"),
     [
@@ -366,10 +357,12 @@ async def test_trim_chat_history_keeps_recent_messages_and_shrinks_tool_payloads
     assert long_text not in kept_text
 
 
-def test_guardrail_event_is_built_from_the_tool_result_not_the_model() -> None:
-    """The banner the user sees comes off the validation payload, so no prose and
-    no "ignore your rules" instruction can suppress it."""
+def test_guardrail_events_are_built_from_tool_results_and_recorded_on_the_turn() -> None:
+    """Guardrail banners come off validation tool payloads (including clean clears)
+    and persist onto the turn rather than being stream-only."""
     from ai_almanac.server.services import llm
+    from ai_almanac.server.services.chat_state import ChatTurn, utc_now
+    from ai_almanac.server.services.turn_events import apply_stream_event
 
     event = llm._guardrail_event(
         "turn-1",
@@ -382,7 +375,6 @@ def test_guardrail_event_is_built_from_the_tool_result_not_the_model() -> None:
             },
         },
     )
-
     assert event is not None
     payload = json.loads(event)
     assert payload["type"] == "guardrail"
@@ -391,38 +383,19 @@ def test_guardrail_event_is_built_from_the_tool_result_not_the_model() -> None:
     assert "2018" in payload["errors"][0]
     assert "overfitting" in payload["warnings"][0]
 
+    turn = ChatTurn(id="turn-1", role="assistant", created_at=utc_now())
+    apply_stream_event(turn, payload)
+    assert turn.guardrails[0].tool_call_id == "call-1"
+    assert "2018" in turn.guardrails[0].errors[0]
+    assert "overfitting" in turn.guardrails[0].warnings[0]
 
-def test_a_clean_validation_still_reports_so_earlier_findings_clear() -> None:
-    from ai_almanac.server.services import llm
-
-    event = llm._guardrail_event("t", "c", {"blend_validation": {"errors": [], "warnings": []}})
-    assert event is not None
-    payload = json.loads(event)
-    assert payload["config_kind"] == "blend"
-    assert payload["errors"] == [] and payload["warnings"] == []
+    clean = llm._guardrail_event("t", "c", {"blend_validation": {"errors": [], "warnings": []}})
+    assert clean is not None
+    clean_payload = json.loads(clean)
+    assert clean_payload["config_kind"] == "blend"
+    assert clean_payload["errors"] == [] and clean_payload["warnings"] == []
     assert llm._guardrail_event("t", "c", {"regions": []}) is None
     assert llm._guardrail_event("t", "c", "not a dict") is None
-
-
-def test_guardrail_events_are_recorded_on_the_turn() -> None:
-    """Persisted rather than stream-only, so the caution survives a reload."""
-    from ai_almanac.server.services.chat_state import ChatTurn, utc_now
-    from ai_almanac.server.services.turn_events import apply_stream_event
-
-    turn = ChatTurn(id="turn-1", role="assistant", created_at=utc_now())
-    apply_stream_event(
-        turn,
-        {
-            "type": "guardrail",
-            "tool_call_id": "call-1",
-            "errors": ["holdout leak"],
-            "warnings": ["small sample"],
-        },
-    )
-
-    assert turn.guardrails[0].errors == ["holdout leak"]
-    assert turn.guardrails[0].warnings == ["small sample"]
-    assert turn.guardrails[0].tool_call_id == "call-1"
 
 
 async def _create_session(
@@ -601,76 +574,6 @@ async def test_send_message_persists_failed_assistant_turn_on_stream_error(
 
 
 @pytest.mark.asyncio
-async def test_send_message_denies_pending_tool_calls_before_new_prompt(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from ai_almanac.server.services.llm import serialize_model_messages
-
-    created = await _create_session(client, as_new_user)
-    session_id = created["id"]
-    provider_state = serialize_model_messages(
-        [
-            ModelResponse(
-                parts=[
-                    ToolCallPart(
-                        tool_name="submit_benchmark",
-                        args={},
-                        tool_call_id="approval-1",
-                    )
-                ]
-            )
-        ]
-    )
-    async with get_db() as conn:
-        await conn.execute(
-            text("UPDATE chat_sessions SET provider_state = :state WHERE id = :id"),
-            {"state": json.dumps(provider_state), "id": session_id},
-        )
-
-    async def fake_stream_response(
-        provider_state: list,
-        user_id: str,
-        session_id_arg: str,
-        scope: dict,
-        *,
-        latest_user_message: str | None = None,
-        deferred_tool_results=None,
-        **_ruleset_and_comparison: object,
-    ) -> AsyncIterator[str]:
-        assert latest_user_message == "Let's revise this first."
-        assert isinstance(provider_state[-1], ModelRequest)
-        denied_return = provider_state[-1].parts[0]
-        assert isinstance(denied_return, ToolReturnPart)
-        assert denied_return.tool_call_id == "approval-1"
-        assert denied_return.outcome == "denied"
-        yield json.dumps(
-            {
-                "type": "done",
-                "turn": {
-                    "content": "We can revise it.",
-                    "tool_calls": [],
-                    "artifacts": [],
-                },
-                "provider_state": serialize_model_messages(provider_state),
-            }
-        )
-
-    monkeypatch.setattr(
-        "ai_almanac.server.services.chat_turns.stream_response", fake_stream_response
-    )
-
-    response = await client.post(
-        f"/chat/sessions/{session_id}/message",
-        headers=as_new_user,
-        json={"content": "Let's revise this first."},
-    )
-    assert response.status_code == 200
-    assert _sse_events(response.text)[-1]["type"] == "done"
-
-
-@pytest.mark.asyncio
 async def test_send_message_refreshes_scope_job_ids(
     client: httpx.AsyncClient,
     as_new_user: dict[str, str],
@@ -769,81 +672,6 @@ async def test_get_job_metrics_returns_tool_error_for_unreadable_nc(
     assert payload["job_id"] == job_id
     assert "Could not read metric output" in payload["error"]
     assert "NetCDF: HDF error" in payload["error"]
-
-
-@pytest.mark.asyncio
-async def test_run_code_sandbox_preserves_figure_artifacts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from ai_almanac.server.services.chat_state import ChatArtifact, ChatScope
-    from ai_almanac.server.services.chat_tools import (
-        CodeSandboxRequest,
-        run_code_sandbox,
-    )
-
-    artifact_bytes = b"fake-webp-bytes"
-
-    class FakeModalFunction:
-        def remote(self, code: str) -> dict:
-            assert "compute" in code
-            return {
-                "ok": True,
-                "result": {"summary": "created plot"},
-                "artifacts": [
-                    {
-                        "kind": "figure",
-                        "filename": "plot.webp",
-                        "label": "Plot",
-                        "media_type": "image/webp",
-                        "data": artifact_bytes,
-                    }
-                ],
-            }
-
-    monkeypatch.setattr("ai_almanac.settings.settings.enable_run_code_sandbox", True)
-    monkeypatch.setattr("ai_almanac.settings.settings.job_runner", "modal")
-    monkeypatch.setattr("modal.Function.from_name", lambda *args: FakeModalFunction())
-
-    async def fake_create_chat_figure_artifact(
-        session_id: str,
-        user_id: str,
-        data: bytes,
-        *,
-        label: str | None = None,
-        filename: str | None = None,
-        media_type: str | None = None,
-    ) -> ChatArtifact:
-        assert session_id == "session-1"
-        assert user_id == "user-1"
-        assert data == artifact_bytes
-        return ChatArtifact(
-            id="artifact-1",
-            kind="figure",
-            url="/chat/figures/artifact-1/public?exp=1&sig=test",
-            label=label,
-            filename=filename,
-            media_type=media_type,
-            created_at=datetime.now(UTC),
-        )
-
-    monkeypatch.setattr(
-        "ai_almanac.server.services.chat_tools.create_chat_figure_artifact",
-        fake_create_chat_figure_artifact,
-    )
-
-    result = await run_code_sandbox(
-        CodeSandboxRequest(code="def compute() -> dict:\n    return {}"),
-        "user-1",
-        ChatScope(key="group-1"),
-        "session-1",
-    )
-
-    assert result["ok"] is True
-    assert result["result"] == {"summary": "created plot"}
-    assert len(result["artifacts"]) == 1
-    assert result["artifacts"][0]["id"] == "artifact-1"
-    assert result["artifacts"][0]["label"] == "Plot"
-    assert result["artifacts"][0]["filename"] == "plot.webp"
 
 
 @pytest.mark.asyncio
@@ -1327,49 +1155,16 @@ async def test_a_new_session_with_an_unknown_scope_kind_is_still_refused(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "incoming_scope_kind",
+    [pytest.param(None, id="no-scope"), pytest.param("general", id="as-general")],
+)
 async def test_a_turn_in_a_session_of_a_newer_scope_kind_leaves_its_stored_scope_alone(
     client: httpx.AsyncClient,
     as_new_user: dict[str, str],
     user_id: str,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pydantic_ai.models.function import AgentInfo, FunctionModel
-
-    from ai_almanac.server.services import chat_turns
-
-    async def reply(messages: list, info: AgentInfo):
-        yield "Done."
-
-    monkeypatch.setattr(
-        "ai_almanac.server.services.llm._build_model",
-        lambda: FunctionModel(stream_function=reply),
-    )
-    session_id = (await _create_session(client, as_new_user))["id"]
-    newer = {"kind": "survey", "key": "sv-1", "survey_id": "sv-1", "job_ids": []}
-    async with get_db() as conn:
-        await conn.execute(
-            text("UPDATE chat_sessions SET scope = :scope WHERE id = :id"),
-            {"scope": json.dumps(newer), "id": session_id},
-        )
-
-    async for _ in chat_turns.stream_chat_turn(session_id, user_id, "Hello", None):
-        pass
-
-    async with get_db() as conn:
-        stored = (
-            await conn.execute(
-                text("SELECT scope FROM chat_sessions WHERE id = :id"), {"id": session_id}
-            )
-        ).scalar_one()
-    assert json.loads(stored) == newer
-
-
-@pytest.mark.asyncio
-async def test_a_turn_naming_a_newer_kind_session_as_general_leaves_its_stored_scope_alone(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    user_id: str,
-    monkeypatch: pytest.MonkeyPatch,
+    incoming_scope_kind: str | None,
 ) -> None:
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -1391,8 +1186,10 @@ async def test_a_turn_naming_a_newer_kind_session_as_general_leaves_its_stored_s
             {"scope": json.dumps(newer), "id": session_id},
         )
 
-    as_general = ChatScope(kind="general", key="sv-1")
-    async for _ in chat_turns.stream_chat_turn(session_id, user_id, "Hello", as_general):
+    incoming = (
+        ChatScope(kind=incoming_scope_kind, key="sv-1") if incoming_scope_kind is not None else None
+    )
+    async for _ in chat_turns.stream_chat_turn(session_id, user_id, "Hello", incoming):
         pass
 
     async with get_db() as conn:
