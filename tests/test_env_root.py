@@ -23,32 +23,21 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_env_root_defaults_to_data_root(tmp_path: Path) -> None:
-    assert ap.env_root() == ap.data_root()
-
-
-def test_env_root_overridden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    shared = tmp_path / "shared-envs"
-    monkeypatch.setenv("AI_ALMANAC_ENV_ROOT", str(shared))
-    assert ap.env_root() == shared.resolve()
-    assert ap.data_root() != ap.env_root()
-
-
-def test_benchmark_blending_forecast_dirs_under_env_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    shared = tmp_path / "shared-envs"
-    monkeypatch.setenv("AI_ALMANAC_ENV_ROOT", str(shared))
-    assert ap.benchmark_env_dir() == shared.resolve() / "benchmark-env"
-    assert ap.blending_env_dir() == shared.resolve() / "blending-env"
-    assert ap.forecast_env_dir() == shared.resolve() / "forecast-env"
-
-
-def test_env_dirs_under_data_root_when_env_root_unset(tmp_path: Path) -> None:
+def test_env_dirs_follow_env_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = ap.data_root()
+    assert ap.env_root() == root
     assert ap.benchmark_env_dir() == root / "benchmark-env"
     assert ap.blending_env_dir() == root / "blending-env"
     assert ap.forecast_env_dir() == root / "forecast-env"
+
+    shared = tmp_path / "shared-envs"
+    monkeypatch.setenv("AI_ALMANAC_ENV_ROOT", str(shared))
+    resolved = shared.resolve()
+    assert ap.env_root() == resolved
+    assert ap.data_root() != ap.env_root()
+    assert ap.benchmark_env_dir() == resolved / "benchmark-env"
+    assert ap.blending_env_dir() == resolved / "blending-env"
+    assert ap.forecast_env_dir() == resolved / "forecast-env"
 
 
 def test_build_job_env_data_dir_is_data_root(

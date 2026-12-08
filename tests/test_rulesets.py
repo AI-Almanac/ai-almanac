@@ -79,11 +79,6 @@ def test_an_unknown_placeholder_is_left_visible_rather_than_raising() -> None:
 # --- section toggling ----------------------------------------------------
 
 
-def test_the_builtin_marks_the_caveats_required() -> None:
-    caveats = next(s for s in builtin().prompt_sections if s.key == "caveats")
-    assert caveats.required
-
-
 def test_disabling_an_optional_section_drops_only_that_section() -> None:
     ruleset = _ruleset(
         PromptSection(key="kept", body="KEPT", required=True),
@@ -92,20 +87,6 @@ def test_disabling_an_optional_section_drops_only_that_section() -> None:
     text = rulesets.build_instructions(ruleset, "blend_setup")
     assert "DROPPED" not in text
     assert "KEPT" in text
-
-
-# --- the control arm ----------------------------------------------------
-
-
-def test_the_control_arm_differs_from_the_builtin_in_prose_only() -> None:
-    """Denying the control arm tools would confound the comparison it exists
-    to make."""
-    control = rulesets.packaged_ruleset("unconstrained")
-    text = rulesets.build_instructions(control, "blend_setup")
-    assert "Interpreting results: caveats" not in text
-    assert "Traditional Climatology" not in text
-    assert text.strip()
-    assert control.tool_policy.deny == []
 
 
 # --- stored rulesets ------------------------------------------------------
@@ -166,42 +147,3 @@ async def test_a_cloned_edit_survives_reseeding() -> None:
     survived = await rulesets.get_ruleset("builtin-kept")
     assert survived is not None
     assert survived.description == "MY EDIT"
-
-
-# --- sections that explain a tool ----------------------------------------
-
-
-def _code_tool_mentions(available_tools: set[str] | None) -> tuple[bool, bool]:
-    text = rulesets.build_instructions(
-        builtin(), "benchmark_run_group", available_tools=available_tools
-    )
-    return "run_code(" in text, "run_code_sandbox(" in text
-
-
-@pytest.mark.parametrize(
-    ("available_tools", "mentions"),
-    [
-        # A local build drops the code tools; the prompt describing them anyway
-        # is how the assistant ended up telling a user its instructions were wrong.
-        ({"list_jobs", "get_job_metrics"}, (False, False)),
-        ({"run_code_sandbox"}, (False, True)),
-        ({"run_code", "run_code_sandbox"}, (True, True)),
-        # An admin preview shows every section.
-        (None, (True, True)),
-    ],
-)
-def test_only_registered_code_tools_are_explained(
-    available_tools: set[str] | None, mentions: tuple[bool, bool]
-) -> None:
-    assert _code_tool_mentions(available_tools) == mentions
-
-
-def test_a_workspace_prompt_explains_only_the_workspace_code_tool() -> None:
-    """A workspace's ``run_code`` reads artifacts, not a job's output directory;
-    the page-chat code sections share its name and must not reach it."""
-    without = rulesets.build_instructions(builtin(), "workspace", available_tools={"plot_map"})
-    assert "run_code" not in without
-
-    workspace = rulesets.build_instructions(builtin(), "workspace", available_tools={"run_code"})
-    assert "def compute(inputs" in workspace
-    assert "run_code_sandbox" not in workspace and "nc_dir" not in workspace

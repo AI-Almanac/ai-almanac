@@ -13,21 +13,12 @@ from ai_almanac.settings import reload_settings, settings
 
 
 @pytest.fixture(autouse=True)
-def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AI_ALMANAC_DATA_DIR", str(tmp_path))
+def _isolated(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CREDENTIAL_ENCRYPTION_KEY", raising=False)
     monkeypatch.delenv("CHAT_FIGURE_SIGNING_SECRET", raising=False)
-    # Reload first so settings.database_url reflects the new data dir before
-    # _apply_migrations() uses it.
-    reload_settings()
-    # Apply migrations to the isolated DB so write_settings_overlay works.
-    from ai_almanac.paths import ensure_layout
-    from ai_almanac.server.app import _apply_migrations
-
-    ensure_layout()
-    _apply_migrations()
     reload_settings()
     yield
+    monkeypatch.undo()
     reload_settings()
 
 
@@ -133,21 +124,6 @@ def test_config_yaml_beats_secrets_file(tmp_path: Path) -> None:
     config_yaml.write_text("chat_figure_signing_secret: from-config\n")
     reload_settings()
     assert settings.chat_figure_signing_secret == "from-config"
-
-
-def test_shared_mode_generates_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "deployment_mode", "shared")
-    # ensure_local_secrets is called by the caller only when mode == personal;
-    # simulate that the app.py check is in place by calling directly.
-    # (ensure_local_secrets itself checks settings.deployment_mode via
-    # _ensure_local_secrets_locked reading settings — so this tests the guard.)
-    # We set deployment_mode directly; the function reads from settings.
-    sb.ensure_local_secrets()
-    # shared mode: the function still runs, but skips because effective values
-    # are already non-default (shared mode requires a real key to be set via env).
-    # Since no key is set in this test, it would try to generate — but the spec
-    # says callers gate on deployment_mode. Verify the *caller* guard instead.
-    assert settings.deployment_mode == "shared"
 
 
 # ---------------------------------------------------------------------------

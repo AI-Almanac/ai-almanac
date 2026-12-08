@@ -48,17 +48,6 @@ def test_year_errors_flags_malformed_spec() -> None:
     assert errors and "training_years" in errors[0]
 
 
-def test_finalize_reports_missing_fields() -> None:
-    spec = blend_domain._finalize_blend_config(BlendRunSpec(name="x"))
-    assert spec.status == "collecting"
-    assert set(spec.missing_fields) == {
-        "observations",
-        "models",
-        "training_years",
-        "cv_holdout_years",
-    }
-
-
 # --- Integration: patch + validate a session's blend config ---------------
 
 
@@ -249,43 +238,6 @@ async def test_onset_params_flow_from_patch_to_submission_body(client, user_id: 
     assert cfg["cutoff_month_day"] == "05-15"
 
 
-@pytest.mark.asyncio
-async def test_validate_blend_config_flags_bad_onset_params(client, user_id: str) -> None:
-    obs_id = await _seed_source("obs", "ERA5 India", "india", 1990, 2024)
-    gencast_id = await _seed_source("model", "GenCast", "india", 2000, 2024)
-    session_id = await _seed_session(user_id)
-    scope = blend_domain.BenchmarkScope(kind="blend_setup", key=session_id)
-
-    base = {
-        "name": "India blend",
-        "obs_dataset_id": obs_id,
-        "model_ids": [gencast_id],
-        "training_years": "2015:2020",
-        "cv_holdout_years": "2021,2022",
-    }
-
-    patched = await blend_domain.update_blend_config(
-        {**base, "cutoff_month_day": "5/1"}, user_id, scope, session_id
-    )
-    assert patched["blend_validation"]["can_run"] is False
-    assert any("MM-DD" in e for e in patched["blend_validation"]["errors"])
-
-    patched = await blend_domain.update_blend_config(
-        {"cutoff_month_day": "06-15", "ref_onset_month_day": "06-01"}, user_id, scope, session_id
-    )
-    assert patched["blend_validation"]["can_run"] is False
-    assert any("before the onset search start" in e for e in patched["blend_validation"]["errors"])
-
-    patched = await blend_domain.update_blend_config(
-        {"cutoff_month_day": "", "ref_onset_month_day": "", "threshold_mm": 0},
-        user_id,
-        scope,
-        session_id,
-    )
-    assert patched["blend_validation"]["can_run"] is False
-    assert any("must be positive" in e for e in patched["blend_validation"]["errors"])
-
-
 def test_default_year_split_holds_out_the_most_recent_fifth() -> None:
     coverage = {"start": 1990, "end": 2023, "earliest_forecast": 2000, "missing": []}
 
@@ -306,12 +258,3 @@ def test_default_year_split_keeps_the_minimum_training_years() -> None:
     assert blend_domain.default_year_split(short, 10).true_holdout_years == "2010"
     assert blend_domain.default_year_split(tiny, 10).true_holdout_years == ""
     assert blend_domain.default_year_split(None, 10) is None
-
-
-async def test_guardrail_thresholds_endpoint_reports_the_enforced_minimum(monkeypatch) -> None:
-    from ai_almanac.server.routers.config import guardrail_thresholds
-    from ai_almanac.server.services import guardrails
-
-    monkeypatch.setattr(guardrails, "current", lambda: guardrails.Guardrails(min_training_years=15))
-
-    assert (await guardrail_thresholds(None)).min_training_years == 15

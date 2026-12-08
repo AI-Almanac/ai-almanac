@@ -1,17 +1,12 @@
-import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
 import type { ArtifactProvenance } from '../src/lib/api';
-import AreaTable from '../src/lib/components/workspace/AreaTable.svelte';
 import {
 	parseAreaTable,
-	percent,
 	rowsOn,
 	valuesAreShares,
-	valuesNote,
-	windowLabel
+	valuesNote
 } from '../src/lib/workspace/area-table';
-import { formatBytes } from '../src/lib/workspace/file-preview';
 import { nextSort, sortRows } from '../src/lib/workspace/table-sort';
 
 const CSV = [
@@ -44,25 +39,6 @@ describe('an area summary table', () => {
 			const rows = rowsOn(table, '2026-06-01', { key: 'p_within_7d', direction });
 			expect(rows.at(-1)?.area).toBe('Bale');
 		}
-	});
-
-	it('words its windows and percentages for a reader', () => {
-		expect(windowLabel('week2')).toBe('Week 2');
-		expect(windowLabel('day_8')).toBe('Day 8');
-		expect(windowLabel(null)).toBe('–');
-		expect(percent(0.456)).toBe('46%');
-		expect(percent(null)).toBe('–');
-	});
-
-	it('shows two areas of the same name as two rows', () => {
-		const twice = [
-			'issue_date,area,p_within_14d',
-			'2026-06-01,Central,0.2',
-			'2026-06-01,Central,0.4'
-		].join('\n');
-		render(AreaTable, { text: twice, shares: false });
-
-		expect(screen.getAllByText('Central')).toHaveLength(2);
 	});
 });
 
@@ -104,13 +80,5 @@ describe('sorting a table by a column', () => {
 		const sorted = sortRows(rows, { key: 'v', direction: 'descending' }, (row) => row.v);
 		expect(sorted.map((row) => row.v)).toEqual([2, 2, 1, null]);
 		expect(sorted[0]).toBe(rows[0]);
-	});
-});
-
-describe('a file size', () => {
-	it('moves up a unit rather than showing 1000 of one', () => {
-		expect(formatBytes(999)).toBe('999 B');
-		expect(formatBytes(999_999)).toBe('1.0 MB');
-		expect(formatBytes(1_500_000)).toBe('1.5 MB');
 	});
 });

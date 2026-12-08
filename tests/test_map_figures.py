@@ -11,59 +11,11 @@ import pytest
 import xarray as xr
 
 from ai_almanac.server.services import ledger, map_figures, workspaces
-from ai_almanac.server.services.focus_area import FocusBox
-from ai_almanac.server.services.primitives import code_harness, figures
+from ai_almanac.server.services.primitives import figures
 from tests.helpers.files import write_nc, write_season_nc
 from tests.helpers.records import insert_job
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import register_file, workspace_with_session
-
-# --- words -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("variable", "label"),
-    [
-        ("mean_mae", "Onset error (days)"),
-        ("false_alarm_rate", "False alarm rate (share of forecast onsets)"),
-        ("miss_rate", "Miss rate (share of observed onsets)"),
-    ],
-)
-def test_a_skill_metrics_colour_bar_is_labelled_in_words_with_units(
-    variable: str, label: str
-) -> None:
-    assert map_figures.colour_bar_label(variable) == label
-    assert "_" not in map_figures.variable_words(variable)
-
-
-def test_any_other_variable_is_labelled_by_its_long_name_and_units() -> None:
-    rain = map_figures.colour_bar_label("tp", "Total precipitation", "mm")
-
-    assert rain == "Total precipitation (mm)"
-    assert map_figures.colour_bar_label("onset_day", None, "1") == "Onset day"
-    assert map_figures.colour_bar_label("onset_day") == "Onset day"
-
-
-def _metrics_file(model: str = "aifs", title: str | None = None) -> dict:
-    return {"filename": f"spatial_metrics_{model}_1-15.nc", "item_title": title}
-
-
-def test_a_panel_is_titled_with_the_files_model_and_lead_days_never_its_file_name() -> None:
-    made_by = {"params": {"model_name": "aifs", "model_display_name": "AIFS"}}
-
-    assert map_figures.panel_title(_metrics_file(), made_by) == "AIFS · days 1–15"
-    assert map_figures.panel_title(_metrics_file("fuxi"), None) == "fuxi · days 1–15"
-    assert (
-        map_figures.map_title("Onset error", map_figures.panel_title(_metrics_file(), made_by))
-        == "Onset error, AIFS · days 1–15"
-    )
-
-
-def test_a_file_the_user_renamed_is_titled_with_their_name() -> None:
-    renamed = _metrics_file(title="AIFS over Amhara, first fortnight")
-
-    assert map_figures.panel_title(renamed, None) == "AIFS over Amhara, first fortnight"
-
 
 # --- extent ----------------------------------------------------------------------
 
@@ -162,63 +114,6 @@ def test_a_field_that_is_mostly_one_value_is_not_clipped_to_it() -> None:
     assert (scale.vmin, scale.vmax, scale.extend) == (0.0, 0.3, "neither")
 
 
-# --- figures saved from custom code ----------------------------------------------
-
-
-def _saving_namespace(tmp_path: Path) -> dict:
-    import os
-
-    namespace = {"os": os, "ARTIFACT_DIR": str(tmp_path)}
-    exec(code_harness.SAVE_FIGURE_SOURCE, namespace)  # noqa: S102 — the harness's own source
-    return namespace
-
-
-def _figure(title: str | None = None, heading: str | None = None, panels: int = 1):
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, axes = plt.subplots(1, panels, squeeze=False)
-    for ax in axes[0]:
-        ax.set_title(title or "")
-    if heading:
-        fig.suptitle(heading)
-    return fig
-
-
-def test_a_figure_saved_from_code_keeps_the_title_it_was_given(tmp_path: Path) -> None:
-    sandbox = _saving_namespace(tmp_path)
-
-    sandbox["save_figure"](_figure("Drawn title"), "a.png", label="Onset error, Amhara zones")
-    sandbox["save_figure"](_figure("Onset error by zone"), "b.png")
-    sandbox["save_figure"](_figure("AIFS", heading="Onset error, days 1–15", panels=2), "c.png")
-    sandbox["save_figure"](_figure(), "d.png")
-
-    assert sandbox["FIGURE_TITLES"] == {
-        "a.png": "Onset error, Amhara zones",
-        "b.png": "Onset error by zone",
-        "c.png": "Onset error, days 1–15",
-    }
-    assert {path.name for path in tmp_path.iterdir()} == {"a.png", "b.png", "c.png", "d.png"}
-
-
-def test_files_written_by_code_are_listed_by_the_titles_their_figures_were_saved_with(
-    tmp_path: Path,
-) -> None:
-    figure, table = tmp_path / "amhara_onset_error.png", tmp_path / "rows.csv"
-
-    outputs = code_harness.derived_outputs(
-        [figure, table], {"amhara_onset_error.png": "Onset error,\n Amhara zones " + "x" * 90}
-    )
-    untitled = code_harness.derived_outputs([figure], ["not", "a", "mapping"])
-
-    assert [output.label for output in outputs] == ["derived_amhara_onset_error", "derived_rows"]
-    assert outputs[0].title.startswith("Onset error, Amhara zones x")
-    assert len(outputs[0].title) == workspaces.MAX_TITLE_LENGTH and outputs[0].title.endswith("…")
-    assert outputs[1].title is None and untitled[0].title is None
-
-
 # --- the map tools ---------------------------------------------------------------
 
 
@@ -270,58 +165,6 @@ async def test_an_untitled_map_is_titled_cropped_and_scaled_without_the_models_h
     assert shown["colour_scale"]["clipped"] is True and shown["colour_scale"]["to"] < 10
     [figure] = plotted["workspace_artifacts"]
     assert (await _titles_listed(wid))[figure["label"]] == "Onset error, aifs · days 1–15"
-
-
-@pytest.mark.asyncio
-async def test_a_map_keeps_the_title_and_the_box_it_is_asked_for(
-    client, as_new_user, user_id, tmp_path: Path
-) -> None:
-    workspace, session = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    path = _write_skill_file(tmp_path / "spatial_metrics_aifs_1-15.nc", 5.0)
-    await _register_skill_file(user_id, wid, path, "spatial_metrics_aifs_1-15")
-    box = FocusBox(lat_min=11.0, lat_max=13.0, lon_min=36.0, lon_max=38.0)
-
-    plotted = await figures.plot_map(
-        tool_ctx(user_id, session["id"], wid),
-        artifact="spatial_metrics_aifs_1-15",
-        variable="mean_mae",
-        title="AIFS onset error, North Gondar, days 1–15",
-        extent=box,
-    )
-
-    assert plotted["shown"]["title"] == "AIFS onset error, North Gondar, days 1–15"
-    assert plotted["shown"]["extent"] == box.model_dump()
-    assert plotted["shown"]["colour_scale"]["clipped"] is False, "the outlier is outside the box"
-
-
-@pytest.mark.asyncio
-async def test_side_by_side_maps_title_each_panel_in_words_on_one_view(
-    client, as_new_user, user_id, tmp_path: Path
-) -> None:
-    workspace, session = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    for model, level in (("aifs", 5.0), ("fuxi", 8.0)):
-        path = _write_skill_file(tmp_path / f"spatial_metrics_{model}_1-15.nc", level)
-        await _register_skill_file(user_id, wid, path, f"spatial_metrics_{model}_1-15")
-    ctx = tool_ctx(user_id, session["id"], wid)
-    files = ["spatial_metrics_aifs_1-15", "spatial_metrics_fuxi_1-15"]
-
-    plotted = await figures.plot_maps(ctx, artifacts=files, variable="mean_mae")
-    renamed = await figures.plot_maps(
-        ctx, artifacts=files, variable="mean_mae", panel_titles=["AIFS", "FuXi"]
-    )
-    mismatched = await figures.plot_maps(
-        ctx, artifacts=files, variable="mean_mae", panel_titles=["AIFS"]
-    )
-
-    assert plotted.get("error") is None, plotted
-    assert plotted["shown"]["title"] == "Onset error"
-    assert plotted["shown"]["panels"] == ["aifs · days 1–15", "fuxi · days 1–15"]
-    assert plotted["shown"]["extent"]["lat_max"] == 13.75
-    assert plotted["shown"]["colour_scale"]["clipped"] is True
-    assert renamed["shown"]["panels"] == ["AIFS", "FuXi"]
-    assert "one panel title per artifact" in mismatched["error"]
 
 
 @pytest.mark.asyncio

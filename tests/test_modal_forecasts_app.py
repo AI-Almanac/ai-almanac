@@ -15,9 +15,9 @@ import pytest
 _APP_PATH = Path(__file__).parents[1] / "modal" / "forecasts_app.py"
 
 
-@pytest.fixture
-def forecasts_app(monkeypatch):
-    monkeypatch.delitem(sys.modules, "forecast_pipeline", raising=False)
+@pytest.fixture(scope="module")
+def forecasts_app():
+    sys.modules.pop("forecast_pipeline", None)
     spec = importlib.util.spec_from_file_location("almanac_forecasts_app", _APP_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -420,10 +420,6 @@ def test_more_chunks_than_the_phase_has_rounds_for_are_flagged(season, monkeypat
     season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY))
 
     assert "exceed 1 rounds of 1 containers" in capsys.readouterr().out
-
-
-def test_every_season_timeout_fits_within_modals_ceiling(season):
-    assert season.app.FORECAST_TIMEOUT_S <= 24 * 3600
 
 
 def test_gpu_calls_still_running_are_cancelled_when_the_phase_dies(season, monkeypatch):

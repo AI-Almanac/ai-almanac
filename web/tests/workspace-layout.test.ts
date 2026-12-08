@@ -5,6 +5,15 @@ import type { Product } from '../src/lib/workspace/products';
 import { groupByRun } from '../src/lib/workspace/runs';
 import { checkArrivals, targetView } from '../src/lib/workspace/stage-follow';
 import { WorkspaceLayout } from '../src/lib/workspace/workspace-layout.svelte';
+import {
+	assistantForm,
+	assistantLimits,
+	defaultZones,
+	isUnreadReply,
+	restoreZones,
+	storedOpen,
+	zoneWidths
+} from '../src/lib/workspace/zones';
 
 describe('the workspace layout', () => {
 	beforeEach(() => localStorage.clear());
@@ -77,5 +86,42 @@ describe('where the stage goes on its own', () => {
 			runKey: 'run-1'
 		});
 		expect(targetView({ kind: 'artifact', ref: 'missing' }, runs, files)).toBeNull();
+	});
+});
+
+describe('workspace zones', () => {
+	const unchosen = { products: null, assistant: null };
+	const open = { productsOpen: true, assistantOpen: true };
+
+	it('opens products by default only on wide screens and falls back when stored state is invalid', () => {
+		expect(defaultZones(1280)).toEqual({ productsOpen: true, assistantOpen: true });
+		expect(defaultZones(1279)).toEqual({ productsOpen: false, assistantOpen: true });
+		expect(restoreZones({ products: null, assistant: 'sideways' }, 1600)).toEqual(
+			defaultZones(1600)
+		);
+		expect(restoreZones({ products: null, assistant: storedOpen(false) }, 900)).toEqual({
+			productsOpen: false,
+			assistantOpen: false
+		});
+	});
+
+	it('respects dragged widths and widens the assistant floor while comparing answers', () => {
+		expect(zoneWidths(open, unchosen, false)).toEqual({ products: '13.5rem', assistant: '22rem' });
+		expect(zoneWidths(open, { products: 300, assistant: 400 }, false)).toEqual({
+			products: '300px',
+			assistant: '400px'
+		});
+		expect(zoneWidths(open, { products: null, assistant: 400 }, true).assistant).toBe('640px');
+		expect(zoneWidths(open, unchosen, true).assistant).toBe('40rem');
+		expect(assistantLimits(false).min).toBe(320);
+		expect(assistantLimits(true).min).toBe(640);
+	});
+
+	it('switches the assistant to a sheet at 1050px and ignores initial transcript load for unread', () => {
+		expect(assistantForm(1000)).toBe('sheet');
+		expect(assistantForm(1050)).toBe('sheet');
+		expect(assistantForm(1051)).toBe('column');
+		expect(isUnreadReply(0, 4, false)).toBe(false);
+		expect(isUnreadReply(2, 3, true)).toBe(false);
 	});
 });

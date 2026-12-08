@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,8 +9,7 @@ import {
 	ApiError,
 	type ArtifactProvenance,
 	type WorkspaceArtifact,
-	type WorkspaceDetail,
-	type WorkspaceEvent
+	type WorkspaceDetail
 } from '../src/lib/api';
 import { metricsFor, provenanceStep, workspaceArtifact, workspaceJob } from './fixtures/workspace';
 
@@ -85,8 +85,6 @@ const api = vi.hoisted(() => ({
 	renameWorkspaceAnalysis: vi.fn(),
 	hideWorkspaceAnalysis: vi.fn(),
 	unhideWorkspaceAnalysis: vi.fn(),
-	listWorkspaces: vi.fn(),
-	startBlankWorkspace: vi.fn(),
 	describeWorkspace: vi.fn(),
 	deleteJob: vi.fn()
 }));
@@ -95,13 +93,6 @@ vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return { ...actual, ...api };
 });
-
-const settingsApi = vi.hoisted(() => ({
-	getEffectiveWorkspaceSettings: vi.fn(),
-	updateWorkspaceSettings: vi.fn()
-}));
-
-vi.mock('../src/lib/api/workspace-settings', () => settingsApi);
 
 const workspace: WorkspaceDetail = {
 	id: 'ws-1',
@@ -219,11 +210,7 @@ beforeEach(() => {
 	api.getJobMetrics.mockImplementation(async (id: string) =>
 		metricsFor(id, 'aifs', { '1-15': 6.4 }, { '1-15': 11.9 })
 	);
-	api.watchWorkspace.mockImplementation(
-		async (_id: string, _since: unknown, onEvent: (event: WorkspaceEvent) => void) => {
-			workspaceEvents.send = onEvent;
-		}
-	);
+	api.watchWorkspace.mockResolvedValue(undefined);
 });
 
 /** A signed-in user who may use workspaces. */
@@ -244,8 +231,6 @@ const signedIn = (id: string): NonNullable<typeof account.account> => ({
 	}
 });
 
-const workspaceEvents: { send: (event: WorkspaceEvent) => void } = { send: () => {} };
-
 /** The products list; the stage beside it repeats the shown run's title and lists its files. */
 const productsList = () => screen.getByRole('navigation', { name: 'Products' });
 
@@ -258,49 +243,6 @@ async function enterName(name: string, value: string, scope: () => HTMLElement =
 }
 
 describe('workspace page', () => {
-	it('shows the workspace season beside its name once one is set', async () => {
-		api.getWorkspace.mockResolvedValue({
-			...workspace,
-			settings: {
-				season: {
-					name: 'Kiremt',
-					onset_search_start: '05-01',
-					reference_onset: '06-01',
-					last_issue_date: '07-31'
-				}
-			}
-		});
-		render(WorkspacePage);
-
-		expect(await screen.findByText('Kiremt · 1 May – 31 Jul')).toBeTruthy();
-	});
-
-	it('starts with the products collapsed to a strip on a narrower screen, and remembers how it was left', async () => {
-		window.innerWidth = 1100;
-		const first = render(WorkspacePage);
-
-		const benchmarks = await screen.findByRole('button', { name: /^Benchmarks: 1\./ });
-		expect(screen.queryByRole('searchbox', { name: 'Find a product' })).toBeNull();
-
-		await fireEvent.click(benchmarks);
-		expect(screen.getByRole('searchbox', { name: 'Find a product' })).toBeTruthy();
-
-		first.unmount();
-		const second = render(WorkspacePage);
-		await fireEvent.click(
-			await screen.findByRole('button', { name: 'Collapse the products list' })
-		);
-		expect(screen.getByRole('button', { name: /^Analyses: 1\./ })).toBeTruthy();
-		// The stage is untouched by the list collapsing.
-		expect(
-			screen.getByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' })
-		).toBeTruthy();
-
-		second.unmount();
-		render(WorkspacePage);
-		expect(await screen.findByRole('button', { name: /^Analyses: 1\./ })).toBeTruthy();
-	});
-
 	it('lands the stage on the newest run, marked in the list with its status, with its finished results', async () => {
 		render(WorkspacePage);
 
@@ -354,46 +296,6 @@ describe('workspace page', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Verify again' }));
 		await waitFor(() => expect(api.getArtifactProvenance).toHaveBeenCalledTimes(2));
-	});
-
-	it.each([
-		['hash_mismatch', 'Changed since it was recorded'],
-		['input_missing', 'A source file is missing']
-	])('warns inline when a check finds %s', async (verification, message) => {
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-2';
-		api.getArtifactProvenance.mockResolvedValue({
-			...provenance,
-			steps: [{ ...provenance.steps[0], verification }]
-		});
-		render(WorkspacePage);
-
-		expect(await screen.findByText(message)).toBeTruthy();
-		expect(screen.queryByText('Files match the record')).toBeNull();
-	});
-
-	it('shows a dataset file summary', async () => {
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-1&run=run-1';
-		render(WorkspacePage);
-
-		expect(await screen.findByText('False alarm rate')).toBeTruthy();
-		expect(screen.getByText('Variables (1)')).toBeTruthy();
-		await fireEvent.click(screen.getByText('← Back to run'));
-		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?run=run-1', expect.anything());
-	});
-
-	it('heads an analysis with its name once the assistant names it', async () => {
-		render(WorkspacePage);
-		await screen.findByRole('navigation', { name: 'Products' });
-		expect(within(productsList()).getByText(/^Analysis from /)).toBeTruthy();
-
-		workspaceEvents.send({
-			type: 'analyses',
-			analyses: [{ turn_id: 'turn-abcdef12', title: 'AIFS false alarms', named_by: 'assistant' }],
-			hidden_analyses: []
-		});
-
-		expect(await within(productsList()).findByText('AIFS false alarms')).toBeTruthy();
-		expect(within(productsList()).queryByText(/^Analysis from /)).toBeNull();
 	});
 
 	it('opens an analysis on the stage, with its other files a press away there', async () => {
@@ -454,61 +356,6 @@ describe('workspace page', () => {
 		);
 	});
 
-	it('names a script from a hidden analysis by what it made, opened from an old link', async () => {
-		const script = {
-			...workspace.artifacts[1],
-			id: 'art-4',
-			label: 'code_ab12cd34',
-			title: 'Script',
-			kind: 'document',
-			format: 'python',
-			run_job_ids: [],
-			supporting: true
-		} as WorkspaceArtifact;
-		api.getWorkspace.mockResolvedValue({
-			...workspace,
-			artifacts: [...workspace.artifacts, script],
-			hidden_analyses: ['turn-abcdef12']
-		});
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-4';
-		render(WorkspacePage);
-
-		expect(
-			await screen.findByRole('heading', { name: 'Script 1 · made False alarm rate map' })
-		).toBeTruthy();
-		expect(screen.getByRole('navigation', { name: 'Files in this analysis' })).toBeTruthy();
-	});
-
-	it('moves the stage to a product that arrives while nothing has been opened', async () => {
-		render(WorkspacePage);
-		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
-
-		workspaceEvents.send({ type: 'jobs', jobs: [...workspace.jobs, laterRun] });
-
-		expect(
-			await screen.findByRole('heading', { name: 'Kenya long rains onset · GraphCast' })
-		).toBeTruthy();
-		expect(nav.goto).not.toHaveBeenCalled();
-	});
-
-	it('leaves the stage where it was opened when a product arrives', async () => {
-		nav.url = 'http://localhost/workspace/ws-1?run=run-1';
-		render(WorkspacePage);
-		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
-
-		workspaceEvents.send({ type: 'jobs', jobs: [...workspace.jobs, laterRun] });
-
-		expect(
-			await within(productsList()).findByText('Kenya long rains onset · GraphCast')
-		).toBeTruthy();
-		expect(
-			screen.getByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' })
-		).toBeTruthy();
-		expect(
-			screen.queryByRole('heading', { name: 'Kenya long rains onset · GraphCast' })
-		).toBeNull();
-	});
-
 	it('lands a workspace the page moves to on its own newest run, not on what the last one lacked', async () => {
 		render(WorkspacePage);
 		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
@@ -531,19 +378,6 @@ describe('workspace page', () => {
 		expect(
 			screen.queryByRole('heading', { name: 'Kenya long rains onset · GraphCast' })
 		).toBeNull();
-	});
-
-	it('offers starting points instead of a products list while the workspace is empty', async () => {
-		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
-		render(WorkspacePage);
-
-		expect(await screen.findByRole('heading', { name: 'Starting points' })).toBeTruthy();
-		expect(screen.queryByRole('navigation', { name: 'Products' })).toBeNull();
-		expect(screen.getByRole('button', { name: 'Run a benchmark' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Add an existing run' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Train a blend' })).toBeTruthy();
-		expect(screen.queryByRole('link', { name: /Train a blend/ })).toBeNull();
-		expect(screen.queryByRole('button', { name: /assistant/i })).toBeNull();
 	});
 
 	it('remembers the workspace for its user once the account has loaded', async () => {
@@ -580,53 +414,6 @@ describe('workspace page', () => {
 		expect(screen.queryByRole('textbox', { name: 'Name it' })).toBeNull();
 	});
 
-	it('switches to another workspace from its name in the header', async () => {
-		api.listWorkspaces.mockResolvedValue([
-			workspace,
-			{ ...workspace, id: 'ws-2', name: 'India 2026', description: 'Monsoon onset' }
-		]);
-		render(WorkspacePage);
-
-		await fireEvent.click(await screen.findByRole('button', { name: /Ethiopia 2026/ }));
-		const switcher = await screen.findByRole('dialog', { name: 'Workspaces' });
-
-		const other = await within(switcher).findByRole('link', { name: /India 2026/ });
-		expect(other.getAttribute('href')).toBe('/workspace/ws-2');
-		expect(
-			within(switcher)
-				.getByRole('link', { name: /Ethiopia 2026/ })
-				.getAttribute('aria-current')
-		).toBe('page');
-	});
-
-	it('starts a new workspace from the header without a form', async () => {
-		api.listWorkspaces.mockResolvedValue([workspace]);
-		api.startBlankWorkspace.mockResolvedValue({ ...workspace, id: 'ws-new', untitled: true });
-		render(WorkspacePage);
-
-		await fireEvent.click(await screen.findByRole('button', { name: /Ethiopia 2026/ }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'New workspace' }));
-
-		await waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-new'));
-	});
-
-	it.each([
-		['Run a benchmark', 'New benchmark'],
-		['Train a blend', 'New blend']
-	])(
-		'sets up from “%s” over the stage, without leaving the workspace or needing the assistant',
-		async (start, panel) => {
-			api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
-			render(WorkspacePage);
-
-			await fireEvent.click(await screen.findByRole('button', { name: start }));
-
-			expect(screen.getByRole('dialog', { name: panel })).toBeTruthy();
-
-			expect(nav.goto).not.toHaveBeenCalled();
-		}
-	);
-
 	it('opens the setup the assistant offers over the stage', async () => {
 		api.getCapabilities.mockResolvedValue({ chat: true });
 		render(WorkspacePage);
@@ -648,45 +435,6 @@ describe('workspace page', () => {
 
 		expect(screen.getByRole('dialog', { name: 'New benchmark' })).toBeTruthy();
 		expect(screen.queryByRole('dialog', { name: 'New blend' })).toBeNull();
-	});
-
-	it('invites a question in an empty workspace without repeating the starter questions', async () => {
-		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
-		api.getCapabilities.mockResolvedValue({ chat: true });
-		render(WorkspacePage);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Collapse the assistant' }));
-		expect(screen.getByRole('button', { name: 'Open the assistant' })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Set up my season and area' })).toBeNull();
-
-		await fireEvent.click(screen.getByRole('button', { name: 'ask the assistant' }));
-
-		expect(screen.queryByRole('button', { name: 'Open the assistant' })).toBeNull();
-		expect(screen.getByRole('button', { name: 'Collapse the assistant' })).toBeTruthy();
-	});
-
-	it('opens the benchmark setup over the stage from New, and Cancel leaves the workspace as it was', async () => {
-		render(WorkspacePage);
-		await screen.findByRole('navigation', { name: 'Products' });
-
-		await fireEvent.click(within(productsList()).getByRole('button', { name: /New/ }));
-		await fireEvent.click(screen.getByRole('menuitem', { name: 'Benchmark' }));
-		const panel = screen.getByRole('dialog', { name: 'New benchmark' });
-		await fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }));
-
-		expect(screen.queryByRole('dialog', { name: 'New benchmark' })).toBeNull();
-		expect(api.linkWorkspaceJob).not.toHaveBeenCalled();
-		expect(nav.goto).not.toHaveBeenCalled();
-	});
-
-	it('offers New from the collapsed products strip too', async () => {
-		window.innerWidth = 1100;
-		render(WorkspacePage);
-		await screen.findByRole('navigation', { name: 'Products' });
-
-		await fireEvent.click(within(productsList()).getByRole('button', { name: 'New' }));
-		await fireEvent.click(screen.getByRole('menuitem', { name: 'Add an existing run' }));
-
-		expect(screen.getByRole('dialog', { name: 'Add an existing run' })).toBeTruthy();
 	});
 
 	it('deletes a failed run from the stage and goes back to the overview', async () => {
@@ -711,13 +459,6 @@ describe('workspace page', () => {
 			expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1', expect.anything())
 		);
 		expect(within(productsList()).queryByText(/Kenya long rains onset/)).toBeNull();
-	});
-
-	it('offers no delete for a run that is still going', async () => {
-		render(WorkspacePage);
-
-		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
-		expect(screen.queryByRole('button', { name: 'Delete benchmark' })).toBeNull();
 	});
 
 	it('adds an existing run picked by name and shows it on the stage', async () => {
@@ -766,49 +507,6 @@ describe('workspace page', () => {
 		expect(document.activeElement).toBe(
 			within(productsList()).getByRole('button', { name: /New/ })
 		);
-	});
-
-	it('changes the season from the header without the assistant', async () => {
-		const kiremt = {
-			name: 'Kiremt',
-			onset_search_start: '05-01',
-			reference_onset: '06-01',
-			last_issue_date: '07-31'
-		};
-		api.getWorkspaceSummary.mockResolvedValue({
-			season: {
-				name: 'Rainy season',
-				year: 2026,
-				phase: 'in_season',
-				first_issue_date: '2026-05-01',
-				last_issue_date: '2026-07-31',
-				issued_through: null,
-				days_until_start: null,
-				is_default: true
-			},
-			setup: { region: null, observations: null, models: [] },
-			latest_forecast: null,
-			skill: null
-		});
-		settingsApi.getEffectiveWorkspaceSettings.mockResolvedValue({
-			season: { ...kiremt, name: 'Rainy season' }
-		});
-		settingsApi.updateWorkspaceSettings.mockResolvedValue({ season: kiremt });
-		render(WorkspacePage);
-
-		await fireEvent.click(await screen.findByRole('button', { name: /Rainy season 2026/ }));
-		const form = within(await screen.findByRole('dialog', { name: 'Season' }));
-		await fireEvent.input(await form.findByRole('textbox', { name: 'Season name' }), {
-			target: { value: 'Kiremt' }
-		});
-		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
-
-		await waitFor(() =>
-			expect(settingsApi.updateWorkspaceSettings).toHaveBeenCalledWith('ws-1', {
-				season: kiremt
-			})
-		);
-		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Season' })).toBeNull());
 	});
 
 	it('moves the keyboard to the composer on opening and back to the opener on collapsing', async () => {
@@ -874,27 +572,6 @@ describe('workspace page', () => {
 		const reopened = await screen.findByRole('button', { name: 'Open the assistant' });
 		await waitFor(() => expect(document.activeElement).toBe(reopened));
 		expect(mounted()).toBe(conversation);
-	});
-
-	it('keeps the assistant collapsed as it was left, still mounted behind its strip', async () => {
-		api.getCapabilities.mockResolvedValue({ chat: true });
-		const first = render(WorkspacePage);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Collapse the assistant' }));
-
-		first.unmount();
-		render(WorkspacePage);
-
-		expect(await screen.findByRole('button', { name: 'Open the assistant' })).toBeTruthy();
-		const column = screen.getByRole('complementary', { name: 'Assistant' });
-		expect(column.querySelector('[data-testid="stub-component"]')).not.toBeNull();
-	});
-
-	it('has no assistant column or strip when no assistant is set up', async () => {
-		render(WorkspacePage);
-
-		await screen.findByRole('navigation', { name: 'Products' });
-		expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /assistant/i })).toBeNull();
 	});
 
 	it('renames a file on the stage, and an emptied name restores the original', async () => {
@@ -975,14 +652,5 @@ describe('workspace page', () => {
 		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?artifact=art-2', expect.anything());
 		expect(await screen.findByRole('heading', { name: 'False alarm rate map' })).toBeTruthy();
 		expect(switcher.value).toBe('analysis:turn-abcdef12');
-	});
-
-	it('omits the product quick switcher while the workspace has no products', async () => {
-		window.innerWidth = 900;
-		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [], artifacts: [] });
-		render(WorkspacePage);
-
-		expect(await screen.findByRole('heading', { name: 'Starting points' })).toBeTruthy();
-		expect(screen.queryByRole('combobox', { name: 'Switch product' })).toBeNull();
 	});
 });

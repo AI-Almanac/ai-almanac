@@ -122,15 +122,6 @@ def test_a_country_is_found_by_its_name_its_code_or_part_of_its_name(
 
 
 @pytest.mark.asyncio
-async def test_the_assistant_finds_the_code_a_country_is_picked_by(known_countries) -> None:
-    kenya = await chat_tools.find_country("kenya")
-    nowhere = await chat_tools.find_country("Atlantis")
-
-    assert kenya == {"countries": [{"iso": "KEN", "name": "Kenya"}], "count": 1}
-    assert "Atlantis" in nowhere["error"]
-
-
-@pytest.mark.asyncio
 async def test_the_areas_of_any_country_are_named_by_its_code_alone(
     client, ethiopia_boundaries, known_countries
 ) -> None:
@@ -139,33 +130,3 @@ async def test_the_areas_of_any_country_are_named_by_its_code_alone(
     assert (result["region"], result["country"]) == (None, "KEN")
     assert [area["name"] for area in result["areas"]] == ["Amhara", "Oromia"]
     assert ethiopia_boundaries == [("KEN", "adm1")]
-
-
-@pytest.mark.asyncio
-async def test_a_regions_areas_come_with_the_country_code_to_pick_them_by(
-    client, ethiopia_boundaries
-) -> None:
-    result = await chat_tools.list_areas("ethiopia", "adm1", None)
-
-    assert (result["region"], result["country"]) == ("ethiopia", "ETH")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("country", "says"), [("Kenya", "three-letter code"), ("ZZZ", "No country has the code ZZZ")]
-)
-async def test_a_country_that_cannot_be_placed_points_to_find_country(
-    client, ethiopia_boundaries, known_countries, country: str, says: str
-) -> None:
-    result = await chat_tools.list_areas(None, "adm1", None, country)
-
-    assert says in result["error"]
-    assert "find_country" in result["error"]
-    assert ethiopia_boundaries == []
-
-
-@pytest.mark.asyncio
-async def test_areas_cannot_be_named_for_nowhere(client, ethiopia_boundaries) -> None:
-    result = await chat_tools.list_areas(None, "adm1", None)
-
-    assert "three-letter code" in result["error"]

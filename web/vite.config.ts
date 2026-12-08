@@ -15,7 +15,7 @@ export default defineConfig({
 		port: 5173
 	},
 	test: {
-		environment: 'jsdom',
+		environment: 'node',
 		setupFiles: ['./tests/setup.ts'],
 		include: ['tests/**/*.test.ts']
 	}

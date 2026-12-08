@@ -20,41 +20,26 @@ server:/data /mnt/data nfs4 rw,relatime 0 0
 """
 
 
-def test_match_nfs4_mount() -> None:
-    result = _match_mounts(_SAMPLE_MOUNTS, Path("/mnt/data/obs"))
-    assert result == "nfs4"
-
-
-def test_longest_prefix_wins(tmp_path: Path) -> None:
-    # /mnt/data/local is ext4 (longer than /mnt/data nfs4)
-    result = _match_mounts(_SAMPLE_MOUNTS, Path("/mnt/data/local/foo.nc"))
-    assert result == "ext4"
-
-
-def test_no_match_returns_none() -> None:
-    # Sample without a root mount so paths outside /mnt have no match
-    mounts_no_root = """\
+_MOUNTS_NO_ROOT = """\
 server:/data /mnt/data nfs4 rw,relatime 0 0
 //server/share /mnt/smb cifs rw,relatime 0 0
 """
-    result = _match_mounts(mounts_no_root, Path("/home/user/file.nc"))
-    assert result is None
 
 
-def test_root_matches() -> None:
-    result = _match_mounts(_SAMPLE_MOUNTS, Path("/home/user"))
-    assert result == "ext4"  # / is ext4
-
-
-def test_cifs_detected() -> None:
-    result = _match_mounts(_SAMPLE_MOUNTS, Path("/mnt/smb/file.db"))
-    assert result == "cifs"
-
-
-def test_network_fs_type_returns_none_on_unknown_path(tmp_path: Path) -> None:
-    # The tmp_path itself is on a local FS in CI; should return None.
-    result = network_fs_type(tmp_path)
-    assert result is None or isinstance(result, str)
+@pytest.mark.parametrize(
+    ("mounts", "path", "expected"),
+    [
+        (_SAMPLE_MOUNTS, Path("/mnt/data/obs"), "nfs4"),
+        # /mnt/data/local is ext4 (longer than /mnt/data nfs4)
+        (_SAMPLE_MOUNTS, Path("/mnt/data/local/foo.nc"), "ext4"),
+        (_MOUNTS_NO_ROOT, Path("/home/user/file.nc"), None),
+        (_SAMPLE_MOUNTS, Path("/home/user"), "ext4"),
+        (_SAMPLE_MOUNTS, Path("/mnt/smb/file.db"), "cifs"),
+    ],
+    ids=["nfs4", "longest-prefix", "no-match", "root", "cifs"],
+)
+def test_match_mounts(mounts: str, path: Path, expected: str | None) -> None:
+    assert _match_mounts(mounts, path) == expected
 
 
 def test_network_fs_type_never_raises(tmp_path: Path) -> None:

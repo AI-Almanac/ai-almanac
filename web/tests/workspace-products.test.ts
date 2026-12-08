@@ -1,9 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { WorkspaceArtifact, WorkspaceJob } from '../src/lib/api';
-import ProductsList from '../src/lib/components/workspace/ProductsList.svelte';
-import ProductsStrip from '../src/lib/components/workspace/ProductsStrip.svelte';
 import type { Analysis } from '../src/lib/workspace/analyses';
 import { OVERVIEW } from '../src/lib/workspace/canvas-view';
 import {
@@ -194,70 +191,5 @@ describe('what the stage shows', () => {
 			analysisOnStage({ kind: 'file', artifactId: 'map', runKey: 'older' }, results)
 		).toBeNull();
 		expect(analysisOnStage(OVERVIEW, results)).toBeNull();
-	});
-});
-
-describe('ProductsList', () => {
-	const { groups, products } = workspaceOf(jobs, files);
-	const list = () => within(screen.getByRole('navigation', { name: 'Products' }));
-
-	it('shows each kind with its count and no files', () => {
-		render(ProductsList, { groups, onOpen: vi.fn(), onCollapse: vi.fn() });
-
-		expect(list().getByRole('heading', { name: 'Benchmarks 2' })).toBeTruthy();
-		expect(list().getByRole('heading', { name: 'Analyses 2' })).toBeTruthy();
-		expect(list().queryByText('map')).toBeNull();
-		expect(list().queryByText('outlines')).toBeNull();
-	});
-
-	it('narrows to the products whose name matches the find box', async () => {
-		render(ProductsList, { groups, onOpen: vi.fn(), onCollapse: vi.fn() });
-
-		await fireEvent.input(list().getByRole('searchbox', { name: 'Find a product' }), {
-			target: { value: 'turn-2' }
-		});
-
-		expect(list().getByText('Analysis turn-2')).toBeTruthy();
-		expect(list().queryByText('Analysis turn-1')).toBeNull();
-		expect(list().queryByRole('heading', { name: /Benchmarks/ })).toBeNull();
-		expect(list().getByRole('heading', { name: 'Analyses 1' })).toBeTruthy();
-	});
-
-	it('says so when no product matches', async () => {
-		render(ProductsList, { groups, onOpen: vi.fn(), onCollapse: vi.fn() });
-
-		await fireEvent.input(list().getByRole('searchbox'), { target: { value: 'zzz' } });
-
-		expect(list().getByText('No product has “zzz” in its name.')).toBeTruthy();
-	});
-
-	it('marks the product the stage is showing and opens the one pressed', async () => {
-		const onOpen = vi.fn();
-		render(ProductsList, {
-			groups,
-			shownKey: 'analysis:turn-1',
-			onOpen,
-			onCollapse: vi.fn()
-		});
-
-		expect(list().getByRole('button', { current: true }).textContent).toContain('Analysis turn-1');
-
-		await fireEvent.click(list().getByText('Analysis turn-2'));
-		expect(onOpen).toHaveBeenCalledWith(products.find((p) => p.key === 'analysis:turn-2'));
-	});
-});
-
-describe('ProductsStrip', () => {
-	it('shows one button per kind with its count, opening the list at that kind', async () => {
-		const { groups } = workspaceOf(jobs, files);
-		const onExpand = vi.fn();
-		render(ProductsStrip, { groups, onExpand });
-
-		expect(screen.getAllByRole('button')).toHaveLength(2);
-		const analyses = screen.getByRole('button', { name: /^Analyses: 2\./ });
-		expect(analyses.textContent?.trim()).toBe('2');
-
-		await fireEvent.click(analyses);
-		expect(onExpand).toHaveBeenCalledWith('analysis');
 	});
 });

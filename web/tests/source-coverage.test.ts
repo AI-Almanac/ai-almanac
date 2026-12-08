@@ -6,6 +6,7 @@ import {
 	missingYears,
 	scoredTogether
 } from '../src/lib/source-coverage';
+import { groupSources } from '../src/routes/data-sources/source-groups';
 
 function source(metadata: Record<string, unknown>): DataSource {
 	return { metadata } as unknown as DataSource;
@@ -85,5 +86,61 @@ describe('which forecast sources go with which observations', () => {
 		expect(scoredTogether(observations, located('ethiopia'))).toBe(true);
 		expect(scoredTogether(observations, located('india'))).toBe(false);
 		expect(scoredTogether(observations, located(null))).toBe(false);
+	});
+});
+
+describe('groupSources', () => {
+	function groupedSource(id: string, region: string | null, gridStep?: number): DataSource {
+		const metadata = gridStep === undefined ? {} : { grid_step_deg: gridStep };
+		return { id, region, metadata } as unknown as DataSource;
+	}
+
+	const labels: Record<string, string> = { india: 'India', ethiopia: 'Ethiopia' };
+	const label = (id: string) => labels[id] ?? id;
+
+	function shape(sources: DataSource[]) {
+		return groupSources(sources, label).map((group) => ({
+			region: group.region,
+			grids: group.grids.map((grid) => [grid.step, grid.sources.map((s) => s.id)])
+		}));
+	}
+
+	it('groups by region label, then by grid with the finest grid first', () => {
+		const sources = [
+			groupedSource('aifs-india', 'india', 2),
+			groupedSource('aifs-ethiopia', 'ethiopia', 0.25),
+			groupedSource('aifs-v2-india', 'india', 0.25),
+			groupedSource('fuxi-india', 'india', 2)
+		];
+
+		expect(shape(sources)).toEqual([
+			{ region: 'ethiopia', grids: [[0.25, ['aifs-ethiopia']]] },
+			{
+				region: 'india',
+				grids: [
+					[0.25, ['aifs-v2-india']],
+					[2, ['aifs-india', 'fuxi-india']]
+				]
+			}
+		]);
+	});
+
+	it('puts sources with no region or no detected grid last', () => {
+		const sources = [
+			groupedSource('unplaced', null, 2),
+			groupedSource('legacy-india', 'india'),
+			groupedSource('aifs-india', 'india', 2)
+		];
+
+		expect(shape(sources)).toEqual([
+			{
+				region: 'india',
+				grids: [
+					[2, ['aifs-india']],
+					[null, ['legacy-india']]
+				]
+			},
+			{ region: null, grids: [[2, ['unplaced']]] }
+		]);
 	});
 });

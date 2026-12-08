@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,10 +16,8 @@ import {
 	isAreaSummary,
 	latestIssueDate,
 	parseAreaTable,
-	percent,
 	rowsOn,
-	valuesAreShares,
-	windowLabel
+	valuesAreShares
 } from '../src/lib/workspace/area-table';
 
 const CSV = `issue_date,area,parent,points,coverage,p_week1,p_week2,p_later,p_within_7d,p_within_14d,p_within_28d,most_likely,most_likely_share
@@ -43,19 +42,6 @@ describe('area table parsing', () => {
 		const byName = rowsOn(table, '2024-05-02', { key: 'area', direction: 'ascending' });
 		expect(byName.map((r) => r.area)).toEqual(['Bale', 'West Wellega']);
 		expect(rowsOn(table, null, { key: 'area', direction: 'ascending' })).toEqual([]);
-	});
-
-	it.each([
-		['week2', 'Week 2'],
-		['day_8', 'Day 8'],
-		['later', 'Later']
-	])('names the %s window "%s"', (window, label) => {
-		expect(windowLabel(window)).toBe(label);
-	});
-
-	it('speaks values plainly', () => {
-		expect(percent(0.462)).toBe('46%');
-		expect(percent(null)).toBe('–');
 	});
 
 	it('recognises an area summary by the step that wrote it, and single-run shares by its record', () => {
@@ -113,7 +99,7 @@ describe('a benchmark’s skill by zone', () => {
 			.filter((text) => text.endsWith(', best'))
 			.map((text) => text.replace(/, best$/, ''));
 
-	it('asks for the run’s own areas and opens on onset error for every model and the baseline', async () => {
+	it('loads onset error by area, switches measures, lead windows, and sort without refetching, and refetches on level change', async () => {
 		renderZones();
 
 		expect(screen.getByRole('status').textContent).toContain('Working out skill by area');
@@ -132,68 +118,39 @@ describe('a benchmark’s skill by zone', () => {
 		expect(bestIn(west)).toEqual(['4.8 d']);
 		// Climatology beats both models in East Gojjam, and is marked.
 		expect(bestIn(bodyRows()[0])).toEqual(['5.0 d']);
-	});
+		const last = bodyRows().at(-1)!;
+		expect(last.textContent).toContain('Wag Hemra');
+		expect(last.textContent).toContain('Not covered by this run');
 
-	it('shows one measure at a time, so the models fit side by side', async () => {
-		renderZones();
-		await screen.findByRole('table');
-
+		// Switching measures and lead windows does not refetch.
 		await fireEvent.click(screen.getByRole('button', { name: 'False alarms' }));
 		expect(bestIn(bodyRows()[1])).toEqual(['25%']);
-
 		await fireEvent.click(screen.getByRole('button', { name: 'Misses' }));
 		expect(bestIn(bodyRows()[1])).toEqual(['10%']);
-		expect(skillApi.getSkillByArea).toHaveBeenCalledTimes(1);
-	});
+		await fireEvent.click(screen.getByRole('button', { name: 'Onset error' }));
 
-	it('sorts the areas by a model’s column, worst first, then best first, then as they came', async () => {
-		renderZones();
-		await screen.findByRole('table');
+		// Sorting cycles descending -> ascending -> default.
 		const areas = () => bodyRows().map((row) => row.textContent?.trim().split(/\s/)[0]);
-		expect(areas()).toEqual(['East', 'West', 'Wag']);
-
 		await fireEvent.click(screen.getByRole('button', { name: 'FuXi' }));
 		expect(areas()).toEqual(['East', 'West', 'Wag']);
 		expect(screen.getByRole('columnheader', { name: /FuXi/ }).getAttribute('aria-sort')).toBe(
 			'descending'
 		);
-
 		await fireEvent.click(screen.getByRole('button', { name: 'FuXi' }));
 		expect(areas()).toEqual(['West', 'East', 'Wag']);
-
 		await fireEvent.click(screen.getByRole('button', { name: 'FuXi' }));
 		expect(areas()).toEqual(['East', 'West', 'Wag']);
-		const sortedBy = screen.getByRole('columnheader', { name: /FuXi/ }).getAttribute('aria-sort');
-		expect(['ascending', 'descending']).not.toContain(sortedBy);
-	});
-
-	it('lists an area the run did not cover instead of leaving it out', async () => {
-		renderZones();
-		await screen.findByRole('table');
-
-		const last = bodyRows().at(-1)!;
-		expect(last.textContent).toContain('Wag Hemra');
-		expect(last.textContent).toContain('Not covered by this run');
-	});
-
-	it('switches lead window without asking again', async () => {
-		renderZones();
-		await screen.findByRole('table');
+		expect(['ascending', 'descending']).not.toContain(
+			screen.getByRole('columnheader', { name: /FuXi/ }).getAttribute('aria-sort')
+		);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Days 16–30' }));
-
 		expect(bodyRows()[0].textContent).toContain('11.1 d');
 		expect(skillApi.getSkillByArea).toHaveBeenCalledTimes(1);
-	});
-
-	it('asks again at another administrative level', async () => {
-		renderZones();
-		await screen.findByRole('table');
 
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Areas' }), {
 			target: { value: 'adm1' }
 		});
-
 		await waitFor(() =>
 			expect(skillApi.getSkillByArea).toHaveBeenLastCalledWith('ws-1', 'run-1', { level: 'adm1' })
 		);

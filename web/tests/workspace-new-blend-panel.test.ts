@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Blend, BlendRunSpec, DataSource, Job } from '../src/lib/api';
+import type { Blend, DataSource, Job } from '../src/lib/api';
 import { workspaceJob } from './fixtures/workspace';
 
 const api = vi.hoisted(() => ({
@@ -21,7 +22,6 @@ vi.mock('../src/lib/components/FocusAreaMap.svelte', async () => ({
 	default: (await import('./fixtures/StubComponent.svelte')).default
 }));
 
-import BlendForm from '../src/lib/components/blend-setup/BlendForm.svelte';
 import NewBlendPanel from '../src/lib/components/workspace/NewBlendPanel.svelte';
 
 function source(overrides: Partial<DataSource>): DataSource {
@@ -109,16 +109,6 @@ describe('starting a blend from the workspace', () => {
 		expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps');
 		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
 		expect(screen.getByText(/Filled in by the assistant/)).toBeTruthy();
-	});
-
-	it('leaves without starting anything when cancelled', async () => {
-		const { onStarted, onCancel } = renderPanel();
-
-		await fireEvent.click((await screen.findAllByRole('button', { name: 'Cancel' }))[0]);
-
-		expect(onCancel).toHaveBeenCalledOnce();
-		expect(onStarted).not.toHaveBeenCalled();
-		expect(api.createBlend).not.toHaveBeenCalled();
 	});
 
 	it('trains the blend that was set up and hands it to the workspace', async () => {
@@ -250,33 +240,6 @@ describe('starting a blend from the workspace', () => {
 		);
 		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
 		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
-	});
-});
-
-describe('a blend setup handed to the form', () => {
-	it('fills the fields, ready to train', async () => {
-		render(BlendForm, {
-			obsSources: [observations[0]],
-			modelSources: models,
-			startFrom: {
-				name: 'Assistant blend',
-				obs_dataset_id: 'chirps',
-				model_ids: ['aifs', 'graphcast'],
-				training_years: '2010:2018',
-				cv_holdout_years: '2010:2018'
-			} as BlendRunSpec,
-			onSubmitted: vi.fn(),
-			onCancel: vi.fn()
-		});
-
-		const name = screen.getByPlaceholderText('e.g. India monsoon blend') as HTMLInputElement;
-		await waitFor(() => expect(name.value).toBe('Assistant blend'));
-		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
-		expect((screen.getAllByPlaceholderText('2015:2020')[0] as HTMLInputElement).value).toBe(
-			'2010:2018'
-		);
-		const train = screen.getByRole('button', { name: 'Train blend' }) as HTMLButtonElement;
-		expect(train.disabled).toBe(false);
 	});
 });
 

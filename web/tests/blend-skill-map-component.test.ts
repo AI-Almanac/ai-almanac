@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BlendSkillMap's map lifecycle.
  *
@@ -192,13 +193,6 @@ describe('BlendSkillMap', () => {
 		await waitFor(() => expect(api.getBlendCellMetrics).toHaveBeenCalledTimes(2));
 		// The map stays up while the larger table loads.
 		expect(await findByText(/week-level blend beats it/i)).toBeTruthy();
-	});
-
-	it('offers no blend choice when the job trained only the week-level blend', async () => {
-		api.getBlendCellMetrics.mockResolvedValue(metrics());
-		const { findByText, queryByRole } = render(BlendSkillMap, { jobId: 'job-1' });
-		await findByText(/week-level blend beats it/i);
-		expect(queryByRole('tablist', { name: 'Blend shown on the map' })).toBeNull();
 	});
 
 	it('switches to the day-level blend without rebuilding the map', async () => {

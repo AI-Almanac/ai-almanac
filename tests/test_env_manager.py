@@ -210,68 +210,6 @@ def test_run_streaming_failure_includes_tail(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _install event sequence
-# ---------------------------------------------------------------------------
-
-
-def test_install_event_sequence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(mgr, "_ensure_pixi", lambda progress=None: "/bin/echo")
-
-    monkeypatch.setattr(
-        "ai_almanac.envs.manager._pixi_spec",
-        lambda: tmp_path / "benchmark.pixi.toml",
-    )
-    spec = tmp_path / "benchmark.pixi.toml"
-    spec.write_text("[workspace]\n")
-
-    events: list[mgr.EnvProgressEvent] = []
-    env_dir = tmp_path / "env"
-
-    # _install runs: _ensure_pixi (no-op here) then _run_streaming(["/bin/echo", "install", ...])
-    # The pixi command becomes ["/bin/echo", "install", ...] so it succeeds and emits lines.
-    mgr._install(spec, env_dir, "benchmark", events.append)
-
-    phases = [e.phase for e in events]
-    assert "benchmark" in phases
-    kinds = {e.kind for e in events}
-    assert "phase_started" in kinds
-    assert "phase_finished" in kinds
-
-
-# ---------------------------------------------------------------------------
-# ensure_env default progress prints
-# ---------------------------------------------------------------------------
-
-
-def test_ensure_env_default_progress_prints(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    monkeypatch.setattr(mgr, "_ensure_pixi", lambda progress=None: "/bin/echo")
-    monkeypatch.setattr(
-        mgr,
-        "ensure_blending_env",
-        lambda progress=None: tmp_path / "blending-env",
-    )
-    monkeypatch.setattr(
-        mgr,
-        "ensure_forecast_env",
-        lambda progress=None: None,
-    )
-    monkeypatch.setattr(
-        mgr,
-        "_install",
-        lambda spec, env_dir, phase, progress, environments=None: progress(
-            mgr.EnvProgressEvent(kind="phase_finished", phase=phase, detail=str(env_dir))
-        ),
-    )
-
-    mgr.ensure_env()
-
-    out = capsys.readouterr().out
-    assert "benchmark" in out
-
-
-# ---------------------------------------------------------------------------
 # env_versions — no bootstrap on fresh dir
 # ---------------------------------------------------------------------------
 

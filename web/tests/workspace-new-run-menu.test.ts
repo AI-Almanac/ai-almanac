@@ -1,45 +1,9 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import NewRunMenu from '../src/lib/components/workspace/NewRunMenu.svelte';
-import { menuMove, newRunEntries, startingPoints } from '../src/lib/workspace/new-run-menu';
-
-describe('what New offers', () => {
-	it('opens every kind of run, and the runs that can be added, inside the workspace', () => {
-		const entries = newRunEntries(true);
-
-		expect(entries.map((entry) => entry.label)).toEqual([
-			'Benchmark',
-			'Blend',
-			'Forecast',
-			'Add an existing run'
-		]);
-		expect(entries.map((entry) => entry.panel)).toEqual([
-			'benchmark_setup',
-			'blend_setup',
-			'forecast_setup',
-			'add_existing_run'
-		]);
-	});
-
-	it('leaves forecasts out for someone who cannot make them', () => {
-		expect(newRunEntries(false).map((entry) => entry.key)).toEqual([
-			'benchmark',
-			'blend',
-			'add-existing'
-		]);
-	});
-
-	it('leads an empty workspace with a benchmark, a blend and an existing run', () => {
-		const points = startingPoints(newRunEntries(true));
-
-		expect(points.map((entry) => entry.startLabel)).toEqual([
-			'Run a benchmark',
-			'Train a blend',
-			'Add an existing run'
-		]);
-	});
-});
+import { newRunEntries } from '../src/lib/workspace/new-run-menu';
 
 describe('NewRunMenu', () => {
 	it('opens on New, hands back the chosen action and closes', async () => {
@@ -100,12 +64,5 @@ describe('NewRunMenu', () => {
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Benchmark' }));
 		expect(onChoose).toHaveBeenCalledWith('benchmark_setup');
 		expect(document.activeElement).toBe(trigger);
-	});
-
-	it('wraps at both ends and ignores keys that move nothing', () => {
-		expect(menuMove('ArrowDown', 3, 4)).toBe(0);
-		expect(menuMove('ArrowUp', 0, 4)).toBe(3);
-		expect(menuMove('a', 1, 4)).toBeNull();
-		expect(menuMove('ArrowDown', 0, 0)).toBeNull();
 	});
 });

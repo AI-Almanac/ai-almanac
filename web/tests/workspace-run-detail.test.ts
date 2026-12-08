@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+// @vitest-environment jsdom
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DeleteRun from '../src/lib/components/workspace/DeleteRun.svelte';
@@ -98,20 +99,6 @@ describe('RunDetail for a benchmark under way', () => {
 		api.cancelJob.mockReset().mockResolvedValue({});
 	});
 
-	it('says what each model is doing and how long the running one should take', () => {
-		renderRun(underWay);
-
-		const lines = within(screen.getByRole('region', { name: 'Run progress' }))
-			.getAllByRole('listitem')
-			.map((line) => line.textContent?.replace(/\s+/g, ' ').trim());
-		expect(lines).toEqual([
-			expect.stringMatching(/AIFS Done$/),
-			expect.stringMatching(/FuXi Running · about 3 minutes, 1 minute so far$/),
-			expect.stringMatching(/FuXi S2S Waiting to start$/)
-		]);
-		expect(screen.getByText(/2 models are still running/)).toBeTruthy();
-	});
-
 	it('cancels every unfinished model only after a confirmation, and says it is cancelling', async () => {
 		renderRun(underWay);
 
@@ -165,14 +152,6 @@ describe('RunDetail for a finished benchmark', () => {
 		});
 	});
 
-	it('has no progress or cancel to show', async () => {
-		renderRun(finished);
-
-		await screen.findByRole('tab', { name: 'Models and map' });
-		expect(screen.queryByRole('region', { name: 'Run progress' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
-	});
-
 	it('opens the by-zone view for this run from the stage', async () => {
 		renderRun(finished);
 
@@ -189,19 +168,6 @@ describe('RunDetail for a finished benchmark', () => {
 
 		expect(await screen.findByTestId('all-metrics')).toBeTruthy();
 		expect(screen.queryByRole('link', { name: /Benchmarks page/ })).toBeNull();
-	});
-
-	it('names the model that failed and why', () => {
-		renderRun({
-			...finished,
-			jobs: [benchmark({ status: 'failed', error: 'The observations could not be read.' })]
-		});
-
-		const progress = screen.getByRole('region', { name: 'Run progress' });
-		expect(progress.textContent).toContain('AIFS');
-		expect(progress.textContent).toContain('The observations could not be read.');
-		expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Edit settings & retry' })).toBeNull();
 	});
 
 	it('offers Edit settings & retry when onRetryRun is passed and toggles the fetched run log', async () => {

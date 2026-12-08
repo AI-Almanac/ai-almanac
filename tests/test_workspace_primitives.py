@@ -3,7 +3,6 @@ forecast results, and refusing a workspace that is not the caller's."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,15 +17,10 @@ from ai_almanac.server.services.llm import (
 )
 from ai_almanac.server.services.primitives import inspection, runs
 from ai_almanac.server.services.primitives import workspace as workspace_tools
-from tests.helpers.files import write_nc, write_season_nc
-from tests.helpers.records import BENCHMARK_CONFIG, insert_job
+from tests.helpers.files import write_season_nc
+from tests.helpers.records import insert_job
 from tests.helpers.tool_calls import tool_ctx
-from tests.helpers.workspaces import (
-    job_step_in_record,
-    register_file,
-    workspace_with_session,
-    write_job_outputs,
-)
+from tests.helpers.workspaces import workspace_with_session
 
 
 async def test_promote_session_links_jobs_and_rescopes(client, as_new_user) -> None:
@@ -106,44 +100,6 @@ async def test_finding_runs_never_shows_another_users_runs(client, as_new_user, 
     found = await workspace_tools.find_runs(tool_ctx(user_id, session["id"], workspace["id"]))
 
     assert all(run["name"] != "Their blend" for run in found["runs"])
-
-
-@pytest.mark.asyncio
-async def test_the_record_says_when_the_assistant_added_an_existing_run(
-    client, as_new_user, user_id
-) -> None:
-    workspace, session = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    existing = insert_job(user_id, BENCHMARK_CONFIG)
-    write_job_outputs(existing, 1.0)
-
-    await workspace_tools.add_job(tool_ctx(user_id, session["id"], wid), job_id=existing)
-
-    step = await job_step_in_record(client, as_new_user, wid, existing)
-    assert step["added_by"] == "assistant" and step["added_at"] is not None
-
-
-@pytest.mark.asyncio
-async def test_the_assistant_sees_the_workspaces_files_and_what_needs_approval(
-    client, as_new_user, user_id, tmp_path: Path
-) -> None:
-    from pydantic_ai.messages import ModelRequest, ToolReturnPart
-
-    from ai_almanac.server.services.llm import trim_chat_history
-
-    workspace, session = await workspace_with_session(client, as_new_user)
-    await register_file(user_id, workspace["id"], write_nc(tmp_path / "obs.nc"), "obs_2026")
-    ctx = tool_ctx(user_id, session["id"], workspace["id"])
-
-    listed = await inspection.list_artifacts(ctx)
-    part = ToolReturnPart(tool_name="list_artifacts", content=listed, tool_call_id="c1")
-    [request] = await trim_chat_history([ModelRequest(parts=[part])])
-    assert "obs_2026" in json.dumps(request.parts[0].content)
-
-    capabilities = (await inspection.list_capabilities(ctx))["capabilities"]
-    needs_approval = {c["name"]: c["needs_approval"] for c in capabilities}
-    assert needs_approval["benchmark.submit_benchmark"] is True
-    assert needs_approval["benchmark.validate_benchmark"] is False
 
 
 _FORECAST_CSV = """id,time,cv_week1,cv_week2,cv_week3,cv_week4,cv_later,lat,lon

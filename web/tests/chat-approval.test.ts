@@ -296,22 +296,33 @@ describe('step labels', () => {
 
 		expect(label({ name: 'submit_benchmark', ...failed })).toBe('Submitting the benchmark failed');
 	});
+});
 
-	it.each([
-		['cancel_run', 'running', 'Canceling the run'],
-		['cancel_run', 'completed', 'Canceled the run'],
-		['summarize_skill_by_area', 'running', 'Averaging skill over each area'],
-		['summarize_skill_by_area', 'completed', 'Averaged skill over each area']
-	] as const)('names %s while %s as "%s"', (name, status, words) => {
-		expect(label({ name, status })).toBe(words);
+describe('approvalFromRequest', () => {
+	it('keeps only valid label/value display facts and leaves out malformed entries and raw param IDs', () => {
+		const obsId = 'f1fe0000-obs';
+		const modelIds = ['a5c90000-aifs', 'db950000-fuxi'];
+		const approval = approvalFromRequest({
+			type: 'tool_approval_request',
+			turn_id: 'turn-1',
+			tool_call: call('submit_blend', { id: 'call-1', status: 'running' }),
+			metadata: {
+				params: { spec: { name: 'Kiremt blend', obs_dataset_id: obsId, model_ids: modelIds } },
+				display: {
+					facts: [{ label: 'Models', value: 'AIFS' }, { label: 'Days' }, null]
+				}
+			}
+		});
+
+		expect(approval).toMatchObject({
+			kind: 'step',
+			toolName: 'submit_blend',
+			facts: [{ label: 'Models', value: 'AIFS' }]
+		});
+		const factsText = JSON.stringify(approval.kind === 'step' ? approval.facts : []);
+		expect(factsText).not.toContain(obsId);
+		expect(modelIds.some((id) => factsText.includes(id))).toBe(false);
 	});
-
-	it.each(['plot_map', 'inspect_artifact', 'run_forecast'])(
-		'names %s in plain words rather than by tool name',
-		(name) => {
-			expect(label({ name, status: 'completed' })).not.toContain('_');
-		}
-	);
 });
 
 describe('withToolResult', () => {

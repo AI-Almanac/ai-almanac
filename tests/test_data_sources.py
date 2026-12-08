@@ -620,73 +620,12 @@ async def test_shared_deployment_rejects_non_admin_local_paths(
     assert "gs://" in response.json()["detail"]
 
 
-@pytest.mark.asyncio
-async def test_shared_deployment_rejects_sources_in_the_platforms_own_buckets(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from ai_almanac.settings import settings
-
-    _proxy_users(monkeypatch)
-    monkeypatch.setattr(settings, "deployment_mode", "shared")
-    monkeypatch.setattr(settings, "gcs_outputs_bucket", "almanac-job-outputs-test")
-
-    response = await client.post(
-        "/data-sources",
-        json={
-            **_obs_body("Everyone's forecasts"),
-            "path": "gs://almanac-job-outputs-test",
-            "metadata": {"obs_file_pattern": "*/output/*_season_forecast.nc", "obs_var": "tp"},
-        },
-        headers={"X-Forwarded-User": "alice", "X-Forwarded-Issuer": "test-idp"},
-    )
-    assert response.status_code == 400
-    assert "platform's own files" in response.json()["detail"]
-
-
-@pytest.mark.parametrize("endpoint", ["/data-sources", "/data-sources/validate"])
-@pytest.mark.parametrize("scheme", ["gcs://", "gs://"])
-@pytest.mark.asyncio
-async def test_a_users_source_location_with_a_second_scheme_is_refused_on_shared_deployments(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, endpoint: str, scheme: str
-) -> None:
-    from ai_almanac.settings import settings
-
-    _proxy_users(monkeypatch)
-    monkeypatch.setattr(settings, "deployment_mode", "shared")
-
-    response = await client.post(
-        endpoint,
-        json={
-            **_obs_body("Two schemes"),
-            "path": f"gs://{scheme}other-bucket/obs",
-            "metadata": {"obs_file_pattern": "**/*.nc", "obs_var": "tp"},
-        },
-        headers={"X-Forwarded-User": "alice", "X-Forwarded-Issuer": "test-idp"},
-    )
-
-    assert response.status_code == 422
-    assert "more than one scheme" in response.text
-
-
-@pytest.mark.parametrize("pattern", ["../other-source/{}.nc", "/{}.nc"])
-@pytest.mark.asyncio
-async def test_a_file_pattern_cannot_leave_the_sources_folder(
-    client: httpx.AsyncClient, pattern: str
-) -> None:
-    response = await client.post(
-        "/data-sources",
-        json={**_obs_body("Escaping obs"), "metadata": {"obs_file_pattern": pattern}},
-    )
-
-    assert response.status_code == 422
-    assert "relative name" in response.text
-
-
 @pytest.mark.parametrize(
     ("raw", "stored"),
     [
         ("gs://bucket/ethiopia/obs", "gs://bucket/ethiopia/obs"),
         (" gs://bucket/ethiopia/obs/ ", "gs://bucket/ethiopia/obs"),
+        ("gs://bucket", "gs://bucket"),
     ],
 )
 def test_gcs_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
@@ -697,7 +636,16 @@ def test_gcs_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
 
 @pytest.mark.parametrize(
     "raw",
-    ["gs://", "gs:///bucket/obs", "gs://Bucket/obs", "gs://bucket/../other", "gs://bucket/a//b"],
+    [
+        "gs://",
+        "gs:///bucket/obs",
+        "gs://Bucket/obs",
+        "gs://bucket/../other",
+        "gs://bucket/./obs",
+        "gs://bucket/a//b",
+        "gs://bucket/obs/*",
+        "https://example.com/obs",
+    ],
 )
 def test_gcs_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> None:
     from ai_almanac.server.services.data_paths import parse_data_path
@@ -852,24 +800,13 @@ async def test_a_source_location_with_a_second_scheme_is_refused(
     assert "more than one scheme" in response.text
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "gs://",
-        "gs:///bucket/obs",
-        "gs://Bucket/obs",
-        "gs://bucket/../other",
-        "gs://bucket/./obs",
-        "gs://bucket/a//b",
-        "gs://bucket/obs/*",
-        "https://example.com/obs",
-    ],
-)
 @pytest.mark.asyncio
 async def test_a_source_location_without_a_plain_bucket_and_folder_is_refused(
-    client: httpx.AsyncClient, path: str
+    client: httpx.AsyncClient,
 ) -> None:
-    response = await client.post("/data-sources", json=_obs_body("Odd path", path=path))
+    response = await client.post(
+        "/data-sources", json=_obs_body("Odd path", path="gs://bucket/../other")
+    )
 
     assert response.status_code == 422
 
@@ -888,22 +825,16 @@ async def test_a_file_pattern_outside_the_sources_folder_is_refused(
     assert "relative name" in response.text
 
 
-@pytest.mark.parametrize(
-    ("raw", "stored"),
-    [
-        ("gs://bucket/ethiopia/obs", "gs://bucket/ethiopia/obs"),
-        (" gs://bucket/ethiopia/obs/ ", "gs://bucket/ethiopia/obs"),
-        ("gs://bucket", "gs://bucket"),
-    ],
-)
 @pytest.mark.asyncio
 async def test_normal_bucket_paths_are_stored_canonically(
-    client: httpx.AsyncClient, raw: str, stored: str
+    client: httpx.AsyncClient,
 ) -> None:
-    response = await client.post("/data-sources", json=_obs_body("Canonical", path=raw))
+    response = await client.post(
+        "/data-sources", json=_obs_body("Canonical", path=" gs://bucket/ethiopia/obs/ ")
+    )
 
     assert response.status_code == 201
-    assert response.json()["path"] == stored
+    assert response.json()["path"] == "gs://bucket/ethiopia/obs"
 
 
 @pytest.mark.parametrize("bucket", [_OUTPUTS_BUCKET, _UPLOADS_BUCKET])

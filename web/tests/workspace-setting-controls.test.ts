@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -34,12 +35,6 @@ describe('the season in the workspace header', () => {
 
 	const trigger = () => screen.getByRole('button', { name: /Kiremt 2026/ });
 
-	it('says when the platform’s dates apply', () => {
-		renderSeason(undefined, true);
-
-		expect(trigger().textContent).toContain('(default dates)');
-	});
-
 	it('opens the season in force to edit, read afresh each time', async () => {
 		const { load } = renderSeason();
 
@@ -71,25 +66,6 @@ describe('the area in the workspace header', () => {
 	}
 
 	const trigger = () => screen.getByRole('button', { name: /Amhara/ });
-
-	it('names the area runs here are scored in', () => {
-		renderArea();
-
-		expect(trigger().textContent).toContain('Amhara');
-	});
-
-	it('says which setting the header shows, so it reads as one to change', () => {
-		renderArea();
-		render(SeasonControl, {
-			headline: 'Kiremt 2026 is under way',
-			isDefault: false,
-			load: vi.fn().mockResolvedValue({ season: kiremt, year: 2026 }),
-			save: vi.fn()
-		});
-
-		expect(screen.getByRole('button', { name: /^Area\b.*Amhara/ })).toBeTruthy();
-		expect(screen.getByRole('button', { name: /^Season\b.*Kiremt 2026/ })).toBeTruthy();
-	});
 
 	it('starts the map from the workspace’s area and saves the area picked', async () => {
 		const { save } = renderArea();

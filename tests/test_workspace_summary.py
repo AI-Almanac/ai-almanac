@@ -58,76 +58,51 @@ def _metrics(job_id: str, rows: dict[str, dict[str, float]], window: str = "1-15
     )
 
 
-@pytest.mark.parametrize(
-    ("settings", "today", "name", "phase", "is_default", "issue_dates"),
-    [
-        (
-            WorkspaceSettings(season=KIREMT),
-            date(2027, 3, 1),
-            "Kiremt",
-            "upcoming",
-            False,
-            (date(2027, 5, 1), date(2027, 7, 31)),
-        ),
-        (
-            WorkspaceSettings(season=KIREMT),
-            date(2026, 6, 10),
-            "Kiremt",
-            "in_season",
-            False,
-            (date(2026, 5, 1), date(2026, 7, 31)),
-        ),
-        (
-            WorkspaceSettings(),
-            date(2026, 11, 9),
-            "Rainy season",
-            "ended",
-            True,
-            (date(2026, 5, 1), date(2026, 7, 31)),
-        ),
-    ],
-    ids=["set, before it starts", "set, under way", "unset, after it ended"],
-)
-def test_the_season_follows_the_workspace_setting_or_falls_back_and_says_so(
-    settings, today, name, phase, is_default, issue_dates
-) -> None:
-    season = summary.season_summary(settings, today)
+def test_season_summary_tracks_phase_chosen_year_and_country_defaults() -> None:
+    upcoming = summary.season_summary(WorkspaceSettings(season=KIREMT), date(2027, 3, 1))
+    in_season = summary.season_summary(WorkspaceSettings(season=KIREMT), date(2026, 6, 10))
+    ended = summary.season_summary(WorkspaceSettings(), date(2026, 11, 9))
 
-    assert (season.name, season.phase, season.is_default) == (name, phase, is_default)
-    assert (season.first_issue_date, season.last_issue_date) == issue_dates
+    assert (upcoming.name, upcoming.phase, upcoming.is_default) == ("Kiremt", "upcoming", False)
+    assert (upcoming.first_issue_date, upcoming.last_issue_date) == (
+        date(2027, 5, 1),
+        date(2027, 7, 31),
+    )
+    assert (in_season.name, in_season.phase, in_season.is_default) == ("Kiremt", "in_season", False)
+    assert (ended.name, ended.phase, ended.is_default) == ("Rainy season", "ended", True)
+
+    today = date(2026, 11, 23)
+    chosen = summary.season_summary(WorkspaceSettings(season_year=2026), today)
+    ahead = summary.season_summary(WorkspaceSettings(season_year=2027), today)
+    assert (chosen.year, chosen.phase) == (2026, "ended")
+    assert (ahead.year, ahead.phase) == (2027, "upcoming")
+    assert summary.season_summary(WorkspaceSettings(), today).year == 2026
+
+    spring = date(2026, 3, 1)
+    ethiopia = summary.season_summary(WorkspaceSettings(), spring, "ETH")
+    unnamed = summary.season_summary(WorkspaceSettings(), spring, "KEN")
+    own = summary.season_summary(WorkspaceSettings(season=SeasonWindow(name="Belg")), spring, "ETH")
+    assert (ethiopia.name, ethiopia.is_default) == ("Kiremt", True)
+    assert ethiopia.first_issue_date == unnamed.first_issue_date == date(2026, 5, 1)
+    assert unnamed.name == "Rainy season"
+    assert (own.name, own.is_default) == ("Belg", False)
 
 
-def test_setup_names_the_observations_and_each_model_once_with_display_names() -> None:
+def test_setup_names_the_observations_and_deduplicates_models_with_display_names() -> None:
     jobs = [
         _job(
             "blend",
-            {"model_names": ["aifs", "fuxi"], "region_id": "ethiopia"},
+            {"model_names": ["aifs_v2", "graphcast_0_25", "fuxi"], "region_id": "ethiopia"},
             created="2026-06-02",
         ),
         _job(
             "benchmark",
             {
-                "model_name": "aifs",
-                "model_display_name": "AIFS",
+                "model_name": "aifs_v2",
+                "model_display_name": "AIFS v2",
                 "region_id": "ethiopia",
                 "dataset_config": {"source_name": "CHIRPS Ethiopia"},
             },
-            created="2026-06-01",
-        ),
-    ]
-    setup = summary.setup_summary(jobs, "Ethiopia")
-    assert setup.region == "Ethiopia"
-    assert setup.observations == "CHIRPS Ethiopia"
-    assert setup.models == ["AIFS", "fuxi"]
-    assert summary.most_common_region(jobs) == "ethiopia"
-
-
-def test_a_blend_naming_a_model_the_way_runs_store_it_does_not_list_it_twice() -> None:
-    jobs = [
-        _job("blend", {"model_names": ["aifs_v2", "graphcast_0_25"]}, created="2026-06-02"),
-        _job(
-            "benchmark",
-            {"model_name": "aifs_v2", "model_display_name": "AIFS v2"},
             created="2026-06-01",
         ),
         _job(
@@ -136,46 +111,11 @@ def test_a_blend_naming_a_model_the_way_runs_store_it_does_not_list_it_twice() -
             created="2026-06-01",
         ),
     ]
-
-    assert summary.model_names(jobs) == ["AIFS v2", "Graphcast 0.25"]
-
-
-def test_the_latest_forecast_reports_its_issue_date_span_and_blend() -> None:
-    job = _job("forecast", {"blend_id": "b1"}, created="2026-07-02")
-    forecast = summary.forecast_summary(
-        job, "AIFS-FuXi Ethiopia Blend", summary.issue_dates_of(_FORECAST_CSV)
-    )
-    assert forecast.blended and forecast.blend_name == "AIFS-FuXi Ethiopia Blend"
-    assert (forecast.first_issue_date, forecast.last_issue_date) == (
-        date(2026, 5, 4),
-        date(2026, 7, 1),
-    )
-    assert forecast.issue_dates == 2
-
-    assert summary.issue_dates_of("id,time\na,2026-05-04\n") == summary.NO_ISSUE_DATES, (
-        "a table without probabilities is not a forecast"
-    )
-
-    raw = summary.forecast_summary(
-        _job("forecast", {"models": ["aifs"]}), None, summary.NO_ISSUE_DATES
-    )
-    assert not raw.blended and raw.issue_dates == 0 and raw.first_issue_date is None
-
-
-def test_blend_skill_reads_the_week_level_row_and_the_held_out_years() -> None:
-    blend = _job(
-        "blend",
-        {
-            "blend_name": "AIFS-FuXi Ethiopia Blend",
-            "blend_params": {"cv_holdout_years": "2019:2024"},
-        },
-    )
-    skill = summary.blend_skill(blend, _POOLED_CSV)
-    assert skill is not None
-    assert skill.name == "AIFS-FuXi Ethiopia Blend"
-    assert (skill.rps_skill, skill.brier_skill) == (0.1152, 0.0486)
-    assert skill.holdout_years == "2019–2024"
-    assert summary.blend_skill(blend, "model,rps_skill\nunc_clim_raw,0\n") is None
+    setup = summary.setup_summary(jobs, "Ethiopia")
+    assert setup.region == "Ethiopia"
+    assert setup.observations == "CHIRPS Ethiopia"
+    assert setup.models == ["AIFS v2", "fuxi", "Graphcast 0.25"]
+    assert summary.most_common_region(jobs) == "ethiopia"
 
 
 def test_benchmark_skill_is_the_lowest_onset_error_over_the_shortest_window() -> None:
@@ -306,50 +246,6 @@ async def test_a_finished_forecasts_table_is_read_once_however_often_it_is_shown
     assert shown["latest_forecast"]["last_issue_date"] == "2026-07-01"
     assert shown["latest_forecast"]["issue_dates"] == 2
     assert tables_read == [forecast_id]
-
-
-def test_the_season_is_the_year_the_workspace_chose_not_the_next_one() -> None:
-    today = date(2026, 11, 23)
-
-    chosen = summary.season_summary(WorkspaceSettings(season_year=2026), today)
-    ahead = summary.season_summary(WorkspaceSettings(season_year=2027), today)
-    unchosen = summary.season_summary(WorkspaceSettings(), today)
-
-    assert (chosen.year, chosen.phase) == (2026, "ended")
-    assert (ahead.year, ahead.phase) == (2027, "upcoming")
-    assert unchosen.year == 2026, "with no year chosen, the calendar year"
-
-
-def test_a_workspace_without_a_season_works_in_the_one_usual_in_its_country() -> None:
-    today = date(2026, 3, 1)
-    unset, kiremt = WorkspaceSettings(), WorkspaceSettings(season=SeasonWindow(name="Belg"))
-
-    ethiopia = summary.season_summary(unset, today, "ETH")
-    unnamed = summary.season_summary(unset, today, "KEN")
-    own = summary.season_summary(kiremt, today, "ETH")
-
-    assert (ethiopia.name, ethiopia.is_default) == ("Kiremt", True)
-    assert ethiopia.starts_label == "onset search starts 1 May"
-    assert (
-        summary.season_summary(
-            WorkspaceSettings(season=SeasonWindow(onset_search_start="03-15")), today
-        ).starts_label
-        == "onset search starts 15 March"
-    )
-    assert ethiopia.first_issue_date == unnamed.first_issue_date == date(2026, 5, 1)
-    assert unnamed.name == summary.season_summary(unset, today).name == "Rainy season"
-    assert (own.name, own.is_default) == ("Belg", False)
-
-
-@pytest.mark.asyncio
-async def test_an_empty_workspace_still_has_a_season(client, as_new_user) -> None:
-    response = await client.post("/workspaces", headers=as_new_user, json={"name": "Fresh"})
-    wid = response.json()["id"]
-
-    body = (await client.get(f"/workspaces/{wid}/summary", headers=as_new_user)).json()
-    assert body["season"]["name"] == "Rainy season" and body["season"]["is_default"] is True
-    assert body["setup"] == {"region": None, "observations": None, "models": []}
-    assert body["latest_forecast"] is None and body["skill"] is None
 
 
 @pytest.mark.asyncio

@@ -15,15 +15,8 @@ runner = CliRunner()
 
 
 @pytest.fixture(autouse=True)
-def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AI_ALMANAC_DATA_DIR", str(tmp_path))
+def _isolated(isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SETUP_COMPLETE", raising=False)
-    reload_settings()
-    from ai_almanac.paths import ensure_layout
-    from ai_almanac.server.app import _apply_migrations
-
-    ensure_layout()
-    _apply_migrations()
     reload_settings()
     yield
     # Restore the env first so the reload doesn't leave this test's data dir
@@ -52,25 +45,33 @@ def _fail_llm_result():
     return r
 
 
+@patch("ai_almanac.server.services.setup.probe_gpu")
 @patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
-def test_headless_yes_writes_setup_complete(mock_llm, tmp_path: Path) -> None:
+def test_headless_yes_saves_config_and_reruns(mock_llm, mock_gpu) -> None:
     mock_llm.return_value = _ok_llm_result()
-    result = runner.invoke(
-        app,
-        [
-            "init",
-            "--yes",
-            "--no-prepare-envs",
-            "--llm-base-url",
-            "http://localhost:11434/v1",
-            "--llm-model",
-            "llama3",
-        ],
-    )
+    mock_gpu.return_value = {"name": "NVIDIA GB10", "memory_total_mb": 128000}
+    args = [
+        "init",
+        "--yes",
+        "--no-prepare-envs",
+        "--llm-base-url",
+        "http://localhost:11434/v1",
+        "--llm-model",
+        "llama3",
+        "--dataset-mount-roots",
+        "/mnt/data1,/mnt/data2",
+    ]
+    result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert "setup complete" in result.output
     reload_settings()
     assert settings.setup_complete is True
+    assert settings.llm_engine == "external"
+    assert "/mnt/data1" in settings.dataset_mount_roots
+
+    # Re-running with --yes once already complete succeeds
+    rerun = runner.invoke(app, args)
+    assert rerun.exit_code == 0, rerun.output
 
 
 @patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
@@ -119,28 +120,6 @@ def test_no_llm_provided_skips_llm_step(tmp_path: Path) -> None:
     assert "skipping LLM" in result.output
     reload_settings()
     assert settings.setup_complete is True
-
-
-@patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
-def test_dataset_mount_roots_saved(mock_llm, tmp_path: Path) -> None:
-    mock_llm.return_value = _ok_llm_result()
-    result = runner.invoke(
-        app,
-        [
-            "init",
-            "--yes",
-            "--no-prepare-envs",
-            "--llm-base-url",
-            "http://localhost:11434/v1",
-            "--llm-model",
-            "llama3",
-            "--dataset-mount-roots",
-            "/mnt/data1,/mnt/data2",
-        ],
-    )
-    assert result.exit_code == 0, result.output
-    reload_settings()
-    assert "/mnt/data1" in settings.dataset_mount_roots
 
 
 @patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
@@ -217,28 +196,6 @@ def test_headless_yes_with_local_llm_installs_the_local_model(
 
 
 @patch("ai_almanac.server.services.setup.probe_gpu")
-@patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
-def test_llm_base_url_keeps_external_engine_with_gpu(mock_llm, mock_gpu, tmp_path: Path) -> None:
-    mock_llm.return_value = _ok_llm_result()
-    mock_gpu.return_value = {"name": "NVIDIA GB10", "memory_total_mb": 128000}
-    result = runner.invoke(
-        app,
-        [
-            "init",
-            "--yes",
-            "--no-prepare-envs",
-            "--llm-base-url",
-            "http://localhost:11434/v1",
-            "--llm-model",
-            "llama3",
-        ],
-    )
-    assert result.exit_code == 0, result.output
-    reload_settings()
-    assert settings.llm_engine == "external"
-
-
-@patch("ai_almanac.server.services.setup.probe_gpu")
 def test_headless_yes_without_gpu_skips_forecast_env(mock_gpu, tmp_path: Path) -> None:
     mock_gpu.return_value = None
     with patch("ai_almanac.envs.manager.ensure_env") as mock_env:
@@ -249,40 +206,6 @@ def test_headless_yes_without_gpu_skips_forecast_env(mock_gpu, tmp_path: Path) -
     _, kwargs = mock_env.call_args
     assert kwargs.get("include_forecast") is False
     assert "skipping forecast environments" in result.output
-
-
-@patch("ai_almanac.server.services.setup.test_llm_connection", new_callable=AsyncMock)
-def test_already_complete_with_yes_reruns(mock_llm, tmp_path: Path) -> None:
-    mock_llm.return_value = _ok_llm_result()
-    # First run to mark complete
-    runner.invoke(
-        app,
-        [
-            "init",
-            "--yes",
-            "--no-prepare-envs",
-            "--llm-base-url",
-            "http://localhost:11434/v1",
-            "--llm-model",
-            "llama3",
-        ],
-    )
-    reload_settings()
-    assert settings.setup_complete is True
-    # Second run with --yes should succeed (re-run)
-    result = runner.invoke(
-        app,
-        [
-            "init",
-            "--yes",
-            "--no-prepare-envs",
-            "--llm-base-url",
-            "http://localhost:11434/v1",
-            "--llm-model",
-            "llama3",
-        ],
-    )
-    assert result.exit_code == 0
 
 
 @patch("ai_almanac.server.services.setup.detect_platform")
@@ -304,24 +227,6 @@ def test_interactive_llm_choice_prompt(mock_llm, mock_gpu, mock_platform, tmp_pa
     assert settings.llm_model == "llama3"
 
 
-@patch("ai_almanac.server.services.setup.detect_platform")
-@patch("ai_almanac.server.services.setup.probe_gpu")
-def test_interactive_local_model_picks_from_the_catalog(
-    mock_gpu, mock_platform, tmp_path: Path
-) -> None:
-    mock_gpu.return_value = {"name": "NVIDIA GB10", "memory_total_mb": 128000}
-    mock_platform.return_value = {"platform": "linux-aarch64", "machine": "aarch64"}
-    # Re-run confirmation, output dir, mount roots, assistant choice "1" (this
-    # machine), then catalog entry 2.
-    answers = "y\n\n\n1\n2\n"
-    result = runner.invoke(app, ["init", "--no-prepare-envs"], input=answers)
-    assert result.exit_code == 0, result.output
-    assert "Other Hugging Face model" in result.output
-    reload_settings()
-    assert settings.llm_engine == "managed"
-    assert settings.llm_model == "RedHatAI/Qwen3.6-35B-A3B-NVFP4"
-
-
 def test_llm_use_switches_model_without_downloading(tmp_path: Path) -> None:
     with patch("ai_almanac.envs.manager.download_llm_model") as mock_download:
         result = runner.invoke(app, ["llm", "use", "nvidia/Qwen3.8-27B-NVFP4", "--no-download"])
@@ -331,9 +236,3 @@ def test_llm_use_switches_model_without_downloading(tmp_path: Path) -> None:
     reload_settings()
     assert settings.llm_engine == "managed"
     assert settings.llm_model == "nvidia/Qwen3.8-27B-NVFP4"
-
-
-def test_llm_models_lists_the_catalog(tmp_path: Path) -> None:
-    result = runner.invoke(app, ["llm", "models"])
-    assert result.exit_code == 0, result.output
-    assert DEFAULT_LOCAL_LLM_MODEL in result.output

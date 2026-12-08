@@ -531,7 +531,9 @@ def _is_forecast_job(engine, job_id: str) -> bool:
         return False
 
 
-def _park_local_llm(engine, job_id: str, worker_id: str, log_path: Path) -> None:
+def _park_local_llm(
+    engine, job_id: str, worker_id: str, log_path: Path, *, poll_interval: float = 1.0
+) -> None:
     """Release the managed chat model's memory before a forecast claims the GPU.
 
     Parking can wait minutes (draining a reply, or a chat-triggered wake that
@@ -550,7 +552,7 @@ def _park_local_llm(engine, job_id: str, worker_id: str, log_path: Path) -> None
         future = pool.submit(local_llm.park_for_gpu_job)
         while True:
             try:
-                result = future.result(timeout=1)
+                result = future.result(timeout=poll_interval)
                 break
             except TimeoutError:
                 _heartbeat(engine, job_id, worker_id)
