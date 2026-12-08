@@ -26,6 +26,19 @@ export function runnableModels(
 }
 
 /**
+ * The init sources every chosen model can start from, in the given order. A
+ * model that lists none can start from any.
+ */
+export function sharedInitSources<Source extends { id: string }>(
+	models: ForecastModel[],
+	sources: Source[]
+): Source[] {
+	return sources.filter((source) =>
+		models.every((model) => !model.init_sources || model.init_sources.includes(source.id))
+	);
+}
+
+/**
  * The blend's models with no live forecast model. A forecast applies the blend's
  * whole formula, so it cannot run while any are left.
  */

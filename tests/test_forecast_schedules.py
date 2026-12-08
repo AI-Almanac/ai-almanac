@@ -674,6 +674,7 @@ async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncCl
         "/forecast-schedules/preview",
         json={
             "models": ["aifsens"],
+            "init_source": "ifs",
             "cadence_kind": "daily",
             "start_date": "2027-05-01",
             "end_date": "2027-05-31",
@@ -682,3 +683,28 @@ async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncCl
     assert resp.status_code == 200
     assert resp.json()["is_blend"] is False
     assert resp.json()["resource_estimate"]["warning"] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused(
+    client: httpx.AsyncClient, submitted: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    stubbed = job_submission.resolve_forecast_basis
+    aifs2 = {**_fake_model_source(), "metadata": {"forecast_model_id": "aifs2", "init_days": "0"}}
+
+    async def aifs2_basis(body, user_id):
+        return dataclasses.replace(await stubbed(body, user_id), sources_by_name={"fuxi": aifs2})
+
+    monkeypatch.setattr(job_submission, "resolve_forecast_basis", aifs2_basis)
+
+    body = {"models": ["src-fuxi"], "cadence_kind": "daily", "init_source": "gfs"}
+    response = await client.post("/forecast-schedules", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "fuxi can't start from GFS (NOAA) data, which lacks fields its model needs. "
+        "Schedule it from IFS (ECMWF) instead."
+    )
+    assert submitted == []

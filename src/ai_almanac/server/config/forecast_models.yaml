@@ -33,6 +33,9 @@ models:
     display_name: "AIFS"
     earth2studio_class: "AIFS"
     env: base
+    # GFS publishes none of the soil, skin-temperature or column-water fields
+    # AIFS reads, so it starts only from IFS analyses.
+    init_sources: [ifs]
     gpu: "A100-80GB"
     resolution_deg: 0.25
     description: "ECMWF Artificial Intelligence Forecasting System (AIFS-Single v1)."
@@ -46,6 +49,9 @@ models:
     display_name: "AIFS ENS"
     earth2studio_class: "AIFSENS"
     env: base
+    # GFS publishes none of the soil, skin-temperature or column-water fields
+    # AIFS reads, so it starts only from IFS analyses.
+    init_sources: [ifs]
     ensemble: true
     nensemble: 8
     gpu: "A100-80GB"
@@ -61,6 +67,9 @@ models:
     display_name: "AIFS2"
     earth2studio_class: "AIFS2"
     env: aifs2
+    # GFS publishes none of the soil, snow, skin-temperature, column-water or
+    # ocean-wave fields AIFS2 reads, so it starts only from IFS analyses.
+    init_sources: [ifs]
     gpu: "A100-80GB"
     resolution_deg: 0.25
     description: "ECMWF AIFS-Single v2."
@@ -74,6 +83,9 @@ models:
     display_name: "AIFS2 ENS"
     earth2studio_class: "AIFS2ENS"
     env: aifs2ens
+    # GFS publishes none of the soil, snow, skin-temperature, column-water or
+    # ocean-wave fields AIFS2 reads, so it starts only from IFS analyses.
+    init_sources: [ifs]
     ensemble: true
     nensemble: 8
     gpu: "A100-80GB"

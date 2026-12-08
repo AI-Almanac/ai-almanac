@@ -67,7 +67,9 @@ from ai_almanac.server.services.forecast_pipeline import (
     ModelRun,
     PlanError,
     SeasonPlan,
+    UnsupportedInitSource,
     plan_season,
+    refuse_unsupported_init_source,
 )
 from ai_almanac.server.services.job_manager import ACTIVE_STATUSES
 from ai_almanac.server.services.onset_rules import (
@@ -1281,6 +1283,36 @@ def plan_live_season(
         raise HTTPException(status_code=409, detail=f"This forecast can't run: {exc}") from exc
 
 
+def init_source_refusal(exc: HTTPException, lead: str, remedy: str) -> HTTPException | None:
+    """A planning refusal reworded for a caller that can't choose another init
+    source, such as a saved forecast or a schedule, or None when the refusal is
+    about something else. `remedy` may name the usable sources as {allowed}."""
+    cause = exc.__cause__
+    if not isinstance(cause, UnsupportedInitSource):
+        return None
+    return HTTPException(
+        status_code=409,
+        detail=f"{lead} {cause.problem} {remedy.format(allowed=cause.allowed)}",
+    )
+
+
+def refuse_init_source_the_models_cant_use(
+    basis: ForecastBasis, init_source: str, registry: dict
+) -> None:
+    """Refuse an init source one of the basis's live models can't start from,
+    before anything is saved that would run from it."""
+    for name in basis.forecast_model_ids:
+        try:
+            model = member_forecast_model(name, basis.sources_by_name.get(name) or {}, registry)
+            refuse_unsupported_init_source(name, model.init_sources, init_source)
+        except UnsupportedInitSource as exc:
+            raise HTTPException(
+                status_code=422, detail=f"{exc.problem} Schedule it from {exc.allowed} instead."
+            ) from exc
+        except PlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def member_forecast_model(member: str, source: dict, registry: dict) -> ForecastModel:
     entry = forecast_model_by_id(registry, linked_forecast_model_id(source))
     if entry is None:
@@ -1843,7 +1875,17 @@ async def refresh_forecast_for_user(
     """
     row = await readable_forecast(forecast_id, user_id)
     cfg = json.loads(row["config_json"] or "{}")
-    job = await build_forecast_job(saved_forecast_request(cfg, row["run_id"]), user_id)
+    try:
+        job = await build_forecast_job(saved_forecast_request(cfg, row["run_id"]), user_id)
+    except HTTPException as exc:
+        refusal = init_source_refusal(
+            exc,
+            "This forecast can't be updated:",
+            "Create a new forecast that starts from {allowed}.",
+        )
+        if refusal is None:
+            raise
+        raise refusal from exc
     if not force and row["status"] == "complete" and scores_same_inputs(job.config, cfg):
         return ForecastRefreshOut(forecast=forecast_row_to_out(row, user_id), up_to_date=True)
     return ForecastRefreshOut(

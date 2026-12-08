@@ -330,6 +330,33 @@ def _trajectory():
     )
 
 
+def _rainy_trajectory(issue_date: dt.date, days: int = 2):
+    """A global-looking rain trajectory: mostly dry, a few heavy cells, and a
+    different pattern for every issue date, the way a real rollout looks."""
+    import numpy as np
+    import xarray as xr
+
+    rng = np.random.default_rng(issue_date.toordinal())
+    rain = rng.gamma(0.3, 0.004, size=(days, 18, 36)).astype("float32")
+    return xr.DataArray(
+        rain,
+        dims=("day", "lat", "lon"),
+        coords={
+            "day": list(range(days)),
+            "lat": np.linspace(85.0, -85.0, 18),
+            "lon": np.arange(0.0, 360.0, 10.0),
+        },
+        name="tp",
+    )
+
+
+def _drizzle_trajectory(issue_date: dt.date):
+    """What AIFS2 started from zero-filled GFS fields produced: ~60 mm on day 1
+    everywhere, deserts included."""
+    trajectory = _rainy_trajectory(issue_date)
+    return trajectory * 0 + 0.06
+
+
 MAY_4, MAY_7, MAY_11 = dt.date(2026, 5, 4), dt.date(2026, 5, 7), dt.date(2026, 5, 11)
 AIFS_GFS = TrajectoryKey("aifs", "gfs")
 FUXI_GFS = TrajectoryKey("fuxi", "gfs")
@@ -384,14 +411,14 @@ def test_store_separates_models_init_sources_and_horizons(tmp_path, other):
 def test_store_misses_after_a_version_bump(tmp_path, monkeypatch):
     from ai_almanac.server.services import forecast_pipeline
 
-    forecast_pipeline.write_stored_trajectory(tmp_path, AIFS_GFS, MAY_4, _trajectory())
+    forecast_pipeline.write_stored_trajectory(tmp_path, FUXI_GFS, MAY_4, _trajectory())
     monkeypatch.setattr(
         forecast_pipeline,
         "TRAJECTORY_CACHE_VERSION",
         forecast_pipeline.TRAJECTORY_CACHE_VERSION + 1,
     )
 
-    assert forecast_pipeline.stored_issue_dates(tmp_path, AIFS_GFS) == set()
+    assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == set()
 
 
 def test_trajectory_key_defaults_to_the_canonical_horizon_and_refuses_empty_ones():
@@ -458,7 +485,7 @@ def _fake_rollout_env(monkeypatch, source, during_rollout=None):
         if during_rollout:
             during_rollout(issue_date)
         rolled_out.append(issue_date)
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _FakeModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
@@ -571,11 +598,11 @@ def test_gcs_store_sweep_lists_the_key_prefix_once_and_reads_dates_from_names(mo
     monkeypatch.setattr(forecast_pipeline, "_gcs_client", lambda: _Client())
 
     missing = forecast_pipeline.unstored_issue_dates(
-        "gs://data-bucket/season-forecasts/", AIFS_GFS, [MAY_4, MAY_7, MAY_11]
+        "gs://data-bucket/season-forecasts/", FUXI_GFS, [MAY_4, MAY_7, MAY_11]
     )
 
     assert missing == [MAY_7]
-    assert listings == [("data-bucket", "season-forecasts/aifs/gfs/v1/lead45d/")]
+    assert listings == [("data-bucket", "season-forecasts/fuxi/gfs/v1/lead45d/")]
 
 
 def _assembled_tp(path: Path):
@@ -588,8 +615,8 @@ def _assembled_tp(path: Path):
 def _store_season(store: Path, key: TrajectoryKey, dates) -> None:
     from ai_almanac.server.services.forecast_pipeline import write_stored_trajectory
 
-    for offset, issue_date in enumerate(dates):
-        write_stored_trajectory(store, key, issue_date, _trajectory() + 100 * offset)
+    for issue_date in dates:
+        write_stored_trajectory(store, key, issue_date, _rainy_trajectory(issue_date))
 
 
 def test_season_assembly_crops_each_issue_date_to_the_region_in_archive_units(tmp_path):
@@ -598,7 +625,7 @@ def test_season_assembly_crops_each_issue_date_to_the_region_in_archive_units(tm
     from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
 
     _store_season(tmp_path / "store", FUXI_GFS, (MAY_4, MAY_7))
-    run = ModelRun("fuxi", FUXI, 2.0, Bounds(2.0, 3.0, 11.0, 12.0), (MAY_4, MAY_7))
+    run = ModelRun("fuxi", FUXI, 2.0, Bounds(5.0, 15.0, 10.0, 20.0), (MAY_4, MAY_7))
 
     tp = _assembled_tp(
         assemble_season_netcdf(
@@ -606,10 +633,12 @@ def test_season_assembly_crops_each_issue_date_to_the_region_in_archive_units(tm
         )
     )
 
-    cropped = _trajectory().sel(lat=[2.0, 3.0], lon=[11.0, 12.0]).values
+    def cropped(issue_date):
+        return _rainy_trajectory(issue_date).sel(lat=[15.0, 5.0], lon=[10.0, 20.0]).values
+
     assert [str(t)[:10] for t in tp["time"].values] == ["2026-05-04", "2026-05-07"]
-    np.testing.assert_allclose(tp.sel(time="2026-05-04").values, 2 * cropped)
-    np.testing.assert_allclose(tp.sel(time="2026-05-07").values, 2 * (cropped + 100))
+    np.testing.assert_allclose(tp.sel(time="2026-05-04").values, 2 * cropped(MAY_4), rtol=1e-6)
+    np.testing.assert_allclose(tp.sel(time="2026-05-07").values, 2 * cropped(MAY_7), rtol=1e-6)
 
 
 def _global_0_360_trajectory():
@@ -724,7 +753,7 @@ def test_roll_out_reports_dates_whose_prefetch_went_unused(tmp_path, monkeypatch
     def rollout_asking_for_the_real_times(model, data, issue_date, *_args):
         for time, variable in real_requests(model, issue_date):
             data(time, variable)
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(
         forecast_pipeline, "_daily_precip_trajectory", rollout_asking_for_the_real_times
@@ -752,7 +781,7 @@ def test_roll_out_carries_on_without_prefetch_when_inputs_cannot_be_predicted(
 
     def rollout_fetching_one_input(model, data, issue_date, *_args):
         data(np.array([np.datetime64(issue_date, "ns")]), np.array(["t2m"]))
-        return _trajectory()
+        return _rainy_trajectory(issue_date)
 
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _OpaqueModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
@@ -821,3 +850,203 @@ def test_ensemble_models_roll_out_one_date_per_chunk():
     chunks = chunk_rollouts(plan, {TrajectoryKey("aifsens", "gfs"): may}, 4)
 
     assert [chunk.issue_dates for chunk in chunks] == [(may[0],), (may[1],)]
+
+
+# --- Init sources a model can start from -----------------------------------
+
+IFS_ONLY_AIFS2 = ForecastModel.parse(
+    {"id": "aifs2", "earth2studio_class": "AIFS2", "env": "aifs2", "init_sources": ["ifs"]}
+)
+
+
+def test_a_model_that_cant_start_from_the_init_source_is_refused_by_name():
+    members = {"aifs_v2_india": (IFS_ONLY_AIFS2, ArchiveLayout.parse({"init_days": "0"}))}
+
+    with pytest.raises(
+        PlanError, match=r"aifs_v2_india can't start from GFS \(NOAA\).*IFS \(ECMWF\)"
+    ):
+        _plan(members, init_source="gfs")
+    assert _plan(members, init_source="ifs").run("aifs_v2_india").model == IFS_ONLY_AIFS2
+
+
+def test_a_saved_plan_scores_the_same_as_one_saved_before_models_listed_init_sources():
+    from ai_almanac.server.services.job_submission import scores_same_inputs
+
+    plan = _plan(
+        {"aifs2": (IFS_ONLY_AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="ifs"
+    )
+    saved = plan.to_dict()
+    before = json.loads(json.dumps(saved))
+    for run in before["runs"]:
+        run["model"].pop("init_sources", None)
+
+    assert scores_same_inputs({"season_plan": saved}, {"season_plan": before})
+
+
+@pytest.mark.parametrize("init_sources", [["era5"], []])
+def test_a_model_listing_unusable_init_sources_is_refused(init_sources):
+    with pytest.raises(PlanError, match="unusable init sources"):
+        ForecastModel.parse(
+            {"id": "aifs2", "earth2studio_class": "AIFS2", "init_sources": init_sources}
+        )
+
+
+def test_a_queued_plan_without_init_sources_is_held_to_the_registry():
+    from ai_almanac.server.services.forecast_pipeline import (
+        UnsupportedInitSource,
+        refuse_init_sources_the_registry_rules_out,
+    )
+
+    # Queued before models listed their init sources: the plan allows any.
+    plan = _plan({"aifs2": (AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="gfs")
+    registry = {"models": [{"id": "aifs2", "init_sources": ["ifs"]}, {"id": "fuxi"}]}
+
+    with pytest.raises(UnsupportedInitSource, match="aifs2 can't start from GFS"):
+        refuse_init_sources_the_registry_rules_out(plan, registry)
+    refuse_init_sources_the_registry_rules_out(
+        _plan({"fuxi": (FUXI, ArchiveLayout.parse({"init_days": "0"}))}), registry
+    )
+
+
+@pytest.mark.parametrize("model_id", ["aifs", "aifsens", "aifs2", "aifs2ens"])
+def test_packaged_aifs_models_start_only_from_ifs(model_id):
+    from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_models
+
+    model = ForecastModel.parse(forecast_model_by_id(get_packaged_forecast_models(), model_id))
+
+    assert model.init_sources == ("ifs",)
+
+
+@pytest.mark.parametrize("model_id", ["aifs", "aifsens", "aifs2", "aifs2ens"])
+def test_aifs_gfs_trajectories_stored_before_the_gfs_fix_are_not_served(
+    tmp_path, monkeypatch, model_id
+):
+    from ai_almanac.server.services import forecast_pipeline
+
+    key = TrajectoryKey(model_id, "gfs")
+    monkeypatch.setattr(forecast_pipeline, "TRAJECTORY_CACHE_VERSION_BUMPS", {})
+    forecast_pipeline.write_stored_trajectory(tmp_path, key, MAY_4, _trajectory())
+    monkeypatch.undo()
+
+    assert forecast_pipeline.stored_issue_dates(tmp_path, key) == set()
+
+
+def test_bumping_aifs2_from_gfs_keeps_its_ifs_trajectories(tmp_path):
+    from ai_almanac.server.services import forecast_pipeline
+
+    key = TrajectoryKey("aifs2", "ifs")
+    forecast_pipeline.write_stored_trajectory(tmp_path, key, MAY_4, _trajectory())
+
+    assert forecast_pipeline.stored_issue_dates(tmp_path, key) == {MAY_4}
+
+
+# --- Rain plausibility --------------------------------------------------------
+
+
+def test_real_looking_rain_from_successive_issue_dates_passes():
+    from ai_almanac.server.services.forecast_pipeline import (
+        check_rain_follows_issue_date,
+        check_rain_is_plausible,
+        day_one_rain,
+    )
+
+    earlier, later = day_one_rain(_rainy_trajectory(MAY_4)), day_one_rain(_rainy_trajectory(MAY_7))
+    check_rain_is_plausible(later)
+    assert check_rain_follows_issue_date((MAY_4, earlier), MAY_7, later)[0] == MAY_7
+
+
+def test_rain_with_no_values_on_day_one_is_refused():
+    import numpy as np
+
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        check_rain_is_plausible,
+    )
+
+    with pytest.raises(ImplausibleRainfall, match="missing or nearly uniform"):
+        check_rain_is_plausible(np.full(10, np.nan))
+
+
+def test_rain_that_is_nearly_uniform_worldwide_is_refused():
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        check_rain_is_plausible,
+        day_one_rain,
+    )
+
+    with pytest.raises(ImplausibleRainfall, match="nearly uniform"):
+        check_rain_is_plausible(day_one_rain(_drizzle_trajectory(MAY_4)))
+
+
+def test_rain_that_barely_changes_between_issue_dates_is_refused():
+    import numpy as np
+
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        check_rain_follows_issue_date,
+        day_one_rain,
+    )
+
+    earlier = day_one_rain(_rainy_trajectory(MAY_4))
+    later = earlier * 1.05 + np.random.default_rng(0).normal(0, 1e-5, earlier.shape)
+
+    with pytest.raises(ImplausibleRainfall, match="2026-05-07 barely differs from 2026-05-04"):
+        check_rain_follows_issue_date((MAY_4, earlier), MAY_7, later)
+
+
+def test_issue_dates_too_close_together_are_not_compared():
+    from ai_almanac.server.services.forecast_pipeline import (
+        check_rain_follows_issue_date,
+        day_one_rain,
+    )
+
+    day_one = day_one_rain(_rainy_trajectory(MAY_4))
+    next_day = MAY_4 + dt.timedelta(days=1)
+
+    # A day apart, real weather overlaps; the reference stays for later dates.
+    assert check_rain_follows_issue_date((MAY_4, day_one), next_day, day_one)[0] == MAY_4
+
+
+def test_assembly_refuses_a_season_whose_rain_ignores_the_issue_date(tmp_path):
+    from ai_almanac.server.services.forecast_pipeline import (
+        ImplausibleRainfall,
+        assemble_season_netcdf,
+        write_stored_trajectory,
+    )
+
+    # Each date stored by its own chunk (as ensembles are), so no rollout compared them.
+    for issue_date in FUXI_RUN.issue_dates:
+        write_stored_trajectory(tmp_path / "store", FUXI_GFS, issue_date, _rainy_trajectory(MAY_4))
+
+    with pytest.raises(ImplausibleRainfall, match="barely differs"):
+        assemble_season_netcdf(
+            tmp_path / "store", FUXI_GFS, FUXI_RUN, tmp_path / "scratch", tmp_path / "2026.nc"
+        )
+
+
+def test_roll_out_stores_no_trajectory_with_implausible_rain(tmp_path, monkeypatch):
+    from ai_almanac.server.services import forecast_pipeline
+
+    _fake_rollout_env(monkeypatch, _RecordingSource())
+    monkeypatch.setattr(
+        forecast_pipeline,
+        "_daily_precip_trajectory",
+        lambda model, data, issue_date, *_args: _drizzle_trajectory(issue_date),
+    )
+
+    with pytest.raises(
+        RuntimeError, match="Issue date 2026-05-04 failed: Day-1 rain is missing or nearly"
+    ):
+        forecast_pipeline.roll_out_issue_dates(FUXI_RUN, FUXI_GFS, [MAY_4], tmp_path, tmp_path)
+    assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == set()
+
+
+def test_the_local_runner_holds_a_queued_plan_to_the_packaged_registry():
+    from ai_almanac.envs import forecast_entrypoint
+    from ai_almanac.server.services.forecast_pipeline import UnsupportedInitSource
+
+    # AIFS2 here lists no init sources, as a plan queued before they existed.
+    plan = _plan({"aifs2": (AIFS2, ArchiveLayout.parse({"init_days": "0"}))}, init_source="gfs")
+
+    with pytest.raises(UnsupportedInitSource, match="aifs2 can't start from GFS"):
+        forecast_entrypoint._season_plan({"season_plan": plan.to_dict()})

@@ -17,6 +17,7 @@
 		canSubmit,
 		forecastRequest,
 		runnableModels,
+		sharedInitSources,
 		unlinkedModels,
 		type ForecastFields
 	} from './forecast-form';
@@ -144,6 +145,24 @@
 	});
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
 	const valid = $derived(schedulingMode ? validSchedule : canSubmit(fields, blend));
+
+	const chosenModels = $derived(
+		usesBlend
+			? runnable
+					.filter((entry) => modelNames.length === 0 || modelNames.includes(entry.name))
+					.map((entry) => entry.model)
+			: forecastModels.filter((model) => standaloneModelIds.includes(model.id))
+	);
+	const usableInitSources = $derived(sharedInitSources(chosenModels, initSources));
+
+	// Some models can't start from every source (AIFS needs IFS), so the pick
+	// moves to one every chosen model can use.
+	$effect(() => {
+		const usable = usableInitSources.map((source) => source.id);
+		if (usable.length > 0 && !usable.includes(initSource)) {
+			initSource = usable[0];
+		}
+	});
 
 	// A model picked for one blend is dropped when the blend chosen next does not have it.
 	$effect(() => {
@@ -281,7 +300,9 @@
 		<span>Initialization data source</span>
 		<select bind:value={initSource}>
 			{#each initSources as source (source.id)}
-				<option value={source.id}>{source.display_name}</option>
+				<option value={source.id} disabled={!usableInitSources.includes(source)}>
+					{source.display_name}
+				</option>
 			{/each}
 		</select>
 		<p class="muted">The conditions each live rollout is initialized from.</p>

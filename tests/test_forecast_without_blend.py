@@ -86,7 +86,7 @@ async def test_a_raw_forecast_plans_its_models_season_and_records_no_blend(
     assert forecast.blend_id == ""
     plan = SeasonPlan.parse(config["season_plan"])
     (run,) = plan.runs
-    assert (plan.season, run.member, run.model.registry_id) == (2026, "aifs_v2_india_0_25", "aifs2")
+    assert (plan.season, run.member, run.model.registry_id) == (2026, "fuxi_india_0_25", "fuxi")
     assert run.issue_dates[-1] == date(2026, 7, 13)
 
 
@@ -132,15 +132,15 @@ async def test_check_forecast_reports_a_cold_season_then_a_cached_one(user_id, m
     assert cold["can_run"] is True and cold["needs_gpu"] is True
     assert cold["season"]["phase"] == "in_season"
     (model,) = cold["models"]
-    assert model["live_model"] == "aifs2" and model["season_cache_ready"] is False
+    assert model["live_model"] == "fuxi" and model["season_cache_ready"] is False
     assert len(model["issue_dates_missing"]) == model["issue_dates_planned"] > 0
     assert model["gpu_estimate"]["gpu_minutes"] > 0
 
     async with get_db() as conn:
         cached = await trajectory_sets.create_or_get_set(
             conn,
-            model_id="aifs_v2_india_0_25",
-            model_name="aifs_v2_india_0_25",
+            model_id="fuxi_india_0_25",
+            model_name="fuxi_india_0_25",
             init_source="gfs",
             season="2026",
             triggered_by_user_id=user_id,
@@ -166,7 +166,7 @@ async def test_check_forecast_before_the_season_says_when_it_starts(user_id, mon
 
     assert checked["can_run"] is False
     assert "first issue date is 1 May 2026" in checked["reason"]
-    assert checked["models"] == [{"model": "aifs_v2_india_0_25", "live_model": "aifs2"}]
+    assert checked["models"] == [{"model": "fuxi_india_0_25", "live_model": "fuxi"}]
 
 
 def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
@@ -247,3 +247,30 @@ def test_a_modal_raw_forecast_uploads_each_season_without_scoring(forecasts_app,
     )
 
     assert uploaded == [{"fuxi": b"bundle"}]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_forecast_whose_model_now_needs_ifs_says_to_create_a_new_one(
+    user_id, _stub_runner, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from tests.helpers.records import link_forecast_model
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await live_model_archive()
+    forecast = await job_submission.create_forecast_for_user(
+        ForecastCreate(models=[source_id]), user_id, attribution=Attribution.by_user(user_id)
+    )
+    await link_forecast_model(source_id, "aifs2")
+
+    with pytest.raises(HTTPException) as refused:
+        await job_submission.refresh_forecast_for_user(
+            forecast.id, user_id, attribution=Attribution.by_user(user_id)
+        )
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == (
+        "This forecast can't be updated: fuxi_india_0_25 can't start from GFS (NOAA) data, "
+        "which lacks fields its model needs. Create a new forecast that starts from IFS (ECMWF)."
+    )
