@@ -228,6 +228,32 @@ async def test_a_forecasts_issue_dates_are_kept_when_it_is_updated(
 
 
 @pytest.mark.asyncio
+async def test_a_forecast_with_issue_dates_stays_on_their_season_when_updated_a_year_on(
+    user_id, _stub_runner, monkeypatch
+):
+    from ai_almanac.server.services.job_submission import ForecastParams
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
+    source_id = await live_model_archive()
+    forecast = await job_submission.create_forecast_for_user(
+        ForecastCreate(
+            models=[source_id], params=ForecastParams(first_issue_date=date(2026, 5, 10))
+        ),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+    config = await _saved_config(forecast.id)
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2027, 6, 15))
+    replayed = job_submission.saved_forecast_request(config, run_id=None)
+    job = await job_submission.build_forecast_job(replayed, user_id)
+
+    assert replayed.season_year == 2026
+    assert job.plan.season == 2026
+    assert min(job.plan.runs[0].issue_dates) >= date(2026, 5, 10)
+
+
+@pytest.mark.asyncio
 async def test_the_check_route_says_what_a_forecast_would_run(
     client, as_new_user, user_id, monkeypatch
 ):

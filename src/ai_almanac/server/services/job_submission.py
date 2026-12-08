@@ -1958,16 +1958,19 @@ def saved_forecast_request(cfg: dict, run_id: str | None) -> ForecastCreate:
 
 
 def _replayed_season_year(cfg: dict, today: date) -> int | None:
-    """The season an update plans. A forecast asked for by year stays on it.
-    Otherwise an update follows the current season while one is under way, and
-    between seasons it stays on the season it planned, so updating after the
-    season ends fills in that season's last issue dates (or is up to date)
-    instead of being refused."""
+    """The season an update plans. A forecast asked for by year stays on it, and
+    so does one asked for by issue dates, since those are dates in the season it
+    planned. Otherwise an update follows the current season while one is under
+    way, and between seasons it stays on the season it planned, so updating
+    after the season ends fills in that season's last issue dates (or is up to
+    date) instead of being refused."""
     if cfg.get("season_year") is not None:
         return cfg["season_year"]
     planned = cfg.get("season_plan")
     if not isinstance(planned, dict) or planned.get("season") is None:
         return None
+    if cfg.get("first_issue_date") or cfg.get("last_issue_date"):
+        return int(planned["season"])
     window = SeasonWindow.model_validate(cfg.get("season_window") or {})
     if resolve_season(window, today).phase == "in_season":
         return None
