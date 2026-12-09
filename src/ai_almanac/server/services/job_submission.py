@@ -64,6 +64,7 @@ from ai_almanac.server.services.forecast_models import (
 )
 from ai_almanac.server.services.forecast_pipeline import (
     CANONICAL_LEAD_DAY,
+    ROLLOUT_MM_PER_UNIT,
     ArchiveLayout,
     Bounds,
     Extent,
@@ -1291,7 +1292,7 @@ def plan_live_season(
                 raise PlanError("At least one issue date is required.")
             runs = tuple(
                 ModelRun(
-                    name, model, layout.unit_cvt, extent or layout.extent, issue_dates_override
+                    name, model, ROLLOUT_MM_PER_UNIT, extent or layout.extent, issue_dates_override
                 )
                 for name, (model, layout) in inputs.items()
             )

@@ -46,7 +46,7 @@ def test_every_member_rolls_out_on_the_union_of_archive_calendars():
             "fuxi": (FUXI, ArchiveLayout.parse({"init_month_days": ["05-02", "05-09", "05-13"]})),
             "aifs_single_v2": (
                 AIFS2,
-                ArchiveLayout.parse({"init_month_days": ["05-01", "05-09"], "unit_cvt": 1000}),
+                ArchiveLayout.parse({"init_month_days": ["05-01", "05-09"]}),
             ),
         }
     )
@@ -54,7 +54,6 @@ def test_every_member_rolls_out_on_the_union_of_archive_calendars():
     union = tuple(dt.date(2020, 5, day) for day in (1, 2, 9, 13))
     assert plan.run("fuxi").issue_dates == union
     assert plan.run("aifs_single_v2").issue_dates == union
-    assert plan.run("aifs_single_v2").unit_cvt == 1000.0
 
 
 def test_members_keep_their_weekdays_when_no_archive_has_a_calendar():
@@ -198,9 +197,6 @@ def test_a_job_without_a_plan_is_refused():
         {"init_days": "0,9"},
         {"init_days": "mon,thu"},
         {"init_month_days": ["13-01"]},
-        {"unit_cvt": "lots"},
-        {"unit_cvt": "nan"},
-        {"unit_cvt": float("inf")},
         {"spatial_bounds": {"lat_min": "north", "lat_max": 1, "lon_min": 0, "lon_max": 1}},
         {"spatial_bounds": {"lat_min": 3, "lat_max": 15}},
     ],
@@ -616,7 +612,7 @@ def _store_season(store: Path, key: TrajectoryKey, dates) -> None:
         write_stored_trajectory(store, key, issue_date, _rainy_trajectory(issue_date))
 
 
-def test_season_assembly_crops_each_issue_date_to_the_region_in_archive_units(tmp_path):
+def test_season_assembly_crops_each_issue_date_to_the_region_and_scales_its_rain(tmp_path):
     import numpy as np
 
     from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
@@ -636,6 +632,38 @@ def test_season_assembly_crops_each_issue_date_to_the_region_in_archive_units(tm
     assert [str(t)[:10] for t in tp["time"].values] == ["2026-05-04", "2026-05-07"]
     np.testing.assert_allclose(tp.sel(time="2026-05-04").values, 2 * cropped(MAY_4), rtol=1e-6)
     np.testing.assert_allclose(tp.sel(time="2026-05-07").values, 2 * cropped(MAY_7), rtol=1e-6)
+
+
+@pytest.mark.parametrize("archive_units", [{"unit_cvt": 1}, {"unit_cvt": 1000}, {}])
+def test_a_season_holds_millimetres_whatever_units_its_archive_was_uploaded_in(
+    tmp_path, archive_units
+):
+    # Trajectories hold earth2studio's metres; the blend reads the season as mm
+    # and the map draws it as mm, so the archive's own units must not leak in.
+    import numpy as np
+
+    from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
+
+    plan = plan_season(
+        {"fuxi": (FUXI, ArchiveLayout.parse({"init_month_days": ["05-04"], **archive_units}))},
+        season=2026,
+        season_start_month_day="05-01",
+        init_source="gfs",
+        today=MAY_4,
+    )
+    run = plan.run("fuxi")
+    _store_season(tmp_path / "store", FUXI_GFS, run.issue_dates)
+
+    tp = _assembled_tp(
+        assemble_season_netcdf(
+            tmp_path / "store", FUXI_GFS, run, tmp_path / "scratch", tmp_path / "2026.nc"
+        )
+    )
+
+    metres = _rainy_trajectory(MAY_4).values
+    np.testing.assert_allclose(
+        np.nansum(tp.sel(time="2026-05-04").values), 1000 * np.nansum(metres), rtol=1e-5
+    )
 
 
 def _global_0_360_trajectory():
