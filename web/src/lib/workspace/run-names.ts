@@ -96,12 +96,17 @@ export type RunNaming = {
 	models: string[];
 };
 
+/** Where a run covered: its areas, else its region. */
+export function placeName(naming: RunNaming, detail: NameDetail): string | null {
+	return areaName(naming.areas, detail.areas) ?? naming.scope.place;
+}
+
 /** Area (else region), years, onset definition when not the default, models, lead days. */
 export function nameParts(naming: RunNaming, detail: NameDetail): string[] {
 	const { scope } = naming;
 	return [
 		naming.ownName,
-		areaName(naming.areas, detail.areas) ?? scope.place,
+		placeName(naming, detail),
 		scope.years && spanName(scope.years),
 		onsetName(naming.onset, detail.onsetChanges, detail.shortLabels),
 		naming.models.join(', '),

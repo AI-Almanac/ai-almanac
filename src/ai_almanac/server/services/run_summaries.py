@@ -65,10 +65,26 @@ def focus_area_of(config: Mapping[str, Any]) -> FocusArea | None:
         return None
 
 
+GLOBAL_AREA = "Global"
+
+
+def _forecast_extent(config: Mapping[str, Any]) -> FocusArea | None:
+    """The study area a forecast was limited to; None for its whole region."""
+    extent = config.get("extent")
+    if not isinstance(extent, Mapping):
+        return None
+    try:
+        return parse_focus_area(extent)
+    except ValidationError:
+        return None
+
+
 def area_of_interest(config: Mapping[str, Any]) -> list[str] | None:
-    """The names of the areas a run was limited to, or one lat/lon box in words; None
-    when it covered its whole region."""
-    area = focus_area_of(config)
+    """The names of the areas a run was limited to, one lat/lon box in words, or the
+    globe for a forecast that covered it; None when it covered its whole region."""
+    if config.get("extent") == "global":
+        return [GLOBAL_AREA]
+    area = focus_area_of(config) or _forecast_extent(config)
     if area is None:
         return None
     return list(area.units) if isinstance(area, FocusUnits) else [area_label(area)]

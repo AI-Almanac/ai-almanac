@@ -6,6 +6,7 @@ import { LIST_NAME, TITLE_NAME, onsetName } from '../src/lib/workspace/run-names
 import {
 	defaultRun,
 	findRunByJobs,
+	forecastListNames,
 	groupByFamily,
 	groupByRun,
 	resolveArtifact,
@@ -498,6 +499,100 @@ describe('runHeadline', () => {
 		);
 		expect(runHeadline(benchmark)).toBe('FuXi · 6.6 d onset error');
 		expect(runHeadline(run(job({ id: 'none' })))).toBeNull();
+	});
+});
+
+describe('forecast rows', () => {
+	type Forecast = {
+		blended?: boolean;
+		models?: string[];
+		status?: string;
+		areas?: string[] | null;
+		created?: string;
+	};
+	const forecast = (id: string, options: Forecast = {}) => {
+		const {
+			blended = true,
+			models = ['AIFS v2'],
+			status = 'complete',
+			areas = null,
+			created = '2026-12-07T21:32:00Z'
+		} = options;
+		const one = job({
+			id,
+			job_type: 'forecast',
+			status,
+			blended,
+			models,
+			area_of_interest: areas,
+			created_at: created,
+			scope: { place: 'India', years: null, lead_days: null },
+			headline: {
+				kind: 'forecast',
+				job_id: id,
+				status,
+				blended,
+				blend_name: blended ? 'India AIFS v2 + Graphcast 0.25 blend' : null,
+				first_issue_date: '2026-05-13',
+				last_issue_date: '2026-07-31',
+				issue_dates: 80,
+				created_at: created
+			}
+		});
+		return { key: id, jobs: [one], files: [] };
+	};
+
+	it('leads raw and blended forecasts alike with their issue dates, then their models', () => {
+		const names = forecastListNames([
+			forecast('b', { models: ['Graphcast 0.25', 'AIFS v2'] }),
+			forecast('r', { blended: false, models: ['aifs2'] })
+		]);
+
+		expect(names).toEqual([
+			{ lead: 'Issued 13 May – 31 Jul 2026', context: 'AIFS v2, Graphcast 0.25' },
+			{ lead: 'Issued 13 May – 31 Jul 2026', context: 'AIFS2' }
+		]);
+	});
+
+	it('calls the dates of a forecast still to finish planned rather than issued', () => {
+		const [running] = forecastListNames([forecast('r', { status: 'running' })]);
+		expect(running.lead).toBe('Planned 13 May – 31 Jul 2026');
+	});
+
+	it('names where each forecast covered when its siblings covered somewhere else', () => {
+		const names = forecastListNames([forecast('india'), forecast('globe', { areas: ['Global'] })]);
+		expect(names.map((name) => name.context)).toEqual(['India · AIFS v2', 'Global · AIFS v2']);
+	});
+
+	it('tells apart forecasts whose names match by when they were submitted', () => {
+		const later = '2026-12-08T09:00:00Z';
+		const started = forecast('a');
+		started.jobs[0] = { ...started.jobs[0], started_at: '2026-12-07T21:40:00Z' };
+		const [first, second] = forecastListNames([started, forecast('b', { created: later })]);
+		expect(first.lead).toBe(
+			`Issued 13 May – 31 Jul 2026 · submitted ${runTime('2026-12-07T21:32:00Z')}`
+		);
+		expect(second.lead).toBe(`Issued 13 May – 31 Jul 2026 · submitted ${runTime(later)}`);
+	});
+
+	it('says whether a forecast was blended and when it was submitted, beneath its name', () => {
+		const submitted = runTime('2026-12-07T21:32:00Z');
+		expect(runHeadline(forecast('b'))).toBe(`Blended · submitted ${submitted}`);
+		expect(runHeadline(forecast('r', { blended: false }))).toBe(
+			`Raw models · submitted ${submitted}`
+		);
+	});
+
+	it('names a forecast with no issue dates yet by its place and models', () => {
+		const pending = forecast('p', { blended: false });
+		const [only] = pending.jobs;
+		const noDates = {
+			...pending,
+			jobs: [
+				{ ...only, headline: { ...only.headline!, first_issue_date: null, last_issue_date: null } }
+			]
+		} as typeof pending;
+		expect(forecastListNames([noDates])).toEqual([{ lead: 'India · AIFS v2', context: null }]);
 	});
 });
 

@@ -1,4 +1,4 @@
-import type { WorkspaceArtifact, WorkspaceJob } from '$lib/api/workspaces';
+import type { ForecastSummary, WorkspaceArtifact, WorkspaceJob } from '$lib/api/workspaces';
 import { modelDisplayName } from '$lib/model-names';
 import { runTime } from '$lib/run-status';
 import { groupByTurn, type Analysis } from './analyses';
@@ -8,12 +8,13 @@ import {
 	TITLE_NAME,
 	NO_SCOPE,
 	nameParts,
+	placeName,
 	siblingNames,
 	type ListName,
 	type NameDetail,
 	type RunNaming
 } from './run-names';
-import { forecastFact, skillFact } from './summary';
+import { forecastKind, issuedPhrase, skillFact } from './summary';
 
 /** Jobs submitted together (sharing a run id) and the files they produced. */
 export type Run = {
@@ -104,11 +105,15 @@ function unique<T>(values: T[]): T[] {
 	return [...new Set(values)];
 }
 
+/** The models a job lists, else the one model it names. */
+function jobModels(job: WorkspaceJob): string[] {
+	const named = job.models.length > 0 ? job.models : job.model_name ? [job.model_name] : [];
+	return named.map(modelDisplayName);
+}
+
 /** In a fixed order, so two runs of the same models read alike whatever order their jobs came in. */
 function runModels(run: Run): string[] {
-	return unique(
-		run.jobs.flatMap((job) => (job.model_name ? [modelDisplayName(job.model_name)] : []))
-	).sort((a, b) => a.localeCompare(b));
+	return unique(run.jobs.flatMap(jobModels)).sort((a, b) => a.localeCompare(b));
 }
 
 export type RunKind = 'benchmark' | 'blend' | 'forecast';
@@ -224,12 +229,20 @@ function repeated(names: ListName[], name: ListName): boolean {
 	return names.filter((each) => sameName(each, name)).length > 1;
 }
 
+function firstSubmitted(run: Run): string {
+	const [submitted] = run.jobs.map((job) => job.created_at).sort();
+	return submitted;
+}
+
 /** "started Nov 24, 8:12 AM", or when it was submitted for a run yet to start. */
 function runStart(run: Run): string {
 	const [started] = run.jobs.flatMap((job) => job.started_at ?? []).sort();
 	if (started) return `started ${runTime(started)}`;
-	const [submitted] = run.jobs.map((job) => job.created_at).sort();
-	return `submitted ${runTime(submitted)}`;
+	return submittedWords(run);
+}
+
+function submittedWords(run: Run): string {
+	return `submitted ${runTime(firstSubmitted(run))}`;
 }
 
 function withStart(name: ListName, run: Run): ListName {
@@ -250,6 +263,43 @@ export function runListLabels(runs: Run[]): ListName[] {
 	const spelled = short.map((name, index) => (repeated(short, name) ? full[index] : name));
 	return spelled.map((name, index) =>
 		repeated(spelled, name) ? withStart(name, runs[index]) : name
+	);
+}
+
+function runSummary(run: Run): WorkspaceJob['headline'] {
+	return run.jobs.find((job) => job.headline)?.headline ?? null;
+}
+
+function forecastHeadline(run: Run): ForecastSummary | null {
+	const headline = runSummary(run);
+	return headline?.kind === 'forecast' ? headline : null;
+}
+
+/**
+ * A forecast in the products list, raw or blended alike: its issue dates lead,
+ * since that is what a forecaster compares forecasts by, then where it covered
+ * (given only when its siblings differ there) and the models it runs.
+ */
+function forecastListName(run: Run, place: string | null): ListName {
+	const headline = forecastHeadline(run);
+	const issued = headline && issuedPhrase(headline);
+	if (!issued) return { lead: runName(run, LIST_NAME), context: null };
+	const context = [place, runModels(run).join(', ')].filter(Boolean).join(' · ');
+	return { lead: issued, context: context || null };
+}
+
+/**
+ * Each of a group of sibling forecasts named; where names match they are told apart
+ * by when they were submitted, the time the line beneath each name gives too.
+ */
+export function forecastListNames(runs: Run[]): ListName[] {
+	const places = runs.map((run) => placeName(runNaming(run), LIST_NAME));
+	const placesVary = unique(places).length > 1;
+	const names = runs.map((run, index) => forecastListName(run, placesVary ? places[index] : null));
+	return names.map((name, index) =>
+		repeated(names, name)
+			? { ...name, lead: `${name.lead} · ${submittedWords(runs[index])}` }
+			: name
 	);
 }
 
@@ -275,14 +325,13 @@ export function jobStatusMap(jobs: WorkspaceJob[]): Record<string, string> {
 }
 
 /**
- * What a result row leads with, beside its title: the blend's skill, the best
- * model of a benchmark run, or a forecast's issue dates. Null until the server
- * has read it.
+ * The quieter line beneath a result row's name: the blend's skill, the best
+ * model of a benchmark run, or what a forecast was made from and when it was
+ * submitted. Null until the server has read it.
  */
 export function runHeadline(run: Run): string | null {
-	const headline = run.jobs.find((job) => job.headline)?.headline;
+	const headline = runSummary(run);
 	if (!headline) return null;
-	return headline.kind === 'forecast'
-		? forecastFact(headline).headline
-		: skillFact(headline).headline;
+	if (headline.kind !== 'forecast') return skillFact(headline).headline;
+	return `${forecastKind(headline)} · ${submittedWords(run)}`;
 }

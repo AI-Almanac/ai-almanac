@@ -6,6 +6,7 @@ import type { AnalysisHeading, Analysis } from './analyses';
 import { OVERVIEW, type CanvasView } from './canvas-view';
 import {
 	defaultRun,
+	forecastListNames,
 	runListLabels,
 	runsByKind,
 	runTitle,
@@ -85,7 +86,8 @@ export function productGroups(
 	headingOf: (analysis: Analysis) => AnalysisHeading
 ): ProductGroup[] {
 	const runGroups: ProductGroup[] = runsByKind(results.runs).map((section) => {
-		const labels = runListLabels(section.runs);
+		const labels =
+			section.kind === 'forecast' ? forecastListNames(section.runs) : runListLabels(section.runs);
 		return {
 			kind: section.kind,
 			title: section.title,

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 from pathlib import PurePosixPath
 
+from .forecast_pipeline import PlanError, SeasonPlan
 from .skill_files import SkillFileName
 
 _ONSET_CLIMATOLOGY_RE = re.compile(r"^climatology_onset_doy_(?P<start>\d{4})-(?P<end>\d{4})$")
@@ -178,6 +180,54 @@ def model_display_name(config: Mapping) -> str | None:
 def job_name(config: Mapping) -> str | None:
     """What the user calls a run: the name a blend was given, else the model it ran."""
     return config.get("blend_name") or config.get("name") or model_display_name(config)
+
+
+def model_source_ids(config: Mapping) -> list[str]:
+    """The model archives a run uses. A blend's forecast may run only some of the
+    blend's members, picked by the member keys the blend saved beside its archives,
+    so a later rename of an archive cannot drop it."""
+    snapshot = config.get("blend_config_snapshot")
+    if not isinstance(snapshot, Mapping):
+        return list(config.get("model_source_ids") or [])
+    members = set(config.get("forecast_model_ids") or [])
+    pairs = zip(
+        snapshot.get("model_names") or [], snapshot.get("model_source_ids") or [], strict=False
+    )
+    return [source_id for key, source_id in pairs if not members or key in members]
+
+
+def planned_model_ids(config: Mapping) -> list[str]:
+    """The packaged live models a forecast's season plan rolls out, by registry id."""
+    try:
+        plan = SeasonPlan.parse(config.get("season_plan"))
+    except PlanError:
+        return []
+    return [run.model.registry_id for run in plan.runs]
+
+
+@dataclass(frozen=True)
+class ModelIds:
+    """The ids a run's models are named by: its archives, and for a forecast the
+    packaged live models its plan rolls out, which name it once its archives can't."""
+
+    sources: list[str]
+    planned: list[str]
+
+    @classmethod
+    def of(cls, config: Mapping) -> ModelIds:
+        return cls(sources=model_source_ids(config), planned=planned_model_ids(config))
+
+    def all(self) -> list[str]:
+        return [*self.sources, *self.planned]
+
+
+def job_models(ids: ModelIds, names_by_id: Mapping[str, str]) -> list[str]:
+    """The models a run uses, by their archives' names, else by its planned live models."""
+
+    def named(model_ids: list[str]) -> set[str]:
+        return {names_by_id[model_id] for model_id in model_ids if model_id in names_by_id}
+
+    return sorted(named(ids.sources) or named(ids.planned), key=str.lower)
 
 
 def job_summary(config: dict) -> str:

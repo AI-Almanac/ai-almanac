@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from ai_almanac.server.services import workspace_display
 from ai_almanac.server.services import workspace_summary as summary
+from ai_almanac.server.services.forecast_pipeline import ArchiveLayout, ForecastModel, plan_season
 from ai_almanac.server.services.metrics import JobMetrics
 from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.server.services.workspace_settings import WorkspaceSettings
@@ -255,3 +257,88 @@ async def test_another_users_workspace_summary_is_not_found(client, as_new_user)
     other = {"X-Forwarded-User": f"pytest-{uuid.uuid4()}"}
 
     assert (await client.get(f"/workspaces/{wid}/summary", headers=other)).status_code == 404
+
+
+def test_a_raw_forecast_is_dated_by_every_issue_date_its_plan_rolls_out() -> None:
+    fuxi = ForecastModel.parse({"id": "fuxi", "earth2studio_class": "FuXi"})
+    aifs2 = ForecastModel.parse({"id": "aifs2", "earth2studio_class": "AIFS2", "env": "aifs2"})
+    plan = plan_season(
+        {
+            "fuxi": (fuxi, ArchiveLayout.parse({"init_days": "0,3"})),
+            "aifs2": (aifs2, ArchiveLayout.parse({"init_days": "1"})),
+        },
+        season=2020,
+        season_start_month_day="05-01",
+        init_source="gfs",
+        today=date(2020, 5, 12),
+    )
+
+    assert summary.planned_issue_dates({"season_plan": plan.to_dict()}) == summary.IssueDates(
+        first=date(2020, 5, 4), last=date(2020, 5, 12), count=5
+    )
+    assert summary.planned_issue_dates({}) == summary.NO_ISSUE_DATES
+
+
+def test_a_run_names_only_the_models_it_uses_by_their_archive_names() -> None:
+    names = {"src-aifs": "AIFS v2 (renamed)", "src-gc": "Graphcast 0.25", "src-fuxi": "FuXi"}
+    blended = {
+        "blend_config_snapshot": {
+            "model_names": ["graphcast_0_25", "aifs_v2", "fuxi"],
+            "model_source_ids": ["src-gc", "src-aifs", "src-fuxi"],
+        },
+        "forecast_model_ids": ["aifs_v2", "graphcast_0_25"],
+    }
+    raw = {"model_source_ids": ["src-fuxi"], "forecast_model_ids": ["fuxi"]}
+
+    def models(config: dict) -> list[str]:
+        return workspace_display.job_models(workspace_display.ModelIds.of(config), names)
+
+    assert models(blended) == ["AIFS v2 (renamed)", "Graphcast 0.25"]
+    assert models(raw) == ["FuXi"]
+    assert models({"model_name": "fuxi"}) == []
+
+
+def test_a_forecast_whose_archives_are_gone_goes_by_its_planned_live_models() -> None:
+    fuxi = ForecastModel.parse({"id": "fuxi", "earth2studio_class": "FuXi"})
+    plan = plan_season(
+        {"fuxi_archive": (fuxi, ArchiveLayout.parse({"init_days": "0"}))},
+        season=2020,
+        season_start_month_day="05-01",
+        init_source="gfs",
+        today=date(2020, 5, 12),
+    )
+    config = {"model_source_ids": ["gone"], "season_plan": plan.to_dict()}
+
+    ids = workspace_display.ModelIds.of(config)
+    assert ids.all() == ["gone", "fuxi"]
+    assert workspace_display.job_models(ids, {"fuxi": "FuXi"}) == ["FuXi"]
+
+
+@pytest.mark.asyncio
+async def test_listed_forecasts_name_their_archives_and_packaged_models(
+    client, as_new_user, user_id
+) -> None:
+    from ai_almanac.server.services import workspaces
+    from tests.helpers.records import seed_source
+
+    response = await client.post("/workspaces", headers=as_new_user, json={"name": "Monsoon"})
+    wid = response.json()["id"]
+    archive = await seed_source("model", "AIFS v2")
+    global_id = insert_job(
+        user_id,
+        {"model_source_ids": [archive, "aifs2"], "extent": "global"},
+        job_type="forecast",
+    )
+    study_area = {"level": "adm1", "units": ["Kerala", "Karnataka"], "iso": "IND"}
+    area_id = insert_job(
+        user_id, {"model_source_ids": [archive], "extent": study_area}, job_type="forecast"
+    )
+    for job_id in (global_id, area_id):
+        await workspaces.link_job(wid, job_id)
+
+    detail = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
+
+    listed = {job["id"]: job for job in detail["jobs"]}
+    assert listed[global_id]["models"] == ["AIFS v2", "AIFS2"]
+    assert listed[global_id]["area_of_interest"] == ["Global"]
+    assert listed[area_id]["area_of_interest"] == ["Kerala", "Karnataka"]

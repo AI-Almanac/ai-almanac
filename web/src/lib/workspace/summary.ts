@@ -33,27 +33,20 @@ export function seasonFact(season: SeasonSummary): Fact {
 	return { headline: `${name} ended ${formatDay(season.last_issue_date, false)}`, detail: null };
 }
 
-export function forecastFact(forecast: ForecastSummary | null): Fact {
-	if (!forecast) {
-		return {
-			headline: 'No forecast yet',
-			detail: 'Start a forecast from + New → Forecast'
-		};
-	}
-	if (forecast.status !== 'complete') {
-		return { headline: `Forecast ${forecast.status}`, detail: forecast.blend_name ?? null };
-	}
-	if (!forecast.blended) {
-		return { headline: 'Raw model forecast', detail: 'each model’s own rainfall, no blend' };
-	}
-	const from = forecast.blend_name ? ` · from ${forecast.blend_name}` : '';
-	if (!forecast.first_issue_date || !forecast.last_issue_date) {
-		return { headline: 'Blended forecast', detail: `no issue dates yet${from}` };
-	}
-	return {
-		headline: `Issued ${formatDay(forecast.first_issue_date, false)} – ${formatDay(forecast.last_issue_date)}`,
-		detail: `${plural(forecast.issue_dates, 'issue date')}${from}`
-	};
+/**
+ * "Issued 13 May – 31 Jul 2026" once a forecast has finished, "Planned …" for the
+ * dates one still to finish (or that failed) set out to cover; null without dates.
+ */
+export function issuedPhrase(forecast: ForecastSummary): string | null {
+	const { first_issue_date: first, last_issue_date: last } = forecast;
+	if (!first || !last) return null;
+	const verb = forecast.status === 'complete' ? 'Issued' : 'Planned';
+	return `${verb} ${formatDay(first, false)} – ${formatDay(last)}`;
+}
+
+/** Whether a forecast was blended or is the models' own rainfall, in a word or two. */
+export function forecastKind(forecast: ForecastSummary): string {
+	return forecast.blended ? 'Blended' : 'Raw models';
 }
 
 export function canUpdateForecast(forecast: ForecastSummary | null): boolean {
