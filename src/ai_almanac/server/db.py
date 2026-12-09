@@ -21,6 +21,12 @@ from ai_almanac.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# Every environment's backend instances share one small Cloud SQL instance, so each
+# instance holds a fixed number of connections: a burst of requests (a map's chunk
+# reads, say) queues for one instead of opening more until Postgres refuses them.
+POSTGRES_POOL_SIZE = 5
+POSTGRES_MAX_OVERFLOW = 0
+
 
 def _make_engine():
     url = make_url(settings.resolve_database_url())
@@ -37,6 +43,8 @@ def _make_engine():
     return create_async_engine(
         url,
         pool_pre_ping=True,
+        pool_size=POSTGRES_POOL_SIZE,
+        max_overflow=POSTGRES_MAX_OVERFLOW,
         pool_recycle=1800,
         pool_timeout=10,
     )
