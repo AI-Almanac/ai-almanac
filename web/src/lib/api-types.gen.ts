@@ -5235,6 +5235,8 @@ export interface components {
             run_id: string | null;
             /** Model Name */
             model_name: string | null;
+            /** Models */
+            models: string[];
             scope: components["schemas"]["RunScope"];
             /** Created At */
             created_at: string;

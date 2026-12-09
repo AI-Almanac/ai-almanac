@@ -121,6 +121,9 @@ class WorkspaceJobOut(BaseModel):
     dataset_id: str
     run_id: str | None
     model_name: str | None
+    # The models a run uses, by the names their archives were registered under;
+    # empty for a job that names its one model in model_name.
+    models: list[str]
     scope: RunScope
     created_at: str
     started_at: str | None

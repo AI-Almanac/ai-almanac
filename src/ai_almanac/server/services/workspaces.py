@@ -26,6 +26,7 @@ from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
 from . import (
+    data_sources,
     job_access,
     job_history,
     ledger,
@@ -942,7 +943,19 @@ async def _listed_jobs(
     history = await job_history.finished_jobs_of(
         _history_owner(row) for row in rows if _is_waiting(row)
     )
-    return [_job_listing(row, history.get(_history_owner(row), []), owner_id) for row in rows]
+    model_ids = [workspace_display.ModelIds.of(row["config"]) for row in rows]
+    names = await data_sources.model_source_names(
+        model_id for ids in model_ids for model_id in ids.all()
+    )
+    return [
+        _job_listing(
+            row,
+            history.get(_history_owner(row), []),
+            owner_id,
+            workspace_display.job_models(ids, names),
+        )
+        for row, ids in zip(rows, model_ids, strict=True)
+    ]
 
 
 def _history_owner(job: dict) -> job_history.Owner:
@@ -953,7 +966,7 @@ def _is_waiting(job: dict) -> bool:
     return job["status"] in run_summaries.WAITING_STATUSES
 
 
-def _job_listing(row: dict, history: list[dict], owner_id: str | None) -> dict:
+def _job_listing(row: dict, history: list[dict], owner_id: str | None, models: list[str]) -> dict:
     """A job as a workspace lists it: what it is, what tells it from its neighbours,
     whether its owner may delete it, and for one still to finish, how long a run like it
     has taken this user before."""
@@ -964,6 +977,7 @@ def _job_listing(row: dict, history: list[dict], owner_id: str | None) -> dict:
         **listed,
         "deletable": _may_delete(row, owner_id),
         "model_name": workspace_display.job_name(config),
+        "models": models,
         "scope": workspace_display.run_scope(config),
         "region_id": config.get("region_id"),
         "blended": row["job_type"] == "forecast" and bool(config.get("blend_id")),

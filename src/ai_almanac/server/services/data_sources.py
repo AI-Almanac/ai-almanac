@@ -13,13 +13,13 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services.data_paths import (
@@ -31,7 +31,12 @@ from ai_almanac.server.services.data_paths import (
     parse_pattern_metadata,
 )
 from ai_almanac.server.services.forecast_models import live_forecast_compatibility
-from ai_almanac.settings import settings
+from ai_almanac.settings import (
+    forecast_model_by_id,
+    forecast_model_display_name,
+    get_packaged_forecast_models,
+    settings,
+)
 
 Kind = Literal["obs", "model"]
 Status = Literal["ready", "invalid"]
@@ -716,6 +721,25 @@ async def get_source(source_id: str) -> dict | None:
             .fetchone()
         )
     return _row_dict(row) if row else None
+
+
+async def model_source_names(model_ids: Iterable[str]) -> dict[str, str]:
+    """Each model archive's registered name, by id, in one query. An id with no
+    archive may be a packaged live model, which a raw rollout and a season plan
+    name by its registry id, so it goes by that model's own name."""
+    wanted = sorted(set(model_ids))
+    if not wanted:
+        return {}
+    query = text("SELECT id, name FROM data_sources WHERE id IN :ids").bindparams(
+        bindparam("ids", expanding=True)
+    )
+    async with get_db() as conn:
+        names = {row.id: row.name for row in await conn.execute(query, {"ids": wanted})}
+    registry = get_packaged_forecast_models()
+    for source_id in set(wanted) - names.keys():
+        if entry := forecast_model_by_id(registry, source_id):
+            names[source_id] = forecast_model_display_name(entry)
+    return names
 
 
 async def delete_source(source_id: str) -> bool:

@@ -729,6 +729,11 @@ def blend_model_key(name: str) -> str:
     return re.sub(r"[^0-9a-z]+", "_", name.lower()).strip("_")
 
 
+def forecast_model_display_name(entry: dict) -> str:
+    """What the product calls a registry model."""
+    return entry.get("display_name") or entry["id"]
+
+
 def forecast_model_by_id(registry: dict, model_id: str | None) -> dict | None:
     """Registry entry with exactly this id, or None.
 

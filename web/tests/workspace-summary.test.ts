@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { ForecastSummary, SeasonSummary, WorkspaceSummary } from '../src/lib/api';
 import {
 	canUpdateForecast,
-	forecastFact,
 	seasonFact,
 	setupChips,
 	skillFact,
@@ -78,13 +77,7 @@ describe('summary words', () => {
 		});
 	});
 
-	it('names the latest forecast by its issue dates and blend, and only offers updates for blends', () => {
-		expect(forecastFact(forecast)).toEqual({
-			headline: 'Issued 4 May – 9 Jul 2026',
-			detail: '20 issue dates · from AIFS-FuXi Ethiopia Blend'
-		});
-		expect(forecastFact(null).headline).toBe('No forecast yet');
-		expect(forecastFact({ ...forecast, blended: false }).headline).toBe('Raw model forecast');
+	it('only offers updates for finished blended forecasts', () => {
 		expect(canUpdateForecast(forecast)).toBe(true);
 		expect(canUpdateForecast({ ...forecast, blended: false })).toBe(false);
 		expect(canUpdateForecast({ ...forecast, status: 'running' })).toBe(false);

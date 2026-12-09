@@ -17,6 +17,7 @@ export function workspaceJob(overrides: Partial<WorkspaceJob> = {}): WorkspaceJo
 		blended: false,
 		run_id: null,
 		model_name: 'aifs',
+		models: [],
 		created_at: '2026-09-22T00:00:00Z',
 		started_at: null,
 		completed_at: null,

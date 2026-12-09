@@ -105,6 +105,7 @@ from ai_almanac.server.tables import jobs, users
 from ai_almanac.settings import (
     blend_model_key,
     forecast_model_by_id,
+    forecast_model_display_name,
     get_packaged_forecast_models,
     settings,
 )
@@ -1716,7 +1717,7 @@ async def _resolve_forecast_model_source(model_id: str, user_id: str) -> dict:
     if source is None and entry is not None:
         return {
             "id": entry["id"],
-            "name": entry.get("display_name") or entry["id"],
+            "name": forecast_model_display_name(entry),
             "kind": "model",
             "status": "ready",
             "metadata": {"forecast_model_id": entry["id"]},

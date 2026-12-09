@@ -28,6 +28,7 @@ from .area_summaries import WEEKLY_COLUMNS
 from .artifacts import list_job_artifacts
 from .blend_forecast import WEEKLY_PROBABILITIES_CSV
 from .focus_area import country_of
+from .forecast_pipeline import PlanError, SeasonPlan
 from .metrics import JobMetrics
 from .region_catalog import get_region
 from .run_summaries import FINISHED
@@ -228,6 +229,17 @@ def issue_dates_of(csv_text: str) -> IssueDates:
     return IssueDates(first=first, last=last, count=len(days))
 
 
+def planned_issue_dates(config: Mapping) -> IssueDates:
+    """Every issue date any model's rollout is planned for, from the season plan
+    frozen at submission; a forecast queued before plans existed has none."""
+    try:
+        plan = SeasonPlan.parse(config.get("season_plan"))
+    except PlanError:
+        return NO_ISSUE_DATES
+    days = sorted({day for run in plan.runs for day in run.issue_dates})
+    return IssueDates(first=days[0], last=days[-1], count=len(days))
+
+
 def forecast_summary(job: dict, blend_name: str | None, issued: IssueDates) -> ForecastSummary:
     return ForecastSummary(
         job_id=job["id"],
@@ -351,10 +363,13 @@ async def _issue_dates(job_id: str) -> IssueDates:
 
 
 async def _forecast_of(job: dict) -> ForecastSummary:
-    blend_id = job["config"].get("blend_id")
+    """A blended forecast's issue dates are the ones its finished probabilities table
+    scored; until then, and for a raw forecast, they are the ones its plan rolls out."""
+    config = job["config"]
+    blend_id = config.get("blend_id")
     blend_name = workspace_display.job_name(await _job_config(blend_id)) if blend_id else None
-    finished = blend_id and job["status"] == FINISHED
-    issued = await _issue_dates(job["id"]) if finished else NO_ISSUE_DATES
+    scored = blend_id and job["status"] == FINISHED
+    issued = await _issue_dates(job["id"]) if scored else planned_issue_dates(config)
     return forecast_summary(job, blend_name, issued)
 
 
