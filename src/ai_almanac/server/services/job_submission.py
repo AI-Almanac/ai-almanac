@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Annotated, Any, NamedTuple, Self
+from typing import Annotated, Any, Literal, NamedTuple, Self
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -26,6 +26,7 @@ from pydantic import (
     Field,
     FiniteFloat,
     ValidationError,
+    ValidationInfo,
     model_validator,
 )
 
@@ -50,6 +51,7 @@ from ai_almanac.server.services.execution import (
 )
 from ai_almanac.server.services.focus_area import (
     FocusArea,
+    area_bounds,
     area_label,
     country_of,
     parse_focus_area,
@@ -63,7 +65,10 @@ from ai_almanac.server.services.forecast_models import (
 from ai_almanac.server.services.forecast_pipeline import (
     CANONICAL_LEAD_DAY,
     ArchiveLayout,
+    Bounds,
+    Extent,
     ForecastModel,
+    GlobalGrid,
     IssueDatesBeforeInitData,
     ModelRun,
     PlanError,
@@ -1212,6 +1217,10 @@ async def create_blend_for_user(
     return blend_row_to_out(row, user_id, {source["id"]: source for source in model_sources})
 
 
+# Where a forecast from models alone covers: an area, or the whole globe.
+ForecastExtent = FocusArea | Literal["global"]
+
+
 class ForecastParams(BaseModel):
     """Live forecast generation options. Unset fields fall back to the AI
     weather model registry's defaults (see server/config/forecast_models.yaml)."""
@@ -1229,6 +1238,8 @@ class ForecastParams(BaseModel):
     # Smoke-test knob: shrink the season-long scoring loop to the most recent N
     # issue dates. Unset means the whole season-to-date.
     max_issue_dates: Annotated[int, Field(ge=1)] | None = None
+    # A blended forecast always covers its blend's training area instead.
+    extent: ForecastExtent | None = None
 
     @model_validator(mode="after")
     def _range_in_order(self) -> Self:
@@ -1255,6 +1266,7 @@ def plan_live_season(
     today: date,
     lead_day: int = CANONICAL_LEAD_DAY,
     issue_dates_override: tuple[date, ...] | None = None,
+    extent: Extent | None = None,
 ) -> SeasonPlan:
     """The frozen season plan a forecast job executes (see SeasonPlan).
 
@@ -1278,7 +1290,9 @@ def plan_live_season(
             if not issue_dates_override:
                 raise PlanError("At least one issue date is required.")
             runs = tuple(
-                ModelRun(name, model, layout.unit_cvt, layout.spatial_bounds, issue_dates_override)
+                ModelRun(
+                    name, model, layout.unit_cvt, extent or layout.extent, issue_dates_override
+                )
                 for name, (model, layout) in inputs.items()
             )
             return SeasonPlan(issue_dates_override[-1].year, params.init_source, lead_day, runs)
@@ -1293,9 +1307,53 @@ def plan_live_season(
             first_issue_date=params.first_issue_date,
             last_issue_date=params.last_issue_date,
             lead_day=lead_day,
+            extent=extent,
         )
     except PlanError as exc:
         raise HTTPException(status_code=409, detail=f"This forecast can't run: {exc}") from exc
+
+
+async def resolve_forecast_extent(params: ForecastParams) -> Extent | None:
+    """The season extent a forecast from models asks for, with picked units
+    reduced to the box around their outlines; None (each archive's own area) for a
+    blended forecast or a stored one from models saved before forecasts had an extent."""
+    if params.extent is None:
+        return None
+    if params.extent == "global":
+        return GlobalGrid()
+    try:
+        area = await boundaries.attach_unit_outlines(params.extent, None)
+        return croppable_bounds(Bounds(**area_bounds(area)))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except boundaries.BoundaryUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# Two cells of the coarsest model grid (1°), so every model's season has at least
+# two points along each axis: enough to crop to and to map.
+MIN_EXTENT_DEGREES = 2.0
+
+
+def croppable_bounds(bounds: Bounds) -> Bounds:
+    """The bounds a season can be cropped to on every model's grid: a box narrower
+    than MIN_EXTENT_DEGREES is widened about its centre. Raises ValueError for
+    longitudes that mix the -180..180 and 0..360 conventions."""
+    if bounds.lon_min < 0 and bounds.lon_max > 180:
+        raise ValueError("The area's longitudes must lie within -180 to 180 or within 0 to 360.")
+    lat_min, lat_max = _widened(bounds.lat_min, bounds.lat_max, -90.0, 90.0)
+    lon_min, lon_max = _widened(
+        bounds.lon_min, bounds.lon_max, -180.0, 180.0 if bounds.lon_min < 0 else 360.0
+    )
+    return Bounds(lat_min, lat_max, lon_min, lon_max)
+
+
+def _widened(low: float, high: float, floor: float, ceiling: float) -> tuple[float, float]:
+    """``low..high`` at least MIN_EXTENT_DEGREES wide, kept within ``floor..ceiling``."""
+    pad = max(MIN_EXTENT_DEGREES - (high - low), 0.0) / 2
+    low, high = low - pad, high + pad
+    shift = max(floor - low, 0.0) - max(high - ceiling, 0.0)
+    return low + shift, high + shift
 
 
 def init_source_refusal(exc: HTTPException, lead: str, remedy: str) -> HTTPException | None:
@@ -1363,6 +1421,16 @@ async def season_cache_readiness(conn, plan: SeasonPlan) -> dict[str, bool]:
     }
 
 
+# Validation context for a request rebuilt from a stored forecast or schedule.
+# Ones from models saved before forecasts had an extent replay without one and
+# cover each model archive's own area, as they did when they were submitted.
+STORED_REQUEST = {"stored_request": True}
+
+
+def replays_stored_request(info: ValidationInfo) -> bool:
+    return bool(info.context and info.context.get("stored_request"))
+
+
 class ForecastCreate(BaseModel):
     """A forecast request: a trained blend to score, or model archives to run raw.
 
@@ -1397,7 +1465,7 @@ class ForecastCreate(BaseModel):
     run_id: str | None = None
 
     @model_validator(mode="after")
-    def _one_basis(self) -> Self:
+    def _one_basis(self, info: ValidationInfo) -> Self:
         if (self.blend_id is None) == (self.models is None):
             raise ValueError(
                 "a forecast needs exactly one of blend_id (a trained blend) or models "
@@ -1411,6 +1479,10 @@ class ForecastCreate(BaseModel):
                     "forecast_model_ids picks members of a blend; list the models to run "
                     "in models instead"
                 )
+            if self.params.extent is None and not replays_stored_request(info):
+                raise ValueError("Choose your study area or Global for this forecast.")
+        elif self.params.extent is not None:
+            raise ValueError("A blended forecast covers its blend's area; it takes no extent.")
         return self
 
 
@@ -1717,6 +1789,7 @@ async def build_forecast_job(
         today=effective_today,
         lead_day=lead_day,
         issue_dates_override=issue_dates_override,
+        extent=await resolve_forecast_extent(body.params),
     )
 
     config = {
@@ -1733,7 +1806,9 @@ async def build_forecast_job(
         "season": body.season.model_dump() if body.season else None,
         "init_source": plan.init_source,
         "max_issue_dates": body.params.max_issue_dates,
-        **body.params.model_dump(mode="json", include={"first_issue_date", "last_issue_date"}),
+        **body.params.model_dump(
+            mode="json", include={"first_issue_date", "last_issue_date", "extent"}
+        ),
         "region_id": basis.region_id,
         "init_time": body.params.init_time,
         "lead_hours": lead_hours,
@@ -1944,12 +2019,15 @@ def saved_forecast_request(cfg: dict, run_id: str | None) -> ForecastCreate:
         }
     )
     try:
-        return ForecastCreate(
-            **basis,
-            params=params,
-            season_year=_replayed_season_year(cfg, utc_today()),
-            season=cfg.get("season"),
-            run_id=run_id,
+        return ForecastCreate.model_validate(
+            {
+                **basis,
+                "params": params,
+                "season_year": _replayed_season_year(cfg, utc_today()),
+                "season": cfg.get("season"),
+                "run_id": run_id,
+            },
+            context=STORED_REQUEST,
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -1991,6 +2069,7 @@ def _saved_forecast_params(cfg: dict) -> ForecastParams:
             last_issue_date=cfg.get("last_issue_date"),
             lead_hours=cfg.get("lead_hours"),
             variables=cfg.get("variables"),
+            extent=cfg.get("extent"),
         )
     except ValidationError as exc:
         fields = ", ".join(sorted({str(error["loc"][0]) for error in exc.errors()}))

@@ -64,6 +64,19 @@ describe('field extent', () => {
 		expect(extent).toEqual({ west: 68, east: 76, south: 8, north: 14 });
 	});
 
+	it('spans exactly one world for a grid round the globe', () => {
+		const extent = fieldExtent({
+			lon0: -180,
+			lat0: -90,
+			dlon: 0.25,
+			dlat: 0.25,
+			nx: 1440,
+			ny: 721
+		});
+
+		expect(extent).toEqual({ west: -180, east: 180, south: -85, north: 85 });
+	});
+
 	it('stops where the map projection does', () => {
 		const extent = fieldExtent({ lon0: 0, lat0: -90, dlon: 1, dlat: 1, nx: 2, ny: 181 });
 

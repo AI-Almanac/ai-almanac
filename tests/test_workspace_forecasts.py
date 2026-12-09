@@ -56,7 +56,7 @@ async def test_a_raw_forecast_has_no_blended_results_and_points_to_its_seasons(
     refused = await runs.run_forecast(ctx)
     assert "exactly one of blend_id" in refused["error"]
 
-    ran = await approve(runs.run_forecast, ctx, models=[source_id])
+    ran = await approve(runs.run_forecast, ctx, models=[source_id], extent="global")
     assert ran["blended"] is False and ran["season"]["phase"] == "in_season"
     async with get_db() as conn:
         await conn.execute(
@@ -94,14 +94,14 @@ async def test_a_workspace_forecast_uses_the_workspace_season_and_chosen_year(
     source_id = await live_model_archive()
     ctx = tool_ctx(user_id, session["id"], workspace["id"])
 
-    checked = await runs.check_forecast(ctx, models=[source_id])
+    checked = await runs.check_forecast(ctx, models=[source_id], extent="global")
     assert checked["can_run"] is False
     assert checked["season"]["summary"].startswith("Kiremt 2026 ended on 31 July 2026")
 
     await workspace_settings.update_settings(
         workspace["id"], workspace_settings.WorkspaceSettings(season_year=2025)
     )
-    checked_2025 = await runs.check_forecast(ctx, models=[source_id])
+    checked_2025 = await runs.check_forecast(ctx, models=[source_id], extent="global")
     assert checked_2025["season"]["year"] == 2025
 
 
@@ -117,7 +117,7 @@ async def test_a_forecast_approval_says_where_the_season_stands_and_what_it_cost
 
     with pytest.raises(ApprovalRequired) as asked:
         await runs.run_forecast(
-            tool_ctx(user_id, session["id"], workspace["id"]), models=[source_id]
+            tool_ctx(user_id, session["id"], workspace["id"]), models=[source_id], extent="global"
         )
 
     shown = {f["label"]: f["value"] for f in asked.value.metadata["display"]["facts"]}

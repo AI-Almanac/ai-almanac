@@ -10,6 +10,7 @@ import type {
 } from '$lib/api/forecast-schedules';
 import type { SeasonWindow } from '$lib/api/workspace-settings';
 import { formatDay } from '$lib/format/dates';
+import type { ForecastExtent } from './forecast-form';
 
 export type WeekdayOption = {
 	/** Python weekday: 0 = Mon .. 6 = Sun. */
@@ -169,6 +170,8 @@ export type ScheduleFormFields = ScheduleCadence & {
 	blendId: string;
 	modelNames: string[];
 	standaloneModelIds: string[];
+	/** Where a schedule without a blend covers; unused by a blend. */
+	extent: ForecastExtent | null;
 	initSource: string;
 	startDate: string;
 	seasonYear: number | undefined;
@@ -182,7 +185,7 @@ export function canSubmitSchedule(fields: ScheduleFormFields, unlinkedCount: num
 	if (!startDate || !cadenceValid(fields, startDate, isBlend)) return false;
 	return isBlend
 		? fields.blendId !== '' && fields.modelNames.length > 0 && unlinkedCount === 0
-		: fields.standaloneModelIds.length > 0;
+		: fields.standaloneModelIds.length > 0 && fields.extent != null;
 }
 
 export function buildSchedulePreviewRequest(
@@ -202,7 +205,10 @@ export function buildSchedulePreviewRequest(
 		...(fields.seasonYear != null && !Number.isNaN(fields.seasonYear)
 			? { season_year: fields.seasonYear }
 			: {}),
-		params: { init_source: initSource }
+		params: {
+			init_source: initSource,
+			...(!isBlend && fields.extent ? { extent: fields.extent } : {})
+		}
 	};
 }
 

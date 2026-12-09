@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Blend, ForecastCheck, ForecastModel } from '../src/lib/api';
@@ -33,11 +33,14 @@ const models = [
 	{ id: 'fuxi', display_name: 'FuXi' }
 ] as unknown as ForecastModel[];
 
+const ethiopia = { level: 'adm0' as const, units: ['Ethiopia'], iso: 'ETH' };
+
 const fields: ForecastFields = {
 	basis: 'blend',
 	blendId: 'blend-1',
 	modelNames: ['aifs_eth'],
 	standaloneModelIds: [],
+	extent: null,
 	initSource: 'gfs',
 	season: null,
 	seasonYear: undefined,
@@ -67,10 +70,17 @@ describe('whether a forecast can be submitted', () => {
 		expect(canSubmit({ ...fields, blendId: '' }, null)).toBe(false);
 	});
 
-	it('needs only a model when it runs without a blend', () => {
-		const standalone = { ...fields, basis: 'standalone' as const, blendId: '' };
-		expect(canSubmit({ ...standalone, standaloneModelIds: ['aifs'] }, null)).toBe(true);
-		expect(canSubmit(standalone, null)).toBe(false);
+	it('needs a model and an area to cover when it runs without a blend', () => {
+		const standalone = {
+			...fields,
+			basis: 'standalone' as const,
+			blendId: '',
+			standaloneModelIds: ['aifs'],
+			extent: 'global' as const
+		};
+		expect(canSubmit(standalone, null)).toBe(true);
+		expect(canSubmit({ ...standalone, standaloneModelIds: [] }, null)).toBe(false);
+		expect(canSubmit({ ...standalone, extent: null }, null)).toBe(false);
 	});
 });
 
@@ -93,10 +103,17 @@ describe('the request a forecast is submitted with', () => {
 		});
 	});
 
-	it('runs models on their own when no blend is used', () => {
-		expect(
-			forecastRequest({ ...fields, basis: 'standalone', standaloneModelIds: ['aifs'] })
-		).toEqual({ models: ['aifs'], params: { init_source: 'gfs' } });
+	it('runs models on their own over the area chosen', () => {
+		const standalone = { ...fields, basis: 'standalone' as const, standaloneModelIds: ['aifs'] };
+		expect(forecastRequest({ ...standalone, extent: ethiopia })).toEqual({
+			models: ['aifs'],
+			params: { init_source: 'gfs', extent: ethiopia }
+		});
+		expect(forecastRequest({ ...standalone, extent: 'global' }).params?.extent).toBe('global');
+	});
+
+	it('never asks a blended forecast to cover an area', () => {
+		expect(forecastRequest({ ...fields, extent: ethiopia }).params).not.toHaveProperty('extent');
 	});
 
 	it('runs over the workspace season when there is one', () => {
@@ -266,5 +283,54 @@ describe('ForecastForm season', () => {
 		expect(
 			(screen.getByRole('button', { name: 'Run forecast' }) as HTMLButtonElement).disabled
 		).toBe(true);
+	});
+});
+
+describe('ForecastForm area covered', () => {
+	beforeEach(() => {
+		vi.mocked(checkForecast).mockReset();
+		vi.mocked(checkForecast).mockResolvedValue({
+			models: [],
+			can_run: true
+		} as unknown as ForecastCheck);
+	});
+
+	async function chooseModelsOnly(area: typeof ethiopia | null) {
+		render(ForecastForm, {
+			blends: [blend],
+			forecastModels: models,
+			initSources: [{ id: 'gfs', display_name: 'GFS (NOAA)' }],
+			area,
+			onSubmitted: vi.fn(),
+			onCancel: vi.fn()
+		});
+		await fireEvent.click(screen.getByRole('tab', { name: 'Models only' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'AIFS' }));
+	}
+
+	function lastCheckedExtent() {
+		return vi.mocked(checkForecast).mock.lastCall?.[0].params?.extent;
+	}
+
+	it('covers the workspace’s study area by default', async () => {
+		await chooseModelsOnly(ethiopia);
+
+		expect(screen.getByText('Covers your study area: Ethiopia.')).toBeTruthy();
+		await waitFor(() => expect(lastCheckedExtent()).toEqual(ethiopia));
+	});
+
+	it('covers the whole world once Global is chosen', async () => {
+		await chooseModelsOnly(ethiopia);
+		await fireEvent.click(screen.getByRole('tab', { name: 'Global' }));
+
+		await waitFor(() => expect(lastCheckedExtent()).toBe('global'));
+	});
+
+	it('covers the whole world when there is no study area', async () => {
+		await chooseModelsOnly(null);
+
+		expect(screen.queryByRole('tab', { name: 'Study area' })).toBeNull();
+		expect(screen.getByText(/Covers the whole world/)).toBeTruthy();
+		await waitFor(() => expect(lastCheckedExtent()).toBe('global'));
 	});
 });

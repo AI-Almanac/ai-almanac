@@ -55,6 +55,7 @@
 		{:else if request.panel === 'forecast_setup'}
 			<NewForecastPanel
 				{jobs}
+				{area}
 				draft={request.draft}
 				seasonWindow={season}
 				{seasonYear}

@@ -86,6 +86,7 @@ describe('schedule-helpers', () => {
 			blendId: '',
 			modelNames: [],
 			standaloneModelIds: ['aifs'],
+			extent: 'global' as const,
 			initSource: 'gfs',
 			startDate: '2026-05-01',
 			seasonYear: undefined,
@@ -94,6 +95,7 @@ describe('schedule-helpers', () => {
 		};
 		expect(canSubmitSchedule(fields, 0)).toBe(true);
 		expect(canSubmitSchedule({ ...fields, cadenceWeekdays: [] }, 0)).toBe(false);
+		expect(canSubmitSchedule({ ...fields, extent: null }, 0)).toBe(false);
 		expect(buildScheduleCreateRequest(fields)).toMatchObject({
 			name: 'Daily AIFS',
 			workspace_id: 'ws-42',
@@ -102,8 +104,28 @@ describe('schedule-helpers', () => {
 			cadence_weekdays: [0, 4],
 			lead_day: 30,
 			start_date: '2026-05-01',
-			end_date: null
+			end_date: null,
+			params: { init_source: 'gfs', extent: 'global' }
 		});
+	});
+
+	it('covers the chosen study area on a standalone schedule but not on a blend one', () => {
+		const area = { level: 'adm0' as const, units: ['Ethiopia'] };
+		const fields = {
+			...settings(),
+			targetKind: 'standalone' as const,
+			blendId: 'blend-1',
+			modelNames: ['aifs_eth'],
+			standaloneModelIds: ['aifs'],
+			extent: area,
+			initSource: 'gfs',
+			startDate: '2026-05-01',
+			seasonYear: undefined
+		};
+		expect(buildScheduleCreateRequest(fields).params?.extent).toEqual(area);
+		expect(
+			buildScheduleCreateRequest({ ...fields, targetKind: 'blend' }).params
+		).not.toHaveProperty('extent');
 	});
 
 	it('changes a standalone schedule cadence and clears its end date', () => {

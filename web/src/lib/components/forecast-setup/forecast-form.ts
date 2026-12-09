@@ -3,7 +3,13 @@
  * the request the setup form sends.
  */
 import type { Blend } from '$lib/api/blends';
-import type { ForecastCheck, ForecastCreate, ForecastModel } from '$lib/api/forecasts';
+import type { FocusAreaValue } from '$lib/api/jobs';
+import type {
+	ForecastCheck,
+	ForecastCreate,
+	ForecastModel,
+	ForecastParams
+} from '$lib/api/forecasts';
 import type { SeasonWindow } from '$lib/api/workspace-settings';
 
 export type RunnableModel = {
@@ -52,6 +58,25 @@ export function unlinkedModels(blend: Blend | null): string[] {
 /** Whether the forecast is scored against a trained blend or runs its models alone. */
 export type ForecastBasisKind = 'blend' | 'standalone';
 
+/** Where a forecast from models alone covers: the study area, or the whole world. */
+export type ForecastCoverage = 'study_area' | 'global';
+
+/** What a models-only forecast asks to cover. A blended forecast covers its blend's area. */
+export type ForecastExtent = NonNullable<ForecastParams['extent']>;
+
+/** A forecast covers the study area when there is one, and the whole world otherwise. */
+export function defaultCoverage(area: FocusAreaValue | null): ForecastCoverage {
+	return area ? 'study_area' : 'global';
+}
+
+/** The extent a coverage choice asks for; none when it is the study area and there is none. */
+export function chosenExtent(
+	coverage: ForecastCoverage,
+	area: FocusAreaValue | null
+): ForecastExtent | null {
+	return coverage === 'global' ? 'global' : area;
+}
+
 export type ForecastFields = {
 	basis: ForecastBasisKind;
 	blendId: string;
@@ -59,6 +84,8 @@ export type ForecastFields = {
 	modelNames: string[];
 	/** Live forecast model ids, for a forecast run without a blend. */
 	standaloneModelIds: string[];
+	/** Where a forecast without a blend covers; unused by a blend. */
+	extent: ForecastExtent | null;
 	initSource: string;
 	season: SeasonWindow | null;
 	/** Undefined or NaN when the field is empty: this year's season, followed on update. */
@@ -73,7 +100,9 @@ function entered(value: number | undefined): value is number {
 }
 
 export function canSubmit(fields: ForecastFields, blend: Blend | null): boolean {
-	if (fields.basis === 'standalone') return fields.standaloneModelIds.length > 0;
+	if (fields.basis === 'standalone') {
+		return fields.standaloneModelIds.length > 0 && fields.extent != null;
+	}
 	return (
 		fields.blendId !== '' && fields.modelNames.length > 0 && unlinkedModels(blend).length === 0
 	);
@@ -85,7 +114,8 @@ export function forecastRequest(fields: ForecastFields): ForecastCreate {
 	const params: ForecastCreate['params'] = {
 		...(initSource ? { init_source: initSource } : {}),
 		...(fields.firstIssueDate ? { first_issue_date: fields.firstIssueDate } : {}),
-		...(fields.lastIssueDate ? { last_issue_date: fields.lastIssueDate } : {})
+		...(fields.lastIssueDate ? { last_issue_date: fields.lastIssueDate } : {}),
+		...(fields.basis === 'standalone' && fields.extent ? { extent: fields.extent } : {})
 	};
 	const basis =
 		fields.basis === 'blend'

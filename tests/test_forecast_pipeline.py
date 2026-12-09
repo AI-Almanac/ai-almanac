@@ -12,6 +12,7 @@ from ai_almanac.server.services.forecast_pipeline import (
     Bounds,
     EnsembleSpec,
     ForecastModel,
+    GlobalGrid,
     ModelRun,
     PlanError,
     SeasonPlan,
@@ -132,7 +133,7 @@ def test_plan_reads_back_unchanged_from_the_job_config():
 
     assert SeasonPlan.parse(stored) == plan
     assert plan.run("aifsens").model.ensemble == EnsembleSpec(members=4, batch_size=1)
-    assert plan.run("aifsens").spatial_bounds == Bounds(3.0, 15.0, 33.0, 48.0)
+    assert plan.run("aifsens").extent == Bounds(3.0, 15.0, 33.0, 48.0)
 
 
 def test_plan_keys_trajectories_by_the_registry_model_not_the_member():
@@ -352,7 +353,8 @@ def _drizzle_trajectory(issue_date: dt.date):
 MAY_4, MAY_7, MAY_11 = dt.date(2026, 5, 4), dt.date(2026, 5, 7), dt.date(2026, 5, 11)
 AIFS_GFS = TrajectoryKey("aifs", "gfs")
 FUXI_GFS = TrajectoryKey("fuxi", "gfs")
-FUXI_RUN = ModelRun("fuxi", FUXI, 1.0, None, (MAY_4, MAY_7))
+_ETHIOPIA = {"lat_min": 3, "lat_max": 15, "lon_min": 33, "lon_max": 48}
+FUXI_RUN = ModelRun("fuxi", FUXI, 1.0, GlobalGrid(), (MAY_4, MAY_7))
 
 
 def test_stored_trajectory_reads_back_what_was_written(tmp_path):
@@ -670,6 +672,39 @@ def test_a_0_360_trajectory_cropped_to_a_box_across_greenwich_keeps_both_sides()
     assert cropped.isel(day=0, lat=0).values.tolist() == [357, 358, 359, 0, 1, 2]
 
 
+def test_a_global_season_slice_runs_west_to_east_from_minus_180():
+    from ai_almanac.server.services.forecast_pipeline import season_slice
+
+    run = ModelRun("fuxi", FUXI, 1.0, GlobalGrid(), (MAY_4,))
+    sliced = season_slice(_global_0_360_trajectory(), MAY_4, run)
+
+    assert sliced["lon"].values.tolist() == list(range(-180, 180))
+    assert sliced.isel(day=0, lat=0).values.tolist() == [*range(180, 360), *range(0, 180)]
+
+
+def test_a_plan_without_bounds_covers_the_globe_and_keeps_its_stored_shape():
+    run = ModelRun("fuxi", FUXI, 1.0, GlobalGrid(), (MAY_4,))
+    bounded = ModelRun("fuxi", FUXI, 1.0, Bounds(3.0, 15.0, 33.0, 48.0), (MAY_4,))
+
+    assert run.to_dict()["spatial_bounds"] is None
+    assert ModelRun.parse(run.to_dict()).extent == GlobalGrid()
+    assert ModelRun.parse(bounded.to_dict()).extent == Bounds(3.0, 15.0, 33.0, 48.0)
+
+
+def test_a_chosen_extent_replaces_every_archives_bounds():
+    layout = ArchiveLayout.parse({"spatial_bounds": _ETHIOPIA})
+    plan = plan_season(
+        {"fuxi": (FUXI, layout)},
+        season=2026,
+        season_start_month_day="05-01",
+        init_source="gfs",
+        today=dt.date(2026, 5, 20),
+        extent=GlobalGrid(),
+    )
+
+    assert plan.run("fuxi").extent == GlobalGrid()
+
+
 def test_a_trajectory_with_no_cells_in_the_box_is_refused_rather_than_cropped_to_nothing():
     from ai_almanac.server.services.forecast_pipeline import select_lat_lon_bounds
 
@@ -697,7 +732,7 @@ def test_season_assembly_from_gcs_holds_a_bounded_number_of_downloads(tmp_path, 
 
     monkeypatch.setattr(forecast_pipeline, "_gcs_blob", _Blob)
     monkeypatch.setattr(forecast_pipeline, "ASSEMBLY_DOWNLOADS", 2)
-    run = ModelRun("fuxi", FUXI, 1.0, None, dates)
+    run = ModelRun("fuxi", FUXI, 1.0, GlobalGrid(), dates)
 
     tp = _assembled_tp(
         forecast_pipeline.assemble_season_netcdf(
@@ -986,7 +1021,10 @@ def test_a_saved_plan_is_held_to_the_registrys_first_issue_dates():
 
     # Saved plans carry no first issue dates, so they parse as "any date".
     saved = SeasonPlan(
-        2026, "ifs", 45, (ModelRun("aifs2", AIFS2, 1.0, None, (MAY_4, dt.date(2026, 5, 18))),)
+        2026,
+        "ifs",
+        45,
+        (ModelRun("aifs2", AIFS2, 1.0, GlobalGrid(), (MAY_4, dt.date(2026, 5, 18))),),
     )
     registry = {"models": [{"id": "aifs2", "first_issue_dates": {"ifs": "2026-05-13"}}]}
 

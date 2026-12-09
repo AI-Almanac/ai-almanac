@@ -18,7 +18,7 @@ from ai_almanac.server.services import (
     trajectory_sets,
 )
 from ai_almanac.server.services.forecast_pipeline import SeasonPlan, season_output_name
-from ai_almanac.server.services.job_submission import ForecastCreate
+from ai_almanac.server.services.job_submission import ForecastCreate, ForecastParams
 from ai_almanac.server.services.ledger import Attribution
 from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.server.tables import jobs
@@ -63,6 +63,70 @@ def test_a_forecast_names_a_blend_or_models_but_not_both():
         ForecastCreate(models=["s1", "s1"])
 
 
+def test_a_forecast_from_models_says_where_it_covers_and_a_blend_does_not():
+    with pytest.raises(ValidationError, match="Choose your study area or Global"):
+        ForecastCreate(models=["s1"])
+    with pytest.raises(ValidationError, match="takes no extent"):
+        ForecastCreate(blend_id="b1", params=ForecastParams(extent="global"))
+    box = {"lat_min": 3, "lat_max": 15, "lon_min": 33, "lon_max": 48}
+    assert ForecastCreate(models=["s1"], params=ForecastParams(extent=box)).params.extent
+
+
+def test_an_area_narrower_than_two_model_cells_is_widened_about_its_centre():
+    from ai_almanac.server.services.forecast_pipeline import Bounds
+
+    widened = job_submission.croppable_bounds(Bounds(9.0, 9.5, 38.0, 38.2))
+
+    assert widened == Bounds(8.25, 10.25, 37.1, 39.1)
+    at_pole = job_submission.croppable_bounds(Bounds(89.5, 90.0, 0.0, 10.0))
+    assert (at_pole.lat_min, at_pole.lat_max) == (88.0, 90.0)
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_from_models_refuses_an_area_mixing_longitude_conventions(
+    user_id, _stub_runner
+):
+    from fastapi import HTTPException
+
+    source_id = await live_model_archive()
+    box = {"lat_min": 0, "lat_max": 10, "lon_min": -10, "lon_max": 200}
+
+    with pytest.raises(HTTPException) as refused:
+        await job_submission.create_forecast_for_user(
+            ForecastCreate(models=[source_id], params=ForecastParams(extent=box)),
+            user_id,
+            attribution=Attribution.by_user(user_id),
+        )
+
+    assert refused.value.status_code == 422
+    assert "-180 to 180 or within 0 to 360" in refused.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_from_models_saved_before_extents_replays_on_its_archives_area(
+    user_id, _stub_runner, monkeypatch
+):
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 11, 5))
+    archive_area = {"lat_min": 5.0, "lat_max": 38.0, "lon_min": 68.0, "lon_max": 98.0}
+    source_id = await seed_source(
+        "model",
+        "FuXi India 0.25",
+        "gs://data/models/fuxi",
+        grid_step=0.25,
+        extra_metadata={"forecast_model_id": "fuxi", "spatial_bounds": archive_area},
+    )
+    saved = {"model_source_ids": [source_id], "season_year": 2026, "season": {"name": "Kiremt"}}
+
+    forecast = await job_submission.create_forecast_for_user(
+        job_submission.saved_forecast_request(saved, None),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+
+    (run,) = SeasonPlan.parse((await _saved_config(forecast.id))["season_plan"]).runs
+    assert run.extent.to_dict() == archive_area
+
+
 @pytest.mark.asyncio
 async def test_a_raw_forecast_plans_its_models_season_and_records_no_blend(
     user_id, _stub_runner, monkeypatch
@@ -73,6 +137,7 @@ async def test_a_raw_forecast_plans_its_models_season_and_records_no_blend(
     forecast = await job_submission.create_forecast_for_user(
         ForecastCreate(
             models=[source_id],
+            params=ForecastParams(extent="global"),
             season_year=2026,
             season=SeasonWindow(name="Kiremt", last_issue_date="07-15"),
         ),
@@ -100,7 +165,9 @@ async def test_a_raw_forecast_of_an_ended_season_is_refused_unless_asked_for_by_
     source_id = await live_model_archive()
 
     with pytest.raises(HTTPException) as refused:
-        await job_submission.build_forecast_job(ForecastCreate(models=[source_id]), user_id)
+        await job_submission.build_forecast_job(
+            ForecastCreate(models=[source_id], params=ForecastParams(extent="global")), user_id
+        )
 
     assert refused.value.status_code == 409
     assert "ended on 31 July 2026; the first 2027 issue date is 1 May 2027" in (
@@ -115,7 +182,9 @@ async def test_a_raw_forecast_refuses_a_model_with_no_live_model(user_id, _stub_
     unlinked = await seed_source("model", "Old archive", "gs://data/models/old", grid_step=0.25)
 
     with pytest.raises(HTTPException) as refused:
-        await job_submission.build_forecast_job(ForecastCreate(models=[unlinked]), user_id)
+        await job_submission.build_forecast_job(
+            ForecastCreate(models=[unlinked], params=ForecastParams(extent="global")), user_id
+        )
 
     assert refused.value.status_code == 400
     assert refused.value.detail.startswith("These models cannot run as a live forecast.")
@@ -125,7 +194,7 @@ async def test_a_raw_forecast_refuses_a_model_with_no_live_model(user_id, _stub_
 async def test_check_forecast_reports_a_cold_season_then_a_cached_one(user_id, monkeypatch):
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
     source_id = await live_model_archive()
-    request = ForecastCreate(models=[source_id])
+    request = ForecastCreate(models=[source_id], params=ForecastParams(extent="global"))
 
     cold = await forecast_checks.check_forecast(request, user_id)
 
@@ -162,7 +231,9 @@ async def test_check_forecast_before_the_season_says_when_it_starts(user_id, mon
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 4, 1))
     source_id = await live_model_archive()
 
-    checked = await forecast_checks.check_forecast(ForecastCreate(models=[source_id]), user_id)
+    checked = await forecast_checks.check_forecast(
+        ForecastCreate(models=[source_id], params=ForecastParams(extent="global")), user_id
+    )
 
     assert checked["can_run"] is False
     assert "first issue date is 1 May 2026" in checked["reason"]
@@ -183,7 +254,10 @@ async def test_check_forecast_starts_where_a_models_init_data_does(user_id, monk
     )
 
     checked = await forecast_checks.check_forecast(
-        ForecastCreate(models=[source_id], params=ForecastParams(init_source="ifs")), user_id
+        ForecastCreate(
+            models=[source_id], params=ForecastParams(init_source="ifs", extent="global")
+        ),
+        user_id,
     )
 
     assert checked["can_run"] is True
@@ -192,7 +266,9 @@ async def test_check_forecast_starts_where_a_models_init_data_does(user_id, monk
     earlier = await forecast_checks.check_forecast(
         ForecastCreate(
             models=[source_id],
-            params=ForecastParams(init_source="ifs", first_issue_date=date(2026, 5, 4)),
+            params=ForecastParams(
+                extent="global", init_source="ifs", first_issue_date=date(2026, 5, 4)
+            ),
         ),
         user_id,
     )
@@ -214,7 +290,7 @@ async def test_a_forecasts_issue_dates_are_kept_when_it_is_updated(
     forecast = await job_submission.create_forecast_for_user(
         ForecastCreate(
             models=[source_id],
-            params=ForecastParams(first_issue_date=first, last_issue_date=last),
+            params=ForecastParams(extent="global", first_issue_date=first, last_issue_date=last),
         ),
         user_id,
         attribution=Attribution.by_user(user_id),
@@ -237,7 +313,8 @@ async def test_a_forecast_with_issue_dates_stays_on_their_season_when_updated_a_
     source_id = await live_model_archive()
     forecast = await job_submission.create_forecast_for_user(
         ForecastCreate(
-            models=[source_id], params=ForecastParams(first_issue_date=date(2026, 5, 10))
+            models=[source_id],
+            params=ForecastParams(extent="global", first_issue_date=date(2026, 5, 10)),
         ),
         user_id,
         attribution=Attribution.by_user(user_id),
@@ -261,13 +338,19 @@ async def test_the_check_route_says_what_a_forecast_would_run(
     source_id = await live_model_archive()
 
     checked = await client.post(
-        "/forecasts/check", json={"models": [source_id]}, headers=as_new_user
+        "/forecasts/check",
+        json={"models": [source_id], "params": {"extent": "global"}},
+        headers=as_new_user,
     )
     backwards = await client.post(
         "/forecasts/check",
         json={
             "models": [source_id],
-            "params": {"first_issue_date": "2026-06-02", "last_issue_date": "2026-06-01"},
+            "params": {
+                "extent": "global",
+                "first_issue_date": "2026-06-02",
+                "last_issue_date": "2026-06-01",
+            },
         },
         headers=as_new_user,
     )
@@ -278,7 +361,9 @@ async def test_the_check_route_says_what_a_forecast_would_run(
     assert backwards.status_code == 422
 
 
-def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
+def _run_local_raw_forecast(monkeypatch, tmp_path, season):
+    """Run a local raw forecast whose rollout writes ``season``: (its output
+    dir, the derived objects it wrote, the scoring calls it made)."""
     from ai_almanac.server.services import job_workload
 
     plan = SeasonPlan.parse(
@@ -300,16 +385,25 @@ def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch,
     config = {"job_type": "forecast", "blend_config_snapshot": None, "season_plan": plan.to_dict()}
     output_dir = tmp_path / "job" / "output"
     output_dir.mkdir(parents=True)
+    derived: list[str] = []
     monkeypatch.setattr(
         job_workload,
         "get_storage",
-        type("S", (), {"is_local": True, "job_output_uri": lambda _, j: (output_dir, None)}),
+        type(
+            "S",
+            (),
+            {
+                "is_local": True,
+                "job_output_uri": lambda _, j: (output_dir, None),
+                "write_derived": lambda _, job, name, data: derived.append(name),
+            },
+        ),
     )
 
     def fake_inference(cmd, env=None, environment="base"):
         staging = Path(cmd[cmd.index("--staging-dir") + 1])
         staging.mkdir(parents=True, exist_ok=True)
-        (staging / "aifs.nc").write_bytes(b"season")
+        season.to_netcdf(staging / "aifs.nc", engine="h5netcdf")
 
     scored: list = []
     monkeypatch.setattr(job_workload, "forecast_pixi_run", fake_inference)
@@ -318,9 +412,44 @@ def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch,
     monkeypatch.setattr(job_workload, "_mark_trajectory_coverage", lambda config: None)
 
     job_workload._run_forecast("job", config)
+    return output_dir, derived, scored
+
+
+def test_a_local_raw_forecast_publishes_each_season_without_scoring(monkeypatch, tmp_path):
+    output_dir, derived, scored = _run_local_raw_forecast(
+        monkeypatch, tmp_path, _one_issue_season()
+    )
 
     assert scored == []
-    assert (output_dir / season_output_name("aifs")).read_bytes() == b"season"
+    assert (output_dir / season_output_name("aifs")).is_file()
+    assert derived[-1] == "maps/v1/raw/aifs/zarr.json"  # its map is built, root last
+
+
+def test_a_local_season_that_cannot_be_mapped_is_still_published(monkeypatch, tmp_path):
+    import xarray as xr
+
+    off_grid = _one_issue_season().assign_coords(lon=[10.0, 13.7])
+    off_grid = xr.concat([off_grid, off_grid.assign_coords(lon=[14.1, 20.0])], dim="lon")
+
+    output_dir, derived, _ = _run_local_raw_forecast(monkeypatch, tmp_path, off_grid)
+
+    assert (output_dir / season_output_name("aifs")).is_file()
+    assert derived == []
+
+
+def _one_issue_season():
+    import numpy as np
+    import xarray as xr
+
+    return xr.Dataset(
+        {"tp": (("time", "day", "lat", "lon"), np.ones((1, 2, 2, 2), dtype="float32"))},
+        coords={
+            "time": np.array(["2026-05-04"], dtype="datetime64[ns]"),
+            "day": [0, 1],
+            "lat": [1.0, 2.0],
+            "lon": [10.0, 11.0],
+        },
+    )
 
 
 def test_a_modal_raw_forecast_uploads_each_season_without_scoring(forecasts_app, monkeypatch):
@@ -337,13 +466,12 @@ def test_a_modal_raw_forecast_uploads_each_season_without_scoring(forecasts_app,
         init_source="gfs",
         today=date(2026, 5, 12),
     )
-    uploaded: list = []
+    published: list = []
     monkeypatch.setattr(forecasts_app, "_write_gcp_credentials_from_secret", lambda: None)
     monkeypatch.setattr("google.cloud.storage.Client", object)
     monkeypatch.setattr(forecasts_app, "_upload_run_log_to_gcs", lambda *a: None)
-    monkeypatch.setattr(forecasts_app, "_season_bundles", lambda *a: {"fuxi": b"bundle"})
     monkeypatch.setattr(
-        forecasts_app, "_upload_season_bundles_to_gcs", lambda *a: uploaded.append(a[-1])
+        forecasts_app, "_publish_seasons", lambda *a: published.append(a[3]) or {"fuxi": None}
     )
     monkeypatch.setattr(
         forecasts_app.modal.Function,
@@ -355,7 +483,7 @@ def test_a_modal_raw_forecast_uploads_each_season_without_scoring(forecasts_app,
         "job-raw", {"blend_config_snapshot": None, "season_plan": plan.to_dict()}, "bucket"
     )
 
-    assert uploaded == [{"fuxi": b"bundle"}]
+    assert published == ["bucket"]  # each season is published into the job's bucket
 
 
 @pytest.mark.asyncio
@@ -369,7 +497,9 @@ async def test_a_saved_forecast_whose_model_now_needs_ifs_says_to_create_a_new_o
     monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 6, 15))
     source_id = await live_model_archive()
     forecast = await job_submission.create_forecast_for_user(
-        ForecastCreate(models=[source_id]), user_id, attribution=Attribution.by_user(user_id)
+        ForecastCreate(models=[source_id], params=ForecastParams(extent="global")),
+        user_id,
+        attribution=Attribution.by_user(user_id),
     )
     await link_forecast_model(source_id, "aifs2")
 
@@ -399,7 +529,9 @@ async def test_a_saved_forecast_whose_model_cant_start_this_season_says_to_leave
     forecast = await job_submission.create_forecast_for_user(
         ForecastCreate(
             models=[source_id],
-            params=ForecastParams(init_source="ifs", first_issue_date=date(2026, 5, 4)),
+            params=ForecastParams(
+                extent="global", init_source="ifs", first_issue_date=date(2026, 5, 4)
+            ),
         ),
         user_id,
         attribution=Attribution.by_user(user_id),

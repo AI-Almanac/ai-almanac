@@ -14,18 +14,23 @@
 		type InitSource,
 		type SeasonState
 	} from '$lib/api';
+	import type { FocusAreaValue } from '$lib/api/jobs';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
 	import { SEASON_YEARS } from '$lib/workspace/season-form';
+	import { studyAreaWords } from '$lib/workspace/study-area';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
 		canSubmit,
 		checkSummary,
+		chosenExtent,
+		defaultCoverage,
 		forecastRequest,
 		runnableModels,
 		sharedInitSources,
 		unlinkedModels,
 		type ForecastBasisKind,
+		type ForecastCoverage,
 		type ForecastFields
 	} from './forecast-form';
 	import ScheduleCadenceFields from './ScheduleCadenceFields.svelte';
@@ -53,6 +58,8 @@
 		defaultSeasonWindow?: SeasonWindow | null;
 		/** The workspace's season year; unset, the current year. */
 		startSeasonYear?: number | null;
+		/** The workspace's study area, which a forecast from models alone covers by default. */
+		area?: FocusAreaValue | null;
 		onSubmitted: (forecast: Forecast) => void | Promise<void>;
 		onScheduleCreated?: (schedule: ForecastScheduleOut) => void | Promise<void>;
 		onCancel: () => void;
@@ -68,6 +75,7 @@
 		startModelNames = [],
 		defaultSeasonWindow = null,
 		startSeasonYear = null,
+		area = null,
 		onSubmitted,
 		onScheduleCreated,
 		onCancel,
@@ -107,6 +115,8 @@
 	let basis = $state<ForecastBasisKind>('blend');
 	let scheduleName = $state('');
 	let standaloneModelIds = $state<string[]>([]);
+	// svelte-ignore state_referenced_locally
+	let coverage = $state<ForecastCoverage>(defaultCoverage(area));
 	let cadenceKind = $state<StandaloneCadence>('weekly');
 	let cadenceWeekdays = $state<number[]>([0]);
 	let leadDay = $state<number>(45);
@@ -127,6 +137,16 @@
 
 	const schedulingMode = $derived(mode === 'schedule');
 	const usesBlend = $derived(basis === 'blend');
+	const extent = $derived(chosenExtent(coverage, area));
+	const coverageOptions = $derived([
+		...(area ? [{ value: 'study_area', label: 'Study area' }] : []),
+		{ value: 'global', label: 'Global' }
+	]);
+	const coverageNote = $derived(
+		coverage === 'global'
+			? 'Covers the whole world. Its maps are larger and take longer to load.'
+			: `Covers your study area: ${studyAreaWords(area)}.`
+	);
 	const targetNote = $derived(
 		usesBlend
 			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
@@ -153,6 +173,7 @@
 		blendId,
 		modelNames,
 		standaloneModelIds,
+		extent,
 		initSource,
 		season: defaultSeasonWindow,
 		seasonYear,
@@ -165,6 +186,7 @@
 		blendId,
 		modelNames,
 		standaloneModelIds,
+		extent,
 		initSource,
 		cadenceKind,
 		cadenceWeekdays,
@@ -401,6 +423,17 @@
 				<p class="muted">Select at least one model.</p>
 			{/if}
 		</fieldset>
+
+		<div class="field">
+			<span>Area covered</span>
+			<SegmentedTabs
+				options={coverageOptions}
+				value={coverage}
+				onSelect={(value) => (coverage = value as ForecastCoverage)}
+				ariaLabel="Area the forecast covers"
+			/>
+			<p class="muted">{coverageNote}</p>
+		</div>
 	{/if}
 
 	<label class="field">

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import xarray as xr
+from ai_almanac_tools.maps.rainfall import weekly_totals
 
-from ai_almanac.server.services.season_rainfall import season_model_id, weekly_totals
+from ai_almanac.server.services.season_rainfall import season_model_id
 
 
 def _daily(lead_days: int = 45) -> xr.DataArray:

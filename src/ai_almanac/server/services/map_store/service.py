@@ -11,24 +11,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import BinaryIO, Literal
 
+from ai_almanac_tools.maps.fields import raw_forecast_fields
+from ai_almanac_tools.maps.store import ROOT_MARKER, store_prefix, write_order
+from ai_almanac_tools.maps.variables import ONSET_CHANCE, RAW_FORECAST_VARIABLES
 from pydantic import BaseModel
 
 from ..blend_forecast import ForecastModel, ForecastResolution, ForecastView, parse_blend_forecast
 from ..season_rainfall import UnreadableSeasonFile, open_season_dataset
 from ..storage import get_storage
-from .fields import IrregularGrid, onset_fields, raw_forecast_fields
-from .variables import ONSET_CHANCE, RAW_FORECAST_VARIABLES
+from .fields import IrregularGrid, onset_fields
 
-# Store objects are served as immutable for a year: any change to how a store is
-# built (encodings, adapters, grid tolerances) must bump the version.
-MAPS_VERSION = "v1"
-ROOT_MARKER = "zarr.json"
+# A season is read whole when the server builds its store, so the server only
+# builds regional ones (a few regional seasons' worth of values). The forecast
+# containers build a global season's store when they assemble it.
+SERVER_BUILD_MAX_VALUES = 100_000_000
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ class StoreRef:
 
     @property
     def prefix(self) -> str:
-        return f"maps/{MAPS_VERSION}/{self.source}/{self.name}"
+        return store_prefix(self.source, self.name)
 
     def url(self, job_id: str) -> str:
         return f"/jobs/{job_id}/{self.prefix}"
@@ -76,7 +79,7 @@ class StoreRef:
     @property
     def ungridded_marker(self) -> str:
         """Written once a source proves not to be gridded, so it is never rebuilt."""
-        return f"maps/{MAPS_VERSION}/ungridded/{self.source}/{self.name}"
+        return store_prefix("ungridded", f"{self.source}/{self.name}")
 
 
 def raw_store(model_id: str) -> StoreRef:
@@ -136,24 +139,26 @@ def is_store_key(key: str) -> bool:
     return all(_KEY_SEGMENT.fullmatch(part) for part in key.split("/"))
 
 
-def write_order(objects: dict[str, bytes]) -> list[str]:
-    """Keys with the root group last: a store whose root exists is complete."""
-    return sorted(objects, key=lambda key: key == ROOT_MARKER)
-
-
 def raw_store_objects(open_file: OpenFile) -> BuildStore:
     def build() -> dict[str, bytes]:
-        from .writer import store_objects  # zarr loads only when a store is built
+        # zarr loads only when a store is built
+        from ai_almanac_tools.maps.writer import store_objects
 
         with open_season_dataset(open_file) as season:
+            refuse_seasons_too_large_to_build_here(season)
             return store_objects(raw_forecast_fields(season))
 
     return build
 
 
+def refuse_seasons_too_large_to_build_here(season) -> None:
+    if "tp" in season and math.prod(season["tp"].shape) > SERVER_BUILD_MAX_VALUES:
+        raise UnreadableForecast("This forecast's map isn't available.")
+
+
 def onset_store_objects(read_text: ReadText, view: ForecastView) -> BuildStore:
     def build() -> dict[str, bytes]:
-        from .writer import store_objects
+        from ai_almanac_tools.maps.writer import store_objects
 
         text = read_text()
         if not text:

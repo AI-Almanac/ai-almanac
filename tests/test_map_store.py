@@ -15,19 +15,15 @@ import numpy as np
 import pytest
 import xarray as xr
 import zarr
+from ai_almanac_tools.maps.encoding import Encoding
+from ai_almanac_tools.maps.fields import raw_forecast_fields, regular_grid
+from ai_almanac_tools.maps.rainfall import weekly_totals
+from ai_almanac_tools.maps.variables import DAILY_RAINFALL, WEEKLY_RAINFALL
+from ai_almanac_tools.maps.writer import store_objects
 
 from ai_almanac.server.services import blend_forecast
 from ai_almanac.server.services.map_store import job_stores, map_builds, service
-from ai_almanac.server.services.map_store.encoding import Encoding
-from ai_almanac.server.services.map_store.fields import (
-    IrregularGrid,
-    onset_fields,
-    raw_forecast_fields,
-    regular_grid,
-)
-from ai_almanac.server.services.map_store.variables import DAILY_RAINFALL, WEEKLY_RAINFALL
-from ai_almanac.server.services.map_store.writer import store_objects
-from ai_almanac.server.services.season_rainfall import weekly_totals
+from ai_almanac.server.services.map_store.fields import IrregularGrid, onset_fields
 from ai_almanac.settings import settings
 from tests.helpers.records import insert_job, publish_output
 
@@ -344,6 +340,28 @@ async def test_an_unreadable_season_file_has_no_map(
     resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
 
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_season_too_large_to_build_on_the_server_has_no_map(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch
+) -> None:
+    monkeypatch.setattr(service, "SERVER_BUILD_MAX_VALUES", _season()["tp"].size - 1)
+    job_id = await _raw_forecast(user_id)
+
+    resp = await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "This forecast's map isn't available."
+
+
+def test_a_season_file_builds_the_same_store_read_one_issue_at_a_time(tmp_path: Path) -> None:
+    from ai_almanac_tools.maps.store import season_store_objects
+
+    season_path = tmp_path / "season.nc"
+    _season().to_netcdf(season_path, engine="h5netcdf")
+
+    assert season_store_objects(season_path) == store_objects(raw_forecast_fields(_season()))
 
 
 @pytest.mark.asyncio
