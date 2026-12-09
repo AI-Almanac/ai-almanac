@@ -258,15 +258,6 @@ def test_a_model_with_no_rollout_image_is_refused_by_name(season):
         season.app.roll_out_missing_dates.local(season.config({"fuxi": ("fuxi", "gpu9")}))
 
 
-def test_assembly_builds_the_season_from_the_store(season):
-    season.store("fuxi", MAY_4, MAY_7, MAY_11)
-
-    bundle = season.app.assemble_season_bundle.local("job-1", "fuxi", season.config(FUXI_ONLY))
-
-    assert season.assembled == [("fuxi", (MAY_4, MAY_7, MAY_11))]
-    assert bundle  # a tar.gz of the assembled season
-
-
 class _FakeBucket:
     """Records each object a container publishes, in the order it is written;
     an upload whose name ``fails`` accepts raises instead."""
@@ -365,7 +356,7 @@ def test_assembly_refuses_a_season_the_store_is_missing_dates_for(season):
     season.store("fuxi", MAY_4)
 
     with pytest.raises(RuntimeError, match="no stored trajectory for"):
-        season.app.assemble_season_bundle.local("job-1", "fuxi", season.config(FUXI_ONLY))
+        season.app.publish_season.local("job-1", "fuxi", season.config(FUXI_ONLY), "outputs")
     assert season.assembled == []
 
 

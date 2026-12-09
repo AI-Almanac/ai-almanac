@@ -537,15 +537,6 @@ _SEASON_CONTAINER = dict(
 
 
 @app.function(**_SEASON_CONTAINER)
-def assemble_season_bundle(job_id: str, member: str, config: dict) -> bytes:
-    """One member's season, from the store, as a tar.gz bundle holding one
-    NetCDF in the historical `{year}.nc` schema. The smoke test's view of
-    assembly; jobs use publish_season."""
-    pipeline = _load_pipeline()
-    return pipeline.bundle_files([_assemble_member_season(pipeline, job_id, member, config)])
-
-
-@app.function(**_SEASON_CONTAINER)
 def publish_season(job_id: str, member: str, config: dict, outputs_bucket: str) -> bytes | None:
     """Assemble one member's season and publish it with its rainfall map. Returns
     the season's bundle only when a blend scores it: a scored season is cropped
@@ -816,34 +807,46 @@ def _smoke_season_plan(
     )
 
 
-@app.function(image=cpu_image, cpu=1, memory=4096, timeout=600)
-def describe_season_bundle(bundle: bytes) -> dict:
-    """Shape and value range of a season bundle's NetCDF, for eyeballing."""
-    import tarfile
+@app.function(**_SEASON_CONTAINER)
+def publish_smoke_season(job_id: str, member: str, config: dict) -> dict:
+    """What publish_season does with one member, minus the uploads: assemble the
+    season and build its map store, then report their sizes, the season's shape
+    and value range, and this container's peak memory, for eyeballing."""
+    import resource
 
     import xarray as xr
+    from ai_almanac_tools.maps.store import publish_season_store
 
-    with tempfile.TemporaryDirectory(prefix="season-bundle-") as tmp:
-        with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as tar:
-            tar.extractall(tmp, filter="data")
-        (path,) = Path(tmp).glob("*.nc")
-        with xr.open_dataset(path) as ds:
-            tp = ds["tp"].load()
-    return {
-        "file": path.name,
-        "dims": dict(tp.sizes),
-        "issue_dates": [str(t)[:10] for t in tp["time"].values],
-        "min": float(tp.min()),
-        "max": float(tp.max()),
-        "nan_fraction": float(tp.isnull().mean()),
+    pipeline = _load_pipeline()
+    season_path = _assemble_member_season(pipeline, job_id, member, config)
+    with xr.open_dataset(season_path, chunks={"time": 1}) as ds:
+        tp = ds["tp"]
+        _, lon = pipeline.lat_lon_names(tp)
+        report = {
+            "season file": f"{season_path.stat().st_size / 1e6:.1f} MB",
+            "dims": dict(tp.sizes),
+            "issue_dates": [str(t)[:10] for t in tp["time"].values],
+            "longitudes": f"{float(tp[lon].min())} .. {float(tp[lon].max())}",
+            "min": float(tp.min()),
+            "max": float(tp.max()),
+            "nan_fraction": float(tp.isnull().mean()),
+        }
+    map_bytes: list[int] = []
+    count = publish_season_store(season_path, member, lambda _, data: map_bytes.append(len(data)))
+    peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+    return report | {
+        "map store": f"{count} objects, {sum(map_bytes) / 1e6:.1f} MB",
+        "peak memory": f"{peak_gb:.2f} GB",
     }
 
 
-def _parse_bounds(bounds: str) -> dict:
+def _parse_bounds(bounds: str) -> dict | None:
+    if bounds == "global":
+        return None
     keys = ("lat_min", "lat_max", "lon_min", "lon_max")
     values = [float(part) for part in bounds.split(",")]
     if len(values) != len(keys):
-        raise SystemExit(f"--bounds needs {','.join(keys)}; got {bounds!r}")
+        raise SystemExit(f"--bounds needs global or {','.join(keys)}; got {bounds!r}")
     return dict(zip(keys, values, strict=True))
 
 
@@ -859,8 +862,9 @@ def smoke_season_forecast(
     gcs_bucket: str = "",
     reset: bool = False,
 ) -> None:
-    """Run one model's season through the store sweep, GPU rollouts, and CPU
-    assembly with this checkout's code (an ephemeral app, no deploy needed).
+    """Run one model's season through the store sweep, GPU rollouts, CPU
+    assembly, and map building with this checkout's code (an ephemeral app, no
+    deploy needed).
 
     Without --gcs-bucket the trajectories go to the Volume store, so the shared
     GCS store is untouched. Run it twice: the second run should report every
@@ -871,6 +875,7 @@ def smoke_season_forecast(
     --lead-days keeps rollouts short (2 days is 8 steps for a 6-hourly model).
     Short rollouts are stored under their own `lead{N}d` key, so they are never
     served as full-length trajectories; --lead-days 45 runs the real horizon.
+    --bounds global plans the model's whole grid, as a Global raw forecast does.
 
         modal run --env staging modal/forecasts_app.py::smoke_season_forecast \\
             --model fuxi --max-issue-dates 2 --lead-days 2 --reset
@@ -892,7 +897,7 @@ def smoke_season_forecast(
     print(f"==> Rollouts done in {time.perf_counter() - t0:.0f}s")
     if rollout_failures:
         raise SystemExit(f"Rollouts failed: {rollout_failures}")
-    bundle = assemble_season_bundle.remote(f"smoke-{int(time.time())}", model, config)
-    print(f"==> Season bundle ({len(bundle) / 1e6:.1f} MB) in {time.perf_counter() - t0:.0f}s")
-    for key, value in describe_season_bundle.remote(bundle).items():
+    report = publish_smoke_season.remote(f"smoke-{int(time.time())}", model, config)
+    print(f"==> Season and map store built in {time.perf_counter() - t0:.0f}s")
+    for key, value in report.items():
         print(f"    {key}: {value}")
