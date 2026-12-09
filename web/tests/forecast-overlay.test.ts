@@ -28,7 +28,12 @@ vi.mock('../src/lib/map-fields/fieldStore', async () => {
 
 const fuxi = { model_id: 'FuXi', url: '/jobs/j/maps/v1/raw/FuXi', variables: ['tp', 'tp_week'] };
 const week1 = { variable: 'tp_week', step: 1 };
-const weekFrames = { descriptor: { step: { unit: 'week', values: [1, 2] } } };
+const weekFrames = {
+	descriptor: { step: { unit: 'week', values: [1, 2] } },
+	grid: { nx: 2, ny: 2 },
+	codes: new Uint8Array(2 * 4).fill(100),
+	steps: 2
+};
 
 describe('ForecastOverlay', () => {
 	beforeEach(() => {

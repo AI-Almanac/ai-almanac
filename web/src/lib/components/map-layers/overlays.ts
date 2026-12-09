@@ -8,7 +8,7 @@
  */
 import type { RainfallMapSource } from '$lib/api';
 import type { FieldView } from '$lib/map-fields/FieldLayer';
-import type { FieldFrames } from '$lib/map-fields/fieldStore';
+import { stepHasData, type FieldFrames } from '$lib/map-fields/fieldStore';
 import type { OnsetBins } from '$lib/onset';
 import { bandsTop, type ColourBands } from '$lib/map-fields/colourBands';
 import { RAINFALL_BANDS, rainfallReading } from '$lib/components/rainfall-map/season-rainfall';
@@ -79,9 +79,11 @@ export function overlayLead(overlay: MapOverlay, bins: OnsetBins, bin: number): 
 	return { variable: overlay.variables[unit], step: bin + 1 };
 }
 
-/** The frame holding that lead, or -1 when the forecast stops short of it. */
+/** The frame holding that lead, or -1 when the forecast stops short of it: past its
+ * last step, or at a step its rollout was too short to fill. */
 export function leadFrame(frames: FieldFrames, lead: OverlayLead): number {
-	return frames.descriptor.step.values.indexOf(lead.step);
+	const frame = frames.descriptor.step.values.indexOf(lead.step);
+	return frame >= 0 && stepHasData(frames, frame) ? frame : -1;
 }
 
 /** The colour classes a fill draws a field in, by its step length. */

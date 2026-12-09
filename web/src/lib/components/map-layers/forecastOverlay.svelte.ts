@@ -110,9 +110,12 @@ export class ForecastOverlay {
 		const frame = this.frameOf(frames);
 		return frames && frame >= 0 ? { frames, frame } : null;
 	});
-	readonly grid = $derived(this.store?.grid);
-	/** The chosen model's issue dates, oldest first; none until its store is open. */
-	readonly issueDates = $derived(this.store ? this.store.issueDays.map(dayToIso) : []);
+	// While another model's store opens, the last one's grid and dates stand, so a map
+	// that takes its timeline and shape from them does not flicker.
+	private readonly lastOpened = $derived(this.opened?.store ?? null);
+	readonly grid = $derived(this.lastOpened?.grid);
+	/** The issue dates of the model last opened, oldest first; none until one is. */
+	readonly issueDates = $derived(this.lastOpened ? this.lastOpened.issueDays.map(dayToIso) : []);
 	/** Null when the overlay is drawn, or is not shown. */
 	readonly gap = $derived.by((): OverlayGap | null => {
 		const { shown, lead } = this.wanted();

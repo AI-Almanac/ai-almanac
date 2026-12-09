@@ -532,7 +532,7 @@
 							{#key selected.id}
 								<ForecastMap
 									jobId={selected.id}
-									blended={Boolean(selected.blend_id)}
+									blended={selected.blended}
 									regionId={selected.region_id ?? null}
 								/>
 							{/key}

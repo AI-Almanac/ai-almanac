@@ -17,6 +17,8 @@ import {
 	formatRainfall,
 	rainfallReading
 } from '../src/lib/components/rainfall-map/season-rainfall';
+import { formatLatLon } from '../src/lib/geo/coordinates';
+import { ringsCentre } from '../src/lib/map-fields/regionArea.svelte';
 import type { FieldFrames, FieldStore, RegularGrid } from '../src/lib/map-fields/fieldStore';
 import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 
@@ -24,7 +26,9 @@ import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 const maplibre = vi.hoisted(() => {
 	const instances: FakeMapShape[] = [];
 	type FakeMapShape = {
-		emit: (event: string) => void;
+		emit: (event: string, ...args: unknown[]) => void;
+		addLayer: ReturnType<typeof vi.fn>;
+		project: ReturnType<typeof vi.fn>;
 		setProjection: ReturnType<typeof vi.fn>;
 		jumpTo: ReturnType<typeof vi.fn>;
 		fitBounds: ReturnType<typeof vi.fn>;
@@ -44,7 +48,8 @@ const maplibre = vi.hoisted(() => {
 		triggerRepaint = vi.fn();
 		getStyle = vi.fn(() => ({ layers: [{ id: 'labels', type: 'symbol' }] }));
 		getSource = vi.fn(() => undefined);
-		getLayer = vi.fn(() => undefined);
+		getLayer = vi.fn((id: string) => (id === 'labels' ? { id } : undefined));
+		project = vi.fn((place: { lng: number; lat: number }) => ({ x: place.lng, y: place.lat }));
 		constructor() {
 			instances.push(this as never);
 		}
@@ -58,8 +63,8 @@ const maplibre = vi.hoisted(() => {
 		once(event: string, handler: (...args: unknown[]) => void) {
 			return this.on(event, handler);
 		}
-		emit(event: string) {
-			for (const handler of this.handlers.get(event) ?? []) handler();
+		emit(event: string, ...args: unknown[]) {
+			for (const handler of this.handlers.get(event) ?? []) handler(...args);
 		}
 	}
 	return { instances, FakeMap };
@@ -76,7 +81,11 @@ vi.mock('maplibre-gl', () => ({
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
-const api = vi.hoisted(() => ({ getRainfallMapSources: vi.fn(), getBlendForecast: vi.fn() }));
+const api = vi.hoisted(() => ({
+	getRainfallMapSources: vi.fn(),
+	getBlendForecast: vi.fn(),
+	getRegionBoundary: vi.fn()
+}));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return {
@@ -146,12 +155,14 @@ beforeEach(() => {
 	store = fakeStore();
 	api.getRainfallMapSources.mockReset();
 	api.getBlendForecast.mockReset();
+	api.getRegionBoundary.mockReset();
+	api.getRegionBoundary.mockImplementation(() => new Promise(() => {}));
 	stores.openFieldStore.mockReset();
 	stores.openFieldStore.mockImplementation(async () => store);
 });
 
-async function shown() {
-	render(ForecastMap, { jobId: 'fc-1', blended: false, initialView: {} });
+async function shown(props: { regionId?: string; initialView?: object } = {}) {
+	render(ForecastMap, { jobId: 'fc-1', blended: false, initialView: {}, ...props });
 	await waitFor(() => expect(maplibre.instances.length).toBe(1));
 	maplibre.instances[0].emit('style.load');
 }
@@ -183,6 +194,18 @@ describe('map shape', () => {
 	it('takes a pointer whose place draws back elsewhere to be beside the globe', () => {
 		expect(pointerOffTheEarth({ x: 25, y: 25 }, { x: 180, y: 140 })).toBe(true);
 		expect(pointerOffTheEarth({ x: 400, y: 260 }, { x: 400.3, y: 259.8 })).toBe(false);
+	});
+
+	it('faces the globe to the middle of the study area', () => {
+		expect(
+			ringsCentre([
+				[
+					[33, 3],
+					[48, 15]
+				]
+			])
+		).toEqual([40.5, 9]);
+		expect(ringsCentre([])).toBeNull();
 	});
 });
 
@@ -250,5 +273,63 @@ describe('a forecast without a blend', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Flat map' }));
 
 		expect(map.setProjection).toHaveBeenLastCalledWith({ type: 'mercator' });
+	});
+	it('says why when the forecast map could not be fetched', async () => {
+		api.getRainfallMapSources.mockRejectedValue(new Error('The map service is down.'));
+		await shown();
+
+		await screen.findByText('The map service is down.');
+		expect(screen.queryByText('This forecast has no rainfall to map.')).toBeNull();
+	});
+
+	it('draws the rainfall beneath the place names', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
+		const map = maplibre.instances[0];
+
+		await waitFor(() => expect(map.addLayer).toHaveBeenCalledWith(expect.anything(), 'labels'));
+	});
+
+	it('draws the borders it opens with', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		await shown({ regionId: 'ethiopia', initialView: { boundaries: ['adm1'] } });
+
+		await waitFor(() => expect(api.getRegionBoundary).toHaveBeenCalledWith('ethiopia', 'adm1'));
+	});
+
+	it('reads nothing where the pointer is beside the globe', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
+		const map = maplibre.instances[0];
+		await waitFor(() => expect(store.frames).toHaveBeenCalled());
+		const place = { lng: 38.5, lat: 9 };
+
+		map.emit('mousemove', { point: { x: 38.5, y: 9 }, lngLat: place });
+		await screen.findByText(formatLatLon(9, 38.5));
+		map.emit('mousemove', { point: { x: 300, y: 300 }, lngLat: place });
+
+		await waitFor(() => expect(screen.queryByText(formatLatLon(9, 38.5))).toBeNull());
+	});
+
+	it('keeps the globe where the reader left it when a basemap or model is changed', async () => {
+		stores.openFieldStore.mockImplementation(async () => (store = fakeStore({ ...WORLD })));
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		await shown();
+		const map = maplibre.instances[0];
+		await waitFor(() => expect(map.setProjection).toHaveBeenLastCalledWith({ type: 'globe' }));
+		const framings = map.jumpTo.mock.calls.length + map.fitBounds.mock.calls.length;
+
+		const basemap = screen.getByLabelText('Base map') as HTMLSelectElement;
+		await fireEvent.change(basemap, { target: { value: basemap.options[1].value } });
+		map.setProjection.mockClear();
+		map.emit('style.load');
+		expect(map.setProjection).toHaveBeenLastCalledWith({ type: 'globe' });
+
+		await fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'aifs' } });
+		await waitFor(() => expect(stores.openFieldStore).toHaveBeenCalledTimes(2));
+
+		expect(map.setProjection).not.toHaveBeenCalledWith({ type: 'mercator' });
+		expect(map.jumpTo.mock.calls.length + map.fitBounds.mock.calls.length).toBe(framings);
+		expect(screen.getByRole('slider', { name: 'Forecast issued' })).toBeTruthy();
 	});
 });

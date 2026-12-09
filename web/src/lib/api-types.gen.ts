@@ -3294,6 +3294,8 @@ export interface components {
             id: string;
             /** Blend Id */
             blend_id: string;
+            /** Blended */
+            blended: boolean;
             /** Status */
             status: string;
             /** Forecast Model Ids */

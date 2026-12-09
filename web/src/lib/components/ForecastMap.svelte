@@ -28,7 +28,7 @@
 		type RegularGrid
 	} from '$lib/map-fields/fieldStore';
 	import { insideArea } from '$lib/map-fields/areaMask';
-	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
+	import { FieldLayer, firstLabelLayerId, type FieldView } from '$lib/map-fields/FieldLayer';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
 	import MapLayerList, { type LayerRow } from './map-layers/MapLayerList.svelte';
@@ -981,7 +981,8 @@
 	const regionArea = new RegionArea(() => data?.region_id ?? regionId);
 
 	$effect(() => {
-		if (onsetStore || fieldLayers.some((l) => l.data.grid)) regionArea.load();
+		// A forecast without a blend loads it up front: a whole-world globe turns to face it.
+		if (!onsetOffered || onsetStore || fieldLayers.some((l) => l.data.grid)) regionArea.load();
 	});
 
 	const areaMask = $derived(regionArea.maskFor(onsetStore?.grid));
@@ -1061,13 +1062,19 @@
 	// Each layer in map-layers/overlays.ts loads and draws on its own, for the issue
 	// date and window on the map: above the onset cells, beneath their outlines.
 	let fieldSources = $state.raw<RainfallMapSource[] | null>(null);
+	let fieldSourcesError = $state<string | null>(null);
 
 	$effect(() => {
 		const id = jobId;
 		let current = true;
+		fieldSourcesError = null;
 		getRainfallMapSources(id).then(
 			(sources) => current && (fieldSources = sources),
-			() => current && (fieldSources = [])
+			(e) => {
+				if (!current) return;
+				fieldSources = [];
+				fieldSourcesError = failureMessage(e);
+			}
 		);
 		return () => (current = false);
 	});
@@ -1155,8 +1162,11 @@
 	function syncFieldLayers() {
 		const shown = map;
 		if (!shown) return;
+		// Above the onset cells and beneath their outlines; without them, beneath the
+		// basemap's labels, so place names stay readable over heavy rain.
+		const beneath = shown.getLayer('blend-outlines') ? 'blend-outlines' : firstLabelLayerId(shown);
 		fieldLayers.forEach((layer, i) =>
-			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], 'blend-outlines')
+			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], beneath)
 		);
 	}
 
@@ -1255,10 +1265,14 @@
 	let openLayer = $state<string | null>(onsetOffered ? ONSET_LAYER : MAP_OVERLAYS[0].id);
 
 	// What the map stage says in place of the map while there is nothing to draw.
+	// A rainfall layer switched off before it loaded is not loading: it waits to be shown.
 	const loading = $derived(
 		onsetOffered
 			? !data && !error
-			: fieldSources === null || (primaryField != null && issueDates.length === 0)
+			: fieldSources === null ||
+					(primaryField != null &&
+						issueDates.length === 0 &&
+						layerDisplay[primaryField.overlay.id].visible)
 	);
 	const stageNotice = $derived.by((): { tone: 'muted' | 'error'; text: string } | null => {
 		if (onsetOffered) {
@@ -1268,6 +1282,7 @@
 				return { tone: 'muted', text: 'No blend forecast data for this job.' };
 			return null;
 		}
+		if (fieldSourcesError) return { tone: 'error', text: fieldSourcesError };
 		const failed = primaryField?.data.gap === 'failed' ? fieldGapNote(primaryField) : null;
 		if (failed) return { tone: 'error', text: failed };
 		if (loading) return { tone: 'muted', text: 'Loading forecast…' };
@@ -1299,28 +1314,44 @@
 		else map.jumpTo(camera);
 	}
 
-	function cameraOnGrid(grid: RegularGrid): MapCamera {
-		return cameraFor(mapShape, grid, map ? map.getCenter().toArray() : undefined);
-	}
-
 	/** The projection lives in the map's style, so it is set again after every style load. */
 	function applyShape() {
 		map?.setProjection(projectionFor(mapShape));
 	}
 
-	// A whole world is framed for the shape it is drawn in, and a region keeps the
-	// reader's view; without onset cells to frame, the first model's grid is framed once.
-	let framedField = false;
+	// How the camera was last framed: for which shape, and whether facing the forecast's area.
+	let framed: { shape: MapShape; focused: boolean } | null = null;
+	// Set by the reader's own drag, zoom or rotate; the camera then stays where they put it.
+	let readerMoved = false;
+
+	/**
+	 * Without onset cells to frame, the first model's grid is framed once. A whole
+	 * world is framed again for each shape, and turned to the forecast's area when
+	 * that arrives late, unless the reader has moved the map; a region keeps the
+	 * reader's view.
+	 */
+	function needsFraming(
+		grid: RegularGrid,
+		shape: MapShape,
+		focus: [number, number] | null
+	): boolean {
+		const world = wrapsLongitude(grid);
+		if (!framed) return !onsetOffered || world;
+		if (!world) return false;
+		if (framed.shape !== shape) return true;
+		return focus != null && !framed.focused && !readerMoved;
+	}
+
 	$effect(() => {
-		void mapShape;
+		const shape = mapShape;
 		const grid = shownGrid;
+		const focus = regionArea.centre;
 		if (!mapReady) return;
 		untrack(() => {
 			applyShape();
-			if (!grid) return;
-			const firstField = !onsetOffered && !framedField;
-			if (firstField || wrapsLongitude(grid)) moveCamera(cameraOnGrid(grid));
-			framedField ||= firstField;
+			if (!map || !grid || !needsFraming(grid, shape, focus)) return;
+			moveCamera(cameraFor(shape, grid, focus ?? map.getCenter().toArray()));
+			framed = { shape, focused: focus != null };
 		});
 	});
 
@@ -1389,6 +1420,7 @@
 	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
 	// What the map shows: the onset it forecasts, or the models' own forecast.
 	const railKind = $derived(onsetOffered ? onsetName : 'Model forecast');
+	const windowsName = onsetOffered ? 'onset windows' : 'forecast windows';
 	const railTitle = $derived(forecastFacts?.region_name ?? exportContext?.area ?? railKind);
 	const railSubtitles = $derived(
 		[
@@ -1590,6 +1622,8 @@
 			mapReady = true;
 			liftBasemap();
 			if (data) initLayer(data);
+			// Onset cells draw the opening outlines over themselves; a model forecast has none.
+			if (!onsetOffered) boundaries.reloadVisible();
 		});
 
 		// Keep the GL canvas fitted as the rail collapses/expands (and on any
@@ -1597,6 +1631,9 @@
 		resizeObserver = new ResizeObserver(() => map?.resize());
 		resizeObserver.observe(mapHost);
 
+		map.on('movestart', (e) => {
+			if (e.originalEvent) readerMoved = true;
+		});
 		map.on('mousemove', (e) => {
 			if (map && pointerOffTheEarth(e.point, map.project(e.lngLat))) {
 				tooltipVisible = false;
@@ -1890,7 +1927,7 @@
 			<button
 				class="dock-btn"
 				class:active={windowPlayback.playing}
-				aria-label={windowPlayback.playing ? 'Pause the onset windows' : 'Play the onset windows'}
+				aria-label={`${windowPlayback.playing ? 'Pause' : 'Play'} the ${windowsName}`}
 				title={windowPlayback.playing ? 'Pause' : 'Play through the windows'}
 				onclick={toggleWindowPlay}
 			>

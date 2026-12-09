@@ -153,6 +153,12 @@ export function valueAt(
 	return decodeCode(frames.codes[step * nx * ny + j * nx + i], frames.descriptor.encoding);
 }
 
+/** Whether a step has any value: a rollout too short to fill a lead week leaves it empty. */
+export function stepHasData(frames: FieldFrames, step: number): boolean {
+	const size = frames.grid.nx * frames.grid.ny;
+	return frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA);
+}
+
 type Location = zarr.Location<zarr.FetchStore>;
 
 async function readAxis(root: Location, name: string): Promise<number[]> {
