@@ -3,7 +3,7 @@
  * the field's lon/lat extent. A grid's cells rarely follow a coastline, so the
  * field layer clips to this instead of to its cells' edges.
  */
-import type { RegularGrid } from './fieldStore';
+import { wrapsLongitude, type RegularGrid } from './fieldStore';
 
 export type LonLatBounds = { west: number; south: number; east: number; north: number };
 
@@ -26,13 +26,15 @@ export class AreaOutlineError extends Error {}
 
 /**
  * The extent a field draws over: one cell past its outermost cell centres, so a
- * clipped field can reach an outline that runs beyond the cells' own edges.
+ * clipped field can reach an outline that runs beyond the cells' own edges. A
+ * grid that wraps the globe spans exactly one world, joined at the antimeridian.
  */
 export function fieldExtent(grid: RegularGrid): LonLatBounds {
 	const { lon0, lat0, dlon, dlat, nx, ny } = grid;
+	const wraps = wrapsLongitude(grid);
 	return {
-		west: lon0 - dlon,
-		east: lon0 + dlon * nx,
+		west: wraps ? -180 : lon0 - dlon,
+		east: wraps ? 180 : lon0 + dlon * nx,
 		south: Math.max(lat0 - dlat, -MAX_LATITUDE),
 		north: Math.min(lat0 + dlat * ny, MAX_LATITUDE)
 	};

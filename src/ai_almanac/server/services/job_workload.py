@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import ai_almanac_tools
@@ -164,6 +165,7 @@ def _run_forecast(job_id: str, config: dict) -> None:
         forecast_pipeline.publish_season_files(
             [member for members in groups.values() for member in members], staging_dir, output_dir
         )
+    _publish_season_maps(job_id, [m for members in groups.values() for m in members], output_dir)
     # The rollout populated the shared trajectory store; record coverage so
     # later runs score against it GPU-free. Bookkeeping only — never fail an
     # otherwise-successful forecast over it.
@@ -171,6 +173,24 @@ def _run_forecast(job_id: str, config: dict) -> None:
         _mark_trajectory_coverage(config)
     except Exception as exc:  # noqa: BLE001
         print(f"WARNING: failed to record trajectory coverage: {exc}", flush=True)
+
+
+def _publish_season_maps(job_id: str, members: list[str], output_dir: Path) -> None:
+    """Build each published season's rainfall map store beside the job's outputs,
+    as the Modal containers do, so the server never builds a large one itself. The
+    map is derived from the published season, so failing to build it never fails
+    the job: the server builds (or declines) a store without a root on first read."""
+    from ai_almanac_tools.maps.store import publish_season_store
+
+    from ai_almanac.server.services import forecast_pipeline
+
+    write = partial(get_storage().write_derived, job_id)
+    for member in members:
+        season = output_dir / forecast_pipeline.season_output_name(member)
+        try:
+            publish_season_store(season, member, write)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: no map store for {member}: {exc}", flush=True)
 
 
 def _forecast_package_roots() -> list[str]:

@@ -18,6 +18,7 @@ from ai_almanac.server.services import job_submission, workspaces
 from ai_almanac.server.services.forecast_pipeline import (
     CANONICAL_LEAD_DAY,
     ForecastModel,
+    GlobalGrid,
     ModelRun,
     SeasonPlan,
 )
@@ -87,7 +88,9 @@ def _stub_forecast_submission(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "init_source": body.params.init_source,
             "schedule_id": schedule_id,
         }
-        run = ModelRun("fuxi", ForecastModel("fuxi", "FuXi", "base", None), 1.0, None, (today,))
+        run = ModelRun(
+            "fuxi", ForecastModel("fuxi", "FuXi", "base", None), 1.0, GlobalGrid(), (today,)
+        )
         plan = SeasonPlan(today.year, body.params.init_source, CANONICAL_LEAD_DAY, (run,))
         return job_submission.ForecastJob(dataset_id="ds-1", run_id=None, plan=plan, config=config)
 
@@ -126,6 +129,7 @@ def create(client: httpx.AsyncClient, submitted: list[str]) -> CreateSchedule:
         body = {
             "name": "Daily FuXi",
             "models": ["src-fuxi"],
+            "params": {"extent": "global"},
             "cadence_kind": "daily",
             "start_date": "2026-05-01",
             "end_date": "2026-05-31",
@@ -348,7 +352,12 @@ async def test_internal_tick_endpoint_auth(
 async def test_preview_and_crud_lifecycle(
     client: httpx.AsyncClient, create: CreateSchedule
 ) -> None:
-    window = {"models": ["src-fuxi"], "cadence_kind": "daily", "lead_day": 30}
+    window = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "daily",
+        "lead_day": 30,
+    }
     preview = await client.post(
         "/forecast-schedules/preview",
         json={**window, "start_date": "2026-05-01", "end_date": "2026-05-10"},
@@ -407,7 +416,12 @@ async def test_preview_and_crud_lifecycle(
 async def test_invalid_schedule_settings_are_unprocessable(
     client: httpx.AsyncClient, submitted: list[str], overrides: dict
 ) -> None:
-    body = {"models": ["src-fuxi"], "cadence_kind": "daily", **overrides}
+    body = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "daily",
+        **overrides,
+    }
     response = await client.post("/forecast-schedules", json=body)
     assert response.status_code == 422
 
@@ -674,6 +688,7 @@ async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncCl
         "/forecast-schedules/preview",
         json={
             "models": ["aifsens"],
+            "params": {"extent": "global"},
             "init_source": "ifs",
             "cadence_kind": "daily",
             "start_date": "2027-05-01",
@@ -699,7 +714,12 @@ async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused
 
     monkeypatch.setattr(job_submission, "resolve_forecast_basis", aifs2_basis)
 
-    body = {"models": ["src-fuxi"], "cadence_kind": "daily", "init_source": "gfs"}
+    body = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "daily",
+        "init_source": "gfs",
+    }
     response = await client.post("/forecast-schedules", json=body)
 
     assert response.status_code == 422

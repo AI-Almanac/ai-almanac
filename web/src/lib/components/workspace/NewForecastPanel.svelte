@@ -8,6 +8,7 @@
 		type ForecastModel,
 		type InitSource
 	} from '$lib/api';
+	import type { FocusAreaValue } from '$lib/api/jobs';
 	import type { SeasonWindow } from '$lib/api/workspace-settings';
 	import { failureOf, settled } from '$lib/api/core';
 	import type { WorkspaceJob } from '$lib/api/workspaces';
@@ -21,6 +22,8 @@
 		jobs: WorkspaceJob[];
 		/** A setup something supplied; its blend takes the place of the workspace's newest. */
 		draft?: ForecastDraft;
+		/** Where the workspace works; a forecast from models alone covers it by default. */
+		area?: FocusAreaValue | null;
 		/** The workspace season, which a new schedule's dates start from. */
 		seasonWindow?: SeasonWindow | null;
 		/** The workspace's season year, which the forecast's season year starts from. */
@@ -33,6 +36,7 @@
 	let {
 		jobs,
 		draft,
+		area = null,
 		seasonWindow = null,
 		seasonYear = null,
 		onStarted,
@@ -113,6 +117,7 @@
 		startModelNames={draft?.models}
 		defaultSeasonWindow={seasonWindow}
 		startSeasonYear={seasonYear}
+		{area}
 		onSubmitted={submitted}
 		onScheduleCreated={onCancel}
 		onRefresh={refreshChoices}

@@ -45,6 +45,7 @@ import sys
 import tempfile
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -208,20 +209,36 @@ def _write_gcp_credentials_from_secret() -> None:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = sa_key_path
 
 
-def _upload_season_bundles_to_gcs(
-    client, outputs_bucket: str, job_id: str, bundles: dict[str, bytes]
-) -> None:
-    """Publish each model's raw season NetCDF next to the blended probabilities."""
-    import tarfile
+# A global season's store is ~1,600 small objects; one at a time takes minutes.
+# The storage client's connection pool holds 10, so more threads only churn it.
+_MAP_UPLOADS = 10
 
-    bucket = client.bucket(outputs_bucket)
-    for model_id, bundle in bundles.items():
-        with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as tar:
-            member = next(m for m in tar.getmembers() if m.name.endswith(".nc"))
-            data = tar.extractfile(member).read()
-        name = f"{job_id}/output/{_load_pipeline().season_output_name(model_id)}"
-        bucket.blob(name).upload_from_string(data, content_type="application/x-netcdf")
-        print(f"  uploaded: {name}")
+
+def _publish_season_file(bucket, job_id: str, member: str, season_path: Path) -> None:
+    """Publish a member's raw season NetCDF beside the job's other outputs,
+    streamed from disk so a global season never sits in memory."""
+    name = f"{job_id}/output/{_load_pipeline().season_output_name(member)}"
+    bucket.blob(name).upload_from_filename(str(season_path), content_type="application/x-netcdf")
+    print(f"  uploaded: {name}", flush=True)
+
+
+def _publish_season_map(bucket, job_id: str, member: str, season_path: Path) -> None:
+    """Write the member's rainfall map store where the server serves it from, so
+    the raw rainfall view never builds a large season itself. The map is derived
+    from the published season, so failing to write it never fails the season: a
+    store left without its root is one the server builds (or declines) on first read."""
+    from ai_almanac_tools.maps.store import publish_season_store
+
+    def upload(name: str, data: bytes) -> None:
+        bucket.blob(f"{job_id}/derived/{name}").upload_from_string(data)
+
+    try:
+        count = publish_season_store(season_path, member, upload, concurrency=_MAP_UPLOADS)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  no map store for {member}: {exc}", flush=True)
+        traceback.print_exc()
+        return
+    print(f"  map store: {member} ({count} objects)", flush=True)
 
 
 def _upload_run_log_to_gcs(client, outputs_bucket: str, job_id: str, text: str) -> None:
@@ -507,21 +524,60 @@ def roll_out_missing_dates(config: dict) -> dict[str, str]:
     }
 
 
-@app.function(
+_SEASON_CONTAINER = dict(
     image=cpu_image,
     cpu=(1, 2),
-    # Assembly streams one slice at a time, but a season with no bounds reads
-    # global native-grid trajectories (~190 MB each at 0.25 deg).
+    # Assembly writes one issue date at a time, and a global season's map store
+    # (~1 GB) is built one issue date at a time too.
     memory=(4096, 32768),
     timeout=ASSEMBLE_TIMEOUT_S,
     secrets=[gcp_secret],
     volumes={"/cache": forecast_volume},
 )
+
+
+@app.function(**_SEASON_CONTAINER)
 def assemble_season_bundle(job_id: str, member: str, config: dict) -> bytes:
     """One member's season, from the store, as a tar.gz bundle holding one
-    NetCDF in the historical `{year}.nc` schema — the bundle shape run_blend's
-    forecast_bundles expect. Runs after roll_out_missing_dates, on CPU."""
+    NetCDF in the historical `{year}.nc` schema. The smoke test's view of
+    assembly; jobs use publish_season."""
     pipeline = _load_pipeline()
+    return pipeline.bundle_files([_assemble_member_season(pipeline, job_id, member, config)])
+
+
+@app.function(**_SEASON_CONTAINER)
+def publish_season(job_id: str, member: str, config: dict, outputs_bucket: str) -> bytes | None:
+    """Assemble one member's season and publish it with its rainfall map. Returns
+    the season's bundle only when a blend scores it: a scored season is cropped
+    to the blend's training area, so it stays small enough to hand on. A blend's
+    deliverable is its blended forecast, so publishing its raw season is a bonus
+    whose failure is only logged."""
+    pipeline = _load_pipeline()
+    scored = pipeline.scores_against_blend(config)
+    season_path = _assemble_member_season(pipeline, job_id, member, config)
+    try:
+        _publish_season(job_id, member, season_path, outputs_bucket)
+    except Exception:
+        if not scored:
+            raise
+        traceback.print_exc()
+    return pipeline.bundle_files([season_path]) if scored else None
+
+
+def _publish_season(job_id: str, member: str, season_path: Path, outputs_bucket: str) -> None:
+    from google.cloud import storage as gcs
+
+    _write_gcp_credentials_from_secret()
+    bucket = gcs.Client().bucket(outputs_bucket)
+    # The file upload waits on the network and the map build on the CPU.
+    with ThreadPoolExecutor(1) as uploads:
+        season_file = uploads.submit(_publish_season_file, bucket, job_id, member, season_path)
+        _publish_season_map(bucket, job_id, member, season_path)
+        season_file.result()
+
+
+def _assemble_member_season(pipeline, job_id: str, member: str, config: dict) -> Path:
+    """One member's season NetCDF, assembled from the store on this container's disk."""
     plan = _season_plan(pipeline, config)
     run = plan.run(member)
     key = plan.key(run)
@@ -532,17 +588,18 @@ def assemble_season_bundle(job_id: str, member: str, config: dict) -> bytes:
         raise RuntimeError(
             f"{member} has no stored trajectory for {[d.isoformat() for d in missing]}"
         )
-
     stage_root = Path(tempfile.mkdtemp(prefix=f"season-{job_id}-{member}-"))
-    out_path = pipeline.assemble_season_netcdf(
-        store, key, run, stage_root / "slices", stage_root / f"{plan.season}.nc"
+    return pipeline.assemble_season_netcdf(
+        store, key, run, stage_root / "scratch", stage_root / f"{plan.season}.nc"
     )
-    return pipeline.bundle_files([out_path])
 
 
-def _season_bundles(job_id: str, plan, config: dict, failures: dict[str, str]) -> dict[str, bytes]:
-    """Roll out what the store lacks, then assemble every member in parallel.
-    Records each failure in `failures`; any failed rollout skips assembly."""
+def _publish_seasons(
+    job_id: str, plan, config: dict, outputs_bucket: str, failures: dict[str, str]
+) -> dict[str, bytes | None]:
+    """Roll out what the store lacks, then assemble and publish every member in
+    parallel: {member: its bundle, when scored}. Records each failure in
+    `failures`; any failed rollout skips assembly."""
     try:
         rollout_failures = roll_out_missing_dates.remote(config)
     except Exception as exc:
@@ -558,16 +615,17 @@ def _season_bundles(job_id: str, plan, config: dict, failures: dict[str, str]) -
         return {}
 
     calls = {
-        run.member: assemble_season_bundle.spawn(job_id, run.member, config) for run in plan.runs
+        run.member: publish_season.spawn(job_id, run.member, config, outputs_bucket)
+        for run in plan.runs
     }
-    bundles = {}
+    published = {}
     for member, call in calls.items():
         try:
-            bundles[member] = call.get()
+            published[member] = call.get()
         except Exception as exc:
             failures[f"{member} (season)"] = str(exc)
             traceback.print_exc()
-    return bundles
+    return published
 
 
 def _score_against_blend(
@@ -608,7 +666,7 @@ def run_forecast(job_id: str, config: dict, outputs_bucket: str) -> None:
 
     Two phases: roll out the store's missing issue dates across parallel GPU
     containers (roll_out_missing_dates), then assemble each member's season on
-    CPU in parallel (assemble_season_bundle).
+    CPU in parallel, each publishing its season and rainfall map (publish_season).
 
     Shares the (job_id, config, outputs_bucket) signature with run_benchmark
     and run_blend so the platform's ModalRunner dispatches it the same way.
@@ -652,26 +710,13 @@ def run_forecast(job_id: str, config: dict, outputs_bucket: str) -> None:
         if plan is not None:
             members = [run.member for run in plan.runs]
             print(f"==> Running season-long inference: {members}")
-            live_forecast_bundles = _season_bundles(job_id, plan, config, failures)
+            published = _publish_seasons(job_id, plan, config, outputs_bucket, failures)
 
-            missing = [member for member in members if member not in live_forecast_bundles]
+            missing = [member for member in members if member not in published]
             if missing:
-                print(f"==> Skipping scoring and publishing; missing season data for {missing}")
-            else:
-                if scored:
-                    _score_against_blend(
-                        job_id, config, plan, live_forecast_bundles, outputs_bucket, failures
-                    )
-                try:
-                    _upload_season_bundles_to_gcs(
-                        client, outputs_bucket, job_id, live_forecast_bundles
-                    )
-                except Exception as exc:
-                    # With a blend, the blended probabilities are the deliverable and
-                    # raw seasons a bonus; without one, the raw seasons are all of it.
-                    if not scored:
-                        failures["season_upload"] = str(exc)
-                    traceback.print_exc()
+                print(f"==> Skipping scoring; missing season data for {missing}")
+            elif scored:
+                _score_against_blend(job_id, config, plan, published, outputs_bucket, failures)
 
         if client is not None:
             try:

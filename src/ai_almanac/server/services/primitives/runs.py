@@ -34,6 +34,7 @@ from ..approval_display import Fact
 from ..blend_forecast import WEEKLY_PROBABILITIES_CSV
 from ..chat_tools import BenchmarkAdvancedParams, PerModelRompParams
 from ..focus_area import FocusArea, area_label
+from ..job_submission import ForecastExtent
 from ..seasons import SeasonWindow, spoken_date
 from .registry import Refusal, json_params, primitive
 
@@ -186,13 +187,16 @@ async def _blend_in_workspace(ctx: RunContext, spec: BlendSpec) -> dict:
 
 
 async def _forecast_in_workspace_season(ctx: RunContext, **arguments: object) -> dict:
-    """The forecast's arguments with the season and season year it does not name taken
-    from the workspace; with neither, the platform defaults apply."""
+    """The forecast's arguments with the season, season year and (for a forecast from
+    models) extent it does not name taken from the workspace; with neither, the platform
+    defaults apply."""
     settings_ = await workspace_settings.get_settings(ctx.deps.scope.key)
+    area = settings_.study_area.model_dump(mode="json") if settings_.study_area else None
     return {
         **arguments,
         "season": arguments.get("season") or settings_.season,
         "season_year": arguments.get("season_year") or settings_.season_year,
+        "extent": arguments.get("extent") or (area if arguments.get("models") else None),
     }
 
 
@@ -388,10 +392,15 @@ def _forecast_request(
     models: list[str] | None = None,
     season_year: int | None = None,
     season: SeasonWindow | None = None,
+    extent: ForecastExtent | None = None,
 ) -> job_submission.ForecastCreate:
     """The request a forecast call makes; raises ValidationError for one that cannot parse."""
     return job_submission.ForecastCreate(
-        blend_id=blend_id, models=models, season_year=season_year, season=season
+        blend_id=blend_id,
+        models=models,
+        season_year=season_year,
+        season=season,
+        params=job_submission.ForecastParams(extent=extent),
     )
 
 
@@ -449,6 +458,7 @@ async def run_forecast(
     models: list[str] | None = None,
     season_year: int | None = None,
     season: SeasonWindow | None = None,
+    extent: ForecastExtent | None = None,
 ) -> dict:
     """Run a forecast for the season from live initial conditions. Give exactly one of:
 
@@ -461,21 +471,29 @@ async def run_forecast(
 
     `season_year` defaults to the current season; a past year re-forecasts an ended season.
     `season` is the season window (name, onset search start, reference onset, last issue
-    date); a blend keeps the onset dates it was trained on. Call `check_forecast` first: a
+    date); a blend keeps the onset dates it was trained on. `extent` is where a forecast from
+    `models` covers: `"global"` for the whole world, or an area; left unset it is the
+    workspace's study area. A blend always covers its own area and takes no `extent`. Call
+    `check_forecast` first: a
     cached season costs nothing, a cold one rolls out on a GPU and can take hours. The result
     says where the season stands. The job is linked into this workspace; when it completes,
     `get_forecast_results` summarizes it and each model's raw season forecast appears as a
     dataset artifact."""
     from fastapi import HTTPException
 
-    body = _forecast_request(blend_id, models, season_year, season)
+    body = _forecast_request(blend_id, models, season_year, season, extent)
     try:
         job = await job_submission.build_forecast_job(body, ctx.deps.user_id)
         forecast = await job_submission.submit_forecast_job(
             job,
             ctx.deps.user_id,
             attribution=_approved_submission(
-                ctx, blend_id=blend_id, models=models, season_year=season_year, season=season
+                ctx,
+                blend_id=blend_id,
+                models=models,
+                season_year=season_year,
+                season=season,
+                extent=extent,
             ),
         )
     except HTTPException as exc:
@@ -500,6 +518,7 @@ async def check_forecast(
     models: list[str] | None = None,
     season_year: int | None = None,
     season: SeasonWindow | None = None,
+    extent: ForecastExtent | None = None,
 ) -> dict:
     """Say what a forecast would cost before running it; submits nothing. Takes the same
     arguments as `run_forecast`. Returns where the season stands (`season.summary`), whether
@@ -513,7 +532,7 @@ async def check_forecast(
 
     try:
         return await forecast_checks.check_forecast(
-            _forecast_request(blend_id, models, season_year, season), ctx.deps.user_id
+            _forecast_request(blend_id, models, season_year, season, extent), ctx.deps.user_id
         )
     except HTTPException as exc:
         raise Refusal(str(exc.detail)) from exc

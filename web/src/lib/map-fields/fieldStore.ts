@@ -5,12 +5,13 @@
  * step of one issue date, ready to upload to the GPU or to look values up.
  */
 import * as zarr from 'zarrita';
+import { frameCache } from './frameCache';
 
 export const STORE_FORMAT = 'almanac-fields/1';
 const NODATA = 0;
-// At least every issue date of every variable, so a pass over all issue dates
-// (onset playback) never evicts the frames it is about to read again.
-const MIN_CACHED_FRAMES = 24;
+// Room for every issue date of a regional store (onset playback reads them all
+// again each pass) and a handful of global frames, which are ~47 MB each.
+export const FRAME_CACHE_BYTES = 256 * 1024 * 1024;
 
 export type FieldEncoding = {
 	dtype: 'uint8' | 'uint16';
@@ -103,6 +104,37 @@ export function regularGrid(lats: ArrayLike<number>, lons: ArrayLike<number>): R
 	};
 }
 
+/** Whether the columns go once round the globe, so the last column borders the first. */
+export function wrapsLongitude({ dlon, nx }: RegularGrid): boolean {
+	const step = Math.abs(dlon);
+	return Math.abs(nx * step - 360) < step / 2;
+}
+
+/** The longitude moved by whole turns onto the copy of the world nearest the grid's
+ * middle, so a field drawn on every copy reads the same cells on each. */
+function nearGrid(grid: RegularGrid, lon: number): number {
+	const middle = grid.lon0 + ((grid.nx - 1) * grid.dlon) / 2;
+	return lon - 360 * Math.round((lon - middle) / 360);
+}
+
+/** The column whose cell holds a longitude; may fall outside 0..nx-1 on a grid that does not wrap. */
+function columnOf(grid: RegularGrid, lon: number): number {
+	const i = Math.round((nearGrid(grid, lon) - grid.lon0) / grid.dlon);
+	return wrapsLongitude(grid) ? ((i % grid.nx) + grid.nx) % grid.nx : i;
+}
+
+function rowOf(grid: RegularGrid, lat: number): number {
+	return Math.round((lat - grid.lat0) / grid.dlat);
+}
+
+/** The centre of the cell nearest (lon, lat), whether or not the grid reaches it. */
+export function cellCentre(grid: RegularGrid, lon: number, lat: number) {
+	return {
+		lon: grid.lon0 + columnOf(grid, lon) * grid.dlon,
+		lat: grid.lat0 + rowOf(grid, lat) * grid.dlat
+	};
+}
+
 export function codeTop(encoding: FieldEncoding): number {
 	return encoding.dtype === 'uint8' ? 255 : 65535;
 }
@@ -122,9 +154,9 @@ export function valueAt(
 	lat: number,
 	step: number
 ): number | null {
-	const { lon0, lat0, dlon, dlat, nx, ny } = frames.grid;
-	const i = Math.round((lon - lon0) / dlon);
-	const j = Math.round((lat - lat0) / dlat);
+	const { nx, ny } = frames.grid;
+	const i = columnOf(frames.grid, lon);
+	const j = rowOf(frames.grid, lat);
 	if (i < 0 || j < 0 || i >= nx || j >= ny || step < 0 || step >= frames.steps) return null;
 	return decodeCode(frames.codes[step * nx * ny + j * nx + i], frames.descriptor.encoding);
 }
@@ -163,8 +195,7 @@ export async function openFieldStore(
 	const descriptors = new Map(
 		variables.map((name, k) => [name, parseDescriptor(name, groups[k].attrs)])
 	);
-	const cache = new Map<string, Promise<FieldFrames>>();
-	const cachedFrames = Math.max(MIN_CACHED_FRAMES, issueDays.length * variables.length);
+	const cache = frameCache<FieldFrames>(FRAME_CACHE_BYTES, (frames) => frames.codes.byteLength);
 	const openCodes = (variable: string) =>
 		zarr.open(root.resolve(`${variable}/0`), { kind: 'array' });
 	const arrays = new Map<string, ReturnType<typeof openCodes>>();
@@ -196,15 +227,7 @@ export async function openFieldStore(
 		grid,
 		descriptors,
 		frames(variable, issueIndex) {
-			const key = `${variable}/${issueIndex}`;
-			let pending = cache.get(key);
-			if (!pending) {
-				pending = read(variable, issueIndex);
-				pending.catch(() => cache.delete(key));
-				cache.set(key, pending);
-				if (cache.size > cachedFrames) cache.delete(cache.keys().next().value!);
-			}
-			return pending;
+			return cache.get(`${variable}/${issueIndex}`, () => read(variable, issueIndex));
 		}
 	};
 }

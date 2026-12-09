@@ -32,16 +32,18 @@
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
 	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
 	import {
+		cellCentre,
 		openFieldStore,
 		stepHasData,
 		valueAt,
+		wrapsLongitude,
 		type FieldFrames,
 		type FieldStore
 	} from '$lib/map-fields/fieldStore';
 	import { FieldLayer, firstLabelLayerId } from '$lib/map-fields/FieldLayer';
 	import { bandRamp } from '$lib/map-fields/colourBands';
 	import BandLegend from '$lib/components/map-layers/BandLegend.svelte';
-	import { insideArea } from '$lib/map-fields/areaMask';
+	import { fieldExtent, insideArea } from '$lib/map-fields/areaMask';
 	import { Playback } from '$lib/map-fields/playback.svelte';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import {
@@ -147,15 +149,24 @@
 		return (BASEMAP_STYLES.find((s) => s.id === basemap) ?? BASEMAP_STYLES[0]).url;
 	}
 
+	/** The cells' own edges; for a grid round the globe, the whole (Mercator-clamped) world. */
+	function gridBounds(grid: FieldFrames['grid']): maplibregl.LngLatBoundsLike {
+		if (wrapsLongitude(grid)) {
+			const { west, south, east, north } = fieldExtent(grid);
+			return [
+				[west, south],
+				[east, north]
+			];
+		}
+		const { lon0, lat0, dlon, dlat, nx, ny } = grid;
+		return [
+			[lon0 - dlon / 2, lat0 - dlat / 2],
+			[lon0 + dlon * (nx - 0.5), lat0 + dlat * (ny - 0.5)]
+		];
+	}
+
 	function fitToGrid(shown: FieldFrames) {
-		const { lon0, lat0, dlon, dlat, nx, ny } = shown.grid;
-		map?.fitBounds(
-			[
-				[lon0 - dlon / 2, lat0 - dlat / 2],
-				[lon0 + dlon * (nx - 0.5), lat0 + dlat * (ny - 0.5)]
-			],
-			{ padding: 24, duration: 0 }
-		);
+		map?.fitBounds(gridBounds(shown.grid), { padding: 24, duration: 0 });
 	}
 
 	/** Add the field beneath the basemap's labels, with any outlines back on top. */
@@ -265,11 +276,9 @@
 				hover = null;
 				return;
 			}
-			const { lon0, lat0, dlon, dlat } = shown.grid;
 			hover = {
 				rainfall,
-				lat: lat0 + Math.round((lat - lat0) / dlat) * dlat,
-				lon: lon0 + Math.round((lng - lon0) / dlon) * dlon,
+				...cellCentre(shown.grid, lng, lat),
 				x: event.point.x + 14,
 				y: event.point.y - 8
 			};

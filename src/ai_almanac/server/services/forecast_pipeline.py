@@ -32,9 +32,12 @@ import time
 from collections import deque
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+from ai_almanac_tools.coords import lat_lon_names
 
 # Bump when the reduction logic, units, or on-disk schema of a cached
 # trajectory changes so stale entries become misses instead of being served
@@ -347,9 +350,8 @@ class Bounds:
 
     @classmethod
     def parse(cls, raw: dict | None) -> Bounds | None:
-        """None when absent, which keeps the season global. Partial bounds are
-        refused: a global season has a different shape than the bounded
-        archive the blend was trained on."""
+        """None when absent. Partial bounds are refused: a global season has a
+        different shape than the bounded archive the blend was trained on."""
         values = [(raw or {}).get(name) for name in ("lat_min", "lat_max", "lon_min", "lon_max")]
         if all(value is None for value in values):
             return None
@@ -369,6 +371,32 @@ class Bounds:
             "lon_min": self.lon_min,
             "lon_max": self.lon_max,
         }
+
+    def cover(self, trajectory):
+        """The part of the trajectory inside the bounds."""
+        return select_lat_lon_bounds(trajectory, self)
+
+
+@dataclass(frozen=True)
+class GlobalGrid:
+    """The model's whole native grid, on -180..180 longitudes."""
+
+    def to_dict(self) -> None:
+        return None
+
+    def cover(self, trajectory):
+        """The whole trajectory, its 0..360 longitudes relabelled -180..180: the
+        convention bounded seasons and the map layer use."""
+        return _select_box(trajectory, None, (-180.0, 180.0))
+
+
+# The part of the world a member's season covers. A plan stores a global extent
+# as `spatial_bounds: None`, which every earlier plan also meant.
+Extent = Bounds | GlobalGrid
+
+
+def parse_extent(raw: dict | None) -> Extent:
+    return Bounds.parse(raw) or GlobalGrid()
 
 
 _PLAIN_IDENTIFIER = re.compile(r"[A-Za-z0-9_.-]+")
@@ -479,7 +507,8 @@ class ArchiveLayout:
     init_weekdays: tuple[int, ...]
     init_month_days: tuple[str, ...]
     unit_cvt: float
-    spatial_bounds: Bounds | None
+    # The archive's area; an archive without bounds was built global.
+    extent: Extent
 
     @classmethod
     def parse(cls, metadata: dict) -> ArchiveLayout:
@@ -490,7 +519,7 @@ class ArchiveLayout:
                 _parse_month_day(entry) for entry in metadata.get("init_month_days") or ()
             ),
             unit_cvt=1.0 if unit_cvt is None else _parse_unit_cvt(unit_cvt),
-            spatial_bounds=Bounds.parse(metadata.get("spatial_bounds")),
+            extent=parse_extent(metadata.get("spatial_bounds")),
         )
 
 
@@ -511,7 +540,7 @@ class ModelRun:
     member: str
     model: ForecastModel
     unit_cvt: float
-    spatial_bounds: Bounds | None
+    extent: Extent
     issue_dates: tuple[dt.date, ...]
 
     def __post_init__(self) -> None:
@@ -530,7 +559,7 @@ class ModelRun:
             member=str(raw["member"]),
             model=ForecastModel.parse(raw["model"]),
             unit_cvt=_parse_unit_cvt(raw["unit_cvt"]),
-            spatial_bounds=Bounds.parse(raw.get("spatial_bounds")),
+            extent=parse_extent(raw.get("spatial_bounds")),
             issue_dates=tuple(dt.date.fromisoformat(d) for d in raw["issue_dates"]),
         )
 
@@ -539,7 +568,7 @@ class ModelRun:
             "member": self.member,
             "model": self.model.to_dict(),
             "unit_cvt": self.unit_cvt,
-            "spatial_bounds": self.spatial_bounds.to_dict() if self.spatial_bounds else None,
+            "spatial_bounds": self.extent.to_dict(),
             "issue_dates": [d.isoformat() for d in self.issue_dates],
         }
 
@@ -709,6 +738,7 @@ def plan_season(
     first_issue_date: dt.date | None = None,
     last_issue_date: dt.date | None = None,
     lead_day: int = CANONICAL_LEAD_DAY,
+    extent: Extent | None = None,
 ) -> SeasonPlan:
     """Resolve each member's season rollout. Pure: the clock is `today`.
 
@@ -730,6 +760,9 @@ def plan_season(
     whose source began publishing its fields partway through starts there.
     `max_issue_dates` then keeps only the most recent N dates — a smoke-test
     knob, as is a `lead_day` shorter than the canonical horizon.
+
+    `extent`, when given, is the area every member's season covers; otherwise
+    each member covers its archive's bounds (a blend's training area).
     """
     if max_issue_dates is not None and max_issue_dates < 1:
         raise PlanError(f"max_issue_dates must be at least 1, got {max_issue_dates}")
@@ -771,7 +804,7 @@ def plan_season(
         dates = kept
         if max_issue_dates is not None:
             dates = dates[-max_issue_dates:]
-        runs.append(ModelRun(member, model, layout.unit_cvt, layout.spatial_bounds, tuple(dates)))
+        runs.append(ModelRun(member, model, layout.unit_cvt, extent or layout.extent, tuple(dates)))
     return SeasonPlan(season, init_source, lead_day, tuple(runs))
 
 
@@ -945,11 +978,16 @@ def select_lat_lon_bounds(data_array, bounds: Bounds):
     """The part of a trajectory inside the bounds, with its longitudes relabelled
     into the bounds' convention: a 0..360 trajectory cropped to a -180..180 box
     comes back -180..180, so it lines up with the archive the box came from."""
+    return _select_box(
+        data_array, (bounds.lat_min, bounds.lat_max), (bounds.lon_min, bounds.lon_max)
+    )
+
+
+def _select_box(data_array, lat: tuple[float, float] | None, lon: tuple[float, float]):
     from ai_almanac_tools.bbox import BBox
 
     lat_name, lon_name = lat_lon_names(data_array)
-    box = BBox.parse((bounds.lat_min, bounds.lat_max), (bounds.lon_min, bounds.lon_max))
-    return box.select(data_array, lat=lat_name, lon=lon_name)
+    return BBox.parse(lat, lon).select(data_array, lat=lat_name, lon=lon_name)
 
 
 _gcs_client_singleton: Any = None
@@ -1440,14 +1478,12 @@ def _map_ahead(pool, fn, items, ahead: int):
 
 
 def season_slice(trajectory, issue_date: dt.date, run: ModelRun):
-    """One issue date's slice of the season: the stored trajectory cropped to
-    the run's bounds, in the archive's units. Cropping first means a lazily
-    opened trajectory only ever reads and converts the region."""
+    """One issue date's slice of the season: the stored trajectory over the
+    run's extent, in the archive's units. Cropping first means a lazily opened
+    trajectory only ever reads and converts the region."""
     import numpy as np
 
-    if run.spatial_bounds:
-        trajectory = select_lat_lon_bounds(trajectory, run.spatial_bounds)
-    return trajectory.assign_coords(time=np.datetime64(issue_date)) * run.unit_cvt
+    return run.extent.cover(trajectory).assign_coords(time=np.datetime64(issue_date)) * run.unit_cvt
 
 
 def _check_stored_rain_follows_issue_date(store, key, reference, issue_date, day_one):
@@ -1472,55 +1508,87 @@ def assemble_season_netcdf(
 ) -> Path:
     """Write out_path as a NetCDF matching the historical `{year}.nc` schema
     (time x day x lat x lon, variable tp) from the run's stored trajectories,
-    applying its archive's unit conversion and spatial bounds."""
-    import dask
-    import xarray as xr
-
+    applying its archive's unit conversion and extent. Each issue date is
+    written in place as it is read, so memory holds one trajectory at a time
+    whatever the extent."""
     downloads = scratch_root / "downloads"
     downloads.mkdir(parents=True, exist_ok=True)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     def fetch(issue_date: dt.date) -> Path:
         return stored_trajectory_file(store, key, issue_date, downloads)
 
     # Only the downloads run on threads: HDF5 isn't thread-safe, so every
-    # decode and slice write stays on this one.
+    # decode and write stays on this one.
     started = time.perf_counter()
-    slice_paths: list[Path] = []
     # A rollout chunk only compares the dates it rolled out itself, and an
     # ensemble chunk holds one date, so the whole season is compared here.
     reference = None
-    with ThreadPoolExecutor(ASSEMBLY_DOWNLOADS) as pool:
+    with ThreadPoolExecutor(ASSEMBLY_DOWNLOADS) as pool, ExitStack() as season:
+        write_slice = None
         fetched = _map_ahead(pool, fetch, run.issue_dates, ASSEMBLY_DOWNLOADS)
-        for i, (issue_date, path) in enumerate(zip(run.issue_dates, fetched, strict=True), start=1):
-            # Each slice goes to scratch straight away: a season with no bounds
-            # holds global trajectories, and keeping them all in memory for one
-            # concat runs out of it. open_mfdataset reassembles them lazily below.
-            slice_path = scratch_root / f"slice_{i:03d}.nc"
+        for i, (issue_date, path) in enumerate(zip(run.issue_dates, fetched, strict=True)):
             with open_trajectory(path) as trajectory:
                 reference = _check_stored_rain_follows_issue_date(
                     store, key, reference, issue_date, day_one_rain(trajectory)
                 )
-                season_slice(trajectory, issue_date, run).rename("tp").to_netcdf(slice_path)
+                sliced = season_slice(trajectory, issue_date, run)
+                if write_slice is None:
+                    write_slice = season.enter_context(
+                        season_netcdf(out_path, sliced, run.issue_dates)
+                    )
+                write_slice(i, sliced)
             if path.parent == downloads:
                 path.unlink()
-            slice_paths.append(slice_path)
             print(
                 f"==> [{run.member}] {issue_date.isoformat()} assembled "
-                f"({i}/{len(run.issue_dates)}, {time.perf_counter() - started:.0f}s)",
+                f"({i + 1}/{len(run.issue_dates)}, {time.perf_counter() - started:.0f}s)",
                 flush=True,
             )
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    # HDF5/h5py is not thread-safe; open_mfdataset + to_netcdf under dask's
-    # default threaded scheduler deadlocks reading the slices while writing the
-    # output (hangs indefinitely, no error). Force the single-threaded scheduler
-    # — the write still streams slice-by-slice, so memory stays flat.
-    with (
-        dask.config.set(scheduler="single-threaded"),
-        xr.open_mfdataset(slice_paths, concat_dim="time", combine="nested") as ds,
-    ):
-        ds.to_netcdf(out_path)
     return out_path
+
+
+# Chunks hold one issue date's every lead day over a map-store tile, so reading
+# one issue (map stores) or one region (scoring) touches only its own chunks.
+_SEASON_TILE = 256
+_SEASON_COMPLEVEL = 1
+
+
+@contextmanager
+def season_netcdf(out_path: Path, first_slice, issue_dates: tuple[dt.date, ...]):
+    """A season file shaped like `first_slice` (day x lat x lon) over every issue
+    date, yielding `write(i, slice)` to fill issue date i in place."""
+    import h5netcdf.legacyapi as netcdf
+    import numpy as np
+
+    lat, lon = lat_lon_names(first_slice)
+    dims = ("day", lat, lon)
+    with netcdf.Dataset(out_path, "w") as ds:
+        ds.createDimension("time", len(issue_dates))
+        for name in dims:
+            ds.createDimension(name, first_slice.sizes[name])
+            axis = ds.createVariable(name, first_slice[name].dtype, (name,))
+            axis[:] = first_slice[name].values
+            axis.attrs.update(first_slice[name].attrs)
+        times = ds.createVariable("time", "i8", ("time",))
+        times.attrs.update({"units": "days since 1970-01-01", "calendar": "proleptic_gregorian"})
+        times[:] = np.array(issue_dates, dtype="datetime64[D]").astype("int64")
+        sizes = [first_slice.sizes[name] for name in dims]
+        tp = ds.createVariable(
+            "tp",
+            first_slice.dtype,
+            ("time", *dims),
+            zlib=True,
+            complevel=_SEASON_COMPLEVEL,
+            chunksizes=(1, sizes[0], *(min(n, _SEASON_TILE) for n in sizes[1:])),
+            fill_value=np.nan,
+        )
+        tp.attrs.update(first_slice.attrs)
+
+        def write(i: int, sliced) -> None:
+            tp[i] = sliced.transpose(*dims).values
+
+        yield write
 
 
 def generate_season_forecast_netcdf(
@@ -1623,11 +1691,3 @@ def select_variable(dataset, variable: str):
             return dataset[candidate]
     available = list(dataset.data_vars)
     raise KeyError(f"None of {candidates} found in forecast arrays {available[:12]}")
-
-
-def lat_lon_names(data_array) -> tuple[str, str]:
-    lat_name = next((n for n in ("lat", "latitude", "y") if n in data_array.coords), None)
-    lon_name = next((n for n in ("lon", "longitude", "x") if n in data_array.coords), None)
-    if lat_name is None or lon_name is None:
-        raise KeyError("Forecast output is missing latitude/longitude coordinates")
-    return lat_name, lon_name

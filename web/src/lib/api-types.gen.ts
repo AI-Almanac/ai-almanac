@@ -3349,6 +3349,8 @@ export interface components {
             last_issue_date?: string | null;
             /** Max Issue Dates */
             max_issue_dates?: number | null;
+            /** Extent */
+            extent?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | "global" | null;
         };
         /** ForecastRefreshOut */
         ForecastRefreshOut: {

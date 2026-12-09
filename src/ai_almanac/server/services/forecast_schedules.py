@@ -654,8 +654,10 @@ async def init_data_available(
 
 
 def _forecast_request_from_row(row: dict) -> ForecastCreate:
-    params = row["params_json"]
     is_blend = row["blend_id"] is not None
+    saved = row["params_json"]
+    extent = job_submission.saved_extent(saved.get("extent"), from_models=not is_blend)
+    params = {**saved, "extent": extent}
     return ForecastCreate(
         blend_id=row["blend_id"],
         models=None if is_blend else row["model_source_ids"],

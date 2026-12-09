@@ -8,10 +8,10 @@ changed afterwards. The layout and encodings are described in
 ``docs/design/forecast-map-rendering.md``.
 """
 
+from ai_almanac_tools.maps.store import MAPS_VERSION, ROOT_MARKER
+
 from .fields import IrregularGrid
 from .service import (
-    MAPS_VERSION,
-    ROOT_MARKER,
     MapSourcesOut,
     NoGriddedMap,
     NoMapStore,

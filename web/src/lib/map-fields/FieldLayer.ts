@@ -12,7 +12,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, CustomRenderMethodInput } from 'maplibre-gl';
 import { fieldExtent, type AreaMask } from './areaMask';
-import { codeTop, type FieldFrames } from './fieldStore';
+import { codeTop, wrapsLongitude, type FieldFrames } from './fieldStore';
 
 const MESH_DIVISIONS = 64;
 // Fine enough that a colour class edge falls within a fraction of a unit.
@@ -31,6 +31,7 @@ uniform bool u_clipToArea;
 uniform vec4 u_areaBounds;     // west, south, east, north
 uniform vec4 u_grid;      // lon0, lat0, dlon, dlat
 uniform ivec2 u_size;     // nx, ny
+uniform bool u_wrap;      // the columns go once round the globe
 uniform float u_frameA, u_frameB, u_mix;
 uniform float u_top, u_min, u_max;
 uniform bool u_sqrt, u_smooth;
@@ -44,6 +45,12 @@ float decode(uint c) {
   return u_min + (u_sqrt ? u * u : u) * (u_max - u_min);
 }
 
+// On a grid round the globe, a column past either end is the one at the other end.
+ivec2 wrapColumn(ivec2 ij) {
+  int n = u_size.x;
+  return u_wrap ? ivec2(ij.x - n * int(floor(float(ij.x) / float(n))), ij.y) : ij;
+}
+
 uint codeAt(ivec2 ij, float layer) {
   bool inside = all(greaterThanEqual(ij, ivec2(0))) && all(lessThan(ij, u_size));
   return inside ? texelFetch(u_codes, ivec3(ij, int(layer)), 0).r : 0u;
@@ -51,7 +58,8 @@ uint codeAt(ivec2 ij, float layer) {
 
 // One cell's weighted share of a sample: (value · w, w, 0) where it shows its value,
 // (0, 0, w) where it is muted, and nothing where it has no data.
-vec3 cell(ivec2 ij, float layer, float w) {
+vec3 cell(ivec2 cellIndex, float layer, float w) {
+  ivec2 ij = wrapColumn(cellIndex);
   uint c = codeAt(ij, layer);
   if (c == 0u) return vec3(0.0);
   if (u_hasMuted && texelFetch(u_muted, ivec3(ij, int(layer)), 0).r != 0u) return vec3(0.0, 0.0, w);
@@ -109,10 +117,11 @@ function vertexSource(shaderData: CustomRenderMethodInput['shaderData']): string
 ${shaderData.vertexShaderPrelude}
 ${shaderData.define}
 in vec2 a_merc;
+uniform float u_worldOffset; // which copy of the world, in whole widths
 out vec2 v_merc;
 void main() {
   v_merc = a_merc;
-  gl_Position = projectTile(a_merc);
+  gl_Position = projectTile(a_merc + vec2(u_worldOffset, 0.0));
 }`;
 }
 
@@ -153,8 +162,8 @@ function sameGridExtent(a: FieldFrames['grid'], b: FieldFrames['grid']): boolean
 	);
 }
 
-/** A subdivided quad over the field's extent, in Web Mercator [0, 1] coordinates,
- * fine enough for the globe to bend it. */
+/** A subdivided quad over the field's extent (one whole world for a grid round the
+ * globe), in Web Mercator [0, 1] coordinates, fine enough for the globe to bend it. */
 export function gridMesh(frames: FieldFrames): Float32Array {
 	const { west, east, south, north } = fieldExtent(frames.grid);
 	const corner = (i: number, j: number) => {
@@ -401,6 +410,7 @@ export class FieldLayer implements CustomLayerInterface {
 		const frame = Math.min(Math.max(this.view.frame, 0), last);
 		gl.uniform4f(loc('u_grid'), lon0, lat0, dlon, dlat);
 		gl.uniform2i(loc('u_size'), nx, ny);
+		gl.uniform1i(loc('u_wrap'), wrapsLongitude(this.frames.grid) ? 1 : 0);
 		gl.uniform1f(loc('u_frameA'), Math.floor(frame));
 		gl.uniform1f(loc('u_frameB'), Math.min(Math.floor(frame) + 1, last));
 		gl.uniform1f(loc('u_mix'), frame - Math.floor(frame));
@@ -449,7 +459,18 @@ export class FieldLayer implements CustomLayerInterface {
 		gl.disable(gl.CULL_FACE);
 		gl.enable(gl.BLEND);
 		gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-		gl.drawArrays(gl.TRIANGLES, 0, this.vertexCount);
+		const worldOffset = loc('u_worldOffset');
+		for (const copy of this.visibleWorldCopies()) {
+			gl.uniform1f(worldOffset, copy);
+			gl.drawArrays(gl.TRIANGLES, 0, this.vertexCount);
+		}
+	}
+
+	private visibleWorldCopies(): number[] {
+		const map = this.map;
+		if (!map || !map.getRenderWorldCopies() || map.getProjection()?.type === 'globe') return [0];
+		const bounds = map.getBounds();
+		return worldCopies(bounds.getWest(), bounds.getEast());
 	}
 
 	onRemove(_map: maplibregl.Map, gl: WebGL2RenderingContext): void {
@@ -467,4 +488,12 @@ export class FieldLayer implements CustomLayerInterface {
 /** The first label layer, so a field drawn beneath it keeps place names readable. */
 export function firstLabelLayerId(map: maplibregl.Map): string | undefined {
 	return map.getStyle()?.layers?.find((layer) => layer.type === 'symbol')?.id;
+}
+
+/** The copies of the world a view from ``west`` to ``east`` degrees shows, as whole
+ * world widths east of the main copy, so a field repeats wherever its basemap does. */
+export function worldCopies(west: number, east: number): number[] {
+	const first = Math.floor((west + 180) / 360);
+	const last = Math.floor((east + 180) / 360);
+	return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
