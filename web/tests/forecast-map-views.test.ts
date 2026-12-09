@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * BlendForecastMap's view choices: which toggles a forecast offers, and that
+ * ForecastMap's view choices: which toggles a forecast offers, and that
  * each (model, resolution) payload is fetched once, only when first chosen.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import BlendForecastMap from '../src/lib/components/BlendForecastMap.svelte';
+import ForecastMap from '../src/lib/components/ForecastMap.svelte';
 import type { BlendForecastData, BlendForecastView } from '../src/lib/api';
 
 // MapLibre needs a real WebGL context, which jsdom does not provide. The map
@@ -77,10 +77,10 @@ beforeEach(() => {
 	api.getRainfallMapSources.mockResolvedValue([]);
 });
 
-describe('BlendForecastMap views', () => {
+describe('ForecastMap views', () => {
 	it('loads the daily view only when chosen, and only once', async () => {
 		serve(ALL_VIEWS);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 		await screen.findByText('By day');
 		expect(requestedViews()).toEqual([ALL_VIEWS[0]]);
 
@@ -101,7 +101,7 @@ describe('BlendForecastMap views', () => {
 			if (view.resolution === 'daily' && failDaily) throw new Error('Daily forecast unavailable');
 			return payload(view, ALL_VIEWS);
 		});
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await fireEvent.click(await screen.findByText('By day'));
 		await screen.findByText('Daily forecast unavailable');
@@ -119,7 +119,7 @@ describe('BlendForecastMap views', () => {
 
 	it('switches the weekly view to the day-level blend', async () => {
 		serve(ALL_VIEWS);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await fireEvent.click(await screen.findByText('Day-level blend'));
 
@@ -127,7 +127,7 @@ describe('BlendForecastMap views', () => {
 	});
 });
 
-describe('BlendForecastMap control rail header', () => {
+describe('ForecastMap control rail header', () => {
 	function serveRegion(dailyView: () => Promise<BlendForecastData>) {
 		api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) =>
 			view.resolution === 'daily'
@@ -138,7 +138,7 @@ describe('BlendForecastMap control rail header', () => {
 
 	it('names the region and how recent its data is', async () => {
 		serveRegion(async () => payload(ALL_VIEWS[2], ALL_VIEWS));
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		expect(await screen.findByText('Southern Ethiopia')).toBeTruthy();
 		expect(screen.getByText(/^Data through /)).toBeTruthy();
@@ -146,7 +146,7 @@ describe('BlendForecastMap control rail header', () => {
 
 	it('keeps the region and issue timeline in place while another view loads', async () => {
 		serveRegion(() => new Promise(() => {}));
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await fireEvent.click(await screen.findByText('By day'));
 
@@ -160,7 +160,7 @@ describe('BlendForecastMap control rail header', () => {
 				? new Promise(() => {})
 				: { ...payload(view, ALL_VIEWS), issue_dates: ['2025-05-01', '2025-06-01'] }
 		);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 		await fireEvent.click(await screen.findByText('By day'));
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Previous forecast' }));
@@ -170,7 +170,7 @@ describe('BlendForecastMap control rail header', () => {
 	});
 });
 
-describe('BlendForecastMap shift view', () => {
+describe('ForecastMap shift view', () => {
 	it('enables Shift vs prev when multiple issue dates exist, disables it on the first date, and shows diverging legend', async () => {
 		api.getBlendForecast.mockResolvedValue({
 			issue_dates: ['2025-06-01', '2025-06-08'],
@@ -192,7 +192,7 @@ describe('BlendForecastMap shift view', () => {
 			onset_definition: null,
 			available_views: [ALL_VIEWS[0]]
 		});
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		const legend = await screen.findByRole('region', { name: 'Map legend' });
 		const shiftBtn = screen.getByRole('button', {
@@ -217,7 +217,7 @@ describe('BlendForecastMap shift view', () => {
 	});
 });
 
-describe('BlendForecastMap layers', () => {
+describe('ForecastMap layers', () => {
 	const ONSET_SWITCH = /Show Chance of/;
 	const fuxi = {
 		model_id: 'FuXi',
@@ -232,7 +232,7 @@ describe('BlendForecastMap layers', () => {
 
 	it('lists only the onset chances for a forecast that kept no fields to draw', async () => {
 		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await screen.findByText('Week 1');
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('job-1'));
@@ -243,7 +243,7 @@ describe('BlendForecastMap layers', () => {
 	it('lists the forecast rainfall, off until switched on', async () => {
 		api.getRainfallMapSources.mockResolvedValue([fuxi]);
 		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		const rainfall = await screen.findByRole('switch', { name: 'Show Forecast rainfall' });
 		expect((rainfall as HTMLInputElement).checked).toBe(false);
@@ -253,7 +253,7 @@ describe('BlendForecastMap layers', () => {
 	it('keeps the window picker for the rainfall when the onset chances are hidden', async () => {
 		api.getRainfallMapSources.mockResolvedValue([fuxi]);
 		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await fireEvent.click(await screen.findByRole('switch', { name: 'Show Forecast rainfall' }));
 		await fireEvent.click(screen.getByRole('switch', { name: ONSET_SWITCH }));
@@ -265,7 +265,7 @@ describe('BlendForecastMap layers', () => {
 
 	it('drops the window picker when nothing shown draws a window', async () => {
 		serve([ALL_VIEWS[0]]);
-		render(BlendForecastMap, { jobId: 'job-1' });
+		render(ForecastMap, { jobId: 'job-1' });
 
 		await screen.findByRole('button', { name: 'Week 2' });
 		await fireEvent.click(screen.getByText('Expected onset'));

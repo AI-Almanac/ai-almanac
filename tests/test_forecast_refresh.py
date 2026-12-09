@@ -27,6 +27,7 @@ def _capture_rebuilt_request(monkeypatch) -> dict:
         return job_submission.ForecastOut(
             id="fc-new",
             blend_id="blend-123",
+            blended=True,
             status="queued",
             forecast_model_ids=[],
             created_at="2026-05-10T01:00:00",

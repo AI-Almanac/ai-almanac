@@ -22,12 +22,28 @@ vi.mock('../src/lib/components/ResultsViewer.svelte', async () => ({
 vi.mock('../src/lib/components/AllMetricsPanel.svelte', async () => ({
 	default: (await import('./fixtures/AllMetricsStub.svelte')).default
 }));
+// MapLibre needs a real WebGL context, which jsdom does not provide.
+vi.mock('maplibre-gl', () => ({
+	Map: class {
+		addControl = vi.fn();
+		on = vi.fn();
+		once = vi.fn();
+		remove = vi.fn();
+		resize = vi.fn();
+	},
+	NavigationControl: class {},
+	AttributionControl: class {},
+	setWorkerUrl: () => {}
+}));
+vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
+vi.mock('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url', () => ({ default: '' }));
 
 const api = vi.hoisted(() => ({
 	getBlendSummary: vi.fn(),
 	getJob: vi.fn(),
 	getJobLogs: vi.fn(),
 	cancelJob: vi.fn(),
+	getBlendForecast: vi.fn(),
 	getRainfallMapSources: vi.fn(async () => [])
 }));
 vi.mock('../src/lib/api', async () => {
@@ -341,8 +357,8 @@ describe('RunDetail for a scheduled raw forecast', () => {
 
 	it('maps the rainfall of a forecast that has no onset map', async () => {
 		renderRun();
-		expect(screen.getByRole('region', { name: 'Forecast rainfall' })).toBeTruthy();
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('fc-raw'));
+		expect(api.getBlendForecast).not.toHaveBeenCalled();
 	});
 
 	it('shows the schedule of a forecast that has no onset map', () => {

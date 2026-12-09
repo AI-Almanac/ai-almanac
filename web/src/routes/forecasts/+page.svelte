@@ -24,7 +24,7 @@
 	import { pollWhileActive } from '$lib/poll';
 	import ExampleActions from '$lib/components/ExampleActions.svelte';
 	import RunSidebar, { type RunSection } from '$lib/components/RunSidebar.svelte';
-	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
+	import ForecastMap from '$lib/components/ForecastMap.svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '$lib/account.svelte';
 	import { installTour } from '$lib/tour.svelte';
@@ -530,7 +530,11 @@
 							     mount, so without a fresh instance a switch leaves stale
 							     data on screen. -->
 							{#key selected.id}
-								<BlendForecastMap jobId={selected.id} regionId={selected.region_id ?? null} />
+								<ForecastMap
+									jobId={selected.id}
+									blended={selected.blended}
+									regionId={selected.region_id ?? null}
+								/>
 							{/key}
 						</div>
 					</div>

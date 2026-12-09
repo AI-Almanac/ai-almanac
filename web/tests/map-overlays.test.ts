@@ -13,8 +13,15 @@ import type { RainfallMapSource } from '../src/lib/api';
 import type { FieldFrames } from '../src/lib/map-fields/fieldStore';
 import { DAILY_BINS, WEEKLY_BINS } from '../src/lib/onset';
 
-function framesWithSteps(values: number[]): FieldFrames {
-	return { descriptor: { step: { values } } } as unknown as FieldFrames;
+/** One cell per step, holding a value unless the step is listed as `empty`. */
+function framesWithSteps(values: number[], empty: number[] = []): FieldFrames {
+	const codes = new Uint8Array(values.map((_, frame) => (empty.includes(frame) ? 0 : 100)));
+	return {
+		descriptor: { step: { values } },
+		grid: { lon0: 0, lat0: 0, dlon: 1, dlat: 1, nx: 1, ny: 1 },
+		codes,
+		steps: values.length
+	} as unknown as FieldFrames;
 }
 
 function source(model_id: string, variables: string[]): RainfallMapSource {
@@ -52,6 +59,12 @@ describe('map overlays', () => {
 		expect(leadFrame(weeks, { variable: 'tp_week', step: 2 })).toBe(1);
 		expect(leadFrame(weeks, { variable: 'tp_week', step: 4 })).toBe(-1);
 		expect(leadFrame(framesWithSteps([0, 1, 2]), { variable: 'tp', step: 1 })).toBe(1);
+	});
+
+	it('treats a week the rollout was too short to fill as one it does not reach', () => {
+		const weeks = framesWithSteps([1, 2, 3, 4], [2, 3]);
+		expect(leadFrame(weeks, { variable: 'tp_week', step: 2 })).toBe(1);
+		expect(leadFrame(weeks, { variable: 'tp_week', step: 3 })).toBe(-1);
 	});
 });
 

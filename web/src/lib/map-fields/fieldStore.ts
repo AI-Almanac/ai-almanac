@@ -127,14 +127,6 @@ function rowOf(grid: RegularGrid, lat: number): number {
 	return Math.round((lat - grid.lat0) / grid.dlat);
 }
 
-/** The centre of the cell nearest (lon, lat), whether or not the grid reaches it. */
-export function cellCentre(grid: RegularGrid, lon: number, lat: number) {
-	return {
-		lon: grid.lon0 + columnOf(grid, lon) * grid.dlon,
-		lat: grid.lat0 + rowOf(grid, lat) * grid.dlat
-	};
-}
-
 export function codeTop(encoding: FieldEncoding): number {
 	return encoding.dtype === 'uint8' ? 255 : 65535;
 }
@@ -161,10 +153,25 @@ export function valueAt(
 	return decodeCode(frames.codes[step * nx * ny + j * nx + i], frames.descriptor.encoding);
 }
 
-/** Whether a step has any value (a short rollout leaves its last lead days empty). */
+/** Whether a step has any value: a rollout too short to fill a lead week leaves it empty. */
 export function stepHasData(frames: FieldFrames, step: number): boolean {
-	const size = frames.grid.nx * frames.grid.ny;
-	return frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA);
+	return filledSteps(frames)[step] ?? false;
+}
+
+// Asked on every frame of playback; an empty step is a full scan of the grid, so each
+// set of frames is scanned once.
+const filledStepsOf = new WeakMap<FieldFrames, boolean[]>();
+
+function filledSteps(frames: FieldFrames): boolean[] {
+	let filled = filledStepsOf.get(frames);
+	if (!filled) {
+		const size = frames.grid.nx * frames.grid.ny;
+		filled = Array.from({ length: frames.codes.length / size }, (_, step) =>
+			frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA)
+		);
+		filledStepsOf.set(frames, filled);
+	}
+	return filled;
 }
 
 type Location = zarr.Location<zarr.FetchStore>;

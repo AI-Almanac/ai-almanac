@@ -72,6 +72,20 @@ def test_a_forecast_from_models_says_where_it_covers_and_a_blend_does_not():
     assert ForecastCreate(models=["s1"], params=ForecastParams(extent=box)).params.extent
 
 
+def test_a_listed_forecast_says_whether_it_comes_from_a_blend():
+    def listed(config: dict):
+        row = {
+            "id": "f1",
+            "status": "complete",
+            "created_at": "2026-12-01T00:00:00Z",
+            "config_json": json.dumps(config),
+        }
+        return job_submission.forecast_row_to_out(row, None)
+
+    assert listed({"blend_id": "b1"}).blended
+    assert not listed({"forecast_model_ids": ["aifs"]}).blended
+
+
 def test_an_area_narrower_than_two_model_cells_is_widened_about_its_centre():
     from ai_almanac.server.services.forecast_pipeline import Bounds
 

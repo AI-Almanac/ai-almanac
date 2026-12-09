@@ -7,6 +7,7 @@ import { type JobStatus } from './jobs';
 export type Forecast = {
 	id: string;
 	blend_id: string;
+	blended: boolean;
 	status: JobStatus;
 	forecast_model_ids: string[];
 	init_time: string | null;

@@ -1491,6 +1491,7 @@ class ForecastCreate(BaseModel):
 class ForecastOut(BaseModel):
     id: str
     blend_id: str
+    blended: bool
     status: str
     forecast_model_ids: list[str]
     init_time: str | None = None
@@ -1510,6 +1511,7 @@ def forecast_row_to_out(row: dict, current_user_id: str | None) -> ForecastOut:
     return ForecastOut(
         id=row["id"],
         blend_id=cfg.get("blend_id") or "",
+        blended=bool(cfg.get("blend_id")),
         status=row["status"],
         forecast_model_ids=cfg.get("forecast_model_ids") or [],
         init_time=cfg.get("init_time"),

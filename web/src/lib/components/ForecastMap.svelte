@@ -22,11 +22,13 @@
 	import {
 		openFieldStore,
 		valueAt,
+		wrapsLongitude,
 		type FieldFrames,
-		type FieldStore
+		type FieldStore,
+		type RegularGrid
 	} from '$lib/map-fields/fieldStore';
 	import { insideArea } from '$lib/map-fields/areaMask';
-	import { FieldLayer, type FieldView } from '$lib/map-fields/FieldLayer';
+	import { FieldLayer, firstLabelLayerId, type FieldView } from '$lib/map-fields/FieldLayer';
 	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
 	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
 	import MapLayerList, { type LayerRow } from './map-layers/MapLayerList.svelte';
@@ -110,20 +112,33 @@
 		forecastBriefingPackFilename
 	} from '$lib/components/metric-map/forecastBriefingPack';
 	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	import {
+		MAP_SHAPE_LABELS,
+		cameraFor,
+		defaultShape,
+		pointerOffTheEarth,
+		projectionFor,
+		type MapCamera,
+		type MapShape
+	} from './map-layers/mapShape';
 
 	type Props = {
 		jobId: string;
+		/** Whether the forecast has onset chances from a blend; without one it maps the models' fields alone. */
+		blended?: boolean;
 		regionId?: string | null;
 		/** How the map opens; read once. Left out, the map opens as it always has. */
 		initialView?: MapInitialView;
 		/** Offers "Export map", and names the areas the forecast was limited to. */
 		exportContext?: AreaExportContext;
 	};
-	let { jobId, regionId = null, initialView, exportContext }: Props = $props();
+	let { jobId, blended = true, initialView, regionId = null, exportContext }: Props = $props();
 	// Keeps control ids unique when several maps are mounted on one page.
 	const uid = $props.id();
 
 	const opening: MapInitialView = untrack(() => initialView) ?? {};
+	// Read once: a host remounts the map for another forecast.
+	const onsetOffered = untrack(() => blended);
 	const basemapChoices = opening.shortBasemapList ? COMMON_BASEMAPS : BASEMAP_STYLES;
 
 	let mapHost = $state<HTMLDivElement | null>(null);
@@ -161,14 +176,16 @@
 	);
 	const data = $derived(payloads[viewKey(view)] ?? null);
 	const error = $derived(viewErrors[viewKey(view)] ?? null);
-	const loading = $derived(!data && !error);
 	const bins = $derived(binsFor(view.resolution));
 
 	// Read from the default payload, which every forecast has and loads first.
 	const availableViews = $derived(
 		payloads[viewKey(DEFAULT_BLEND_FORECAST_VIEW)]?.available_views ?? []
 	);
-	const offersDailyView = $derived(availableViews.some((v) => v.resolution === 'daily'));
+	// A model's own fields always come by day and by week.
+	const offersDailyView = $derived(
+		!onsetOffered || availableViews.some((v) => v.resolution === 'daily')
+	);
 	const offersModelChoice = $derived(
 		availableViews.some((v) => v.resolution === 'weekly' && v.model === 'daily_model')
 	);
@@ -599,6 +616,7 @@
 		if (!map || !mapReady || next === appliedBasemap) return;
 		appliedBasemap = next;
 		map.once('style.load', () => {
+			applyShape();
 			liftBasemap();
 			if (data) initLayer(data, { fit: false });
 			fieldLayer = null;
@@ -646,8 +664,12 @@
 		return dates.reduce((newest, date) => (date > newest ? date : newest), dates[0] ?? '');
 	}
 
-	const issueDates = $derived(forecastFacts?.issue_dates ?? []);
-	const dateIndex = $derived(forecastFacts ? issueDates.indexOf(selectedDate) : -1);
+	// Without a blend, the dates are those of the first model's fields.
+	const primaryField = $derived.by(() => offeredFieldLayers[0] ?? null);
+	const issueDates = $derived.by(() =>
+		onsetOffered ? (forecastFacts?.issue_dates ?? []) : (primaryField?.data.issueDates ?? [])
+	);
+	const dateIndex = $derived(issueDates.indexOf(selectedDate));
 	const dateCount = $derived(issueDates.length);
 	const prevDate = $derived(dateIndex > 0 && data ? data.issue_dates[dateIndex - 1] : null);
 	const effectiveColorMode = $derived<'window' | 'expected' | 'change'>(
@@ -782,6 +804,7 @@
 	}
 
 	$effect(() => {
+		if (!onsetOffered) return;
 		const v = view;
 		// Track only the selected view; loadView reads and writes the error map.
 		untrack(() => void loadView(v));
@@ -790,8 +813,8 @@
 	// A forecaster wants the newest issue first; views share issue dates, but the
 	// selection is kept valid if one ever differs.
 	$effect(() => {
-		if (data && !data.issue_dates.includes(selectedDate))
-			selectedDate = newestIssueDate(data.issue_dates);
+		if (issueDates.length && !issueDates.includes(selectedDate))
+			selectedDate = newestIssueDate(issueDates);
 	});
 
 	let adm3Requested = false;
@@ -842,15 +865,17 @@
 	let onsetStores = $state.raw<Record<string, FieldStore | null>>({});
 	let gridFrames = $state.raw<{ view: string; frames: FieldFrames } | null>(null);
 	// How each map layer is shown. Onset chances open alone and as cells; the
-	// forecast's fields open smoothed, once switched on.
+	// forecast's fields open smoothed, once switched on, or from the start when
+	// there are no onset chances.
 	const ONSET_LAYER = 'onset';
 	let layerDisplay = $state<Record<string, LayerDisplay>>({
-		[ONSET_LAYER]: { visible: true, opacity: 1, smooth: false },
+		[ONSET_LAYER]: { visible: onsetOffered, opacity: 1, smooth: false },
 		...Object.fromEntries(
-			MAP_OVERLAYS.map((o) => [o.id, { visible: false, opacity: 1, smooth: true }])
+			MAP_OVERLAYS.map((o) => [o.id, { visible: !onsetOffered, opacity: 1, smooth: true }])
 		)
 	});
 	const onsetDisplay = $derived(layerDisplay[ONSET_LAYER]);
+	const onsetLegendShown = $derived(onsetDisplay.visible && Boolean(data?.points.length));
 	const gridSmooth = $derived(onsetDisplay.smooth);
 	let fieldLayer: FieldLayer | null = null;
 
@@ -892,7 +917,7 @@
 	$effect(() => {
 		const v = view;
 		const key = viewKey(v);
-		if (key in untrack(() => onsetStores)) return;
+		if (!onsetOffered || key in untrack(() => onsetStores)) return;
 		onsetStores = { ...untrack(() => onsetStores), [key]: null };
 		void openOnsetStore(v).then((store) => (onsetStores = { ...onsetStores, [key]: store }));
 	});
@@ -956,7 +981,8 @@
 	const regionArea = new RegionArea(() => data?.region_id ?? regionId);
 
 	$effect(() => {
-		if (onsetStore || fieldLayers.some((l) => l.data.grid)) regionArea.load();
+		// A forecast without a blend loads it up front: a whole-world globe turns to face it.
+		if (!onsetOffered || onsetStore || fieldLayers.some((l) => l.data.grid)) regionArea.load();
 	});
 
 	const areaMask = $derived(regionArea.maskFor(onsetStore?.grid));
@@ -1035,14 +1061,20 @@
 	//
 	// Each layer in map-layers/overlays.ts loads and draws on its own, for the issue
 	// date and window on the map: above the onset cells, beneath their outlines.
-	let fieldSources = $state.raw<RainfallMapSource[]>([]);
+	let fieldSources = $state.raw<RainfallMapSource[] | null>(null);
+	let fieldSourcesError = $state<string | null>(null);
 
 	$effect(() => {
 		const id = jobId;
 		let current = true;
+		fieldSourcesError = null;
 		getRainfallMapSources(id).then(
 			(sources) => current && (fieldSources = sources),
-			() => current && (fieldSources = [])
+			(e) => {
+				if (!current) return;
+				fieldSources = [];
+				fieldSourcesError = failureMessage(e);
+			}
 		);
 		return () => (current = false);
 	});
@@ -1052,9 +1084,9 @@
 	const overlayIssueIndex = $derived(
 		issuePlayback.playing ? Math.floor(issuePlayback.position) : dateIndex
 	);
-	const overlayIssueIso = $derived(data?.issue_dates[overlayIssueIndex] ?? (selectedDate || null));
+	const overlayIssueIso = $derived(issueDates[overlayIssueIndex] ?? (selectedDate || null));
 	const overlayNextIssueIso = $derived(
-		issuePlayback.playing ? (data?.issue_dates[overlayIssueIndex + 1] ?? null) : null
+		issuePlayback.playing ? (issueDates[overlayIssueIndex + 1] ?? null) : null
 	);
 	// Likewise while playing windows: the window last passed, blending into the next.
 	const overlayBin = $derived(
@@ -1064,13 +1096,16 @@
 
 	const fieldLayers = MAP_OVERLAYS.map((overlay) => ({
 		overlay,
-		data: new ForecastOverlay(overlay, (): OverlayWanted => ({
-			sources: fieldSources,
-			shown: layerDisplay[overlay.id].visible,
-			issueIso: overlayIssueIso,
-			nextIssueIso: overlayNextIssueIso,
-			lead: overlayLead(overlay, bins, overlayBin)
-		})),
+		data: new ForecastOverlay(
+			overlay,
+			() => fieldSources ?? [],
+			(): OverlayWanted => ({
+				shown: layerDisplay[overlay.id].visible,
+				issueIso: overlayIssueIso,
+				nextIssueIso: overlayNextIssueIso,
+				lead: overlayLead(overlay, bins, overlayBin)
+			})
+		),
 		onMap: new OverlayOnMap(`blend-layer-${overlay.id}`)
 	}));
 	type FieldMapLayer = (typeof fieldLayers)[number];
@@ -1127,8 +1162,12 @@
 	function syncFieldLayers() {
 		const shown = map;
 		if (!shown) return;
+		// Above the onset cells and beneath their outlines; without them, beneath the
+		// basemap's labels, so place names stay readable over heavy rain.
+		const beneath = () =>
+			shown.getLayer('blend-outlines') ? 'blend-outlines' : firstLabelLayerId(shown);
 		fieldLayers.forEach((layer, i) =>
-			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], 'blend-outlines')
+			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], beneath)
 		);
 	}
 
@@ -1209,13 +1248,14 @@
 		return missing ? `${model} · nothing here` : model;
 	}
 
+	const onsetRow = $derived.by((): LayerRow => ({
+		id: ONSET_LAYER,
+		label: `Chance of ${onsetName.toLowerCase()}`,
+		summary: onsetSummary,
+		visible: onsetDisplay.visible
+	}));
 	const layerRows = $derived.by((): LayerRow[] => [
-		{
-			id: ONSET_LAYER,
-			label: `Chance of ${onsetName.toLowerCase()}`,
-			summary: onsetSummary,
-			visible: onsetDisplay.visible
-		},
+		...(onsetOffered ? [onsetRow] : []),
 		...offeredFieldLayers.map((layer) => ({
 			id: layer.overlay.id,
 			label: layer.overlay.label,
@@ -1223,7 +1263,33 @@
 			visible: layerDisplay[layer.overlay.id].visible
 		}))
 	]);
-	let openLayer = $state<string | null>(ONSET_LAYER);
+	let openLayer = $state<string | null>(onsetOffered ? ONSET_LAYER : MAP_OVERLAYS[0].id);
+
+	// What the map stage says in place of the map while there is nothing to draw.
+	// A rainfall layer switched off before it loaded is not loading: it waits to be shown.
+	const loading = $derived(
+		onsetOffered
+			? !data && !error
+			: fieldSources === null ||
+					(primaryField != null &&
+						issueDates.length === 0 &&
+						layerDisplay[primaryField.overlay.id].visible)
+	);
+	const stageNotice = $derived.by((): { tone: 'muted' | 'error'; text: string } | null => {
+		if (onsetOffered) {
+			if (loading) return { tone: 'muted', text: 'Loading blend forecast…' };
+			if (error) return { tone: 'error', text: error };
+			if (!data?.points.length)
+				return { tone: 'muted', text: 'No blend forecast data for this job.' };
+			return null;
+		}
+		if (fieldSourcesError) return { tone: 'error', text: fieldSourcesError };
+		const failed = primaryField?.data.gap === 'failed' ? fieldGapNote(primaryField) : null;
+		if (failed) return { tone: 'error', text: failed };
+		if (loading) return { tone: 'muted', text: 'Loading forecast…' };
+		if (!primaryField) return { tone: 'muted', text: 'This forecast has no rainfall to map.' };
+		return null;
+	});
 
 	function setLayerVisible(id: string, visible: boolean) {
 		layerDisplay[id].visible = visible;
@@ -1232,6 +1298,63 @@
 	function fieldLayerById(id: string): FieldMapLayer | null {
 		return fieldLayers.find((layer) => layer.overlay.id === id) ?? null;
 	}
+
+	// ---- Flat map or globe ---------------------------------------------------------
+	//
+	// Null follows the forecast: the globe for a grid round the world, else flat.
+	let shapeChoice = $state<MapShape | null>(null);
+	const shownGrid = $derived<RegularGrid | null>(
+		onsetStore?.grid ?? primaryField?.data.grid ?? null
+	);
+	const mapShape = $derived(shapeChoice ?? defaultShape(shownGrid));
+	const MAP_SHAPES = Object.keys(MAP_SHAPE_LABELS) as MapShape[];
+
+	function moveCamera(camera: MapCamera) {
+		if (!map) return;
+		if ('fit' in camera) map.fitBounds(camera.fit, { padding: 24, duration: 0 });
+		else map.jumpTo(camera);
+	}
+
+	/** The projection lives in the map's style, so it is set again after every style load. */
+	function applyShape() {
+		map?.setProjection(projectionFor(mapShape));
+	}
+
+	// The shape the camera was last framed for; null before the first framing.
+	let framedShape: MapShape | null = null;
+	// Until the globe has faced the forecast's area, or the reader has moved the map themself.
+	let mayFaceArea = true;
+
+	/**
+	 * Without onset cells to frame, the first model's grid is framed once. A whole
+	 * world is framed again for each shape, and turned to the forecast's area when
+	 * that arrives late, unless the reader has moved the map; a region keeps the
+	 * reader's view.
+	 */
+	function needsFraming(
+		grid: RegularGrid,
+		shape: MapShape,
+		focus: [number, number] | null
+	): boolean {
+		const world = wrapsLongitude(grid);
+		if (!framedShape) return !onsetOffered || world;
+		if (!world) return false;
+		return framedShape !== shape || (focus != null && mayFaceArea);
+	}
+
+	$effect(() => {
+		const shape = mapShape;
+		const grid = shownGrid;
+		const focus = regionArea.centre;
+		if (!mapReady) return;
+		untrack(() => {
+			applyShape();
+			if (!map || !grid || !needsFraming(grid, shape, focus)) return;
+			moveCamera(cameraFor(shape, grid, focus ?? map.getCenter().toArray()));
+			framedShape = shape;
+			if (focus) mayFaceArea = false;
+		});
+	});
 
 	// While playing, the controls and vector cells follow the nearest issue date.
 	$effect(() => {
@@ -1296,10 +1419,13 @@
 	}
 
 	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
-	const railTitle = $derived(forecastFacts?.region_name ?? onsetName);
+	// What the map shows: the onset it forecasts, or the models' own forecast.
+	const railKind = $derived(onsetOffered ? onsetName : 'Model forecast');
+	const windowsName = onsetOffered ? 'onset windows' : 'forecast windows';
+	const railTitle = $derived(forecastFacts?.region_name ?? exportContext?.area ?? railKind);
 	const railSubtitles = $derived(
 		[
-			forecastFacts?.region_name ? onsetName : null,
+			railTitle !== railKind ? railKind : null,
 			dataThrough ? `Data through ${formatIssueDate(dataThrough)}` : null
 		].filter((line) => line !== null)
 	);
@@ -1497,6 +1623,9 @@
 			mapReady = true;
 			liftBasemap();
 			if (data) initLayer(data);
+			// Cells already drawn re-add the opening outlines above themselves; this covers a
+			// map without them, so a forecast with no cells still shows its borders.
+			boundaries.reloadVisible();
 		});
 
 		// Keep the GL canvas fitted as the rail collapses/expands (and on any
@@ -1504,7 +1633,15 @@
 		resizeObserver = new ResizeObserver(() => map?.resize());
 		resizeObserver.observe(mapHost);
 
+		map.on('movestart', (e) => {
+			if (e.originalEvent) mayFaceArea = false;
+		});
 		map.on('mousemove', (e) => {
+			if (map && pointerOffTheEarth(e.point, map.project(e.lngLat))) {
+				tooltipVisible = false;
+				tooltipPointIdx = null;
+				return;
+			}
 			tooltipX = e.point.x + 16;
 			tooltipY = e.point.y - 10;
 			tooltipLat = e.lngLat.lat;
@@ -1792,7 +1929,7 @@
 			<button
 				class="dock-btn"
 				class:active={windowPlayback.playing}
-				aria-label={windowPlayback.playing ? 'Pause the onset windows' : 'Play the onset windows'}
+				aria-label={`${windowPlayback.playing ? 'Pause' : 'Play'} the ${windowsName}`}
 				title={windowPlayback.playing ? 'Pause' : 'Play through the windows'}
 				onclick={toggleWindowPlay}
 			>
@@ -1901,6 +2038,16 @@
 					{/each}
 				</select>
 			</div>
+			<div class="setting inline">
+				<span class="setting-label">View</span>
+				<div class="segmented">
+					{#each MAP_SHAPES as shape (shape)}
+						<button aria-pressed={mapShape === shape} onclick={() => (shapeChoice = shape)}>
+							{MAP_SHAPE_LABELS[shape]}
+						</button>
+					{/each}
+				</div>
+			</div>
 			{#if regionId}
 				<div class="setting inline">
 					<span class="setting-label">Borders</span>
@@ -1929,39 +2076,41 @@
 			{/if}
 		</section>
 
-		<footer class="rail-footer">
-			<h3 class="section-title">Download</h3>
-			<div class="export-actions">
-				{#if exportContext}
-					<MapExportButton
-						map={() => map}
-						text={() => exportText(selectedDate ?? '')}
+		{#if onsetOffered}
+			<footer class="rail-footer">
+				<h3 class="section-title">Download</h3>
+				<div class="export-actions">
+					{#if exportContext}
+						<MapExportButton
+							map={() => map}
+							text={() => exportText(selectedDate ?? '')}
+							disabled={!data || !selectedDate}
+						/>
+					{/if}
+					<button
+						type="button"
+						class="export-btn"
 						disabled={!data || !selectedDate}
-					/>
+						title="Download forecast briefing table as CSV"
+						onclick={exportCsv}
+					>
+						Export CSV
+					</button>
+					<button
+						type="button"
+						class="export-btn"
+						disabled={!data || !selectedDate || !mapReady || packingBriefing}
+						title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
+						onclick={exportBriefingPack}
+					>
+						{packingBriefing ? 'Building…' : 'Briefing pack'}
+					</button>
+				</div>
+				{#if briefingError}
+					<p class="briefing-error" role="alert">{briefingError}</p>
 				{/if}
-				<button
-					type="button"
-					class="export-btn"
-					disabled={!data || !selectedDate}
-					title="Download forecast briefing table as CSV"
-					onclick={exportCsv}
-				>
-					Export CSV
-				</button>
-				<button
-					type="button"
-					class="export-btn"
-					disabled={!data || !selectedDate || !mapReady || packingBriefing}
-					title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
-					onclick={exportBriefingPack}
-				>
-					{packingBriefing ? 'Building…' : 'Briefing pack'}
-				</button>
-			</div>
-			{#if briefingError}
-				<p class="briefing-error" role="alert">{briefingError}</p>
-			{/if}
-		</footer>
+			</footer>
+		{/if}
 	</aside>
 
 	<div class="map-area" data-tour="forecast-map">
@@ -1985,7 +2134,7 @@
 				{fullscreen ? '⤡' : '⤢'}
 			</button>
 			<div class="map-host" bind:this={mapHost}></div>
-			{#if data && data.points.length > 0 && selectedDate && (onsetDisplay.visible || fieldLegends.length > 0)}
+			{#if selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
 				<div
 					class="map-legend"
 					class:dark={isDark}
@@ -1993,7 +2142,7 @@
 					role="region"
 					aria-label="Map legend"
 				>
-					{#if onsetDisplay.visible}
+					{#if onsetLegendShown}
 						<div class="map-legend-row">
 							<span class="map-legend-title">{inlineLegendTitle}</span>
 							{#if effectiveColorMode === 'change'}
@@ -2057,12 +2206,8 @@
 				/>
 			{/if}
 
-			{#if loading}
-				<div class="overlay muted">Loading blend forecast…</div>
-			{:else if error}
-				<div class="overlay error">{error}</div>
-			{:else if !data?.points.length}
-				<div class="overlay muted">No blend forecast data for this job.</div>
+			{#if stageNotice}
+				<div class="overlay {stageNotice.tone}">{stageNotice.text}</div>
 			{/if}
 
 			{#if boundaryError && data && usesAdm3Polygons(data)}
