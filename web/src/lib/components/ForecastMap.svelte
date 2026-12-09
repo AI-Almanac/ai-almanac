@@ -1164,7 +1164,8 @@
 		if (!shown) return;
 		// Above the onset cells and beneath their outlines; without them, beneath the
 		// basemap's labels, so place names stay readable over heavy rain.
-		const beneath = shown.getLayer('blend-outlines') ? 'blend-outlines' : firstLabelLayerId(shown);
+		const beneath = () =>
+			shown.getLayer('blend-outlines') ? 'blend-outlines' : firstLabelLayerId(shown);
 		fieldLayers.forEach((layer, i) =>
 			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], beneath)
 		);
@@ -1319,10 +1320,10 @@
 		map?.setProjection(projectionFor(mapShape));
 	}
 
-	// How the camera was last framed: for which shape, and whether facing the forecast's area.
-	let framed: { shape: MapShape; focused: boolean } | null = null;
-	// Set by the reader's own drag, zoom or rotate; the camera then stays where they put it.
-	let readerMoved = false;
+	// The shape the camera was last framed for; null before the first framing.
+	let framedShape: MapShape | null = null;
+	// Until the globe has faced the forecast's area, or the reader has moved the map themself.
+	let mayFaceArea = true;
 
 	/**
 	 * Without onset cells to frame, the first model's grid is framed once. A whole
@@ -1336,10 +1337,9 @@
 		focus: [number, number] | null
 	): boolean {
 		const world = wrapsLongitude(grid);
-		if (!framed) return !onsetOffered || world;
+		if (!framedShape) return !onsetOffered || world;
 		if (!world) return false;
-		if (framed.shape !== shape) return true;
-		return focus != null && !framed.focused && !readerMoved;
+		return framedShape !== shape || (focus != null && mayFaceArea);
 	}
 
 	$effect(() => {
@@ -1351,7 +1351,8 @@
 			applyShape();
 			if (!map || !grid || !needsFraming(grid, shape, focus)) return;
 			moveCamera(cameraFor(shape, grid, focus ?? map.getCenter().toArray()));
-			framed = { shape, focused: focus != null };
+			framedShape = shape;
+			if (focus) mayFaceArea = false;
 		});
 	});
 
@@ -1622,8 +1623,9 @@
 			mapReady = true;
 			liftBasemap();
 			if (data) initLayer(data);
-			// Onset cells draw the opening outlines over themselves; a model forecast has none.
-			if (!onsetOffered) boundaries.reloadVisible();
+			// Cells already drawn re-add the opening outlines above themselves; this covers a
+			// map without them, so a forecast with no cells still shows its borders.
+			boundaries.reloadVisible();
 		});
 
 		// Keep the GL canvas fitted as the rail collapses/expands (and on any
@@ -1632,7 +1634,7 @@
 		resizeObserver.observe(mapHost);
 
 		map.on('movestart', (e) => {
-			if (e.originalEvent) readerMoved = true;
+			if (e.originalEvent) mayFaceArea = false;
 		});
 		map.on('mousemove', (e) => {
 			if (map && pointerOffTheEarth(e.point, map.project(e.lngLat))) {

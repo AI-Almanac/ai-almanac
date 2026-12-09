@@ -155,8 +155,23 @@ export function valueAt(
 
 /** Whether a step has any value: a rollout too short to fill a lead week leaves it empty. */
 export function stepHasData(frames: FieldFrames, step: number): boolean {
-	const size = frames.grid.nx * frames.grid.ny;
-	return frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA);
+	return filledSteps(frames)[step] ?? false;
+}
+
+// Asked on every frame of playback; an empty step is a full scan of the grid, so each
+// set of frames is scanned once.
+const filledStepsOf = new WeakMap<FieldFrames, boolean[]>();
+
+function filledSteps(frames: FieldFrames): boolean[] {
+	let filled = filledStepsOf.get(frames);
+	if (!filled) {
+		const size = frames.grid.nx * frames.grid.ny;
+		filled = Array.from({ length: frames.codes.length / size }, (_, step) =>
+			frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA)
+		);
+		filledStepsOf.set(frames, filled);
+	}
+	return filled;
 }
 
 type Location = zarr.Location<zarr.FetchStore>;

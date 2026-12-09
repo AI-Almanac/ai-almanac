@@ -55,12 +55,15 @@ export class OverlayOnMap {
 
 	constructor(private readonly layerId: string) {}
 
-	/** Draw it, beneath `beforeId` when that layer exists; null takes the overlay off. */
+	/**
+	 * Draw it, beneath the layer `beneath` names when that layer exists; null takes the
+	 * overlay off. `beneath` is asked only when the overlay is added, not on every frame.
+	 */
 	draw(
 		map: maplibregl.Map,
 		drawing: OverlayDrawing | null,
 		motion: OverlayMotion,
-		beforeId?: string
+		beneath: () => string | undefined = () => undefined
 	): void {
 		if (!drawing) return this.remove(map);
 		const { overlay, frames, next, display, area } = drawing;
@@ -78,6 +81,7 @@ export class OverlayOnMap {
 			this.remove(map);
 			this.renderer = new FieldLayer(this.layerId, uploaded, bandRamp(bands), view);
 			this.renderer.setArea(area);
+			const beforeId = beneath();
 			map.addLayer(this.renderer, beforeId && map.getLayer(beforeId) ? beforeId : undefined);
 		}
 		this.drawn = { overlay, bands, area, frames, next, frame: Math.round(drawing.frame), uploaded };

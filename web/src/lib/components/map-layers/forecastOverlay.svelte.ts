@@ -112,10 +112,9 @@ export class ForecastOverlay {
 	});
 	// While another model's store opens, the last one's grid and dates stand, so a map
 	// that takes its timeline and shape from them does not flicker.
-	private readonly lastOpened = $derived(this.opened?.store ?? null);
-	readonly grid = $derived(this.lastOpened?.grid);
+	readonly grid = $derived(this.opened?.store.grid);
 	/** The issue dates of the model last opened, oldest first; none until one is. */
-	readonly issueDates = $derived(this.lastOpened ? this.lastOpened.issueDays.map(dayToIso) : []);
+	readonly issueDates = $derived(this.opened?.store.issueDays.map(dayToIso) ?? []);
 	/** Null when the overlay is drawn, or is not shown. */
 	readonly gap = $derived.by((): OverlayGap | null => {
 		const { shown, lead } = this.wanted();

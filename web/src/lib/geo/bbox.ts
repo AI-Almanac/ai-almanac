@@ -70,7 +70,12 @@ function polygonPositions(shape: FeatureCollection): Position[] {
 
 /** The smallest box around a shape's polygons, or null when it has none. */
 export function shapeBounds(shape: FeatureCollection): Bounds | null {
-	const [first, ...rest] = polygonPositions(shape);
+	return positionsBounds(polygonPositions(shape));
+}
+
+/** The smallest box around the positions, or null when there are none. */
+export function positionsBounds(positions: Position[]): Bounds | null {
+	const [first, ...rest] = positions;
 	if (!first) return null;
 	// Reduced rather than spread: a district boundary has more points than a call takes arguments.
 	return rest.reduce<Bounds>(

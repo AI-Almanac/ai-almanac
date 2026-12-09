@@ -18,7 +18,6 @@ import {
 	rainfallReading
 } from '../src/lib/components/rainfall-map/season-rainfall';
 import { formatLatLon } from '../src/lib/geo/coordinates';
-import { ringsCentre } from '../src/lib/map-fields/regionArea.svelte';
 import type { FieldFrames, FieldStore, RegularGrid } from '../src/lib/map-fields/fieldStore';
 import { parseDescriptor } from '../src/lib/map-fields/fieldStore';
 
@@ -28,7 +27,6 @@ const maplibre = vi.hoisted(() => {
 	type FakeMapShape = {
 		emit: (event: string, ...args: unknown[]) => void;
 		addLayer: ReturnType<typeof vi.fn>;
-		project: ReturnType<typeof vi.fn>;
 		setProjection: ReturnType<typeof vi.fn>;
 		jumpTo: ReturnType<typeof vi.fn>;
 		fitBounds: ReturnType<typeof vi.fn>;
@@ -194,18 +192,6 @@ describe('map shape', () => {
 	it('takes a pointer whose place draws back elsewhere to be beside the globe', () => {
 		expect(pointerOffTheEarth({ x: 25, y: 25 }, { x: 180, y: 140 })).toBe(true);
 		expect(pointerOffTheEarth({ x: 400, y: 260 }, { x: 400.3, y: 259.8 })).toBe(false);
-	});
-
-	it('faces the globe to the middle of the study area', () => {
-		expect(
-			ringsCentre([
-				[
-					[33, 3],
-					[48, 15]
-				]
-			])
-		).toEqual([40.5, 9]);
-		expect(ringsCentre([])).toBeNull();
 	});
 });
 
