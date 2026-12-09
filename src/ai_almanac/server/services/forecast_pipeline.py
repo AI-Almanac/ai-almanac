@@ -506,21 +506,24 @@ class ArchiveLayout:
 
     init_weekdays: tuple[int, ...]
     init_month_days: tuple[str, ...]
-    unit_cvt: float
     # The archive's area; an archive without bounds was built global.
     extent: Extent
 
     @classmethod
     def parse(cls, metadata: dict) -> ArchiveLayout:
-        unit_cvt = metadata.get("unit_cvt")
         return cls(
             init_weekdays=_parse_weekdays(metadata.get("init_days") or "0,3"),
             init_month_days=tuple(
                 _parse_month_day(entry) for entry in metadata.get("init_month_days") or ()
             ),
-            unit_cvt=1.0 if unit_cvt is None else _parse_unit_cvt(unit_cvt),
             extent=parse_extent(metadata.get("spatial_bounds")),
         )
+
+
+# Stored trajectories hold earth2studio's rainfall in metres; a season file holds
+# millimetres whatever units the member's archive was uploaded in (the blend
+# converts archives with their own unit_cvt and reads the live season as is).
+ROLLOUT_MM_PER_UNIT = 1000.0
 
 
 def _parse_unit_cvt(value) -> float:
@@ -539,6 +542,7 @@ class ModelRun:
 
     member: str
     model: ForecastModel
+    # Multiplier from the stored trajectory's rainfall to the season's millimetres.
     unit_cvt: float
     extent: Extent
     issue_dates: tuple[dt.date, ...]
@@ -804,7 +808,9 @@ def plan_season(
         dates = kept
         if max_issue_dates is not None:
             dates = dates[-max_issue_dates:]
-        runs.append(ModelRun(member, model, layout.unit_cvt, extent or layout.extent, tuple(dates)))
+        runs.append(
+            ModelRun(member, model, ROLLOUT_MM_PER_UNIT, extent or layout.extent, tuple(dates))
+        )
     return SeasonPlan(season, init_source, lead_day, tuple(runs))
 
 
@@ -939,9 +945,8 @@ def _daily_precip_trajectory(
             tp = tp.mean("ensemble")
         tp = tp.squeeze()
         lat_name, lon_name = lat_lon_names(tp)
-        # unit_cvt (from the archived data source's metadata, applied by the
-        # caller) converts the model's native units to the mm/day convention
-        # ROMP/blending expect.
+        # The caller (season_slice) converts the model's native metres to the
+        # mm/day convention ROMP/blending expect.
         # ponytail: native model grid, not reprojected to match the historical
         # archive's exact lat/lon cells — the blend joins by rounded lat/lon id,
         # so close-enough grids still join, just not cell-for-cell identical.
@@ -1479,7 +1484,7 @@ def _map_ahead(pool, fn, items, ahead: int):
 
 def season_slice(trajectory, issue_date: dt.date, run: ModelRun):
     """One issue date's slice of the season: the stored trajectory over the
-    run's extent, in the archive's units. Cropping first means a lazily opened
+    run's extent, in millimetres. Cropping first means a lazily opened
     trajectory only ever reads and converts the region."""
     import numpy as np
 
