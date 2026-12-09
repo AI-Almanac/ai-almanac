@@ -655,16 +655,17 @@ async def init_data_available(
 
 def _forecast_request_from_row(row: dict) -> ForecastCreate:
     is_blend = row["blend_id"] is not None
-    saved = row["params_json"]
-    extent = job_submission.saved_extent(saved.get("extent"), from_models=not is_blend)
-    params = {**saved, "extent": extent}
-    return ForecastCreate(
-        blend_id=row["blend_id"],
-        models=None if is_blend else row["model_source_ids"],
-        forecast_model_ids=params.get("forecast_model_ids") if is_blend else None,
-        params=ForecastParams.model_validate({**params, "init_source": row["init_source"]}),
-        season_year=row["season_year"],
-        season=row["season_window_json"],
+    params = row["params_json"]
+    return ForecastCreate.model_validate(
+        {
+            "blend_id": row["blend_id"],
+            "models": None if is_blend else row["model_source_ids"],
+            "forecast_model_ids": params.get("forecast_model_ids") if is_blend else None,
+            "params": ForecastParams.model_validate({**params, "init_source": row["init_source"]}),
+            "season_year": row["season_year"],
+            "season": row["season_window_json"],
+        },
+        context=job_submission.STORED_REQUEST,
     )
 
 

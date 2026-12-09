@@ -26,6 +26,7 @@ from pydantic import (
     Field,
     FiniteFloat,
     ValidationError,
+    ValidationInfo,
     model_validator,
 )
 
@@ -1314,7 +1315,8 @@ def plan_live_season(
 
 async def resolve_forecast_extent(params: ForecastParams) -> Extent | None:
     """The season extent a forecast from models asks for, with picked units
-    reduced to the box around their outlines; None for a blended forecast."""
+    reduced to the box around their outlines; None (each archive's own area) for a
+    blended forecast or a stored one from models saved before forecasts had an extent."""
     if params.extent is None:
         return None
     if params.extent == "global":
@@ -1419,6 +1421,16 @@ async def season_cache_readiness(conn, plan: SeasonPlan) -> dict[str, bool]:
     }
 
 
+# Validation context for a request rebuilt from a stored forecast or schedule.
+# Ones from models saved before forecasts had an extent replay without one and
+# cover each model archive's own area, as they did when they were submitted.
+STORED_REQUEST = {"stored_request": True}
+
+
+def replays_stored_request(info: ValidationInfo) -> bool:
+    return bool(info.context and info.context.get("stored_request"))
+
+
 class ForecastCreate(BaseModel):
     """A forecast request: a trained blend to score, or model archives to run raw.
 
@@ -1453,7 +1465,7 @@ class ForecastCreate(BaseModel):
     run_id: str | None = None
 
     @model_validator(mode="after")
-    def _one_basis(self) -> Self:
+    def _one_basis(self, info: ValidationInfo) -> Self:
         if (self.blend_id is None) == (self.models is None):
             raise ValueError(
                 "a forecast needs exactly one of blend_id (a trained blend) or models "
@@ -1467,7 +1479,7 @@ class ForecastCreate(BaseModel):
                     "forecast_model_ids picks members of a blend; list the models to run "
                     "in models instead"
                 )
-            if self.params.extent is None:
+            if self.params.extent is None and not replays_stored_request(info):
                 raise ValueError("Choose your study area or Global for this forecast.")
         elif self.params.extent is not None:
             raise ValueError("A blended forecast covers its blend's area; it takes no extent.")
@@ -2007,12 +2019,15 @@ def saved_forecast_request(cfg: dict, run_id: str | None) -> ForecastCreate:
         }
     )
     try:
-        return ForecastCreate(
-            **basis,
-            params=params,
-            season_year=_replayed_season_year(cfg, utc_today()),
-            season=cfg.get("season"),
-            run_id=run_id,
+        return ForecastCreate.model_validate(
+            {
+                **basis,
+                "params": params,
+                "season_year": _replayed_season_year(cfg, utc_today()),
+                "season": cfg.get("season"),
+                "run_id": run_id,
+            },
+            context=STORED_REQUEST,
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -2040,12 +2055,6 @@ def _replayed_season_year(cfg: dict, today: date) -> int | None:
     return int(planned["season"])
 
 
-def saved_extent(saved: object, *, from_models: bool) -> object:
-    """The extent a stored forecast request covers. A blend's comes from its
-    archives; one from models saved before forecasts had an extent ran global."""
-    return (saved or "global") if from_models else None
-
-
 def _saved_forecast_params(cfg: dict) -> ForecastParams:
     """The request a stored forecast was submitted with. Jobs saved before a
     setting was restricted (e.g. an init source no longer offered) can't be
@@ -2060,7 +2069,7 @@ def _saved_forecast_params(cfg: dict) -> ForecastParams:
             last_issue_date=cfg.get("last_issue_date"),
             lead_hours=cfg.get("lead_hours"),
             variables=cfg.get("variables"),
-            extent=saved_extent(cfg.get("extent"), from_models=bool(cfg.get("model_source_ids"))),
+            extent=cfg.get("extent"),
         )
     except ValidationError as exc:
         fields = ", ".join(sorted({str(error["loc"][0]) for error in exc.errors()}))

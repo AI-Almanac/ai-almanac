@@ -102,10 +102,29 @@ async def test_a_forecast_from_models_refuses_an_area_mixing_longitude_conventio
     assert "-180 to 180 or within 0 to 360" in refused.value.detail
 
 
-def test_a_forecast_from_models_saved_before_extents_replays_global():
-    request = job_submission.saved_forecast_request({"model_source_ids": ["s1"]}, None)
+@pytest.mark.asyncio
+async def test_a_forecast_from_models_saved_before_extents_replays_on_its_archives_area(
+    user_id, _stub_runner, monkeypatch
+):
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2026, 11, 5))
+    archive_area = {"lat_min": 5.0, "lat_max": 38.0, "lon_min": 68.0, "lon_max": 98.0}
+    source_id = await seed_source(
+        "model",
+        "FuXi India 0.25",
+        "gs://data/models/fuxi",
+        grid_step=0.25,
+        extra_metadata={"forecast_model_id": "fuxi", "spatial_bounds": archive_area},
+    )
+    saved = {"model_source_ids": [source_id], "season_year": 2026, "season": {"name": "Kiremt"}}
 
-    assert request.params.extent == "global"
+    forecast = await job_submission.create_forecast_for_user(
+        job_submission.saved_forecast_request(saved, None),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+
+    (run,) = SeasonPlan.parse((await _saved_config(forecast.id))["season_plan"]).runs
+    assert run.extent.to_dict() == archive_area
 
 
 @pytest.mark.asyncio
