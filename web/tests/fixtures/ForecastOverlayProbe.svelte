@@ -12,13 +12,16 @@
 	};
 	let { sources, issueIso, nextIssueIso = null, lead }: Props = $props();
 
-	const overlay = new ForecastOverlay(RAINFALL_OVERLAY, () => ({
-		sources,
-		shown: true,
-		issueIso,
-		nextIssueIso,
-		lead
-	}));
+	const overlay = new ForecastOverlay(
+		RAINFALL_OVERLAY,
+		() => sources,
+		() => ({
+			shown: true,
+			issueIso,
+			nextIssueIso,
+			lead
+		})
+	);
 </script>
 
 <p data-testid="gap">{overlay.gap ?? 'drawn'}</p>

@@ -3,7 +3,6 @@ import {
 	MapStoreError,
 	decodeCode,
 	parseDescriptor,
-	stepHasData,
 	valueAt,
 	wrapsLongitude,
 	type FieldFrames,
@@ -155,15 +154,6 @@ describe('frame cache', () => {
 		const cache = frameCache<Uint8Array>(MB, (bytes) => bytes.byteLength);
 		await expect(cache.get('a', () => Promise.reject(new Error('offline')))).rejects.toThrow();
 		await expect(cache.get('a', async () => new Uint8Array(1))).resolves.toHaveLength(1);
-	});
-});
-
-describe('coverage', () => {
-	it('knows which steps have data', () => {
-		const shown = frames();
-		shown.codes.fill(0, 6);
-		expect(stepHasData(shown, 0)).toBe(true);
-		expect(stepHasData(shown, 1)).toBe(false);
 	});
 });
 

@@ -8,14 +8,14 @@
 import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '$lib/api';
 import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
 import { storeIssueOrder } from '$lib/map-fields/onsetFrames';
+import { dayToIso } from '$lib/onset';
 import { leadFrame, sourcesWith, type MapOverlay, type OverlayLead } from './overlays';
 
 // Dates either side of the shown one read ahead, enough to stay ahead of playback.
 const PREFETCH_RADIUS = 3;
 
+/** What the map wants drawn. The models come apart from it, since the map takes its issue dates from them. */
 export type OverlayWanted = {
-	/** Every model's map store for the forecast; the overlay keeps those that hold it. */
-	sources: RainfallMapSource[];
 	shown: boolean;
 	issueIso: string | null;
 	/** The date playback is moving towards, when it is moving. */
@@ -77,7 +77,7 @@ export class ForecastOverlay {
 	private failedDate = $state<string | null>(null);
 
 	/** The models that can draw the overlay. */
-	readonly sources = $derived.by(() => sourcesWith(this.overlay, this.wanted().sources));
+	readonly sources = $derived.by(() => sourcesWith(this.overlay, this.allSources()));
 	readonly source = $derived(
 		this.sources.find((s) => s.model_id === this.model) ?? this.sources[0] ?? null
 	);
@@ -111,6 +111,8 @@ export class ForecastOverlay {
 		return frames && frame >= 0 ? { frames, frame } : null;
 	});
 	readonly grid = $derived(this.store?.grid);
+	/** The chosen model's issue dates, oldest first; none until its store is open. */
+	readonly issueDates = $derived(this.store ? this.store.issueDays.map(dayToIso) : []);
 	/** Null when the overlay is drawn, or is not shown. */
 	readonly gap = $derived.by((): OverlayGap | null => {
 		const { shown, lead } = this.wanted();
@@ -128,6 +130,8 @@ export class ForecastOverlay {
 
 	constructor(
 		readonly overlay: MapOverlay,
+		/** Every model's map store for the forecast; the overlay keeps those that hold it. */
+		private readonly allSources: () => RainfallMapSource[],
 		private readonly wanted: () => OverlayWanted
 	) {
 		$effect(() => {

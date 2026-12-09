@@ -8,8 +8,7 @@
 	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
 	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
 	import BlendResults from '$lib/components/blend/BlendResults.svelte';
-	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
-	import SeasonRainfallMap from '$lib/components/rainfall-map/SeasonRainfallMap.svelte';
+	import ForecastMap from '$lib/components/ForecastMap.svelte';
 	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
 	import {
 		areaExport,
@@ -181,24 +180,15 @@
 			{@const attachedSchedule = scheduling.enabled
 				? scheduleForJobs(scheduling.schedules, [job.id])
 				: null}
-			{#if job.blended}
-				<div class="viewer forecast-map">
-					<BlendForecastMap
-						jobId={job.id}
-						regionId={job.region_id ?? null}
-						initialView={BLEND_STAGE_VIEW}
-						exportContext={areaExport(job)}
-					/>
-				</div>
-			{:else}
-				<div class="viewer">
-					<SeasonRainfallMap
-						jobId={job.id}
-						regionId={job.region_id ?? null}
-						initialView={BLEND_STAGE_VIEW}
-					/>
-				</div>
-			{/if}
+			<div class="viewer forecast-map">
+				<ForecastMap
+					jobId={job.id}
+					blended={job.blended}
+					regionId={job.region_id ?? null}
+					initialView={BLEND_STAGE_VIEW}
+					exportContext={areaExport(job)}
+				/>
+			</div>
 			{#if attachedSchedule}
 				<ScheduleCard schedule={attachedSchedule} showUpdate={job.id !== headerUpdateJobId} />
 			{:else if scheduling.enabled}

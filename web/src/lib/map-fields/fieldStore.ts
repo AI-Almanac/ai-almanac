@@ -127,14 +127,6 @@ function rowOf(grid: RegularGrid, lat: number): number {
 	return Math.round((lat - grid.lat0) / grid.dlat);
 }
 
-/** The centre of the cell nearest (lon, lat), whether or not the grid reaches it. */
-export function cellCentre(grid: RegularGrid, lon: number, lat: number) {
-	return {
-		lon: grid.lon0 + columnOf(grid, lon) * grid.dlon,
-		lat: grid.lat0 + rowOf(grid, lat) * grid.dlat
-	};
-}
-
 export function codeTop(encoding: FieldEncoding): number {
 	return encoding.dtype === 'uint8' ? 255 : 65535;
 }
@@ -159,12 +151,6 @@ export function valueAt(
 	const j = rowOf(frames.grid, lat);
 	if (i < 0 || j < 0 || i >= nx || j >= ny || step < 0 || step >= frames.steps) return null;
 	return decodeCode(frames.codes[step * nx * ny + j * nx + i], frames.descriptor.encoding);
-}
-
-/** Whether a step has any value (a short rollout leaves its last lead days empty). */
-export function stepHasData(frames: FieldFrames, step: number): boolean {
-	const size = frames.grid.nx * frames.grid.ny;
-	return frames.codes.subarray(step * size, (step + 1) * size).some((code) => code !== NODATA);
 }
 
 type Location = zarr.Location<zarr.FetchStore>;
