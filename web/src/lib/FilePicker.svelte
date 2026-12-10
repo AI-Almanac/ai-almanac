@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { overlay } from '$lib/workspace/overlay';
 	import { fsList, fsQuickPaths, type FsEntry, type QuickPath } from './api';
 
 	interface Props {
@@ -91,11 +92,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open) return;
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			onclose();
-		} else if (e.key === 'ArrowDown') {
+		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			focusedIndex = Math.min(focusedIndex + 1, entries.length - 1);
 		} else if (e.key === 'ArrowUp') {
@@ -123,11 +120,17 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} />
-
 {#if open}
 	<button class="backdrop" type="button" onclick={onclose} aria-label="Close"></button>
-	<div class="modal" role="dialog" aria-modal="true" aria-label={title}>
+	<div
+		class="modal"
+		role="dialog"
+		aria-modal="true"
+		aria-label={title}
+		tabindex="-1"
+		onkeydown={onKey}
+		use:overlay={{ onClose: onclose }}
+	>
 		<header>
 			<h2>{title}</h2>
 			<button class="close" onclick={onclose} aria-label="Close">×</button>

@@ -1,10 +1,7 @@
 <script lang="ts">
 	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
 	import GuideArticle from '$lib/guide/GuideArticle.svelte';
-
-	const installCommands = `uv tool install ai-almanac   # or: pipx install ai-almanac
-ai-almanac init              # first-run setup, installs what benchmarks need
-ai-almanac serve             # opens http://localhost:8765`;
+	import { installCommands } from '$lib/guide/install-commands';
 
 	const validationFixes = [
 		{
