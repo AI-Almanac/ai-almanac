@@ -2,6 +2,8 @@
 	import InfoTip from '$lib/components/InfoTip.svelte';
 	import PerModelConfig from './PerModelConfig.svelte';
 	import OtherGridModels from './OtherGridModels.svelte';
+	import AddModelDialog from './AddModelDialog.svelte';
+	import { account } from '$lib/account.svelte';
 	import { regionName } from '$lib/places';
 	import type { BenchmarkSetupForm } from './setup-form.svelte';
 
@@ -15,6 +17,7 @@
 	const { open, form, onClose, focusSection = null }: Props = $props();
 
 	let panelBody = $state<HTMLElement | null>(null);
+	let addingModel = $state(false);
 	$effect(() => {
 		if (!open || !focusSection) return;
 		panelBody
@@ -27,7 +30,7 @@
 	}
 
 	function closeOnEscape(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') onClose();
+		if (open && event.key === 'Escape' && !addingModel) onClose();
 	}
 
 	function handleDatasetChange(id: string) {
@@ -173,6 +176,11 @@
 								<div>
 									<h3>Which models to test <span class="section-badge required">Required</span></h3>
 									<p>Only models with data where the chosen observations have it appear here.</p>
+									{#if account.canManageData}
+										<button type="button" class="add-model" onclick={() => (addingModel = true)}>
+											Add your model
+										</button>
+									{/if}
 								</div>
 								<strong>{form.selectedModelIds.length} selected</strong>
 							</div>
@@ -511,6 +519,14 @@
 	</div>
 {/if}
 
+{#if addingModel}
+	<AddModelDialog
+		regions={form.regions}
+		onClose={() => (addingModel = false)}
+		onAdded={(source) => void form.modelAdded(source.id)}
+	/>
+{/if}
+
 <style>
 	.panel-layer {
 		position: fixed;
@@ -657,6 +673,23 @@
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 1rem;
+	}
+
+	.add-model {
+		margin-top: 0.5rem;
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		background: transparent;
+		padding: 0.35rem 0.7rem;
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.add-model:hover {
+		border-color: var(--color-accent);
 	}
 
 	.section-heading h3 {

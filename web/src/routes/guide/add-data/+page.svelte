@@ -1,10 +1,7 @@
 <script lang="ts">
 	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
 	import GuideArticle from '$lib/guide/GuideArticle.svelte';
-
-	const installCommands = `uv tool install ai-almanac   # or: pipx install ai-almanac
-ai-almanac init              # first-run setup, installs what benchmarks need
-ai-almanac serve             # opens http://localhost:8765`;
+	import { installCommands } from '$lib/guide/install-commands';
 
 	const validationFixes = [
 		{
@@ -142,9 +139,14 @@ ai-almanac serve             # opens http://localhost:8765`;
 			<li>Pick your model and the models to compare it with, then run the benchmark.</li>
 		</ol>
 		<p>
-			If your model isn't offered, it most likely runs on a different grid from the observations.
-			See
-			<a href="/guide/forecast-files">Structure your files</a> for how to regrid.
+			Haven't added your model yet? Choose <strong>Add your model</strong> under
+			<em>Which models to test</em>. It asks where your forecasts are and registers them without
+			leaving the benchmark.
+		</p>
+		<p>
+			If your model isn't offered, the list says so when it runs on a different grid from the
+			observations. See
+			<a href="/guide/forecast-files#grids">Structure your files</a> for how to regrid.
 		</p>
 	</section>
 

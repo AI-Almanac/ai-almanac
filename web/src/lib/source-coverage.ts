@@ -83,3 +83,11 @@ export function scoredTogether(observations: Located, model: Located): boolean {
 	if (observed && forecast) return overlaps(observed, forecast);
 	return (observations.region ?? '') === (model.region ?? '');
 }
+
+/** Where detected metadata says a source has data, in degrees. */
+export function describeDataExtent(metadata: Record<string, unknown>): string | null {
+	const bounds = parseBounds(metadata.spatial_bounds);
+	if (!bounds) return null;
+	const { lat_min, lat_max, lon_min, lon_max } = bounds;
+	return `Latitude ${lat_min}° to ${lat_max}° · Longitude ${lon_min}° to ${lon_max}°`;
+}

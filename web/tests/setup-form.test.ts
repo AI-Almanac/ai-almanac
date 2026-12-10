@@ -225,3 +225,49 @@ describe('BenchmarkSetupForm', () => {
 		expect(form.yearsCustomised).toBe(false);
 	});
 });
+
+describe('adding a model from benchmark setup', () => {
+	beforeEach(() => {
+		api.getModelsScoredWith.mockReset();
+	});
+
+	it('selects the new model once it is offered with the chosen observations', async () => {
+		api.getModelsScoredWith.mockResolvedValueOnce([]).mockResolvedValueOnce([modelConfig()]);
+		const form = setupForm();
+		form.setDatasetId('obs-india');
+		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+
+		await form.modelAdded('fuxi');
+
+		expect(form.selectedModelIds).toEqual(['fuxi']);
+	});
+
+	it('says so when the model list cannot be refreshed after adding', async () => {
+		api.getModelsScoredWith
+			.mockResolvedValueOnce([])
+			.mockRejectedValueOnce(new Error('Service unavailable'));
+		const form = setupForm();
+		form.setDatasetId('obs-india');
+		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+
+		await form.modelAdded('fuxi');
+
+		expect(form.error).toContain('Your model was added');
+		expect(form.selectedModelIds).toEqual([]);
+	});
+
+	it('leaves a new model on another grid unselected, and names it', async () => {
+		api.getModelsScoredWith
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([modelConfig({ grid_step_deg: 0.25 })]);
+		const form = setupForm();
+		form.datasets = [dataset({ grid_step_deg: 1 })];
+		form.setDatasetId('obs-india');
+		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+
+		await form.modelAdded('fuxi');
+
+		expect(form.selectedModelIds).toEqual([]);
+		expect(form.otherGridModels.map((model) => model.id)).toEqual(['fuxi']);
+	});
+});
