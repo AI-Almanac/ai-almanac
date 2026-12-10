@@ -9,15 +9,18 @@ vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return {
 		...actual,
-		getRegions: vi.fn(async () => []),
 		getForecastModels: vi.fn(async () => [])
 	};
 });
 
 import AddModelDialog from '../src/lib/components/benchmark-setup/AddModelDialog.svelte';
 
-function openDialog() {
-	render(AddModelDialog, { props: { open: true, onClose: () => {}, onAdded: () => {} } });
+function openDialog(onClose = () => {}) {
+	render(AddModelDialog, { props: { regions: [], onClose, onAdded: () => {} } });
+}
+
+function pressEscape() {
+	return fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 }
 
 describe('adding a model on a local install', () => {
@@ -27,19 +30,19 @@ describe('adding a model on a local install', () => {
 
 	it('leaves Escape to the folder picker while it is open', async () => {
 		const onClose = vi.fn();
-		render(AddModelDialog, { props: { open: true, onClose, onAdded: () => {} } });
+		openDialog(onClose);
 
 		await fireEvent.click(screen.getByText('Browse'));
-		await fireEvent.keyDown(window, { key: 'Escape' });
+		await pressEscape();
 
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it('closes on Escape when the folder picker is not open', async () => {
 		const onClose = vi.fn();
-		render(AddModelDialog, { props: { open: true, onClose, onAdded: () => {} } });
+		openDialog(onClose);
 
-		await fireEvent.keyDown(window, { key: 'Escape' });
+		await pressEscape();
 
 		expect(onClose).toHaveBeenCalledOnce();
 	});

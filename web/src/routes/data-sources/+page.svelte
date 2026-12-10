@@ -30,6 +30,8 @@
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let editing = $state<DataSource | null>(null);
+	// Each save starts a fresh form.
+	let saves = $state(0);
 	let revalidatingId = $state<string | null>(null);
 	// Live forecast models a model archive can be linked to. Empty when live
 	// forecasting is unavailable, which hides nothing but the choices.
@@ -56,6 +58,7 @@
 
 	async function onSaved() {
 		editing = null;
+		saves += 1;
 		await load();
 	}
 
@@ -102,8 +105,6 @@
 		return `Live forecasts with ${model?.display_name ?? live.model_id}`;
 	}
 
-	const dataExtent = describeDataExtent;
-
 	function initializationSchedule(source: DataSource): string | null {
 		if (source.kind !== 'model') return null;
 		const initDays = String(source.metadata.init_days ?? '').trim();
@@ -142,16 +143,18 @@
 		<div class="banner err">{error}</div>
 	{/if}
 
-	{#key editing?.id ?? 'new'}
-		<SourceForm
-			{editing}
-			{regions}
-			{forecastModels}
-			heading={editing ? 'Edit source' : 'Add a source'}
-			{onSaved}
-			onCancel={editing ? () => (editing = null) : undefined}
-		/>
-	{/key}
+	<section>
+		<h2>{editing ? 'Edit source' : 'Add a source'}</h2>
+		{#key `${editing?.id ?? 'new'}-${saves}`}
+			<SourceForm
+				{editing}
+				{regions}
+				{forecastModels}
+				{onSaved}
+				onCancel={editing ? () => (editing = null) : undefined}
+			/>
+		{/key}
+	</section>
 
 	<section>
 		<h2>Observation datasets <span class="count">({obsSources.length})</span></h2>
@@ -218,8 +221,8 @@
 			{#if describeSourceCoverage(src)}
 				<p class="coverage">{describeSourceCoverage(src)}</p>
 			{/if}
-			{#if dataExtent(src.metadata)}
-				<p class="coverage">{dataExtent(src.metadata)}</p>
+			{#if describeDataExtent(src.metadata)}
+				<p class="coverage">{describeDataExtent(src.metadata)}</p>
 			{/if}
 			{#if initializationSchedule(src)}
 				<p class="coverage">{initializationSchedule(src)}</p>
