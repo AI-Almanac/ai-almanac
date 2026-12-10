@@ -1,38 +1,43 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { BenchmarkStore } from '$lib/benchmarks.svelte';
-	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
-	import ExampleActions from '$lib/components/ExampleActions.svelte';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import SplitResizer from '$lib/components/SplitResizer.svelte';
-	import JobLogs from '$lib/components/JobLogs.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
-	import { goToBlend } from '$lib/blend-nav';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import { isActiveStatus } from '#lib/run-status.js';
+	import ResultsViewer from '#lib/components/ResultsViewer.svelte';
+	import ExampleActions from '#lib/components/ExampleActions.svelte';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import OpenInWorkspace from '#lib/components/OpenInWorkspace.svelte';
+	import SplitResizer from '#lib/components/SplitResizer.svelte';
+	import JobLogs from '#lib/components/JobLogs.svelte';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
+	import { goToBlend } from '#lib/blend-nav.js';
 	import {
 		getDatasets,
 		getCapabilities,
+		getGuardrailThresholds,
 		getRegions,
 		getRompDefaults,
 		type Dataset,
+		type GuardrailThresholds,
 		type Job,
 		type Region,
 		type RompDefaults
-	} from '$lib/api';
-	import { eventTypeName } from '$lib/data/event-types';
-	import { modelDisplayName } from '$lib/model-names';
-	import { takeSetupRequest } from '$lib/setup-request';
-	import BenchmarkForm from './BenchmarkForm.svelte';
+	} from '#lib/api/index.js';
+	import { eventTypeName } from '#lib/data/event-types.js';
+	import { modelDisplayName } from '#lib/model-names.js';
+	import { takeSetupRequest } from '#lib/setup-request.js';
+	import BenchmarkSetup from './BenchmarkSetup.svelte';
 	import BenchmarkSidebar from './BenchmarkSidebar.svelte';
-	import { installTour } from '$lib/tour.svelte';
-	import { benchmarkResultsSteps } from './tours';
+	import { installTour } from '#lib/tour.svelte.js';
+	import { benchmarkResultsSteps } from '#lib/components/benchmark-setup/tours.js';
 
 	const store = new BenchmarkStore();
 
 	let regions = $state<Region[]>([]);
 	let datasets = $state<Dataset[]>([]);
 	let parameterDefaults = $state<RompDefaults | null>(null);
+	let guardrails = $state<GuardrailThresholds | null>(null);
 	let dataLoaded = $state(false);
 	let chatAvailable = $state(false);
 	let resultsSidebarOpen = $state(true);
@@ -41,13 +46,14 @@
 	let splitEl = $state<HTMLElement | null>(null);
 	let promptSetupFinished = $state(false);
 	let preferredChatSessionId = $state<string | null>(null);
+	let activeChatSessionId = $state<string | null>(null);
 	let initialized = $state(false);
 	const manualSetupRequested = takeSetupRequest('manual');
-	const initialPrompt = $derived($page.url.searchParams.get('q')?.trim() ?? '');
+	const initialPrompt = $derived(page.url.searchParams.get('q')?.trim() ?? '');
 	// The manual flag is dropped from the URL on load, so sign-in is sent back with it.
 	const setupReturnTo = manualSetupRequested
 		? '/benchmarks?manual=1'
-		: $page.url.pathname + $page.url.search;
+		: page.url.pathname + page.url.search;
 	const promptSetupActive = $derived(Boolean(initialPrompt) && !promptSetupFinished);
 	const inSetupMode = $derived(store.showForm || promptSetupActive);
 	const resultsTourActive = $derived(
@@ -60,8 +66,8 @@
 	);
 
 	async function initializePage() {
-		const groupKey = $page.url.searchParams.get('group');
-		preferredChatSessionId = $page.url.searchParams.get('chat');
+		const groupKey = page.url.searchParams.get('group');
+		preferredChatSessionId = page.url.searchParams.get('chat');
 		if (initialPrompt || manualSetupRequested) {
 			store.showForm = true;
 			store.selectedGroupKey = null;
@@ -71,8 +77,19 @@
 			store.showForm = true;
 			store.selectedGroupKey = null;
 		}
-		const [fetchedRegions, fetchedDatasets, fetchedParameterDefaults, fetchedCapabilities] =
-			await Promise.allSettled([getRegions(), getDatasets(), getRompDefaults(), getCapabilities()]);
+		const [
+			fetchedRegions,
+			fetchedDatasets,
+			fetchedParameterDefaults,
+			fetchedCapabilities,
+			fetchedGuardrails
+		] = await Promise.allSettled([
+			getRegions(),
+			getDatasets(),
+			getRompDefaults(),
+			getCapabilities(),
+			getGuardrailThresholds()
+		]);
 		if (fetchedRegions.status === 'fulfilled') regions = fetchedRegions.value;
 		if (fetchedDatasets.status === 'fulfilled') datasets = fetchedDatasets.value;
 		if (fetchedParameterDefaults.status === 'fulfilled') {
@@ -81,6 +98,7 @@
 		if (fetchedCapabilities.status === 'fulfilled') {
 			chatAvailable = fetchedCapabilities.value.chat;
 		}
+		if (fetchedGuardrails.status === 'fulfilled') guardrails = fetchedGuardrails.value;
 		dataLoaded = true;
 	}
 
@@ -142,8 +160,7 @@
 
 	function formatRunStatus(jobs: Job[]): string {
 		if (jobs.some((job) => job.status === 'canceling')) return 'Canceling';
-		if (jobs.some((job) => ['queued', 'starting', 'running'].includes(job.status)))
-			return 'Running';
+		if (jobs.some((job) => isActiveStatus(job.status))) return 'Running';
 		if (jobs.every((job) => job.status === 'complete')) return 'Complete';
 		if (jobs.every((job) => job.status === 'canceled')) return 'Canceled';
 		if (jobs.every((job) => job.status === 'failed')) return 'Failed';
@@ -219,12 +236,13 @@
 				</button>
 			</LoginPrompt>
 		{:else if inSetupMode}
-			<BenchmarkForm
+			<BenchmarkSetup
 				{store}
 				{regions}
 				{datasets}
 				{dataLoaded}
 				{parameterDefaults}
+				{guardrails}
 				{initialPrompt}
 				{chatAvailable}
 				initialManualOpen={manualSetupRequested}
@@ -234,9 +252,7 @@
 			{@const group = store.selectedGroup}
 			{@const completeJobs = group.jobs.filter((j) => j.status === 'complete')}
 			{@const failedJobs = group.jobs.filter((j) => j.status === 'failed')}
-			{@const activeJobs = group.jobs.filter((j) =>
-				['queued', 'starting', 'running', 'canceling'].includes(j.status)
-			)}
+			{@const activeJobs = group.jobs.filter((j) => isActiveStatus(j.status))}
 			{@const primaryJob = group.jobs[0]}
 
 			<div
@@ -332,9 +348,7 @@
 											<span
 												class:complete={job.status === 'complete'}
 												class:failed={job.status === 'failed'}
-												class:running={['queued', 'starting', 'running', 'canceling'].includes(
-													job.status
-												)}
+												class:running={isActiveStatus(job.status)}
 											>
 												{job.status}
 											</span>
@@ -369,62 +383,59 @@
 							<div class="parameter-grid">
 								<div>
 									<span>Wet threshold</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_threshold,
 											parameterDefaults?.wet_threshold,
 											'millimeters'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Wet initialization</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_init,
 											parameterDefaults?.wet_init,
 											'millimeters'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Wet spell</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_spell,
 											parameterDefaults?.wet_spell,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Dry spell</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.dry_spell,
 											parameterDefaults?.dry_spell,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Dry extent</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.dry_extent,
 											parameterDefaults?.dry_extent,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Observation variable</span>
-									<strong
-										>{parameterValue(
-											primaryJob?.params?.obs_var,
-											parameterDefaults?.obs_var
-										)}</strong
-									>
+									<strong>
+										{parameterValue(primaryJob?.params?.obs_var, parameterDefaults?.obs_var)}
+									</strong>
 								</div>
 							</div>
 						</div>
@@ -434,11 +445,11 @@
 						<div class="running-state">
 							<div class="spinner"></div>
 							<div>
-								<strong
-									>{activeJobs.some((job) => job.status === 'canceling')
+								<strong>
+									{activeJobs.some((job) => job.status === 'canceling')
 										? 'Canceling benchmark'
-										: 'Running benchmark'}</strong
-								>
+										: 'Running benchmark'}
+								</strong>
 								<p>Results will appear here as soon as the first model completes.</p>
 							</div>
 						</div>
@@ -472,12 +483,14 @@
 						storageKey="benchmark-results"
 					/>
 					<aside class="workspace-aside">
+						<OpenInWorkspace sessionId={activeChatSessionId} />
 						<div class="result-chat">
 							<ChatPanel
 								jobs={group.jobs}
 								scopeKey={group.key}
 								suggestions={chatSuggestions(group.jobs)}
 								preferredSessionId={preferredChatSessionId}
+								onSessionReady={(sessionId) => (activeChatSessionId = sessionId)}
 								onComparingChange={(value) => (chatComparing = value)}
 								onJobsCreated={handleJobsCreated}
 								onBlendSubmitted={(_runId, jobs, sessionId) =>

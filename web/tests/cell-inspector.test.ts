@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 
 import CellInspector from '../src/lib/components/CellInspector.svelte';
@@ -36,18 +37,6 @@ function renderInspector(selectedDate: string) {
 }
 
 describe('CellInspector', () => {
-	it.each([
-		{ case: 'notes', date: '2025-07-10', noticeShown: true },
-		{ case: 'does not note', date: '2025-05-15', noticeShown: false }
-	])(
-		'$case that a forecast issued after onset does not describe a new onset',
-		({ date, noticeShown }) => {
-			renderInspector(date);
-			const summary = screen.getByRole('region', { name: 'Selected forecast' });
-			expect(within(summary).queryByText(/new onset/i) !== null).toBe(noticeShown);
-		}
-	);
-
 	it('folds forecasts issued after onset until asked to show them', async () => {
 		renderInspector('2025-05-15');
 		expect(

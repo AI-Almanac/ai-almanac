@@ -1,5 +1,5 @@
 import type { DriveStep } from 'driver.js';
-import { queueTour } from '$lib/tour.svelte';
+import { queueTour } from '#lib/tour.svelte.js';
 
 export function forecastResultsSteps(onNewForecast: () => void): DriveStep[] {
 	return [
@@ -15,7 +15,7 @@ export function forecastResultsSteps(onNewForecast: () => void): DriveStep[] {
 			popover: {
 				title: 'Forecast map',
 				description:
-					'Each cell is colored by its onset probability for the selected forecast date. Use the date strip under the map to step through the season or play it as an animation.',
+					'Each cell is colored by its onset probability for the selected forecast date. The bar under the map steps through the season or plays it as an animation, and picks the onset window to show.',
 				side: 'top',
 				align: 'center'
 			}
@@ -25,7 +25,7 @@ export function forecastResultsSteps(onNewForecast: () => void): DriveStep[] {
 			popover: {
 				title: 'Map controls',
 				description:
-					'Switch the view, choose the onset window to show, toggle administrative boundaries, and read the legend for the current coloring.',
+					'Turn map layers on and off, choose how each is colored and read its legend, then pick the base map and administrative boundaries.',
 				side: 'right'
 			}
 		},

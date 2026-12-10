@@ -63,8 +63,17 @@ terraform/*.tfstate.*
 terraform/terraform.tfvars
 terraform/backend.hcl
 
+# Antigravity / agent customizations: shared hooks and repo skills are committed;
+# machine-local rules, vendor reference packs, and scratch notes are not.
+.agents/*
+!.agents/hooks.json
+!.agents/hooks/
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/code-review/
+!.agents/skills/gcp-buckets/
+
 # Local tooling / scratch
-.agents/
 .localrag/
 __marimo__/
 node_modules/

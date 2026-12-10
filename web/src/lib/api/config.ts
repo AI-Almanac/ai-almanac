@@ -42,6 +42,10 @@ export type RompDefaults = {
 
 export type AppCapabilities = {
 	chat: boolean;
+	// Whether new blends train the day-level blend alongside the week-level one.
+	day_level_blend?: boolean;
+	// Whether the current user can create and manage automatic forecast schedules.
+	forecast_scheduling?: boolean;
 };
 
 export async function getMetricDefinitions() {

@@ -41,8 +41,28 @@ dependencies = [
     "openai>=2.32.0",
     "httpx>=0.28.1",
     "matplotlib>=3.10.9",
+    "cryptography>=48.0.1,<52",
+    "certifi",
+    # Floor for a transitive dep: anyio < 4.14.2 is vulnerable.
+    "anyio>=4.14.2",
+    "zarr>=3.4.2,<4",
+    # Data sources may point at gs:// or s3:// folders, including public archives.
+    "gcsfs>=2026.5.0,<2027",
+    "s3fs>=2026.9.0,<2027",
+]
+
+[project.optional-dependencies]
+# Cloud deployment extras — modal runner, GCS storage, PostgreSQL, Globus auth.
+# Installed in Cloud Run images (the pixi prod env) and the dev pixi
+# environments. Personal installs (uv tool install ai-almanac) get the bare
+# wheel without these heavy cloud SDK deps.
+cloud = [
+    "modal>=1.5.0,<2",
+    "google-cloud-storage>=3.12.0,<4",
     "psycopg[binary]>=3.3.4,<4",
-    "cryptography>=48.0.1,<51", "google-cloud-storage>=3.12.0,<4", "gcsfs>=2026.5.0,<2027", "modal>=1.5.0,<2", "globus-sdk>=4.8.0,<5", "titiler-core>=2.0.5,<3", "certifi", "pyjwt>=2.14.0", "anyio>=4.14.2",
+    "globus-sdk>=4.8.0,<5",
+    # Floor for a transitive dep (via globus-sdk): PyJWT <= 2.13.0 is vulnerable.
+    "pyjwt>=2.14.0",
 ]
 
 [project.urls]
@@ -59,6 +79,7 @@ dev = [
     "pytest-asyncio>=1.3.0",
     "ruff>=0.15.11",
     "build>=1.5.0,<2",
+    "dask>=2026.8.0,<2027",
 ]
 
 [build-system]
@@ -66,7 +87,9 @@ requires = ["hatchling>=1.27.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ai_almanac"]
+# ai_almanac_tools ships inside the platform wheel: the server imports it and copies
+# it into the code sandboxes. It keeps its own pyproject so it installs on its own too.
+packages = ["src/ai_almanac", "packages/ai-almanac-tools/src/ai_almanac_tools"]
 
 [tool.hatch.build.targets.wheel.force-include]
 # The SvelteKit SPA is built into web/build by `npm run build` and bundled
@@ -78,7 +101,14 @@ packages = ["src/ai_almanac"]
 # The wheel is built from the sdist by standard Python build frontends, so the
 # sdist carries exactly what the wheel needs — not infra, CI, or agent config.
 # Include the generated SPA even though web/build is ignored by Git.
-only-include = ["src", "web/build", "modal/blending_app.py", "README.md", "LICENSE"]
+only-include = [
+    "src",
+    "packages/ai-almanac-tools/src",
+    "web/build",
+    "modal/blending_app.py",
+    "README.md",
+    "LICENSE",
+]
 artifacts = ["web/build", "modal/blending_app.py"]
 
 [tool.ruff]
@@ -92,6 +122,7 @@ include = [
     "modal/**/*.{py,pyi}",
     "scripts/**/*.{py,pyi}",
     "evals/**/*.{py,pyi}",
+    "packages/**/*.{py,pyi}",
 ]
 
 [tool.ruff.lint]
@@ -102,7 +133,7 @@ ignore = ["E501"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
-testpaths = ["tests"]
+testpaths = ["tests", "packages/ai-almanac-tools/tests"]
 pythonpath = "."
 
 [tool.pixi.workspace]
@@ -118,7 +149,7 @@ prod = { features = ["prod"], solve-group = "default" }
 
 [tool.pixi.feature.prod.pypi-dependencies]
 # A wheel install, so the bundled SPA lands in the package's static dir.
-ai-almanac = { path = ".", editable = false }
+ai-almanac = { path = ".", editable = false, extras = ["cloud"] }
 
 [tool.pixi.tasks]
 dev = { cmd = "process-compose -f process-compose.dev.yaml", description = "Run FastAPI reload and Vite HMR together" }
@@ -149,7 +180,9 @@ deploy-modal = { cmd = "modal deploy --env staging modal/app.py", description = 
 deploy-blending = { cmd = "modal deploy --env staging modal/blending_app.py", description = "Deploy the Modal blending app to staging (prod deploys from CI)" }
 deploy-forecasts = { cmd = "modal deploy --env staging modal/forecasts_app.py", description = "Deploy the Modal forecasts app to staging (prod deploys from CI)" }
 test = { depends-on = [{ task = "test-python" }, { task = "test-web" }], description = "Run backend and frontend tests" }
-check = { depends-on = [{ task = "lint-python" }, { task = "format-python-check" }, { task = "check-web" }, { task = "lint-web" }], description = "Run backend lint + format checks and frontend type + format checks" }
+check-python = { depends-on = [{ task = "lint-python" }, { task = "format-python-check" }], description = "Run backend lint + format checks" }
+check-frontend = { depends-on = [{ task = "check-web" }, { task = "lint-web" }], description = "Run frontend type + format checks" }
+check = { depends-on = [{ task = "check-python" }, { task = "check-frontend" }], description = "Run backend lint + format checks and frontend type + format checks" }
 format = { depends-on = [{ task = "format-python" }, { task = "format-web" }], description = "Format backend and frontend sources" }
 build = { depends-on = [{ task = "package" }], description = "Build frontend and Python distributions" }
 frontend = { cmd = "npm run dev -- --host localhost", cwd = "web", env = { VITE_API_URL = "http://localhost:8765" }, description = "Run the Vite development server" }
@@ -161,9 +194,7 @@ process-compose = ">=1.103.0,<2"
 # Editable only where devtools is used: a workspace-wide declaration would
 # override prod's wheel install and leave the image pointing at a missing src/.
 [tool.pixi.feature.devtools.pypi-dependencies]
-ai-almanac = { path = ".", editable = true }
+ai-almanac = { path = ".", editable = true, extras = ["cloud"] }
 
-[tool.pixi.dependencies]
-rasterio = ">=1.5.0,<2"
-gdal = ">=3.12.3,<4"
-proj = ">=9.7.1,<10"
+[tool.pixi.feature.dev.dependencies]
+ipython = ">=9.17.1,<10"

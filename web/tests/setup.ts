@@ -1,5 +1,7 @@
 import { afterEach, vi } from 'vitest';
-import { cleanup } from '@testing-library/svelte';
+
+const svelteCleanup =
+	typeof document !== 'undefined' ? (await import('@testing-library/svelte')).cleanup : null;
 
 // jsdom implements no ResizeObserver, and components that keep a canvas fitted to
 // its container construct one during an effect. Thrown there it surfaces as an
@@ -7,6 +9,8 @@ import { cleanup } from '@testing-library/svelte';
 // from hiding behind noise.
 if (!('ResizeObserver' in globalThis)) {
 	globalThis.ResizeObserver = class {
+		// Takes the callback as the real one does; the stub never calls it.
+		constructor(_callback: ResizeObserverCallback) {}
 		observe() {}
 		unobserve() {}
 		disconnect() {}
@@ -52,10 +56,12 @@ if (!storageWorks(() => globalThis.localStorage)) {
 }
 
 // jsdom does not implement scrollIntoView; tours call it on every highlighted element.
-Element.prototype.scrollIntoView ??= () => {};
+if (typeof Element !== 'undefined') {
+	Element.prototype.scrollIntoView ??= () => {};
+}
 
 afterEach(() => {
-	cleanup();
+	svelteCleanup?.();
 	vi.clearAllMocks();
 	vi.restoreAllMocks();
 });

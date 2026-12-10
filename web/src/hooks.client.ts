@@ -2,8 +2,8 @@
 // recorded, never swallowed: SvelteKit still shows its error page and the
 // console still logs.
 
-import type { HandleClientError } from '@sveltejs/kit';
-import { addBreadcrumb } from '$lib/breadcrumbs';
+import type { ClientCaughtError, HandleClientError } from '@sveltejs/kit/hooks';
+import { addBreadcrumb } from '#lib/breadcrumbs.js';
 
 // Uncaught errors and unhandled rejections outside SvelteKit's load/navigation
 // lifecycle (event handlers, timers, fire-and-forget promises).
@@ -25,12 +25,17 @@ window.addEventListener('unhandledrejection', (event) => {
 	);
 });
 
-export const handleError: HandleClientError = ({ error, event, message }) => {
-	addBreadcrumb('error', `Navigation error: ${message}`, {
-		route: event.route?.id ?? event.url.pathname,
-		stack: error instanceof Error ? error.stack : String(error)
+function caughtMessage(caught: ClientCaughtError): string {
+	if (caught.kind !== 'unknown') return caught.error.message;
+	return caught.error instanceof Error ? caught.error.message : String(caught.error);
+}
+
+// Expected errors (`error(404, ...)`, unknown routes) reach this hook too, so
+// the trail shows every error page the user saw. Returning nothing keeps
+// SvelteKit's default shape for the nearest +error page.
+export const handleError: HandleClientError = (caught) => {
+	addBreadcrumb('error', `Navigation error: ${caughtMessage(caught)}`, {
+		route: caught.event.route?.id ?? caught.event.url.pathname,
+		stack: caught.error instanceof Error ? caught.error.stack : undefined
 	});
-	// Fall through to SvelteKit's default: the shape returned here is what the
-	// nearest +error page receives.
-	return { message };
 };

@@ -12,13 +12,23 @@ from typing import Any
 import sqlalchemy as sa
 from pydantic import BaseModel, Field
 
-from ai_almanac.server.services import guardrails, job_submission
+from ai_almanac.server.services import (
+    guardrails,
+    job_submission,
+    ledger,
+    read_sets,
+    skill_files,
+    workspace_display,
+)
 from ai_almanac.server.services.focus_area import parse_focus_area
 from ai_almanac.server.services.forecast_models import training_summary
 from ai_almanac.server.tables import jobs as _jobs
 
 from .benchmark_state import BenchmarkRunSpec, BenchmarkScope, BenchmarkValidation
+from .onset_rules import DEFAULT_ONSET_RULE, onset_fit_errors, onset_rule_errors
 from .registry import CatalogSnapshot, load_catalog, load_model_registry
+from .romp import DEFAULT_MAX_FORECAST_DAY
+from .skill_scores import is_skill_score_file
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +94,10 @@ def _scope_conditions(scope: BenchmarkScope, jobs_table: sa.Table) -> list:
                 )
             ]
         return [jobs_table.c.run_id == sa.bindparam("scope_key")]
+    if scope.kind == "workspace":
+        from .workspaces import linked_job_ids_query
+
+        return [jobs_table.c.id.in_(linked_job_ids_query(sa.bindparam("scope_key")))]
     if scope.job_ids:
         return [jobs_table.c.id.in_(sa.bindparam("job_ids", expanding=True))]
     return []
@@ -92,7 +106,7 @@ def _scope_conditions(scope: BenchmarkScope, jobs_table: sa.Table) -> list:
 def _scope_params(scope: BenchmarkScope) -> dict:
     """Return bind-parameter values that correspond to _scope_conditions."""
     params: dict = {}
-    if scope.kind == "benchmark_run_group":
+    if scope.kind in ("benchmark_run_group", "workspace"):
         params["scope_key"] = scope.key
     if scope.job_ids:
         params["job_ids"] = scope.job_ids
@@ -113,6 +127,8 @@ SHARED_ROMP_PARAM_KEYS = {
     "thresh_file",
     "ref_model",
     "ref_model_dir",
+    "onset_rule",
+    "onset_rule_params",
 }
 
 PER_MODEL_ROMP_PARAM_KEYS = {
@@ -199,9 +215,9 @@ async def _dataset_candidates(user_id: str) -> list[dict]:
 
 
 def _finalize_benchmark_config(spec: BenchmarkRunSpec) -> BenchmarkRunSpec:
+    # A region is not asked for: a run is scored where its data is, or in the place
+    # it names.
     missing = []
-    if not spec.region_id:
-        missing.append("region")
     if not spec.dataset_id:
         missing.append("ground_truth_dataset")
     if not spec.model_ids:
@@ -286,6 +302,31 @@ def _model_windows(
     return windows
 
 
+def _onset_rule_errors(params: dict[str, Any]) -> list[str]:
+    rule, rule_params = params.get("onset_rule"), params.get("onset_rule_params")
+    if not rule and not rule_params:
+        return []
+    if rule_params is not None and not isinstance(rule_params, dict):
+        return ["onset_rule_params must be an object"]
+    return onset_rule_errors(rule or DEFAULT_ONSET_RULE, rule_params or {})
+
+
+def _onset_fit_errors(spec: BenchmarkRunSpec, models: list[dict]) -> list[str]:
+    """Models whose forecasts are too short for the onset definition, with the settings
+    each model's job would get."""
+    forecast_days = spec.forecast_window_days or DEFAULT_MAX_FORECAST_DAY
+    return [
+        error
+        for model in models
+        for error in onset_fit_errors(
+            _clamp_model_params(model, spec),
+            forecast_days=forecast_days,
+            forecast_steps=model.get("forecast_steps"),
+            model_name=model.get("display_name") or model["id"],
+        )
+    ]
+
+
 def _missing_year_warnings(
     windows: list[guardrails.ModelWindow], model_map: dict[str, dict]
 ) -> list[str]:
@@ -313,17 +354,28 @@ def _validation_for_config(spec: BenchmarkRunSpec, catalog: CatalogSnapshot) -> 
     region = _region_by_id(catalog, spec.region_id)
     if spec.region_id and not region:
         errors.append(f"Unknown region_id: {spec.region_id}")
-    models = catalog.models_for_region(spec.region_id)
+    models = catalog.models_for(spec.dataset_id, spec.region_id)
     model_map = {model["id"]: model for model in models}
     valid_model_ids = {model["id"] for model in models}
     bad_models = [model_id for model_id in spec.model_ids if model_id not in valid_model_ids]
     if bad_models:
-        errors.append(f"Models are not available for {spec.region_id}: {', '.join(bad_models)}")
+        unavailable = (
+            "Models have no data where the selected observations do"
+            if catalog.observation(spec.dataset_id)
+            else f"Models are not available for {spec.region_id}"
+        )
+        errors.append(f"{unavailable}: {', '.join(bad_models)}")
     if spec.forecast_window_days is not None and spec.forecast_window_days <= 0:
         errors.append("forecast_window_days must be positive")
     if spec.forecast_window_days is not None and spec.forecast_window_days < 30:
         errors.append(
             "forecast_window_days must be at least 30 because the default verification window extends to day 30"
+        )
+    onset_errors = _onset_rule_errors(spec.advanced_params)
+    errors.extend(onset_errors)
+    if not onset_errors:
+        errors.extend(
+            _onset_fit_errors(spec, [model_map[m] for m in spec.model_ids if m in model_map])
         )
     per_model_params = spec.advanced_params.get("per_model_params")
     if isinstance(per_model_params, dict):
@@ -368,10 +420,6 @@ def _validation_for_config(spec: BenchmarkRunSpec, catalog: CatalogSnapshot) -> 
         warnings=warnings,
         finding_keys=guardrails.finding_keys(findings),
     )
-
-
-async def validation_for_config(spec: BenchmarkRunSpec) -> BenchmarkValidation:
-    return _validation_for_config(spec, await load_catalog())
 
 
 async def _load_benchmark_config(session_id: str, user_id: str) -> BenchmarkRunSpec:
@@ -521,7 +569,9 @@ async def _exec_update_benchmark_config(
     )
     models = [
         model
-        for model in catalog.models_for_region(region["id"] if region else None)
+        for model in catalog.models_for(
+            dataset["id"] if dataset else None, region["id"] if region else None
+        )
         if model["id"] in {mid for mid in model_ids if isinstance(mid, str)}
     ]
     advanced_params = dict(spec.advanced_params)
@@ -603,19 +653,20 @@ async def _exec_propose_benchmark_submit(
     return payload
 
 
-async def _exec_submit_benchmark(
-    args: dict, user_id: str, scope: BenchmarkScope, session_id: str
-) -> dict:
-    spec = _finalize_benchmark_config(await _load_benchmark_config(session_id, user_id))
-    catalog = await load_catalog()
-    validation = _validation_for_config(spec, catalog)
-    if not validation.can_run:
-        await _save_benchmark_state(session_id, user_id, spec, validation)
-        return benchmark_payload(spec, validation, error="Benchmark config is not runnable")
+async def _create_benchmark_jobs(
+    spec: BenchmarkRunSpec,
+    catalog: CatalogSnapshot,
+    user_id: str,
+    attribution: ledger.Attribution,
+) -> tuple[str, list[dict]]:
+    """Submit one job per selected model under a shared run id, through the chokepoint.
 
+    Raises job_submission.InvalidBenchmarkSettings, before submitting any job,
+    when a model's settings do not parse.
+    """
     models = [
         model
-        for model in catalog.models_for_region(spec.region_id)
+        for model in catalog.models_for(spec.dataset_id, spec.region_id)
         if model["id"] in set(spec.model_ids)
     ]
     run_id = str(uuid.uuid4())
@@ -625,18 +676,13 @@ async def _exec_submit_benchmark(
         "region": spec.region_id,
         "max_forecast_day": spec.forecast_window_days,
     }
-    try:
-        params_by_model = [
-            (
-                model,
-                job_submission.parse_romp_params(
-                    {**shared_params, **_clamp_model_params(model, spec)}
-                ),
-            )
-            for model in models
-        ]
-    except job_submission.InvalidBenchmarkSettings as exc:
-        return benchmark_payload(spec, validation, error=str(exc))
+    params_by_model = [
+        (
+            model,
+            job_submission.parse_romp_params({**shared_params, **_clamp_model_params(model, spec)}),
+        )
+        for model in models
+    ]
     for model, romp_params in params_by_model:
         job = await job_submission.create_job_for_user(
             job_submission.JobCreate(
@@ -646,12 +692,125 @@ async def _exec_submit_benchmark(
                 run_id=run_id,
             ),
             user_id,
+            attribution=attribution,
         )
         jobs.append(job.model_dump(mode="json"))
+    return run_id, jobs
+
+
+def _described_benchmark_spec(
+    spec: BenchmarkRunSpec, catalog: CatalogSnapshot, datasets: dict[str, dict]
+) -> BenchmarkRunSpec:
+    """Fill display names from the catalog, keeping unknown ids so validation names them."""
+    dataset = datasets.get(spec.dataset_id or "")
+    region = _region_by_id(catalog, spec.region_id or (dataset or {}).get("region"))
+    models = {
+        m["id"]: m for m in catalog.models_for(spec.dataset_id, region["id"] if region else None)
+    }
+    return spec.model_copy(
+        update={
+            "region_id": region["id"] if region else spec.region_id,
+            "region_name": region["display_name"] if region else None,
+            "romp_region": (region.get("romp_name") or "custom") if region else None,
+            "dataset_name": dataset["name"] if dataset else None,
+            "model_names": [
+                (models.get(model_id) or {}).get("display_name", model_id)
+                for model_id in spec.model_ids
+            ],
+            "advanced_params": _clean_advanced_params(spec.advanced_params, spec.model_ids),
+        }
+    )
+
+
+def _with_errors(validation: BenchmarkValidation, errors: list[str]) -> BenchmarkValidation:
+    if not errors:
+        return validation
+    return validation.model_copy(
+        update={"errors": [*validation.errors, *errors], "can_run": False, "status": "collecting"}
+    )
+
+
+async def check_benchmark_spec(
+    fields: dict[str, Any], user_id: str
+) -> tuple[BenchmarkRunSpec, BenchmarkValidation, CatalogSnapshot]:
+    """Resolve a complete benchmark spec, held by no session, and validate it."""
+    catalog = await load_catalog()
+    datasets = {dataset["id"]: dataset for dataset in await _dataset_candidates(user_id)}
+    spec = _finalize_benchmark_config(
+        _described_benchmark_spec(BenchmarkRunSpec.model_validate(fields), catalog, datasets)
+    )
+    unknown_dataset = (
+        [f"Unknown or unavailable observation dataset: {spec.dataset_id}"]
+        if spec.dataset_id and spec.dataset_id not in datasets
+        else []
+    )
+    return spec, _with_errors(_validation_for_config(spec, catalog), unknown_dataset), catalog
+
+
+def benchmark_spec_payload(
+    spec: BenchmarkRunSpec, validation: BenchmarkValidation, **extra: object
+) -> dict:
+    return {
+        "benchmark_spec": spec.model_dump(mode="json"),
+        "benchmark_validation": validation.model_dump(mode="json"),
+        **extra,
+    }
+
+
+async def validate_benchmark_spec(fields: dict[str, Any], user_id: str) -> dict:
+    spec, validation, _ = await check_benchmark_spec(fields, user_id)
+    return benchmark_spec_payload(spec, validation)
+
+
+async def submit_benchmark_spec(
+    fields: dict[str, Any], user_id: str, attribution: ledger.Attribution
+) -> dict:
+    """Validate a complete spec and, only when it can run, submit its jobs."""
+    from fastapi import HTTPException
+
+    spec, validation, catalog = await check_benchmark_spec(fields, user_id)
+    if not validation.can_run:
+        return benchmark_spec_payload(
+            spec, validation, error="Benchmark spec is not runnable; nothing was submitted"
+        )
+    try:
+        run_id, jobs = await _create_benchmark_jobs(spec, catalog, user_id, attribution)
+    except job_submission.InvalidBenchmarkSettings as exc:
+        return benchmark_spec_payload(spec, validation, error=str(exc))
+    except HTTPException as exc:
+        return benchmark_spec_payload(spec, validation, error=str(exc.detail))
+    return benchmark_spec_payload(spec, validation, run_id=run_id, jobs=jobs)
+
+
+async def _exec_submit_benchmark(
+    args: dict,
+    user_id: str,
+    scope: BenchmarkScope,
+    session_id: str,
+    attribution: ledger.Attribution,
+) -> dict:
+    spec = _finalize_benchmark_config(await _load_benchmark_config(session_id, user_id))
+    catalog = await load_catalog()
+    validation = _validation_for_config(spec, catalog)
+    if not validation.can_run:
+        await _save_benchmark_state(session_id, user_id, spec, validation)
+        return benchmark_payload(spec, validation, error="Benchmark config is not runnable")
+
+    try:
+        run_id, jobs = await _create_benchmark_jobs(spec, catalog, user_id, attribution)
+    except job_submission.InvalidBenchmarkSettings as exc:
+        return benchmark_payload(spec, validation, error=str(exc))
     submitted = spec.model_copy(update={"status": "running"})
     submitted_validation = validation.model_copy(update={"status": "running"})
     await _save_benchmark_state(session_id, user_id, submitted, submitted_validation, run_id)
     from ai_almanac.server.db import get_db
+
+    if scope.kind == "workspace":
+        from .workspaces import link_job
+
+        for job in jobs:
+            await link_job(scope.key, job["id"])
+        return benchmark_payload(submitted, submitted_validation, run_id=run_id, jobs=jobs)
 
     next_scope = BenchmarkScope(
         kind="benchmark_run_group",
@@ -675,13 +834,6 @@ async def _exec_submit_benchmark(
     return benchmark_payload(submitted, submitted_validation, run_id=run_id, jobs=jobs)
 
 
-def _model_display_name(cfg: dict) -> str | None:
-    model_config = cfg.get("model_config") or {}
-    return (
-        cfg.get("model_display_name") or model_config.get("display_name") or cfg.get("model_name")
-    )
-
-
 def _blend_params_without_outlines(params: dict) -> dict:
     """Frozen area-of-interest outlines are bulky GeoJSON the assistant never needs."""
     focus_area = params.get("focus_area")
@@ -700,7 +852,7 @@ def _job_listing_fields(job_type: str | None, cfg: dict) -> dict:
         }
     return {
         "job_type": job_type,
-        "model_name": _model_display_name(cfg),
+        "model_name": workspace_display.model_display_name(cfg),
         "region": cfg.get("romp_params", {}).get("region"),
     }
 
@@ -721,7 +873,7 @@ def _job_config_fields(job_type: str | None, cfg: dict) -> dict:
     model_config = cfg.get("model_config") or {}
     return {
         "job_type": job_type,
-        "model_name": _model_display_name(cfg),
+        "model_name": workspace_display.model_display_name(cfg),
         "model_source_id": cfg.get("model_source_id") or model_config.get("id"),
         "model_dir": cfg.get("model_dir"),
         "obs_dir": cfg.get("obs_dir"),
@@ -815,11 +967,10 @@ async def scope_job_statuses(user_id: str, scope: BenchmarkScope) -> list[dict]:
         )
     statuses = []
     for row in rows:
-        fields = _job_listing_fields(row["job_type"], json.loads(row["config_json"] or "{}"))
         statuses.append(
             {
                 "job_id": row["id"],
-                "label": fields.get("blend_name") or fields.get("model_name") or "",
+                "label": workspace_display.job_name(json.loads(row["config_json"] or "{}")) or "",
                 "status": row["status"],
                 "completed_at": row["completed_at"],
             }
@@ -864,7 +1015,8 @@ async def _exec_get_job_info(args: dict, user_id: str, scope: BenchmarkScope) ->
             "status": row["status"],
             "dataset_id": row["dataset_id"],
             "run_id": row["run_id"],
-            "error": row["error"],
+            # Not "error": that key means the tool call itself failed.
+            "failure": row["error"],
             "created_at": row["created_at"],
             "completed_at": row["completed_at"],
             **_job_config_fields(row.get("job_type"), cfg),
@@ -909,19 +1061,36 @@ async def _exec_get_job_logs(args: dict, user_id: str, scope: BenchmarkScope) ->
     )
 
 
-async def _exec_rerun_job(args: dict, user_id: str, scope: BenchmarkScope) -> dict:
+async def _exec_rerun_job(
+    args: dict, user_id: str, scope: BenchmarkScope, attribution: ledger.Attribution
+) -> dict:
+    params_override = args.get("params_override")
+    return await rerun_job_in_scope(
+        args["job_id"],
+        params_override if isinstance(params_override, dict) else {},
+        user_id,
+        scope,
+        attribution,
+    )
+
+
+async def rerun_job_in_scope(
+    job_id: str,
+    params_override: dict[str, Any],
+    user_id: str,
+    scope: BenchmarkScope,
+    attribution: ledger.Attribution,
+) -> dict:
+    """Clone one of the user's benchmark jobs visible in ``scope``, with overridden ROMP params."""
     from ai_almanac.server.db import get_db
 
-    job_id = args["job_id"]
-    params_override = args.get("params_override")
-    if not isinstance(params_override, dict):
-        params_override = {}
     query = (
         sa.select(
             _jobs.c.dataset_id,
             _jobs.c.config_json,
             _jobs.c.status,
             _jobs.c.run_id,
+            _jobs.c.job_type,
         )
         .where(_jobs.c.id == sa.bindparam("id"))
         .where(_jobs.c.user_id == sa.bindparam("uid"))
@@ -941,6 +1110,8 @@ async def _exec_rerun_job(args: dict, user_id: str, scope: BenchmarkScope) -> di
         )
     if not row:
         return {"error": f"Job {job_id} not found"}
+    if row["job_type"] != "benchmark":
+        return {"error": f"Job {job_id} is a {row['job_type']}; only benchmark jobs can be rerun"}
     cfg = json.loads(row["config_json"] or "{}")
     try:
         romp_params = job_submission.parse_romp_params(
@@ -958,6 +1129,7 @@ async def _exec_rerun_job(args: dict, user_id: str, scope: BenchmarkScope) -> di
             run_id=row["run_id"],
         ),
         user_id,
+        attribution=attribution,
     )
     return {
         "source_job_id": job_id,
@@ -1301,9 +1473,11 @@ async def propose_benchmark_submit(user_id: str, scope: BenchmarkScope, session_
 
 
 async def submit_benchmark_for_session(
-    user_id: str, scope: BenchmarkScope, session_id: str
+    user_id: str, scope: BenchmarkScope, session_id: str, attribution: ledger.Attribution
 ) -> dict:
-    return _domain_payload(await _exec_submit_benchmark({}, user_id, scope, session_id))
+    return _domain_payload(
+        await _exec_submit_benchmark({}, user_id, scope, session_id, attribution)
+    )
 
 
 async def list_jobs(user_id: str, scope: BenchmarkScope, status: str | None = None) -> dict:
@@ -1321,22 +1495,36 @@ async def get_job_logs(job_id: str, max_chars: int, user_id: str, scope: Benchma
     )
 
 
-async def rerun_job(request: RerunJobRequest, user_id: str, scope: BenchmarkScope) -> dict:
-    return _domain_payload(await _exec_rerun_job(request.model_dump(), user_id, scope))
+async def rerun_job(
+    request: RerunJobRequest, user_id: str, scope: BenchmarkScope, attribution: ledger.Attribution
+) -> dict:
+    return _domain_payload(await _exec_rerun_job(request.model_dump(), user_id, scope, attribution))
 
 
 async def get_job_metrics(job_id: str, user_id: str, scope: BenchmarkScope) -> dict:
-    return _domain_payload(await _exec_get_job_metrics({"job_id": job_id}, user_id, scope))
+    result = _domain_payload(await _exec_get_job_metrics({"job_id": job_id}, user_id, scope))
+    return await read_sets.with_job_sources(
+        result, scope, job_id, read_sets.is_spatial_metrics_file
+    )
 
 
 async def get_skill_scores(job_id: str, user_id: str, scope: BenchmarkScope) -> dict:
-    return _domain_payload(await _exec_get_skill_scores({"job_id": job_id}, user_id, scope))
+    result = _domain_payload(await _exec_get_skill_scores({"job_id": job_id}, user_id, scope))
+    return await read_sets.with_job_sources(result, scope, job_id, is_skill_score_file)
 
 
 async def get_spatial_summary(
     request: SpatialMetricRequest, user_id: str, scope: BenchmarkScope
 ) -> dict:
-    return _domain_payload(await _exec_get_spatial_summary(request.model_dump(), user_id, scope))
+    result = _domain_payload(await _exec_get_spatial_summary(request.model_dump(), user_id, scope))
+    return await read_sets.with_job_sources(
+        result, scope, request.job_id, _spatial_metrics_files(request.model, request.window)
+    )
+
+
+def _spatial_metrics_files(model: str, window: str) -> read_sets.FileFilter:
+    """The grid file ``find_nc_output_file`` would pick for this model and window."""
+    return read_sets.is_file_named(*skill_files.candidate_names(model, window))
 
 
 async def run_code_sandbox(
@@ -1347,7 +1535,3 @@ async def run_code_sandbox(
 
 async def run_code(request: JobCodeRequest, user_id: str, scope: BenchmarkScope) -> dict:
     return _domain_payload(await _exec_run_code(request.model_dump(), user_id, scope))
-
-
-async def get_current_benchmark_config(session_id: str, user_id: str) -> BenchmarkRunSpec:
-    return _finalize_benchmark_config(await _load_benchmark_config(session_id, user_id))

@@ -162,6 +162,41 @@ async def test_blend_forecast_defaults_to_the_weekly_blend(
 
 
 @pytest.mark.asyncio
+async def test_blend_forecast_is_compressed_only_for_clients_that_accept_gzip(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    job_id = await _forecast_job(user_id, (_WEEKLY_FILE, _CSV))
+    url = f"/jobs/{job_id}/blend-forecast"
+
+    gzipped = await client.get(url, headers={**as_new_user, "Accept-Encoding": "gzip"})
+    plain = await client.get(url, headers={**as_new_user, "Accept-Encoding": "identity"})
+
+    assert gzipped.headers["content-encoding"] == "gzip"
+    assert "content-encoding" not in plain.headers
+    assert gzipped.json() == plain.json()
+
+
+@pytest.mark.asyncio
+async def test_blend_forecast_is_resent_only_when_it_changes(
+    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_id = await _forecast_job(user_id, (_WEEKLY_FILE, _CSV), (_DAILY_FILE, _daily_csv()))
+    url = f"/jobs/{job_id}/blend-forecast"
+    first = await client.get(url, headers=as_new_user)
+    held = {**as_new_user, "If-None-Match": first.headers["etag"]}
+
+    unchanged = await client.get(url, headers=held)
+    # Turning on the day-level blend changes the views this forecast offers.
+    monkeypatch.setattr(settings, "enable_day_level_blend", True)
+    changed = await client.get(url, headers=held)
+
+    assert unchanged.status_code == 304
+    assert unchanged.content == b""
+    assert changed.status_code == 200
+    assert len(changed.json()["available_views"]) == 3
+
+
+@pytest.mark.asyncio
 async def test_blend_forecast_serves_each_view_from_its_csv(
     client, user_id: str, as_new_user: dict[str, str], day_level_blend_on
 ) -> None:

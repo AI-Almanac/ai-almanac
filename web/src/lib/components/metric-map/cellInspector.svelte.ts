@@ -1,5 +1,6 @@
-import type { Job, JobCellResponse } from '$lib/api';
-import { getCachedJobCell } from '$lib/benchmarks.svelte';
+import { failureMessage } from '#lib/api/core.js';
+import type { Job, JobCellResponse } from '#lib/api/index.js';
+import { getCachedJobCell } from '#lib/benchmarks.svelte.js';
 
 /** Owns the selected grid cell and the per-job metrics loaded for it. */
 export class CellInspector {
@@ -37,7 +38,7 @@ export class CellInspector {
 			this.results = results;
 		} catch (e) {
 			if (requestId !== this.requestId) return;
-			this.error = e instanceof Error ? e.message : 'Failed to load cell metrics';
+			this.error = failureMessage(e);
 		} finally {
 			if (requestId !== this.requestId) return;
 			this.loading = false;

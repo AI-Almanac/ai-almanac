@@ -19,19 +19,17 @@ For GCS-free dev deployment, set:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
+import sys
 import tarfile
 import tempfile
-import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import modal
-
-if TYPE_CHECKING:
-    import xarray as xr
 
 app = modal.App("almanac-romp")
 
@@ -42,15 +40,19 @@ ENABLE_GCS_FUNCTIONS = os.environ.get("ALMANAC_MODAL_ENABLE_GCS", "1").lower() n
 }
 # Pinned by digest: Modal caches from_registry builds by the image string, so a
 # mutable tag like :latest keeps serving whatever it resolved to first. Bump this
-# (and the momp rev in src/ai_almanac/envs/benchmark.pixi.toml) when ROMP changes.
-# This digest is romp:sha-af44762, AI-Almanac/ROMP main at af44762.
+# when ROMP changes, together with the momp rev in src/ai_almanac/envs/benchmark.pixi.toml
+# and analysis.pixi.toml.
+# This digest is romp:sha-7271f27, AI-Almanac/ROMP main at 7271f27.
 ROMP_IMAGE_URI = os.environ.get(
     "ALMANAC_MODAL_ROMP_IMAGE_URI",
-    "us-central1-docker.pkg.dev/ai-almanac/almanac/romp@sha256:5bc9422333408d2ed28dc96e336772f2a522da15b25e7ebf6df7d186cc72df65",
+    "us-central1-docker.pkg.dev/ai-almanac/almanac/romp@sha256:2215096b4e85fe72716b25be88f273f462349dcc79b1519eb029eb85978572d4",
 )
 GCR_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCR_SECRET_NAME", "gcr-credentials")
 GCP_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCP_SECRET_NAME", "gcp-service-account")
-E2S_SECRET_NAME = os.environ.get("ALMANAC_MODAL_E2S_SECRET_NAME", "")
+
+# ROMP scores ensembles and the climatology reference single-threaded, which at
+# 0.25° over India runs past 2h. Billed on actual runtime, not the ceiling.
+BENCHMARK_TIMEOUT_S = 6 * 3600
 
 
 def _media_type_for_filename(filename: str) -> str:
@@ -204,19 +206,20 @@ romp_image = modal.Image.from_registry(
 )
 
 gcp_secret = modal.Secret.from_name(GCP_SECRET_NAME) if ENABLE_GCS_FUNCTIONS else None
-e2s_secret = modal.Secret.from_name(E2S_SECRET_NAME) if E2S_SECRET_NAME else None
 
 _SERVICES_DIR = Path(__file__).resolve().parents[1] / "src/ai_almanac/server/services"
-E2S_METRICS_RUNNER = _SERVICES_DIR / "e2s.py"
+EXTENDED_METRICS_RUNNER = _SERVICES_DIR / "extended_metrics.py"
 FOCUS_AREA_MODULE = _SERVICES_DIR / "focus_area.py"
 ROMP_SETTINGS_MODULE = _SERVICES_DIR / "romp.py"
 
-# Extends the ROMP image with earth2studio for metrics and public data readers.
+# Extends the ROMP image with the ERA5 ARCO reader's stack, dask for the
+# rainfall metrics' open_mfdataset, and the bundled scripts.
 benchmark_image = (
-    romp_image.pip_install("earth2studio[data]", "gcsfs", "zarr", "pydantic")
-    .add_local_file(E2S_METRICS_RUNNER, "/almanac/e2s_metrics_runner.py")
+    romp_image.pip_install("dask", "gcsfs", "s3fs", "zarr", "pydantic")
+    .add_local_file(EXTENDED_METRICS_RUNNER, "/almanac/extended_metrics.py")
     .add_local_file(FOCUS_AREA_MODULE, "/almanac/focus_area.py")
     .add_local_file(ROMP_SETTINGS_MODULE, "/almanac/almanac_romp.py")
+    .add_local_python_source("ai_almanac_tools")
 )
 
 
@@ -237,57 +240,104 @@ def _split_gcs_uri(uri: str, label: str) -> tuple[str, str]:
     return bucket_name, prefix
 
 
-def _stage_gcs_prefix(client, uri: str, local_dir: Path) -> int:
-    """Download all direct children of a GCS prefix into local_dir."""
-    from google.cloud.storage import transfer_manager
+# The GCS client's default retry gives up 120 s after a download starts, counting
+# time spent streaming, so a multi-GB model year sharing bandwidth with seven
+# others fails on one dropped connection near the end. Retries resume mid-file.
+STAGING_RETRY_TIMEOUT_S = 30 * 60
 
-    bucket_name, prefix = _split_gcs_uri(uri, "obs_dir")
+
+def _failed_downloads(names: list[str], results: list) -> dict[str, Exception]:
+    return {
+        name: result
+        for name, result in zip(names, results, strict=True)
+        if isinstance(result, Exception)
+    }
+
+
+def _staging_failure_message(label: str, failures: dict[str, Exception]) -> str:
+    details = "; ".join(f"{name}: {error}" for name, error in failures.items())
+    return f"Could not download {len(failures)} {label} file(s): {details}"
+
+
+def _download_blobs(bucket, prefix: str, names: list[str], local_dir: Path, label: str) -> None:
+    """Download every named blob into local_dir, raising if any is missing or incomplete."""
+    from google.cloud.storage import transfer_manager
+    from google.cloud.storage.retry import DEFAULT_RETRY
+
+    results = transfer_manager.download_many_to_path(
+        bucket,
+        names,
+        str(local_dir),
+        blob_name_prefix=prefix,
+        download_kwargs={"retry": DEFAULT_RETRY.with_timeout(STAGING_RETRY_TIMEOUT_S)},
+        worker_type="thread",
+    )
+    failures = _failed_downloads(names, results)
+    if failures:
+        raise RuntimeError(_staging_failure_message(label, failures))
+
+
+def _keep_all(_name: str) -> bool:
+    return True
+
+
+def _stage_gcs_prefix(client, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
+    """Download the direct children of a GCS prefix that `keep` accepts into local_dir.
+
+    Only names the prefix actually lists are fetched, so a file pattern never reaches
+    outside the source's own folder.
+    """
+    bucket_name, prefix = _split_gcs_uri(uri, f"{label}_dir")
     prefix = prefix.rstrip("/") + "/"
-    bucket = client.bucket(bucket_name)
     names = [
         blob.name[len(prefix) :]
         for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
         if blob.name[len(prefix) :] and not blob.name[len(prefix) :].endswith("/")
     ]
+    names = [name for name in names if keep(name)]
     if names:
-        results = transfer_manager.download_many_to_path(
-            bucket,
-            names,
-            str(local_dir),
-            blob_name_prefix=prefix,
-            worker_type="thread",
-        )
-        for name, result in zip(names, results, strict=False):
-            if isinstance(result, Exception):
-                print(f"  obs FAILED: {name}: {result}")
+        _download_blobs(client.bucket(bucket_name), prefix, names, local_dir, label)
     return len(names)
 
 
-def _stage_gcs_years(client, uri: str, local_dir: Path, start_year: int, end_year: int) -> int:
-    """Download {year}.nc files from a GCS prefix filtered to the given year range."""
-    from google.cloud.storage import transfer_manager
+def _s3_filesystem():
+    import s3fs
 
-    bucket_name, prefix = _split_gcs_uri(uri, "model_dir")
-    prefix = prefix.rstrip("/") + "/"
-    year_names = {f"{y}.nc" for y in range(start_year, end_year + 1)}
-    bucket = client.bucket(bucket_name)
-    names = [
-        blob.name[len(prefix) :]
-        for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
-        if blob.name[len(prefix) :] in year_names
-    ]
-    if names:
-        results = transfer_manager.download_many_to_path(
-            bucket,
-            names,
-            str(local_dir),
-            blob_name_prefix=prefix,
-            worker_type="thread",
+    # Modal holds no AWS credentials, so only public buckets are readable.
+    return s3fs.S3FileSystem(anon=True)
+
+
+def _download_or_error(fs, remote: str, local: Path) -> Exception | None:
+    try:
+        fs.get_file(remote, str(local))
+    except Exception as exc:
+        return exc
+    return None
+
+
+def _stage_s3_prefix(fs, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
+    """Download the direct children of an s3:// prefix that `keep` accepts into local_dir."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    prefix = uri.removeprefix("s3://").rstrip("/")
+    names = [key[len(prefix) + 1 :] for key in fs.find(prefix, maxdepth=1)]
+    names = [name for name in names if name and keep(name)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda name: _download_or_error(fs, f"{prefix}/{name}", local_dir / name), names
+            )
         )
-        for name, result in zip(names, results, strict=False):
-            if isinstance(result, Exception):
-                print(f"  model FAILED: {name}: {result}")
+    failures = _failed_downloads(names, results)
+    if failures:
+        raise RuntimeError(_staging_failure_message(label, failures))
     return len(names)
+
+
+def _stage_prefix(client, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
+    if uri.startswith("s3://"):
+        return _stage_s3_prefix(_s3_filesystem(), uri, local_dir, label, keep)
+    return _stage_gcs_prefix(client, uri, local_dir, label, keep)
 
 
 def _extract_local_bundle(bundle: bytes, stage_root: Path) -> tuple[Path, Path]:
@@ -329,20 +379,6 @@ def _size_summary(obj) -> str:
     return ", ".join(f"{name}={value}" for name, value in sizes.items())
 
 
-def _configure_cdsapi_from_env() -> None:
-    """Materialize CDSAPI_URL/CDSAPI_KEY into the rc file cdsapi expects."""
-    cdsapi_key = os.environ.get("CDSAPI_KEY")
-    if not cdsapi_key:
-        return
-
-    cdsapi_url = os.environ.get("CDSAPI_URL", "https://cds.climate.copernicus.eu/api")
-    rc_path = Path(os.environ.get("CDSAPI_RC", str(Path.home() / ".cdsapirc")))
-    rc_path.parent.mkdir(parents=True, exist_ok=True)
-    rc_path.write_text(f"url: {cdsapi_url}\nkey: {cdsapi_key}\n")
-    rc_path.chmod(0o600)
-    os.environ["CDSAPI_RC"] = str(rc_path)
-
-
 def _required_obs_date_ranges(
     romp_params: dict,
     dataset_config: dict,
@@ -373,44 +409,12 @@ def _required_obs_date_ranges(
     ]
 
 
-def _daily_dates(ranges: list[tuple[datetime, datetime]]) -> list[datetime]:
-    dates: list[datetime] = []
-    seen: set[datetime] = set()
-    for start, end in ranges:
-        current = start
-        while current <= end:
-            if current not in seen:
-                seen.add(current)
-                dates.append(current)
-            current += timedelta(days=1)
-    return sorted(dates)
-
-
-def _monthly_date_ranges(
-    start: datetime,
-    end: datetime,
-) -> list[tuple[int, int, list[str]]]:
-    current = datetime(start.year, start.month, 1)
-    result: list[tuple[int, int, list[str]]] = []
-    while current <= end:
-        if current.month == 12:
-            next_month = datetime(current.year + 1, 1, 1)
-        else:
-            next_month = datetime(current.year, current.month + 1, 1)
-        month_start = max(start, current)
-        month_end = min(end, next_month - timedelta(days=1))
-        days = [f"{day:02d}" for day in range(month_start.day, month_end.day + 1)]
-        result.append((current.year, current.month, days))
-        current = next_month
-    return result
-
-
 def _remote_obs_provider(config: dict) -> str:
     return str(config.get("provider", "local")).lower()
 
 
 def _uses_remote_obs(config: dict) -> bool:
-    return _remote_obs_provider(config) in {"earth2studio", "era5_arco"}
+    return _remote_obs_provider(config) == "era5_arco"
 
 
 def _fetch_remote_obs(dataset_config: dict, romp_params: dict, local_obs: Path) -> None:
@@ -419,122 +423,7 @@ def _fetch_remote_obs(dataset_config: dict, romp_params: dict, local_obs: Path) 
     if provider == "era5_arco":
         _fetch_era5_daily_precip_from_arco(dataset_config, romp_params, local_obs)
         return
-    if provider == "earth2studio":
-        _fetch_e2s_obs(dataset_config, romp_params, local_obs)
-        return
     raise ValueError(f"Unsupported remote obs provider: {provider!r}")
-
-
-def _fetch_e2s_obs(dataset_config: dict, romp_params: dict, local_obs: Path) -> None:
-    """Fetch obs via earth2studio DataSource and write annual {year}.nc files."""
-    import importlib
-    from collections import defaultdict
-
-    import pandas as pd
-    import xarray as xr
-
-    configured_class_name = dataset_config.get("e2s_class", "CDS")
-    data_source_aliases = {
-        # Earth2Studio exposes ERA5 reanalysis through the CDS data source.
-        "ERA5": "CDS",
-    }
-    e2s_class_name = data_source_aliases.get(configured_class_name, configured_class_name)
-    precip_var = dataset_config.get("precip_var", "tp")
-    unit_cvt = float(dataset_config.get("unit_cvt", 1.0))
-    obs_var = romp_params.get("obs_var", "RAINFALL")
-    lat_bounds = dataset_config.get("lat_bounds")
-    lon_bounds = dataset_config.get("lon_bounds")
-    ranges = _required_obs_date_ranges(romp_params, dataset_config)
-    dates = _daily_dates(ranges)
-
-    _log(f"==> Fetching e2s obs ({e2s_class_name}, var={precip_var}): {len(dates)} dates")
-    _configure_cdsapi_from_env()
-
-    if e2s_class_name == "CDS" and precip_var in {"tp", "total_precipitation"}:
-        _fetch_era5_daily_precip_from_cds(
-            dataset_config=dataset_config,
-            romp_params=romp_params,
-            local_obs=local_obs,
-            ranges=ranges,
-        )
-        return
-
-    data_module = importlib.import_module("earth2studio.data")
-    try:
-        DataSource = getattr(data_module, e2s_class_name)
-    except AttributeError as exc:
-        available = ", ".join(sorted(name for name in dir(data_module) if name[:1].isupper()))
-        raise AttributeError(
-            f"Earth2Studio data source {configured_class_name!r} resolved to "
-            f"{e2s_class_name!r}, but it is not available. Available sources: {available}"
-        ) from exc
-    data_source = DataSource()
-
-    by_year: dict[int, list] = defaultdict(list)
-    chunk = 365
-    for i in range(0, len(dates), chunk):
-        batch = dates[i : i + chunk]
-        _log(f"  e2s batch: {batch[0].date()} to {batch[-1].date()}")
-        da = data_source(batch, [precip_var])  # (time, variable, lat, lon)
-        _log(f"  e2s batch loaded: {_size_summary(da)}")
-        da = da * unit_cvt
-
-        lat_dim = "lat" if "lat" in da.dims else "latitude"
-        lon_dim = "lon" if "lon" in da.dims else "longitude"
-        if lat_bounds:
-            da = da.sel({lat_dim: slice(*lat_bounds)})
-        if lon_bounds:
-            da = da.sel({lon_dim: slice(*lon_bounds)})
-
-        precip = da.sel(variable=precip_var).drop_vars("variable")
-        for t_val in precip.time.values:
-            year = pd.Timestamp(t_val).year
-            by_year[year].append(precip.sel(time=t_val))
-
-    for year, slices in sorted(by_year.items()):
-        by_year[year] = [_canonicalize_data_array(xr.concat(slices, dim="time"), obs_var)]
-    _write_romp_daily_obs_files(by_year, obs_var, local_obs)
-
-
-def _coord_slice(values, bounds: list[float] | tuple[float, float]):
-    low, high = min(bounds), max(bounds)
-    if len(values) >= 2 and float(values[0]) > float(values[-1]):
-        return slice(high, low)
-    return slice(low, high)
-
-
-def _select_lat_lon_bounds(da, lat_bounds, lon_bounds):
-    selectors = {}
-    if lat_bounds:
-        selectors["lat"] = _coord_slice(da["lat"].values, lat_bounds)
-    if lon_bounds:
-        selectors["lon"] = _coord_slice(da["lon"].values, lon_bounds)
-    if not selectors:
-        return da
-    return da.sel(selectors)
-
-
-def _era5_arco_variable(ds, configured_name: str) -> str:
-    aliases = {
-        "tp": ["tp", "total_precipitation"],
-        "total_precipitation": ["total_precipitation", "tp"],
-    }
-    for name in aliases.get(configured_name, [configured_name]):
-        if name in ds.data_vars:
-            return name
-    available = ", ".join(sorted(ds.data_vars))
-    raise KeyError(
-        f"ARCO ERA5 variable {configured_name!r} is not available. Available variables: {available}"
-    )
-
-
-def _rename_canonical_coords(da):
-    rename = {
-        name: canonical
-        for name in set(da.dims).union(da.coords)
-        if (canonical := _canonical_dim_name(str(name))) != name
-    }
-    return da.rename(rename)
 
 
 def _write_romp_daily_obs_files(by_year: dict[int, list], obs_var: str, local_obs: Path) -> None:
@@ -558,72 +447,19 @@ def _write_romp_daily_obs_files(by_year: dict[int, list], obs_var: str, local_ob
         _log(f"  wrote: {out_path.name} ({out_ds.sizes.get('TIME', 0)} days)")
 
 
-def _write_romp_daily_obs_file(year: int, da, obs_var: str, local_obs: Path) -> None:
-    _write_romp_daily_obs_files({year: [da]}, obs_var, local_obs)
-
-
-def _configure_zarr_for_low_memory() -> None:
-    os.environ.setdefault("ZARR_ASYNC_CONCURRENCY", "1")
+@contextmanager
+def _tool_logs_to_stdout():
+    """Send ai_almanac_tools progress logs to stdout, which the run log tees."""
+    tools_logger = logging.getLogger("ai_almanac_tools")
+    handler = logging.StreamHandler(sys.stdout)
+    previous_level = tools_logger.level
+    tools_logger.addHandler(handler)
+    tools_logger.setLevel(logging.INFO)
     try:
-        import zarr
-
-        zarr.config.set({"async.concurrency": 1})
-    except Exception as exc:
-        _log(f"  zarr low-memory config not applied: {exc}")
-
-
-def _load_arco_daily_precip_day(
-    source,
-    day: datetime,
-    unit_cvt: float,
-    lat_bounds,
-    lon_bounds,
-):
-    import gc
-
-    import pandas as pd
-
-    day_end = day + timedelta(hours=23)
-    hourly = source.sel(time=slice(day, day_end))
-    hourly = _select_lat_lon_bounds(hourly, lat_bounds, lon_bounds)
-    hourly = hourly.transpose("time", "lat", "lon").sortby(["lat", "lon"])
-    daily = (hourly.astype("float32").sum(dim="time") * unit_cvt).astype("float32").load()
-    daily = daily.expand_dims(time=[pd.Timestamp(day)])
-    del hourly
-    gc.collect()
-    return daily
-
-
-def _write_arco_month_file(
-    source,
-    year: int,
-    month: int,
-    days: list[str],
-    unit_cvt: float,
-    lat_bounds,
-    lon_bounds,
-    obs_var: str,
-    local_obs: Path,
-) -> Path:
-    import gc
-
-    import xarray as xr
-
-    daily_parts = []
-    for day_label in days:
-        day = datetime(year, month, int(day_label))
-        _log(f"    loading ARCO day {day.date()}")
-        daily_parts.append(
-            _load_arco_daily_precip_day(source, day, unit_cvt, lat_bounds, lon_bounds)
-        )
-
-    month_daily = xr.concat(daily_parts, dim="time").sortby("time")
-    month_path = local_obs / f".era5_arco_{year}_{month:02d}.nc"
-    month_daily.to_dataset(name=obs_var).to_netcdf(month_path)
-    _log(f"    wrote temporary {month_path.name}: {_size_summary(month_daily)}")
-    del daily_parts, month_daily
-    gc.collect()
-    return month_path
+        yield
+    finally:
+        tools_logger.removeHandler(handler)
+        tools_logger.setLevel(previous_level)
 
 
 def _fetch_era5_daily_precip_from_arco(
@@ -634,16 +470,14 @@ def _fetch_era5_daily_precip_from_arco(
     import gc
 
     import xarray as xr
+    from ai_almanac_tools.bbox import BBox
+    from ai_almanac_tools.sources import era5_arco
 
-    source_url = dataset_config.get(
-        "arco_url",
-        "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3",
-    )
-    precip_var = dataset_config.get("precip_var", "total_precipitation")
+    source_url = dataset_config.get("arco_url", era5_arco.URL)
+    precip_var = dataset_config.get("precip_var", era5_arco.PRECIP_VARIABLE)
     obs_var = romp_params.get("obs_var", "RAINFALL")
-    unit_cvt = float(dataset_config.get("unit_cvt", 1000.0))
-    lat_bounds = dataset_config.get("lat_bounds")
-    lon_bounds = dataset_config.get("lon_bounds")
+    unit_cvt = float(dataset_config.get("unit_cvt", era5_arco.METRES_TO_MM))
+    bbox = BBox.parse(dataset_config.get("lat_bounds"), dataset_config.get("lon_bounds"))
     ranges = _required_obs_date_ranges(romp_params, dataset_config)
 
     first_start = min(start for start, _ in ranges)
@@ -655,50 +489,30 @@ def _fetch_era5_daily_precip_from_arco(
         f"windows={len(ranges)}, days={requested_days})"
     )
 
-    _configure_zarr_for_low_memory()
+    # Checked up front so a recent season past the store fails before hours of earlier fetches.
+    era5_arco.require_coverage(
+        era5_arco.open_hourly(source_url, precip_var), first_start.date(), last_end.date()
+    )
 
     for index, (start, end) in enumerate(ranges, start=1):
         _log(f"  ARCO window {index}/{len(ranges)}: processing {start.date()} to {end.date()}")
 
         # Open a fresh store for each window so the Zarr chunk cache is bounded to
-        # one season's worth of reads and is fully released when we close the store.
+        # one season's worth of reads and is released before the next window.
         _log(f"  opening ARCO Zarr store: {source_url}")
-        ds = xr.open_zarr(source_url, chunks=None, storage_options={"token": "anon"})
-        _log(f"  opened ARCO store: variables={len(ds.data_vars)}, {_size_summary(ds)}")
-        valid_start = ds.attrs.get("valid_time_start")
-        valid_stop = ds.attrs.get("valid_time_stop")
-        if valid_start and valid_stop:
-            ds = ds.sel(time=slice(valid_start, valid_stop))
-        data_var = _era5_arco_variable(ds, precip_var)
-        source = _rename_canonical_coords(ds[data_var])
-        _log(f"  prepared ARCO source variable: {_size_summary(source)}")
-
-        month_paths: dict[int, list[Path]] = {}
-        for year, month, days in _monthly_date_ranges(start, end):
-            month_start = datetime(year, month, int(days[0]))
-            month_end = datetime(year, month, int(days[-1]))
-            _log(
-                f"  ARCO window {index}/{len(ranges)} month {year}-{month:02d}: "
-                f"selecting {month_start.date()} to {month_end.date()}, "
-                f"lat={lat_bounds or 'all'} lon={lon_bounds or 'all'}"
+        hourly = era5_arco.open_hourly(source_url, precip_var)
+        _log(f"  prepared ARCO source variable: {_size_summary(hourly)}")
+        with _tool_logs_to_stdout():
+            month_paths = era5_arco.write_daily_months(
+                hourly,
+                start.date(),
+                end.date(),
+                local_obs,
+                bbox=bbox,
+                scale=unit_cvt,
+                name=obs_var,
             )
-            month_path = _write_arco_month_file(
-                source=source,
-                year=year,
-                month=month,
-                days=days,
-                unit_cvt=unit_cvt,
-                lat_bounds=lat_bounds,
-                lon_bounds=lon_bounds,
-                obs_var=obs_var,
-                local_obs=local_obs,
-            )
-            month_paths.setdefault(year, []).append(month_path)
-            gc.collect()
-
-        # Close the store before merging month files; the merge reads only from disk.
-        ds.close()
-        del source, ds
+        del hourly
         gc.collect()
 
         for year, paths in sorted(month_paths.items()):
@@ -716,137 +530,6 @@ def _fetch_era5_daily_precip_from_arco(
                 path.unlink(missing_ok=True)
             del datasets, parts
             gc.collect()
-
-
-def _fetch_cds_month(
-    client,
-    dataset_name: str,
-    year: int,
-    month: int,
-    days: list[str],
-    window_start: datetime,
-    window_end: datetime,
-    unit_cvt: float,
-    lat_bounds,
-    lon_bounds,
-    local_obs: Path,
-) -> xr.DataArray:
-    """Download one month from CDS, load it into memory, and delete all temp files."""
-    import shutil
-
-    import xarray as xr
-
-    request: dict = {
-        "product_type": "reanalysis",
-        "variable": ["total_precipitation"],
-        "year": str(year),
-        "month": [f"{month:02d}"],
-        "day": days,
-        "daily_statistic": "daily_sum",
-        "time_zone": "utc+00:00",
-        "frequency": "1_hourly",
-        "data_format": "netcdf",
-        "download_format": "zip",
-    }
-    if lat_bounds and lon_bounds:
-        south, north = min(lat_bounds), max(lat_bounds)
-        west, east = min(lon_bounds), max(lon_bounds)
-        request["area"] = [north, west, south, east]
-
-    target = local_obs / f"era5_daily_precip_{year}_{month:02d}.zip"
-    extract_dir = local_obs / f"era5_daily_precip_{year}_{month:02d}"
-    print(
-        f"  requesting {year}-{month:02d}: {len(days)} days, area={request.get('area', 'global')}"
-    )
-
-    try:
-        client.retrieve(dataset_name, request, str(target))
-
-        nc_files: list[Path] = []
-        if zipfile.is_zipfile(target):
-            extract_dir.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(target) as archive:
-                archive.extractall(extract_dir)
-            nc_files = sorted(extract_dir.glob("*.nc"))
-        else:
-            nc_files = [target]
-
-        if not nc_files:
-            raise RuntimeError(
-                f"CDS daily precipitation request for {year}-{month:02d} returned no NetCDF files"
-            )
-
-        datasets = [xr.open_dataset(path) for path in nc_files]
-        try:
-            ds = xr.merge(datasets) if len(datasets) > 1 else datasets[0]
-            data_var = "tp" if "tp" in ds.data_vars else "total_precipitation"
-            if data_var not in ds.data_vars:
-                data_var = next(iter(ds.data_vars))
-            da = _canonicalize_data_array(ds[data_var].astype(float), data_var)
-            da = da.sel(time=slice(window_start, window_end)) * unit_cvt
-            return da.load()
-        finally:
-            for ds_part in datasets:
-                ds_part.close()
-    finally:
-        # Delete temp files immediately so disk usage doesn't accumulate across months.
-        target.unlink(missing_ok=True)
-        if extract_dir.exists():
-            shutil.rmtree(extract_dir)
-
-
-def _fetch_era5_daily_precip_from_cds(
-    dataset_config: dict,
-    romp_params: dict,
-    local_obs: Path,
-    ranges: list[tuple[datetime, datetime]],
-) -> None:
-    """Fetch ERA5 daily total precipitation directly from CDS daily statistics."""
-    import gc
-
-    import cdsapi
-
-    obs_var = romp_params.get("obs_var", "RAINFALL")
-    unit_cvt = float(dataset_config.get("unit_cvt", 1000.0))
-    lat_bounds = dataset_config.get("lat_bounds")
-    lon_bounds = dataset_config.get("lon_bounds")
-
-    client = cdsapi.Client()
-    dataset_name = "derived-era5-single-levels-daily-statistics"
-    first_start = min(start for start, _ in ranges)
-    last_end = max(end for _, end in ranges)
-    print(
-        "==> Fetching ERA5 daily total precipitation from CDS daily statistics "
-        f"({first_start.date()} to {last_end.date()})"
-    )
-
-    # Group months by year so each year's data can be written and freed before
-    # the next year begins. Each entry is (window_start, window_end, month, days).
-    months_by_year: dict[int, list[tuple[datetime, datetime, int, list[str]]]] = {}
-    for start, end in ranges:
-        for year, month, days in _monthly_date_ranges(start, end):
-            months_by_year.setdefault(year, []).append((start, end, month, days))
-
-    for year in sorted(months_by_year):
-        year_parts = []
-        for window_start, window_end, month, days in months_by_year[year]:
-            da = _fetch_cds_month(
-                client,
-                dataset_name,
-                year,
-                month,
-                days,
-                window_start,
-                window_end,
-                unit_cvt,
-                lat_bounds,
-                lon_bounds,
-                local_obs,
-            )
-            year_parts.append(da)
-        _write_romp_daily_obs_files({year: year_parts}, obs_var, local_obs)
-        del year_parts
-        gc.collect()
 
 
 def _canonical_dim_name(name: str) -> str:
@@ -886,6 +569,11 @@ def _stage_paths(stage_root: Path) -> tuple[Path, Path, Path, Path]:
     for path in (local_obs, local_model, local_out, local_fig):
         path.mkdir(parents=True, exist_ok=True)
     return local_obs, local_model, local_out, local_fig
+
+
+def _env_value(value) -> str:
+    """generate_config.py json-decodes structured values such as onset_rule_params."""
+    return json.dumps(value) if isinstance(value, dict) else str(value)
 
 
 # focus_area reaches ROMP as the nc_mask _with_focus_mask writes from it.
@@ -932,7 +620,7 @@ def _romp_env(
         "ROMP_DIR_OUT": str(local_out),
         "ROMP_DIR_FIG": str(local_fig),
         **{
-            f"ROMP_{k.upper()}": str(v)
+            f"ROMP_{k.upper()}": _env_value(v)
             for k, v in romp_params.items()
             if v is not None and k not in _SETTINGS_NOT_FOR_ROMP
         },
@@ -983,39 +671,37 @@ def _patch_romp_config(config_path: str, env: dict) -> None:
             f.write(line + "\n")
 
 
-def _run_subprocess(cmd: list[str], env: dict, capture_output: bool) -> subprocess.CompletedProcess:
-    result = subprocess.run(cmd, env=env, capture_output=capture_output, text=capture_output)
-    if capture_output:
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            print(result.stderr, end="")
-    return result
+def _run_subprocess(cmd: list[str], env: dict) -> int:
+    """Run `cmd`, echoing its stdout and stderr line by line through sys.stdout, and
+    return its exit code. A child writes to the process's file descriptors, past any
+    Python-level redirect, so without the echo its errors never reach the run log."""
+    with subprocess.Popen(
+        cmd,
+        env={**env, "PYTHONUNBUFFERED": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as proc:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+    return proc.returncode
 
 
-def _run_romp_entry(env: dict, local_out: Path, capture_output: bool) -> None:
+def _run_romp_entry(env: dict, local_out: Path) -> None:
     config_path = env.get("ROMP_CONFIG_PATH", "/tmp/romp_job.in")
 
     print("==> Generating config from environment...")
-    gen = _run_subprocess(
-        ["python3", "/app/scripts/generate_config.py"],
-        env=env,
-        capture_output=capture_output,
-    )
-    if gen.returncode != 0:
-        raise RuntimeError(f"Config generation failed with code {gen.returncode}")
+    gen_code = _run_subprocess(["python3", "/app/scripts/generate_config.py"], env=env)
+    if gen_code != 0:
+        raise RuntimeError(f"Config generation failed with code {gen_code}")
 
     _patch_romp_config(config_path, env)
 
     print("==> Starting ROMP...")
-    result = _run_subprocess(
-        ["momp-run", "-p", config_path],
-        env=env,
-        capture_output=capture_output,
-    )
-    if result.returncode not in (0, -11, 139):
-        raise RuntimeError(f"ROMP exited with code {result.returncode}")
-    if result.returncode in (-11, 139) and not any(local_out.iterdir()):
+    romp_code = _run_subprocess(["momp-run", "-p", config_path], env=env)
+    if romp_code not in (0, -11, 139):
+        raise RuntimeError(f"ROMP exited with code {romp_code}")
+    if romp_code in (-11, 139) and not any(local_out.iterdir()):
         raise RuntimeError("ROMP segfaulted with no output")
 
 
@@ -1034,30 +720,21 @@ def _run_staged_benchmark(
     local_model: Path,
     local_out: Path,
     local_fig: Path,
-    capture_output: bool = False,
 ) -> None:
     config = _with_focus_mask(config, local_obs, local_out.parent)
     env = _romp_env(config, local_obs, local_model, local_out, local_fig)
     print(f"==> Running benchmark for {job_id}")
     print(f"    obs files: {sum(1 for _ in local_obs.iterdir())}")
     print(f"    model files: {sum(1 for _ in local_model.iterdir())}")
-    _run_romp_entry(
-        env,
-        local_out,
-        capture_output,
-    )
+    _run_romp_entry(env, local_out)
     if config.get("compute_e2s_metrics"):
         try:
-            result = _run_subprocess(
-                ["python3", "/almanac/e2s_metrics_runner.py"],
-                env=env,
-                capture_output=capture_output,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"Earth2Studio metrics exited with code {result.returncode}")
+            metrics_code = _run_subprocess(["python3", "/almanac/extended_metrics.py"], env=env)
+            if metrics_code != 0:
+                raise RuntimeError(f"Rainfall verification metrics exited with code {metrics_code}")
         except Exception as exc:
             print(
-                "WARNING: Earth2Studio metrics failed; "
+                "WARNING: Rainfall verification metrics failed; "
                 f"ROMP outputs are still available. Error: {exc}"
             )
 
@@ -1070,7 +747,7 @@ def _write_gcp_credentials_from_secret() -> None:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = sa_key_path
 
 
-def _stage_gcs_benchmark_inputs(
+def _stage_benchmark_inputs(
     client,
     config: dict,
     local_obs: Path,
@@ -1078,20 +755,26 @@ def _stage_gcs_benchmark_inputs(
 ) -> None:
     romp_params = config.get("romp_params", {})
     dataset_config = config.get("dataset_config", {})
-    start_year = int((romp_params.get("start_date") or "1990-01-01")[:4])
-    end_year = int((romp_params.get("end_date") or "2024-01-01")[:4])
 
     if _uses_remote_obs(dataset_config):
         _fetch_remote_obs(dataset_config, romp_params, local_obs)
     else:
         obs_uri = config["obs_dir"]
         print(f"==> Staging obs from {obs_uri}")
-        count = _stage_gcs_prefix(client, obs_uri, local_obs)
+        count = _stage_prefix(client, obs_uri, local_obs, "obs")
         print(f"    obs staged: {count} files")
 
     model_uri = config["model_dir"]
-    print(f"==> Staging model ({start_year}-{end_year}) from {model_uri}")
-    count = _stage_gcs_years(client, model_uri, local_model, start_year, end_year)
+    # The files the run scores, by the same rule the scoring settings use.
+    scored = _almanac_module("almanac_romp").model_file_names(config)
+    print(f"==> Staging model from {model_uri}")
+    count = _stage_prefix(
+        client,
+        model_uri,
+        local_model,
+        "model",
+        _keep_all if scored is None else scored.__contains__,
+    )
     print(f"    model staged: {count} files")
 
 
@@ -1166,8 +849,8 @@ if ENABLE_GCS_FUNCTIONS:
         image=benchmark_image,
         cpu=(6, 12),
         memory=(16384, 32768),
-        timeout=7200,
-        secrets=[secret for secret in (gcp_secret, e2s_secret) if secret is not None],
+        timeout=BENCHMARK_TIMEOUT_S,
+        secrets=[gcp_secret] if gcp_secret is not None else [],
     )
     def run_benchmark(job_id: str, config: dict, outputs_bucket: str) -> None:
         """
@@ -1176,7 +859,6 @@ if ENABLE_GCS_FUNCTIONS:
 
         Required secrets:
           gcp-service-account — SERVICE_ACCOUNT_JSON
-          e2s-credentials     — CDSAPI_KEY (only needed for Earth2Studio/CDS datasets)
         """
         import io as _io
         import sys
@@ -1198,7 +880,7 @@ if ENABLE_GCS_FUNCTIONS:
                 client = gcs.Client()
                 local_obs, local_model, local_out, local_fig = _stage_paths(Path("/tmp/romp_stage"))
 
-                _stage_gcs_benchmark_inputs(client, config, local_obs, local_model)
+                _stage_benchmark_inputs(client, config, local_obs, local_model)
                 _run_staged_benchmark(job_id, config, local_obs, local_model, local_out, local_fig)
                 _upload_outputs_to_gcs(client, outputs_bucket, job_id, local_out, local_fig)
                 print("==> Done.")
@@ -1224,7 +906,7 @@ if ENABLE_GCS_FUNCTIONS:
     image=benchmark_image,
     cpu=(6, 12),
     memory=(16384, 32768),
-    timeout=7200,
+    timeout=BENCHMARK_TIMEOUT_S,
 )
 def run_benchmark_local(
     job_id: str,
@@ -1236,9 +918,9 @@ def run_benchmark_local(
     Run a benchmark from backend-supplied local inputs and return result files.
 
     This dev path intentionally avoids GCS and GCP secrets. It expects the
-    backend to package local model files, plus local obs files for non-E2S
-    datasets, into a tarball with top-level `model/` and optional `obs/`
-    directories. For E2S datasets, obs are fetched inside Modal.
+    backend to package local model files, plus local obs files, into a tarball
+    with top-level `model/` and optional `obs/` directories. Remote-provider
+    datasets (ERA5 ARCO) fetch their obs inside Modal.
     """
     import io as _io
     import sys
@@ -1270,15 +952,7 @@ def run_benchmark_local(
             if _uses_remote_obs(dataset_config):
                 _fetch_remote_obs(dataset_config, romp_params, local_obs)
 
-            _run_staged_benchmark(
-                job_id,
-                config,
-                local_obs,
-                local_model,
-                local_out,
-                local_fig,
-                capture_output=True,
-            )
+            _run_staged_benchmark(job_id, config, local_obs, local_model, local_out, local_fig)
             files = _capture_output_files(local_out, local_fig)
 
             print("==> Done.")
@@ -1295,7 +969,7 @@ def run_benchmark_local(
 
 # Minimal image for sandboxed code: scientific Python stack only, no GCS credentials.
 _sandbox_image = modal.Image.debian_slim().pip_install(
-    "xarray", "numpy", "h5netcdf", "scipy", "pandas", "matplotlib", "Pillow"
+    "xarray", "numpy", "h5netcdf[h5py]", "scipy", "pandas", "matplotlib", "Pillow"
 )
 
 

@@ -1,5 +1,6 @@
+import { failureMessage } from '#lib/api/core.js';
 import type * as maplibregl from 'maplibre-gl';
-import { getRegionBoundary } from '$lib/api';
+import { getRegionBoundary } from '#lib/api/index.js';
 import { BOUNDARY_LEVELS } from './constants';
 import { boundaryLayerId, boundarySourceId } from './layerKeys';
 import type {
@@ -122,7 +123,7 @@ export class BoundaryLayers {
 		} catch (e) {
 			this.errors = {
 				...this.errors,
-				[level]: e instanceof Error ? e.message : 'Failed to load boundaries'
+				[level]: failureMessage(e)
 			};
 			const next = new Set(this.visibleLevels);
 			next.delete(level);

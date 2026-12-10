@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
 	import {
 		listRulesets,
 		getRuleset,
@@ -17,7 +18,7 @@
 		type RulesetDetail,
 		type GuardrailThresholds,
 		type PromptPreview
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 
 	let rulesets = $state<RulesetSummary[]>([]);
 	let selected = $state<RulesetDetail | null>(null);
@@ -44,7 +45,7 @@
 			const target = selectId ?? selected?.id ?? list.find((r) => r.is_active)?.id ?? list[0]?.id;
 			if (target) await select(target);
 		} catch (e) {
-			error = (e as Error).message;
+			error = failureMessage(e);
 		} finally {
 			loading = false;
 		}
@@ -56,7 +57,7 @@
 		try {
 			selected = await getRuleset(id);
 		} catch (e) {
-			error = (e as Error).message;
+			error = failureMessage(e);
 		}
 	}
 
@@ -68,7 +69,7 @@
 			await action();
 			notice = success;
 		} catch (e) {
-			error = (e as Error).message;
+			error = failureMessage(e);
 		} finally {
 			busy = false;
 		}
@@ -183,9 +184,9 @@
 								<span class="tag">{ruleset.source}</span>
 								{#if ruleset.is_active}<span class="tag active">active</span>{/if}
 								{#if ruleset.comparison_enabled}<span class="tag exposed">shown to users</span>{/if}
-								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview"
-										>admins only</span
-									>{/if}
+								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview">
+										admins only
+									</span>{/if}
 							</span>
 						</button>
 					</li>
@@ -281,6 +282,9 @@
 								</label>
 								<span class="section-meta">
 									<span class="tag">{scopeLabel(section)}</span>
+									{#if section.requires_tools.length}
+										<span class="tag">when {section.requires_tools.join(' or ')} is available</span>
+									{/if}
 									{#if section.required}<span class="tag required">required</span>{/if}
 								</span>
 							</div>

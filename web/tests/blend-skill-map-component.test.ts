@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * BlendSkillMap's map lifecycle.
  *
@@ -10,7 +11,7 @@
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
-import BlendSkillMap from '../src/routes/blends/BlendSkillMap.svelte';
+import BlendSkillMap from '../src/lib/components/blend/BlendSkillMap.svelte';
 import type { BlendCellMetrics } from '../src/lib/api';
 
 // MapLibre needs a real WebGL context, which jsdom does not provide.
@@ -181,11 +182,17 @@ describe('BlendSkillMap', () => {
 		);
 	});
 
-	it('offers no blend choice when the job trained only the week-level blend', async () => {
+	it('reloads in place when a day-level blend that trained apart finishes', async () => {
 		api.getBlendCellMetrics.mockResolvedValue(metrics());
-		const { findByText, queryByRole } = render(BlendSkillMap, { jobId: 'job-1' });
+		const { rerender, findByText } = render(BlendSkillMap, { jobId: 'job-1', revision: 'running' });
 		await findByText(/week-level blend beats it/i);
-		expect(queryByRole('tablist', { name: 'Blend shown on the map' })).toBeNull();
+		expect(api.getBlendCellMetrics).toHaveBeenCalledTimes(1);
+
+		await rerender({ jobId: 'job-1', revision: 'complete' });
+
+		await waitFor(() => expect(api.getBlendCellMetrics).toHaveBeenCalledTimes(2));
+		// The map stays up while the larger table loads.
+		expect(await findByText(/week-level blend beats it/i)).toBeTruthy();
 	});
 
 	it('switches to the day-level blend without rebuilding the map', async () => {

@@ -7,6 +7,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from ai_almanac.server.services.data_paths import CloudPath
+
 
 @pytest.mark.asyncio
 async def test_source_validation_does_not_persist_and_returns_inferred_metadata(
@@ -141,7 +143,7 @@ async def test_local_sources_drive_benchmark_selection_and_submission(
     listed_obs = {dataset["id"]: dataset for dataset in datasets_response.json()}
     assert listed_obs[obs["id"]]["grid_step_deg"] == 0.25
 
-    models_response = await client.get("/jobs/models?region=ethiopia")
+    models_response = await client.get("/jobs/models")
     assert models_response.status_code == 200
     assert model["metadata"]["grid_step_deg"] is not None
     listed_models = {item["id"]: item for item in models_response.json()}
@@ -369,7 +371,7 @@ def _with_units(units: str):
         (lambda ds: ds.rename({"day": "horizon"}), "lead time"),
         (lambda ds: ds.expand_dims(number=2, height=2), "height"),
         (lambda ds: ds.expand_dims(height=1), "height"),
-        (_with_units("kg m-2 s-1"), "kg m-2 s-1"),
+        (_with_units("mm/6h"), "mm/6h"),
     ],
     ids=[
         "dim-name-romp-cannot-carry",
@@ -389,7 +391,45 @@ async def test_unusable_model_layouts_are_rejected_naming_the_offender(
     assert offender in draft["validation_error"]
 
 
-@pytest.mark.parametrize(("units", "unit_cvt"), [("m", 1000.0), (None, 1.0)])
+@pytest.mark.asyncio
+async def test_every_problem_with_a_model_archive_is_reported_at_once(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    def two_problems(ds):
+        return _with_units("mm/6h")(ds.expand_dims(height=1))
+
+    draft = await _validate_model(client, _write_fuxi_variant(tmp_path / "variant", two_problems))
+
+    problems = draft["validation_problems"]
+    assert draft["status"] == "invalid"
+    assert len(problems) == 2
+    assert any("height" in problem for problem in problems)
+    assert any("mm/6h" in problem for problem in problems)
+
+
+@pytest.mark.asyncio
+async def test_an_error_spanning_lines_is_reported_as_one_problem(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services import netcdf
+
+    def unreadable(*args, **kwargs):
+        raise OSError("HDF5 error\n  in H5Fopen: file signature not found")
+
+    monkeypatch.setattr(netcdf, "open_dataset", unreadable)
+
+    draft = await _validate_model(client, _FUXI_ROOT)
+
+    assert draft["status"] == "invalid"
+    assert len(draft["validation_problems"]) == 1
+    assert "HDF5 error in H5Fopen: file signature not found" in draft["validation_problems"][0]
+
+
+@pytest.mark.parametrize(
+    ("units", "unit_cvt"),
+    [("m", 1000.0), (None, 1.0), ("kg m-2 s-1", 86400.0), ("mm/h", 24.0)],
+    ids=["metres", "no-units", "mass-flux-rate", "hourly-rate"],
+)
 @pytest.mark.asyncio
 async def test_precipitation_units_set_the_conversion_to_millimetres(
     client: httpx.AsyncClient, tmp_path: Path, units: str | None, unit_cvt: float
@@ -462,22 +502,9 @@ async def test_invalid_source_can_be_revalidated(
     assert revalidated.json()["validation_error"] is None
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("region", "detail"),
-    [
-        (None, "region"),
-        ("atlantis", "atlantis"),
-    ],
-)
-async def test_source_region_must_be_configured(
-    client: httpx.AsyncClient,
-    region: str | None,
-    detail: str,
-) -> None:
+async def _register_observations(client: httpx.AsyncClient, region: str | None) -> httpx.Response:
     root = Path(__file__).parents[1] / "testdata" / "ethiopia" / "obs"
-
-    response = await client.post(
+    return await client.post(
         "/data-sources",
         json={
             "kind": "obs",
@@ -491,8 +518,28 @@ async def test_source_region_must_be_configured(
         },
     )
 
+
+@pytest.mark.asyncio
+async def test_a_source_cannot_be_filed_under_a_region_that_does_not_exist(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await _register_observations(client, "atlantis")
+
     assert response.status_code == 400
-    assert detail in response.json()["detail"]
+    assert "atlantis" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_source_needs_no_region_because_it_knows_where_it_has_data(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await _register_observations(client, None)
+
+    assert response.status_code == 201, response.text
+    source = response.json()
+    assert source["region"] is None
+    bounds = source["metadata"]["spatial_bounds"]
+    assert bounds["lat_min"] < bounds["lat_max"] and bounds["lon_min"] < bounds["lon_max"]
 
 
 def test_custom_sources_must_overlap() -> None:
@@ -613,25 +660,82 @@ async def test_shared_deployment_rejects_non_admin_local_paths(
     assert "gs://" in response.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("gs://bucket/ethiopia/obs", "gs://bucket/ethiopia/obs"),
+        (" gs://bucket/ethiopia/obs/ ", "gs://bucket/ethiopia/obs"),
+        ("gs://bucket", "gs://bucket"),
+        (" s3://noaa-gefs-pds/gefs.20260101/ ", "s3://noaa-gefs-pds/gefs.20260101"),
+    ],
+)
+def test_cloud_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
+    from ai_almanac.server.services.data_paths import parse_data_path
+
+    assert parse_data_path(raw).uri == stored
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "gs://",
+        "gs:///bucket/obs",
+        "gs://Bucket/obs",
+        "gs://bucket/../other",
+        "gs://bucket/./obs",
+        "gs://bucket/a//b",
+        "gs://bucket/obs/*",
+        "s3://",
+        "s3://Bucket/obs",
+        "s3://bucket/gs://other/obs",
+        "https://example.com/obs",
+    ],
+)
+def test_cloud_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> None:
+    from ai_almanac.server.services.data_paths import parse_data_path
+
+    with pytest.raises(ValueError):
+        parse_data_path(raw)
+
+
 @pytest.mark.asyncio
-async def test_gs_path_survives_registration_unmangled(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("path", "store"),
+    [("gs://bucket/ethiopia/obs", "gcs"), ("s3://open-data/ethiopia/obs", "s3")],
+)
+async def test_a_cloud_path_registers_unmangled_and_reports_its_store(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, path: str, store: str
 ) -> None:
-    from ai_almanac.server.services import storage as storage_mod
-    from tests.range_read_fs import gcs_storage_over
+    from tests.range_read_fs import serve_cloud_objects
 
-    gs_path = "gs://bucket/ethiopia/obs"
-    storage, _ = gcs_storage_over(_OBS_ROOT, gs_path)
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, path)
 
-    created = await client.post("/data-sources", json=_obs_body("GCS obs", path=gs_path))
+    created = await client.post("/data-sources", json=_obs_body("Cloud obs", path=path))
     assert created.status_code == 201
     row = created.json()
-    assert row["path"] == gs_path
-    assert row["location_type"] == "gcs"
-    assert row["status"] == "ready"
+    assert (row["path"], row["location_type"], row["status"]) == (path, store, "ready")
 
     await client.delete(f"/data-sources/{row['id']}")
+
+
+@pytest.mark.asyncio
+async def test_shared_deployment_accepts_a_users_s3_source(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.settings import settings
+    from tests.range_read_fs import serve_cloud_objects
+
+    _proxy_users(monkeypatch)
+    monkeypatch.setattr(settings, "deployment_mode", "shared")
+    s3_path = "s3://open-data/ethiopia/obs"
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, s3_path)
+
+    response = await client.post(
+        "/data-sources", json=_obs_body("Public obs", path=s3_path), headers=_ALICE
+    )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -639,19 +743,18 @@ async def test_unreadable_gcs_path_reports_clear_validation_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from ai_almanac.server.services import data_sources as svc
-    from ai_almanac.server.services import storage as storage_mod
+    from ai_almanac.server.services import object_store
 
-    class _DeniedStorage:
-        def list_dataset_files(self, path: str, glob: str) -> list[str]:
-            raise PermissionError("403 forbidden")
+    def denied(path, glob: str) -> list[str]:
+        raise PermissionError("403 forbidden")
 
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: _DeniedStorage())
+    monkeypatch.setattr(object_store, "list_files", denied)
 
     status, error, _ = await svc.validate_source(
         "obs", "gs://locked-bucket/obs", {"obs_file_pattern": "{}.nc"}
     )
     assert status == "invalid"
-    assert "readable by the service account" in error
+    assert "readable with this install's cloud credentials" in error
 
 
 @pytest.mark.asyncio
@@ -733,3 +836,240 @@ async def test_model_source_rejects_a_live_forecast_model_that_cannot_extend_it(
     draft = response.json()
     assert draft["status"] == "invalid"
     assert reason in draft["validation_error"]
+
+
+_ALICE = {"X-Forwarded-User": "alice", "X-Forwarded-Issuer": "test-idp"}
+_OUTPUTS_BUCKET = "almanac-job-outputs-test"
+_UPLOADS_BUCKET = "almanac-uploads-test"
+
+
+def _platform_buckets(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_almanac.settings import settings
+
+    monkeypatch.setattr(settings, "gcs_outputs_bucket", _OUTPUTS_BUCKET)
+    monkeypatch.setattr(settings, "gcs_uploads_bucket", _UPLOADS_BUCKET)
+
+
+@pytest.mark.parametrize("endpoint", ["/data-sources", "/data-sources/validate"])
+@pytest.mark.parametrize("path", ["gs://gcs://other-bucket/obs", "gs://gs://other-bucket/obs"])
+@pytest.mark.asyncio
+async def test_a_source_location_with_a_second_scheme_is_refused(
+    client: httpx.AsyncClient, endpoint: str, path: str
+) -> None:
+    response = await client.post(endpoint, json=_obs_body("Two schemes", path=path))
+
+    assert response.status_code == 422
+    assert "more than one scheme" in response.text
+
+
+@pytest.mark.asyncio
+async def test_a_source_location_without_a_plain_bucket_and_folder_is_refused(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.post(
+        "/data-sources", json=_obs_body("Odd path", path="gs://bucket/../other")
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("pattern", ["../other-source/{}.nc", "/{}.nc", "a/../../{}.nc"])
+@pytest.mark.asyncio
+async def test_a_file_pattern_outside_the_sources_folder_is_refused(
+    client: httpx.AsyncClient, pattern: str
+) -> None:
+    response = await client.post(
+        "/data-sources",
+        json={**_obs_body("Pattern"), "metadata": {"obs_file_pattern": pattern}},
+    )
+
+    assert response.status_code == 422
+    assert "relative name" in response.text
+
+
+@pytest.mark.asyncio
+async def test_normal_bucket_paths_are_stored_canonically(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.post(
+        "/data-sources", json=_obs_body("Canonical", path=" gs://bucket/ethiopia/obs/ ")
+    )
+
+    assert response.status_code == 201
+    assert response.json()["path"] == "gs://bucket/ethiopia/obs"
+
+
+@pytest.mark.parametrize("bucket", [_OUTPUTS_BUCKET, _UPLOADS_BUCKET])
+@pytest.mark.parametrize("endpoint", ["/data-sources", "/data-sources/validate"])
+@pytest.mark.asyncio
+async def test_a_users_source_in_a_platform_bucket_is_refused(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, endpoint: str, bucket: str
+) -> None:
+    _proxy_users(monkeypatch)
+    _platform_buckets(monkeypatch)
+
+    response = await client.post(
+        endpoint, json=_obs_body("Platform files", path=f"gs://{bucket}/jobs"), headers=_ALICE
+    )
+
+    assert response.status_code == 400
+    assert "platform's own files" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_user_cannot_move_a_source_into_a_platform_bucket(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _proxy_users(monkeypatch)
+    _platform_buckets(monkeypatch)
+    created = await client.post(
+        "/data-sources", json=_obs_body("Mine", path="gs://alice-bucket/obs"), headers=_ALICE
+    )
+    assert created.status_code == 201
+
+    body = _obs_body("Mine", path=f"gs://{_OUTPUTS_BUCKET}/jobs")
+    del body["kind"]
+    updated = await client.put(f"/data-sources/{created.json()['id']}", json=body, headers=_ALICE)
+
+    assert updated.status_code == 400
+    assert "platform's own files" in updated.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_revalidating_a_users_saved_source_in_a_platform_bucket_marks_it_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ai_almanac.server.db import get_db
+    from ai_almanac.server.services import data_sources as svc
+    from ai_almanac.server.services import object_store
+
+    _platform_buckets(monkeypatch)
+    listed: list[str] = []
+
+    def listing(path, glob: str) -> list[CloudPath]:
+        listed.append(path.uri)
+        return [CloudPath.parse(f"{path.uri}/2020.nc")]
+
+    monkeypatch.setattr(object_store, "list_files", listing)
+    async with get_db() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO data_sources (id, kind, name, path, region, metadata, "
+                "location_type, status, owner_id, visibility, created_at) VALUES "
+                "('saved', 'obs', 'Saved', :path, 'ethiopia', '{}', 'gcs', 'ready', "
+                "'someone', 'private', '2026-01-01')"
+            ),
+            {"path": f"gs://{_OUTPUTS_BUCKET}/jobs"},
+        )
+
+    row = await svc.revalidate_source("saved")
+
+    assert row["status"] == "invalid"
+    assert "platform's own files" in row["validation_error"]
+    assert listed == []
+
+
+@pytest.mark.asyncio
+async def test_a_listing_with_files_from_another_bucket_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ai_almanac.server.services import data_sources as svc
+    from ai_almanac.server.services import object_store
+
+    monkeypatch.setattr(
+        object_store,
+        "list_files",
+        lambda path, glob: [CloudPath.parse("gs://other-bucket/obs/2020.nc")],
+    )
+
+    status, error, _ = await svc.validate_source(
+        "obs", "gs://user-bucket/obs", {"obs_file_pattern": "{}.nc"}
+    )
+
+    assert status == "invalid"
+    assert "another bucket" in error
+
+
+@pytest.mark.parametrize(
+    "bucket", ["almanac-job-outputs-staging-ai-almanac", "almanac-uploads-staging-ai-almanac"]
+)
+@pytest.mark.asyncio
+async def test_a_users_source_in_another_environments_platform_bucket_is_refused(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, bucket: str
+) -> None:
+    _proxy_users(monkeypatch)
+    _platform_buckets(monkeypatch)
+
+    response = await client.post(
+        "/data-sources", json=_obs_body("Other env", path=f"gs://{bucket}/jobs"), headers=_ALICE
+    )
+
+    assert response.status_code == 400
+    assert "platform's own files" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("folder", ["blend-intermediates", "season-forecasts"])
+@pytest.mark.asyncio
+async def test_a_users_source_in_the_data_buckets_run_cache_is_refused(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    from ai_almanac.settings import settings
+
+    _proxy_users(monkeypatch)
+    monkeypatch.setattr(settings, "gcs_data_bucket", "almanac-data-test")
+
+    response = await client.post(
+        "/data-sources",
+        json=_obs_body("Cache", path=f"gs://almanac-data-test/{folder}/run-1"),
+        headers=_ALICE,
+    )
+
+    assert response.status_code == 400
+    assert "run caches" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_users_listing_that_reaches_the_run_cache_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ai_almanac.server.services import data_sources as svc
+    from ai_almanac.server.services import object_store
+    from ai_almanac.settings import settings
+
+    monkeypatch.setattr(settings, "gcs_data_bucket", "almanac-data-test")
+    monkeypatch.setattr(
+        object_store,
+        "list_files",
+        lambda path, glob: [
+            CloudPath.parse("gs://almanac-data-test/blend-intermediates/run-1/2020.nc")
+        ],
+    )
+
+    status, error, _ = await svc.validate_source(
+        "obs", "gs://almanac-data-test", {"obs_file_pattern": "**/{}.nc"}
+    )
+
+    assert status == "invalid"
+    assert "run caches" in error
+
+
+def test_a_local_directory_is_stored_without_reading_the_filesystem(tmp_path) -> None:
+    from ai_almanac.server.services.data_paths import LocalPath, parse_data_path
+
+    assert parse_data_path(f"{tmp_path}/obs/../chirps/") == LocalPath(tmp_path / "chirps")
+
+
+def test_custom_bounds_wrap_when_the_sources_store_longitudes_differently() -> None:
+    from ai_almanac.server.services.job_submission import apply_inferred_custom_bounds
+
+    observations = {"lat_min": -10, "lat_max": 30, "lon_min": 250, "lon_max": 300}
+    model = {"lat_min": -60, "lat_max": 60, "lon_min": -120, "lon_max": -40}
+
+    bounded = apply_inferred_custom_bounds(
+        {"region": "custom"},
+        {"spatial_bounds": observations},
+        {"spatial_bounds": model},
+    )
+
+    assert (bounded["lon_min"], bounded["lon_max"]) == (250, 300)
+    assert (bounded["lat_min"], bounded["lat_max"]) == (-10, 30)

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
+import ai_almanac_tools
 import sqlalchemy as sa
 
 from ai_almanac.envs.manager import run as pixi_run
@@ -15,6 +17,7 @@ from ai_almanac.envs.manager import run_forecast as forecast_pixi_run
 from ai_almanac.paths import blending_env_dir, cache_dir
 from ai_almanac.server.services import stub_outputs
 from ai_almanac.server.services.bundle import build_job_env
+from ai_almanac.server.services.cloud_inputs import with_local_blend_copies, with_local_copies
 from ai_almanac.server.services.focus_area import materialize_focus_mask
 from ai_almanac.server.services.romp import write_romp_config
 from ai_almanac.server.services.storage import get_storage
@@ -44,7 +47,7 @@ def _run_pixi(job_id: str, config: dict) -> None:
     output_dir_raw, figure_dir_raw = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     figure_dir = Path(figure_dir_raw)
-    config = materialize_focus_mask(config, output_dir.parent)
+    config = materialize_focus_mask(with_local_copies(config), output_dir.parent)
     config_path = write_romp_config(job_id, config, output_dir, figure_dir)
     env = build_job_env(config, output_dir_raw, figure_dir_raw)
     process_env = os.environ.copy()
@@ -57,10 +60,10 @@ def _run_pixi(job_id: str, config: dict) -> None:
 
     if config.get("compute_e2s_metrics"):
         print("==> Starting rainfall verification metrics...", flush=True)
-        e2s_script = Path(__file__).with_name("e2s.py")
-        e2s_process = pixi_run(["python", str(e2s_script)], env=process_env)
+        metrics_script = Path(__file__).with_name("extended_metrics.py")
+        metrics_process = pixi_run(["python", str(metrics_script)], env=process_env)
         try:
-            _stream_process(e2s_process)
+            _stream_process(metrics_process)
         except subprocess.CalledProcessError as exc:
             print(
                 f"WARNING: Rainfall verification metrics exited with code {exc.returncode}; "
@@ -76,7 +79,10 @@ def _run_blend(job_id: str, config: dict) -> None:
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "blend-config.json"
-    config = {**config, "cache_dir": str(cache_dir() / "blend-intermediates")}
+    config = {
+        **with_local_blend_copies(config),
+        "cache_dir": str(cache_dir() / "blend-intermediates"),
+    }
     config_path.write_text(json.dumps(config))
     entrypoint = Path(__file__).parents[2] / "envs" / "blend_entrypoint.py"
     process_env = os.environ.copy()
@@ -101,32 +107,40 @@ def _run_blend(job_id: str, config: dict) -> None:
 def _group_forecast_models_by_env(config: dict) -> dict[str, list[str]]:
     """Group a job's blend members by execution environment, so each
     incompatible AIFS family is rolled out in its own subprocess (see
-    FORECAST_ENVIRONMENTS). Members run their linked registry model."""
-    from ai_almanac.settings import (
-        forecast_model_by_id,
-        get_packaged_forecast_models,
-        member_forecast_model_id,
-    )
+    FORECAST_ENVIRONMENTS). Members run the registry model their plan names."""
+    from ai_almanac.server.services.forecast_pipeline import SeasonPlan
 
-    registry = get_packaged_forecast_models()
     groups: dict[str, list[str]] = {}
-    for member in config.get("forecast_model_ids") or []:
-        entry = forecast_model_by_id(registry, member_forecast_model_id(config, member)) or {}
-        groups.setdefault(entry.get("env", "base"), []).append(member)
+    for run in SeasonPlan.parse(config.get("season_plan")).runs:
+        groups.setdefault(run.model.env, []).append(run.member)
     return groups
 
 
 def _run_forecast(job_id: str, config: dict) -> None:
+    from ai_almanac.server.services import forecast_pipeline
+
     storage = get_storage()
     if not storage.is_local:
         raise RuntimeError("Local forecast execution requires local storage")
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "forecast-config.json"
+    if forecast_pipeline.scores_against_blend(config):
+        config = {
+            **config,
+            "blend_config_snapshot": with_local_blend_copies(config["blend_config_snapshot"]),
+        }
     config_path.write_text(json.dumps(config))
     staging_dir = output_dir.parent / "season-staging"
     entrypoint = Path(__file__).parents[2] / "envs" / "forecast_entrypoint.py"
     process_env = os.environ.copy()
+    process_env["PYTHONPATH"] = os.pathsep.join(
+        [*_forecast_package_roots(), *filter(None, [process_env.get("PYTHONPATH")])]
+    )
+    # Let the caching allocator return freed blocks instead of fragmenting;
+    # on unified-memory hosts the chat model wakes into what is left over.
+    # Matches the Modal inference images (modal/forecasts_app.py).
+    process_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     print(f"==> Forecast config: {config_path}", flush=True)
 
@@ -153,10 +167,57 @@ def _run_forecast(job_id: str, config: dict) -> None:
         )
         _stream_process(process)
 
-    # Scoring runs once, in the blending env — it only needs blending's stack,
-    # which conflicts with earth2studio's pins and so can't live in a forecast env.
+    if forecast_pipeline.scores_against_blend(config):
+        _score_in_blending_env(entrypoint, config_path, staging_dir, output_dir, process_env)
+    else:
+        print("==> No blend to score against; publishing each model's season", flush=True)
+        forecast_pipeline.publish_season_files(
+            [member for members in groups.values() for member in members], staging_dir, output_dir
+        )
+    _publish_season_maps(job_id, [m for members in groups.values() for m in members], output_dir)
+    # The rollout populated the shared trajectory store; record coverage so
+    # later runs score against it GPU-free. Bookkeeping only — never fail an
+    # otherwise-successful forecast over it.
+    try:
+        _mark_trajectory_coverage(config)
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: failed to record trajectory coverage: {exc}", flush=True)
+
+
+def _publish_season_maps(job_id: str, members: list[str], output_dir: Path) -> None:
+    """Build each published season's rainfall map store beside the job's outputs,
+    as the Modal containers do, so the server never builds a large one itself. The
+    map is derived from the published season, so failing to build it never fails
+    the job: the server builds (or declines) a store without a root on first read."""
+    from ai_almanac_tools.maps.store import publish_season_store
+
+    from ai_almanac.server.services import forecast_pipeline
+
+    write = partial(get_storage().write_derived, job_id)
+    for member in members:
+        season = output_dir / forecast_pipeline.season_output_name(member)
+        try:
+            publish_season_store(season, member, write)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: no map store for {member}: {exc}", flush=True)
+
+
+def _forecast_package_roots() -> list[str]:
+    """Where the forecast subprocess finds ai_almanac and ai_almanac_tools. The
+    forecast envs install neither, and in a checkout the two live in different
+    source trees, so both directories go on its path."""
+    roots = [Path(__file__).parents[3], Path(ai_almanac_tools.__file__).parents[1]]
+    return list(dict.fromkeys(str(root) for root in roots))
+
+
+def _score_in_blending_env(
+    entrypoint: Path, config_path: Path, staging_dir: Path, output_dir: Path, process_env: dict
+) -> None:
+    """Score the staged seasons against the trained blend and publish them. Runs
+    once, in the blending env: it only needs blending's stack, which conflicts
+    with earth2studio's pins and so can't live in a forecast env."""
     print("==> Scoring against trained blend...", flush=True)
-    score_env = os.environ.copy()
+    score_env = process_env.copy()
     score_env["ALMANAC_BLENDING_ROOT"] = str(blending_env_dir() / "onset-blending")
     process = blending_pixi_run(
         [
@@ -174,13 +235,6 @@ def _run_forecast(job_id: str, config: dict) -> None:
         env=score_env,
     )
     _stream_process(process)
-    # The rollout populated the shared trajectory store; record coverage so
-    # later runs score against it GPU-free. Bookkeeping only — never fail an
-    # otherwise-successful forecast over it.
-    try:
-        _mark_trajectory_coverage(config)
-    except Exception as exc:  # noqa: BLE001
-        print(f"WARNING: failed to record trajectory coverage: {exc}", flush=True)
 
 
 def _mark_trajectory_coverage(config: dict) -> None:
@@ -188,20 +242,20 @@ def _mark_trajectory_coverage(config: dict) -> None:
     `(model, init_source, season)` set, and mark the set complete.
 
     Runs in the server environment (sync DB) after the rollout subprocess, so
-    the forecast pixi env / Modal container never needs database access. The
-    init dates are recomputed from the same deterministic inputs the season
-    loop used. Modal-runner jobs do not reach this path yet — their coverage
-    marking is a follow-up in the completion reconciler.
+    the forecast pixi env never needs database access. The dates are the job's
+    season plan, the same ones the rollout covered. Modal-runner jobs are marked
+    by the completion reconciler (trajectory_sets.mark_coverage_from_config).
     """
     from datetime import UTC, datetime
 
-    from ai_almanac.server.services.forecast_pipeline import season_covered_dates
+    from ai_almanac.server.services.forecast_pipeline import SeasonPlan
     from ai_almanac.server.tables import forecast_runs
 
-    init_source = config.get("init_source", "gfs")
-    season = config.get("season") or str(datetime.now(UTC).year)
+    plan = SeasonPlan.parse(config.get("season_plan"))
+    init_source = plan.init_source
+    season = str(plan.season)
     now = datetime.now(UTC).isoformat()
-    covered_by_model = season_covered_dates(config)
+    covered_by_model = plan.covered_dates()
 
     with sync_engine().begin() as conn:
         for name, dates in covered_by_model.items():

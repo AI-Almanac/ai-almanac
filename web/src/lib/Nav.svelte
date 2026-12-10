@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { login } from '$lib/auth';
-	import FeedbackWidget from '$lib/feedback/FeedbackWidget.svelte';
-	import { activeTour } from '$lib/tour.svelte';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { login } from '#lib/auth.js';
+	import FeedbackWidget from '#lib/feedback/FeedbackWidget.svelte';
+	import { activeTour } from '#lib/tour.svelte.js';
 
 	let logoFailed = $state(false);
 	let navHeight = $state(0);
+	// Inside a workspace the screen belongs to the stage, so the nav takes one row.
+	const compact = $derived(page.url.pathname.startsWith('/workspace/'));
 
 	// The nav wraps at narrow widths, so pages that fill the screen below it
 	// read its real height instead of guessing.
@@ -15,7 +17,7 @@
 	});
 </script>
 
-<nav class="site-nav" bind:offsetHeight={navHeight}>
+<nav class="site-nav" class:compact bind:offsetHeight={navHeight}>
 	<div class="nav-inner">
 		<div class="logo-row">
 			<a href="/" class="brand">
@@ -42,33 +44,34 @@
 		</div>
 		<div class="nav-row">
 			<div class="links" aria-label="Primary navigation" data-tour="nav-links">
-				<a href="/" class:active={$page.url.pathname === '/'}>Home</a>
-				<a href="/almanac" class:active={$page.url.pathname.startsWith('/almanac')}>Almanac</a>
-				<a href="/benchmarks" class:active={$page.url.pathname === '/benchmarks'}>Benchmarks</a>
-				<a href="/blends" class:active={$page.url.pathname === '/blends'}>Blends</a>
+				<a href="/" class:active={page.url.pathname === '/'}>Home</a>
+				<a href="/guide" class:active={page.url.pathname.startsWith('/guide')}>User guide</a>
+				<a href="/benchmarks" class:active={page.url.pathname === '/benchmarks'}>Benchmarks</a>
+				<a href="/blends" class:active={page.url.pathname === '/blends'}>Blends</a>
+				{#if account.canUseWorkspaces}
+					<a href="/workspaces" class:active={page.url.pathname.startsWith('/workspace')}>
+						Workspaces
+					</a>
+				{/if}
 				{#if account.canUseForecasting}
-					<a href="/forecasts" class:active={$page.url.pathname === '/forecasts'}>Forecasts</a>
+					<a href="/forecasts" class:active={page.url.pathname === '/forecasts'}>Forecasts</a>
 				{/if}
 				{#if account.canUseForecasting && account.isAdmin}
-					<a href="/forecast-data" class:active={$page.url.pathname.startsWith('/forecast-data')}>
+					<a href="/forecast-data" class:active={page.url.pathname.startsWith('/forecast-data')}>
 						Forecast data
 					</a>
 				{/if}
 				{#if account.canManageData}
-					<a
-						href="/data-sources"
-						class:active={$page.url.pathname.startsWith('/data-sources') ||
-							$page.url.pathname.startsWith('/regions')}
-					>
+					<a href="/data-sources" class:active={page.url.pathname.startsWith('/data-sources')}>
 						Data
 					</a>
 				{/if}
 				{#if account.isAdmin}
-					<a href="/settings" class:active={$page.url.pathname.startsWith('/settings')}>
+					<a href="/settings" class:active={page.url.pathname.startsWith('/settings')}>
 						Settings
 					</a>
 				{/if}
-				<a href="/user" class:active={$page.url.pathname.startsWith('/user')}>Account</a>
+				<a href="/user" class:active={page.url.pathname.startsWith('/user')}>Account</a>
 			</div>
 			<div class="nav-right">
 				{#if activeTour.restart}
@@ -78,8 +81,10 @@
 						data-tour="help"
 						title="Show a tour of this page"
 						aria-label="Show a tour of this page"
-						onclick={() => activeTour.restart?.()}>?</button
+						onclick={() => activeTour.restart?.()}
 					>
+						?
+					</button>
 				{/if}
 				<FeedbackWidget />
 				{#if account.isAnonymous}
@@ -264,6 +269,7 @@
 	.links a {
 		color: var(--color-text-muted);
 		text-decoration: none;
+		white-space: nowrap;
 		font-size: 0.92rem;
 		font-weight: 650;
 		padding: 0.45rem 0.7rem;
@@ -274,6 +280,54 @@
 	.links a.active {
 		color: var(--color-text);
 		background: var(--color-surface-muted);
+	}
+
+	/* One row: both logos, smaller, then the links, with the actions at the end. */
+	.compact .nav-inner {
+		flex-flow: row wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-3);
+		width: min(100% - 2rem, 120rem);
+		padding: var(--space-1) 0;
+	}
+
+	.compact .logo-row {
+		flex: none;
+		gap: var(--space-3);
+	}
+
+	.compact .brand-logo {
+		height: 1.5rem;
+	}
+
+	.compact .uchicago-logo {
+		height: 1.75rem;
+	}
+
+	.compact .nav-row {
+		display: flex;
+		flex: 1 1 20rem;
+		justify-content: space-between;
+		min-width: 0;
+	}
+
+	/* Too many links for the row go onto a second line whole; none is squeezed or cut. */
+	.compact .links {
+		flex: 1 1 auto;
+		flex-wrap: wrap;
+		gap: 0.125rem;
+		overflow-x: visible;
+	}
+
+	.compact .nav-right {
+		flex: none;
+	}
+
+	.compact .links a {
+		flex: none;
+		padding: var(--space-1) 0.45rem;
+		font-size: var(--text-size-label);
+		white-space: nowrap;
 	}
 
 	@media (max-width: 680px) {

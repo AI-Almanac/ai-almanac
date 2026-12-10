@@ -1,7 +1,17 @@
 <script lang="ts">
 	import {
+		badgeLabel,
+		badgeTone,
+		isActiveStatus,
+		runTime,
+		sidebarStatus
+	} from '#lib/run-status.js';
+	import { downloadJobArtifact } from '#lib/api/jobs.js';
+	import { failureMessage } from '#lib/api/core.js';
+	import {
+		getCapabilities,
 		listForecasts,
-		createForecast,
+		listForecastSchedules,
 		refreshForecast as refreshForecastRun,
 		listBlends,
 		getForecastModels,
@@ -9,38 +19,42 @@
 		getJobArtifacts,
 		cancelJob,
 		deleteJob,
-		fetchResultBlob,
 		type Blend,
 		type Forecast,
-		type ForecastCreate,
 		type ForecastModel,
+		type ForecastScheduleOut,
 		type InitSource,
 		type JobArtifact,
 		type JobStatus
-	} from '$lib/api';
-	import { pollWhileActive } from '$lib/poll';
-	import ExampleActions from '$lib/components/ExampleActions.svelte';
-	import RunSidebar, { type RunSection, type RunStatus } from '$lib/components/RunSidebar.svelte';
-	import BlendForecastMap from '$lib/components/BlendForecastMap.svelte';
+	} from '#lib/api/index.js';
+	import { pollWhileActive } from '#lib/poll.js';
+	import ExampleActions from '#lib/components/ExampleActions.svelte';
+	import RunSidebar, { type RunSection } from '#lib/components/RunSidebar.svelte';
+	import ForecastMap from '#lib/components/ForecastMap.svelte';
 	import { goto } from '$app/navigation';
-	import { account } from '$lib/account.svelte';
-	import { installTour } from '$lib/tour.svelte';
-	import { takeSetupRequest } from '$lib/setup-request';
+	import { account } from '#lib/account.svelte.js';
+	import { installTour } from '#lib/tour.svelte.js';
+	import { takeSetupRequest } from '#lib/setup-request.js';
+	import ForecastForm from '#lib/components/forecast-setup/ForecastForm.svelte';
+	import EnableAutoUpdates from '#lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import { provideScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 	import { forecastResultsSteps, forecastSetupSteps } from './tours';
 
 	$effect(() => {
 		if (account.loaded && !account.canUseForecasting) goto('/');
 	});
 
-	const ACTIVE_STATUSES = ['queued', 'starting', 'running', 'canceling'];
-
 	let forecasts = $state<Forecast[]>([]);
+	let schedules = $state<ForecastScheduleOut[]>([]);
+	let forecastSchedulingEnabled = $state(false);
 	let blends = $state<Blend[]>([]);
 	let forecastModels = $state<ForecastModel[]>([]);
 	let initSources = $state<InitSource[]>([]);
 	let selectedId = $state<string | null>(null);
 	let creating = $state(false);
 	let loaded = $state(false);
+	let scheduleNotice = $state<string | null>(null);
 
 	// A forecast's logical identity: same blend + models + init source is "the
 	// same forecast," just re-run. An "update" reuses this spec, so weekly
@@ -57,7 +71,7 @@
 	// canceled update never hides the last good forecast), else the most recent
 	// run (surface the error). Older runs stay in `forecasts`, just not listed.
 	function representativeRun(runs: Forecast[]): Forecast {
-		const active = runs.filter((r) => ACTIVE_STATUSES.includes(r.status));
+		const active = runs.filter((r) => isActiveStatus(r.status));
 		if (active.length) return newestRun(active);
 		const complete = runs.filter((r) => r.status === 'complete');
 		if (complete.length) return newestRun(complete);
@@ -106,70 +120,45 @@
 		return newestFirst.find((f) => !isExample(f)) ?? newestFirst.find(isExample);
 	}
 
+	// A forecast run without a blend has no blend id.
 	function blendName(blendId: string): string {
+		if (!blendId) return 'Unblended model forecast';
 		return blends.find((b) => b.id === blendId)?.name || blendId;
 	}
 
-	// --- Form state ---
-	let blendId = $state('');
-	let forecastModelIds = $state<string[]>([]);
-	let initTime = $state('');
-	let initSource = $state('gfs');
-	// bind:value on <input type="number"> yields a number (or undefined when
-	// empty/invalid), not a string — unlike initTime's plain text input.
-	let maxIssueDates = $state<number | undefined>(undefined);
-	let submitting = $state(false);
-	let submitError = $state<string | null>(null);
 	let updating = $state(false);
 
 	const completedBlends = $derived(blends.filter((b) => b.status === 'complete'));
-	const selectedBlend = $derived(blends.find((b) => b.id === blendId) ?? null);
-
-	// A blend member can be requested when its data is linked to a live
-	// forecast model. The blend's model NAME is what gets submitted (it keys the
-	// blend formula server-side); the registry entry is its display/run model.
-	const availableModels = $derived.by(() => {
-		if (!selectedBlend) return [];
-		const linked = selectedBlend.forecast_models ?? {};
-		return selectedBlend.model_names.flatMap((name) => {
-			const model = forecastModels.find((m) => m.id === linked[name]);
-			return model ? [{ name, model }] : [];
-		});
-	});
-
-	// Live scoring applies the blend's whole formula, so the server rejects a
-	// forecast unless every member is linked.
-	const unlinkedModels = $derived(
-		selectedBlend
-			? selectedBlend.model_names.filter((name) => !(name in (selectedBlend.forecast_models ?? {})))
-			: []
-	);
-
-	// Drop any selected model that's no longer available for the chosen blend.
-	$effect(() => {
-		const names = new Set(availableModels.map((m) => m.name));
-		if (forecastModelIds.some((id) => !names.has(id))) {
-			forecastModelIds = forecastModelIds.filter((id) => names.has(id));
-		}
-	});
-
-	const formValid = $derived(
-		blendId !== '' && forecastModelIds.length > 0 && unlinkedModels.length === 0
-	);
 
 	async function load() {
-		const [f, b, m, s] = await Promise.allSettled([
+		const [f, b, m, s, c] = await Promise.allSettled([
 			listForecasts(),
 			listBlends(),
 			getForecastModels(),
-			getInitSources()
+			getInitSources(),
+			getCapabilities()
 		]);
 		if (f.status === 'fulfilled') forecasts = f.value;
 		if (!selectedId && !creating) selectedId = defaultForecast(latestForecasts)?.id ?? null;
 		if (b.status === 'fulfilled') blends = b.value;
 		if (m.status === 'fulfilled') forecastModels = m.value;
 		if (s.status === 'fulfilled') initSources = s.value;
+		if (c.status === 'fulfilled') {
+			forecastSchedulingEnabled = Boolean(c.value.forecast_scheduling);
+		}
+		if (forecastSchedulingEnabled) {
+			await refreshSchedules();
+		}
 		loaded = true;
+	}
+
+	async function refreshSchedules() {
+		if (!forecastSchedulingEnabled) return;
+		try {
+			schedules = await listForecastSchedules();
+		} catch {
+			// Leave existing schedules in place on transient error.
+		}
 	}
 
 	$effect(() => {
@@ -177,6 +166,8 @@
 	});
 
 	let actionError = $state<string | null>(null);
+	// The forecast an update found already current; its notice shows while it stays selected.
+	let upToDateId = $state<string | null>(null);
 
 	async function cancelForecast(id: string) {
 		actionError = null;
@@ -184,7 +175,7 @@
 			const updated = await cancelJob(id);
 			patchStatus(id, updated.status as JobStatus);
 		} catch (err) {
-			actionError = err instanceof Error ? err.message : 'Cancel failed';
+			actionError = failureMessage(err);
 		}
 	}
 
@@ -201,16 +192,8 @@
 			forecasts = forecasts.filter((f) => f.id !== id);
 			if (selectedId === id) selectedId = null;
 		} catch (err) {
-			actionError = err instanceof Error ? err.message : 'Delete failed';
+			actionError = failureMessage(err);
 		}
-	}
-
-	function sidebarStatus(status: string): RunStatus {
-		if (status === 'complete') return 'complete';
-		if (status === 'failed') return 'failed';
-		if (status === 'canceled') return 'canceled';
-		if (ACTIVE_STATUSES.includes(status)) return 'running';
-		return 'mixed';
 	}
 
 	function isExample(f: (typeof forecasts)[number]): boolean {
@@ -223,10 +206,10 @@
 		return {
 			id: f.id,
 			title: blendName(f.blend_id),
-			meta: `${f.forecast_model_ids.length} model${f.forecast_model_ids.length === 1 ? '' : 's'} · ${formatDate(f.created_at)}`,
+			meta: `${f.forecast_model_ids.length} model${f.forecast_model_ids.length === 1 ? '' : 's'} · ${runTime(f.created_at)}`,
 			count: f.forecast_model_ids.length,
 			status: sidebarStatus(f.status),
-			canDelete: !ACTIVE_STATUSES.includes(f.status),
+			canDelete: !isActiveStatus(f.status),
 			// Deleting a non-owned example only hides it from this account.
 			deleteTitle: isExample(f) ? 'Remove example' : undefined
 		};
@@ -259,7 +242,9 @@
 	// the timer down on unmount.
 	$effect(() =>
 		pollWhileActive(
-			() => forecasts.some((f) => ACTIVE_STATUSES.includes(f.status)),
+			() =>
+				forecasts.some((f) => isActiveStatus(f.status)) ||
+				schedules.some((s) => Boolean(s.active_job_id)),
 			syncForecastStatuses
 		)
 	);
@@ -272,10 +257,16 @@
 			return; // transient — next tick retries
 		}
 		const byId = new Map(fresh.map((f) => [f.id, f]));
-		forecasts = forecasts.map((f) => {
-			const updated = byId.get(f.id);
-			return updated && updated.status !== f.status ? updated : f;
-		});
+		const existingIds = new Set(forecasts.map((f) => f.id));
+		const added = fresh.filter((f) => !existingIds.has(f.id));
+		forecasts = [
+			...added,
+			...forecasts.map((f) => {
+				const updated = byId.get(f.id);
+				return updated && updated.status !== f.status ? updated : f;
+			})
+		];
+		if (forecastSchedulingEnabled) void refreshSchedules();
 	}
 
 	function patchStatus(id: string, status: JobStatus) {
@@ -295,108 +286,64 @@
 	function startNew() {
 		creating = true;
 		selectedId = null;
-		submitError = null;
-		blendId = '';
-		forecastModelIds = [];
-		initTime = '';
-		initSource = 'gfs';
-		maxIssueDates = undefined;
-	}
-
-	function friendlyError(err: unknown): string {
-		return err instanceof Error ? err.message : 'Submission failed';
 	}
 
 	function selectForecast(id: string) {
 		selectedId = id;
 		creating = false;
+		upToDateId = null;
 	}
 
-	function toggleModel(id: string) {
-		forecastModelIds = forecastModelIds.includes(id)
-			? forecastModelIds.filter((m) => m !== id)
-			: [...forecastModelIds, id];
+	function forecastStarted(forecast: Forecast) {
+		forecasts = [forecast, ...forecasts];
+		creating = false;
+		selectedId = forecast.id;
 	}
 
-	async function submit() {
-		if (!formValid || submitting) return;
-		submitting = true;
-		submitError = null;
-		try {
-			const params: ForecastCreate['params'] = {
-				...(initTime.trim() ? { init_time: initTime.trim() } : {}),
-				...(initSource.trim() ? { init_source: initSource.trim() } : {}),
-				...(maxIssueDates != null && !Number.isNaN(maxIssueDates)
-					? { max_issue_dates: maxIssueDates }
-					: {})
-			};
-			const body: ForecastCreate = {
-				blend_id: blendId,
-				forecast_model_ids: forecastModelIds,
-				...(Object.keys(params).length ? { params } : {})
-			};
-			const forecast = await createForecast(body);
-			forecasts = [forecast, ...forecasts];
-			creating = false;
-			selectedId = forecast.id;
-		} catch (err) {
-			submitError = friendlyError(err);
-		} finally {
-			submitting = false;
-		}
+	async function scheduleCreated(schedule: ForecastScheduleOut) {
+		schedules = [schedule, ...schedules.filter((s) => s.id !== schedule.id)];
+		creating = false;
+		scheduleNotice = `Automatic updates scheduled for "${schedule.name}".`;
 	}
+
+	async function handleSchedulesChanged() {
+		await Promise.all([refreshSchedules(), syncForecastStatuses()]);
+	}
+
+	provideScheduling({
+		get enabled() {
+			return forecastSchedulingEnabled;
+		},
+		get schedules() {
+			return schedules;
+		},
+		workspaceId: null,
+		refresh: handleSchedulesChanged
+	});
 
 	// Re-run an existing forecast with its ORIGINAL spec (server-side replay of
 	// init source/window/time). The season loop serves cached issue dates and
 	// rolls out only the ones that have elapsed since — cheap relative to a cold
 	// season (D5). Reusing the original params keeps it on the same trajectory
 	// set so the cache actually hits.
-	async function updateForecast() {
+	async function updateForecast(force = false) {
 		if (!selected || updating) return;
 		updating = true;
 		actionError = null;
+		upToDateId = null;
 		try {
-			const forecast = await refreshForecastRun(selected.id);
-			forecasts = [forecast, ...forecasts];
+			const { forecast, up_to_date } = await refreshForecastRun(selected.id, { force });
+			if (up_to_date) {
+				upToDateId = forecast.id;
+			} else {
+				forecasts = [forecast, ...forecasts];
+			}
 			selectedId = forecast.id;
 		} catch (err) {
-			actionError = friendlyError(err);
+			actionError = failureMessage(err);
 		} finally {
 			updating = false;
 		}
-	}
-
-	async function downloadArtifact(artifact: JobArtifact) {
-		const objectUrl = await fetchResultBlob(artifact.url);
-		const a = document.createElement('a');
-		a.href = objectUrl;
-		a.download = artifact.filename;
-		a.click();
-	}
-
-	function statusLabel(status: string): string {
-		if (status === 'canceling') return 'Canceling';
-		if (ACTIVE_STATUSES.includes(status)) return 'Running';
-		return status.charAt(0).toUpperCase() + status.slice(1);
-	}
-
-	function statusClass(status: string): string {
-		if (status === 'complete') return 'complete';
-		if (status === 'failed') return 'failed';
-		if (ACTIVE_STATUSES.includes(status)) return 'running';
-		return '';
-	}
-
-	function formatDate(value?: string | null): string {
-		if (!value) return '—';
-		const d = new Date(value);
-		if (Number.isNaN(d.getTime())) return value;
-		return new Intl.DateTimeFormat(undefined, {
-			month: 'short',
-			day: 'numeric',
-			hour: 'numeric',
-			minute: '2-digit'
-		}).format(d);
 	}
 
 	// --- Result view: downloadable artifacts ---
@@ -457,94 +404,14 @@
 		{#if creating}
 			<section class="card form">
 				<h1>Run a live forecast</h1>
-				<p class="muted">
-					Run a completed blend's models forward against the latest conditions and score them
-					against the blend's trained weights.
-				</p>
-
-				<label class="field" data-tour="forecast-blend">
-					<span>Blend</span>
-					<select bind:value={blendId}>
-						<option value="" disabled>Select a completed blend…</option>
-						{#each completedBlends as blend (blend.id)}
-							<option value={blend.id}>{blend.name || 'Untitled blend'}</option>
-						{/each}
-					</select>
-					{#if blendId === '' && completedBlends.length === 0}
-						<p class="muted">No completed blends yet. Train one under Blends first.</p>
-					{/if}
-				</label>
-
-				<label class="field" data-tour="forecast-init">
-					<span>Initialization data source</span>
-					<select bind:value={initSource}>
-						{#each initSources as source (source.id)}
-							<option value={source.id}>{source.display_name}</option>
-						{/each}
-					</select>
-					<p class="muted">The conditions each live rollout is initialized from.</p>
-				</label>
-
-				{#if selectedBlend}
-					<fieldset class="field" data-tour="forecast-models">
-						<legend>Forecast models</legend>
-						{#if unlinkedModels.length > 0}
-							<p class="muted">
-								Every model in a blend needs a live forecast model before the blend can forecast.
-								Not linked yet: {unlinkedModels.join(', ')}. Choose one for each in its data source
-								settings.
-							</p>
-						{/if}
-						{#if availableModels.length > 0}
-							<div class="model-grid">
-								{#each availableModels as entry (entry.name)}
-									<label class="checkbox">
-										<input
-											type="checkbox"
-											checked={forecastModelIds.includes(entry.name)}
-											onchange={() => toggleModel(entry.name)}
-										/>
-										<span>{entry.model.display_name}</span>
-									</label>
-								{/each}
-							</div>
-						{/if}
-					</fieldset>
-
-					<details class="advanced">
-						<summary>Advanced</summary>
-						<label class="field">
-							<span>Init time (UTC)</span>
-							<input type="text" bind:value={initTime} placeholder="defaults to latest available" />
-						</label>
-						<label class="field">
-							<span>Max season issue dates</span>
-							<input
-								type="number"
-								min="1"
-								bind:value={maxIssueDates}
-								placeholder="defaults to the whole season-to-date"
-							/>
-						</label>
-					</details>
-				{/if}
-
-				{#if submitError}
-					<p class="error">{submitError}</p>
-				{/if}
-
-				<div class="form-actions">
-					<button type="button" class="ghost" onclick={() => (creating = false)}>Cancel</button>
-					<button
-						type="button"
-						class="primary"
-						data-tour="forecast-run"
-						disabled={!formValid || submitting}
-						onclick={submit}
-					>
-						{submitting ? 'Submitting…' : 'Run forecast'}
-					</button>
-				</div>
+				<ForecastForm
+					blends={completedBlends}
+					{forecastModels}
+					{initSources}
+					onSubmitted={forecastStarted}
+					onScheduleCreated={scheduleCreated}
+					onCancel={() => (creating = false)}
+				/>
 			</section>
 		{:else if selected}
 			<section class="card detail">
@@ -559,10 +426,10 @@
 								<span>{selected.forecast_model_ids.join(', ')}</span>
 								<span class="dot" aria-hidden="true">·</span>
 							{/if}
-							<span>Submitted {formatDate(selected.created_at)}</span>
+							<span>Submitted {runTime(selected.created_at)}</span>
 							{#if selected.completed_at}
 								<span class="dot" aria-hidden="true">·</span>
-								<span>Completed {formatDate(selected.completed_at)}</span>
+								<span>Completed {runTime(selected.completed_at)}</span>
 							{/if}
 						</p>
 					</div>
@@ -573,10 +440,10 @@
 							isExample={selected.visibility === 'example'}
 							onChanged={load}
 						/>
-						<span class="status-badge {statusClass(selected.status)}"
-							>{statusLabel(selected.status)}</span
-						>
-						{#if ACTIVE_STATUSES.includes(selected.status)}
+						<span class="status-badge {badgeTone(selected.status)}">
+							{badgeLabel(selected.status)}
+						</span>
+						{#if isActiveStatus(selected.status)}
 							<button
 								type="button"
 								class="ghost"
@@ -587,11 +454,29 @@
 							</button>
 						{/if}
 						{#if selected.status === 'complete'}
-							<button type="button" class="primary" disabled={updating} onclick={updateForecast}>
-								{updating ? 'Updating…' : 'Update forecast'}
+							{#if forecastSchedulingEnabled}
+								{#key selected.id}
+									<EnableAutoUpdates
+										sourceForecastId={selected.id}
+										name={blendName(selected.blend_id)}
+									/>
+								{/key}
+							{/if}
+							<button
+								type="button"
+								class="primary"
+								disabled={updating}
+								onclick={() => updateForecast()}
+							>
+								{updating ? 'Checking…' : 'Update forecast'}
 							</button>
 						{:else if selected.status === 'failed' || selected.status === 'canceled'}
-							<button type="button" class="primary" disabled={updating} onclick={updateForecast}>
+							<button
+								type="button"
+								class="primary"
+								disabled={updating}
+								onclick={() => updateForecast()}
+							>
 								{updating ? 'Retrying…' : 'Retry'}
 							</button>
 						{/if}
@@ -602,6 +487,26 @@
 					<p class="error">{actionError}</p>
 				{/if}
 
+				{#if scheduleNotice}
+					<p class="schedule-notice" role="status">{scheduleNotice}</p>
+				{/if}
+
+				{#if upToDateId === selected.id}
+					<div class="up-to-date">
+						<p class="notice muted">
+							Already up to date — no new forecast data is available since this forecast ran.
+						</p>
+						<button
+							type="button"
+							class="ghost"
+							disabled={updating}
+							onclick={() => updateForecast(true)}
+						>
+							Run anyway
+						</button>
+					</div>
+				{/if}
+
 				{#if newerRunFailed}
 					<p class="notice muted">
 						The most recent update didn’t finish — showing the last successful forecast. Update
@@ -609,7 +514,7 @@
 					</p>
 				{/if}
 
-				{#if ACTIVE_STATUSES.includes(selected.status)}
+				{#if isActiveStatus(selected.status)}
 					<div class="running-state">
 						<div class="spinner"></div>
 						<div>
@@ -631,7 +536,11 @@
 							     mount, so without a fresh instance a switch leaves stale
 							     data on screen. -->
 							{#key selected.id}
-								<BlendForecastMap jobId={selected.id} regionId={selected.region_id ?? null} />
+								<ForecastMap
+									jobId={selected.id}
+									blended={selected.blended}
+									regionId={selected.region_id ?? null}
+								/>
 							{/key}
 						</div>
 					</div>
@@ -647,7 +556,7 @@
 										<button
 											type="button"
 											class="artifact"
-											onclick={() => downloadArtifact(artifact)}
+											onclick={() => downloadJobArtifact(artifact)}
 										>
 											<span class="artifact-name">{artifact.filename}</span>
 											<span class="muted">{(artifact.size_bytes / 1024).toFixed(0)} KB</span>
@@ -666,6 +575,23 @@
 					Pick a forecast from the list, or run a new one against a completed blend.
 				</p>
 			</div>
+		{/if}
+
+		{#if !creating && forecastSchedulingEnabled}
+			<section class="card schedules-card" aria-label="Scheduled forecasts">
+				<header class="schedules-header">
+					<div>
+						<p class="eyebrow">Automation</p>
+						<h2>Scheduled forecasts</h2>
+					</div>
+					<button type="button" class="ghost" onclick={handleSchedulesChanged}>Refresh</button>
+				</header>
+				{#each schedules as schedule (schedule.id)}
+					<ScheduleCard {schedule} onOpenJob={selectForecast} />
+				{:else}
+					<p class="muted">No scheduled forecasts yet.</p>
+				{/each}
+			</section>
 		{/if}
 	</div>
 </div>
@@ -729,69 +655,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-	}
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-	}
-
-	.field > span,
-	.field legend {
-		font-size: 0.8rem;
-		font-weight: 700;
-		color: var(--color-text);
-	}
-
-	.field input,
-	.field select {
-		padding: 0.55rem 0.65rem;
-		border: 1px solid var(--color-border);
-		border-radius: 0.4rem;
-		background: var(--color-bg);
-		color: var(--color-text);
-		font: inherit;
-	}
-
-	fieldset.field {
-		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.45rem;
-		padding: 0.75rem;
-	}
-
-	.model-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-		gap: 0.4rem;
-	}
-
-	.checkbox {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		font-size: 0.9rem;
-		color: var(--color-text);
-	}
-
-	.advanced summary {
-		cursor: pointer;
-		font-weight: 700;
-		font-size: 0.85rem;
-		color: var(--color-text);
-	}
-
-	.advanced[open] {
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		margin-top: 0.5rem;
-	}
-
-	.form-actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: 0.6rem;
 	}
 
 	button.primary,
@@ -908,10 +771,12 @@
 		gap: 0.6rem;
 	}
 
+	/* Never taller than the screen below the nav, so the map's timeline stays in view. */
 	.map-host {
 		position: relative;
 		width: 100%;
 		aspect-ratio: 16 / 9;
+		max-height: calc(100svh - var(--nav-height, 0rem) - 1rem);
 		border: 1px solid rgba(36, 33, 29, 0.22);
 		border-radius: 0.5rem;
 		overflow: hidden;
@@ -962,6 +827,17 @@
 		font-size: 0.85rem;
 	}
 
+	.up-to-date {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.up-to-date .notice {
+		margin: 0;
+	}
+
 	.error-block {
 		white-space: pre-wrap;
 		word-break: break-word;
@@ -981,6 +857,38 @@
 		font-weight: 600;
 		color: var(--color-text-muted);
 		margin: 0 0 0.5rem;
+	}
+
+	.schedules-card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		margin-top: var(--space-5);
+	}
+
+	.schedules-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+	}
+
+	.schedules-header h2 {
+		margin: 0;
+		font-family: var(--font-display);
+		font-size: var(--text-size-title);
+		color: var(--color-text);
+	}
+
+	.schedule-notice {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border-radius: 0.4rem;
+		border: 1px solid var(--color-accent-border);
+		background: var(--color-accent-light);
+		color: var(--color-accent);
+		font-size: var(--text-size-body);
 	}
 
 	@media (max-width: 1050px) {

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +25,7 @@ function setAccount(canAdmin: boolean) {
 			can_browse_fs: false,
 			can_manage_data: false,
 			can_use_forecasting: true,
+			can_use_workspaces: true,
 			can_run_code: false
 		}
 	};

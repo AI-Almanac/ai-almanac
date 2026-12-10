@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { autoUpdate, computePosition, flip, offset, shift } from 'svelte-floating-ui/dom';
-	import type { CellMaePoint } from '$lib/api';
+	import type { CellMaePoint } from '#lib/api/index.js';
 
 	type Props = {
 		model: string;

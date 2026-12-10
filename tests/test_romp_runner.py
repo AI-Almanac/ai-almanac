@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from ai_almanac.server.services import job_workload
-from ai_almanac.server.services.romp import render_romp_config, romp_safe_model_name
+from ai_almanac.server.services.romp import (
+    model_file_names,
+    model_file_pattern,
+    render_romp_config,
+    romp_safe_model_name,
+)
 
 
 def _job_config() -> dict:
@@ -212,6 +217,24 @@ def test_render_romp_config_names_the_model_files_dims_for_romp() -> None:
     )
 
 
+def test_render_romp_config_defaults_to_legacy_onset_rule() -> None:
+    namespace: dict = {}
+    exec(render_romp_config(_job_config(), Path("/o"), Path("/f")), {}, namespace)
+
+    assert namespace["onset_rule"] == "legacy"
+    assert namespace["onset_rule_params"] is None
+
+
+def test_render_romp_config_passes_the_chosen_onset_rule() -> None:
+    config = _job_config()
+    config["romp_params"] |= {"onset_rule": "two_stage", "onset_rule_params": {"stage1_mm": 15}}
+    namespace: dict = {}
+    exec(render_romp_config(config, Path("/o"), Path("/f")), {}, namespace)
+
+    assert namespace["onset_rule"] == "two_stage"
+    assert namespace["onset_rule_params"] == {"stage1_mm": 15}
+
+
 def test_render_romp_config_rejects_dim_names_that_are_not_plain_names() -> None:
     from pydantic import ValidationError
 
@@ -223,3 +246,45 @@ def test_render_romp_config_rejects_dim_names_that_are_not_plain_names() -> None
 
     with pytest.raises(ValidationError):
         render_romp_config(config, Path("/tmp/out"), Path("/tmp/fig"))
+
+
+@pytest.mark.parametrize(
+    ("config", "pattern"),
+    [
+        ({}, "{}.nc"),
+        ({"model_config": {"file_pattern": "m_{}.nc"}}, "m_{}.nc"),
+        (
+            {
+                "romp_params": {"file_pattern": "run_{}.nc"},
+                "model_config": {"file_pattern": "m_{}.nc"},
+            },
+            "run_{}.nc",
+        ),
+    ],
+    ids=["default", "registered", "run-setting-first"],
+)
+def test_model_files_are_opened_by_the_runs_pattern_then_the_registered_one(
+    config: dict, pattern: str
+) -> None:
+    assert model_file_pattern(config) == pattern
+
+
+@pytest.mark.parametrize(
+    ("config", "names"),
+    [
+        (
+            {"romp_params": {"start_date": "2005-05-01", "end_date": "2006-07-31"}},
+            {"2005.nc", "2006.nc"},
+        ),
+        (
+            {"model_config": {"start_date": "2005-05-01", "end_date": "2005-07-31"}},
+            {"2005.nc"},
+        ),
+        ({}, None),
+    ],
+    ids=["run-dates", "registered-dates", "no-dates"],
+)
+def test_a_run_scores_one_model_file_per_year_of_its_dates(
+    config: dict, names: set[str] | None
+) -> None:
+    assert model_file_names(config) == names

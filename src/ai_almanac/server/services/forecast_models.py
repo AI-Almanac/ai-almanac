@@ -21,7 +21,14 @@ from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_mode
 
 logger = logging.getLogger(__name__)
 
-_INTERNAL_FIELDS = ("earth2studio_class", "gpu", "env", "ensemble", "nensemble")
+_INTERNAL_FIELDS = (
+    "earth2studio_class",
+    "gpu",
+    "env",
+    "ensemble",
+    "nensemble",
+    "first_issue_dates",
+)
 
 LiveForecastStatus = Literal["ready", "grid_mismatch", "unavailable"]
 
@@ -145,6 +152,16 @@ async def load_forecast_model_registry() -> list[dict]:
         {k: v for k, v in model.items() if k not in _INTERNAL_FIELDS}
         for model in registry.get("models") or []
     ]
+
+
+def parse_init_source(value: str) -> str:
+    """The canonical id of a selectable init source. It names a directory in
+    the shared trajectory store, so anything outside INIT_SOURCES is refused
+    before it reaches a path or the readiness gate."""
+    source_id = value.strip().lower()
+    if source_id not in INIT_SOURCES:
+        raise ValueError(f"Unknown init source {value!r}; choose one of {sorted(INIT_SOURCES)}")
+    return source_id
 
 
 def load_init_sources() -> list[dict]:

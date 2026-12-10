@@ -1,10 +1,10 @@
 # Pixi spec for the ai-almanac live-forecast execution environment.
 #
-# Holds earth2studio, its PyTorch/CUDA stack, and the geo stack needed to
-# render Cloud-Optimized GeoTIFFs (rasterio/GDAL/PROJ). Separate from the
-# benchmark/blending environments since this is by far the heaviest of the
-# three — kept out of the default install so `pip install ai-almanac` and
-# `ai-almanac env prepare`'s other environments stay light.
+# Holds earth2studio and its PyTorch/CUDA stack, plus the netCDF/zarr stack the
+# season rollouts write and read. Separate from the benchmark/blending
+# environments since this is by far the heaviest of the three — kept out of the
+# default install so `pip install ai-almanac` and `ai-almanac env prepare`'s
+# other environments stay light.
 #
 # Multiple environments, one manifest: the AIFS model families pin mutually
 # incompatible `anemoi-models` versions (v1 needs 0.5.1, AIFS2 needs 0.9.x,
@@ -27,39 +27,80 @@ channels = ["conda-forge"]
 # needs a Linux GPU host (see the `self-host-local-gpu` deployment profile).
 platforms = ["linux-64", "linux-aarch64"]
 
-# Shared conda base — the PyTorch/CUDA + geo stack every environment needs. Only
+# onnxruntime-gpu (fuxi extra) ships its only aarch64 wheel as
+# manylinux_2_34; without this floor pixi assumes an older glibc and the
+# pypi solve finds no compatible wheel. Requires hosts with glibc >= 2.34
+# (Ubuntu 22.04+).
+[system-requirements]
+libc = { family = "glibc", version = "2.34" }
+# Without an explicit cuda requirement pixi hides the __cuda virtual
+# package from the solver and conda-forge resolves CPU-only pytorch.
+# Requires a CUDA 13 driver on forecast hosts; keeps the solved pytorch,
+# cuda-nvcc, and flash-attn build all on the same CUDA major.
+cuda = "13"
+
+# Shared conda base — the PyTorch/CUDA + netCDF stack every environment needs. Only
 # the earth2studio extras (with their conflicting anemoi pins) differ per group.
 [dependencies]
-python = "3.11.*"
+# 3.12+: the graphcast/gencast extras only pull in weathernext on 3.12 and up.
+python = "3.12.*"
 pip = "*"
 pytorch = "*"
-gdal = "*"
-proj = "*"
-rasterio = "*"
+# Prebuilt from conda-forge so the pypi solve never compiles the flash-attn
+# sdist (a 30+ minute CUDA build needing an in-env toolchain). Satisfies the
+# `flash-attn` requirement of every earth2studio AIFS extra — pixi maps the
+# conda package onto the pypi requirement — and is ABI-matched to conda-forge
+# pytorch, unlike upstream's release wheels (pypi-torch-only, no py311 aarch64).
+flash-attn = "*"
 netcdf4 = "<1.7.3"
 h5netcdf = "*"
-xarray = "*"
+# weathernext (the graphcast/gencast extras' backend) caps xarray<=2026.2.0;
+# an uncapped conda solve picks a newer xarray and makes the pypi solve
+# unsatisfiable.
+xarray = "<=2026.2.0"
 zarr = "*"
+# earth2studio's data extra pulls in arraylake on 3.12+, which caps
+# python-dateutil (<3 through arraylake 1.9); the conda solve otherwise takes
+# dateutil 4 and leaves the pypi solve unsatisfiable.
+python-dateutil = "<3"
 numpy = "*"
 pyyaml = "*"
+# forecast_entrypoint imports ai_almanac (paths/settings/forecast_pipeline)
+# via PYTHONPATH; these are that import chain's only non-stdlib deps.
+platformdirs = "*"
+pydantic-settings = "*"
 
-# Pinned to a main SHA rather than a release: 0.17.0 lacks the AIFS2/AIFS2ENS
-# time-forcing fix (earth2studio PR #1009); re-pin to 0.18.0 once it's tagged.
-# This SHA also brings the 0.17.0 GFS fetch hardening (async_workers/retries,
-# retries=3 by default).
+# earth2studio is pinned to one release across every environment here and in
+# modal/forecasts_app.py; bump them together.
 
 # base: everything whose deps coexist — the non-AIFS models plus AIFS v1
 # (anemoi-models 0.5.1, as proven in the 0.14.0 single-env build).
 [feature.base.pypi-dependencies]
-earth2studio = { git = "https://github.com/NVIDIA/earth2studio.git", rev = "96a9bd607013783da8560fbb7a0bb13a00018b66", extras = ["aifs", "aifsens", "data", "fuxi", "gencast", "graphcast"] }
+earth2studio = { version = "==1.0.0", extras = ["aifs", "aifsens", "data", "fuxi", "gencast", "graphcast"] }
+# The graphcast/gencast extras require weathernext, which is not on PyPI:
+# earth2studio resolves it from git through its own uv sources, which installers
+# never read for a dependency. Same rev as earth2studio 1.0.0's pyproject.
+# Its own git dependency must be named here too: uv refuses URL dependencies
+# that only appear transitively.
+weathernext = { git = "https://github.com/google-deepmind/weathernext.git", rev = "9c034db1ff412d5db6cbe6bb0c5c9afc5a267719" }
+gdm-xarray-jax = { git = "https://github.com/google-deepmind/xarray_jax.git", rev = "v0.1.1" }
+
+# onnxruntime-gpu (fuxi extra) pin, linux-aarch64 only. The ort-cuda-13
+# nightly builds (1.25.0.dev-1.28.0.dev, 1.26.0) ship no GB10 (sm_121) SASS
+# and PTX a CUDA 13.0 driver's JIT rejects (cudaErrorUnsupportedPtxVersion on
+# DGX Spark, driver 580.x); the PyPI 1.29.0 aarch64 wheel ships native sm_121a
+# SASS. linux-64 takes earth2studio's own floor: that aarch64 build drops
+# sm_75/80/86, which x86 hosts (e.g. A100 = sm_80) still need.
+[feature.base.target.linux-aarch64.pypi-dependencies]
+onnxruntime-gpu = "==1.29.0"
 
 # aifs2: AIFS-Single/ENS v2 deterministic (anemoi-models 0.9.3–0.9.5).
 [feature.aifs2.pypi-dependencies]
-earth2studio = { git = "https://github.com/NVIDIA/earth2studio.git", rev = "96a9bd607013783da8560fbb7a0bb13a00018b66", extras = ["aifs2", "data"] }
+earth2studio = { version = "==1.0.0", extras = ["aifs2", "data"] }
 
 # aifs2ens: AIFS-ENS v2 (anemoi-models 0.11.2).
 [feature.aifs2ens.pypi-dependencies]
-earth2studio = { git = "https://github.com/NVIDIA/earth2studio.git", rev = "96a9bd607013783da8560fbb7a0bb13a00018b66", extras = ["aifs2ens", "data"] }
+earth2studio = { version = "==1.0.0", extras = ["aifs2ens", "data"] }
 
 [environments]
 base = ["base"]

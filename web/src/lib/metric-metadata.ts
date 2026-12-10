@@ -1,11 +1,20 @@
-import { getMetricDefinitions, type MetricDefinition } from '$lib/api';
+import { getMetricDefinitions, type MetricDefinition } from '#lib/api/index.js';
 
 export type MetricOption = {
 	value: string;
 	label: string;
 };
 
+export type MetricDomain = 'onset' | 'rainfall';
+
+export const METRIC_DOMAIN_LABEL: Record<MetricDomain, string> = {
+	onset: 'Onset timing',
+	rainfall: 'Daily rainfall'
+};
+
 const FALLBACK_ORDER = ['false_alarm_rate', 'miss_rate', 'mean_mae', 'rmse', 'mae', 'bias', 'acc'];
+const ONSET_METRICS = new Set(['false_alarm_rate', 'miss_rate', 'mean_mae']);
+const RAINFALL_METRICS = new Set(['rmse', 'mae', 'bias', 'acc']);
 
 let cachedDefinitions: Promise<MetricDefinition[]> | null = null;
 
@@ -51,12 +60,30 @@ export function metricUnit(
 	);
 }
 
+export function isPercentageMetric(metric: string, unit?: string | null): boolean {
+	if (metric === 'false_alarm_rate' || metric === 'miss_rate') return true;
+	return unit === '%' || (unit === 'fraction' && metric !== 'auc');
+}
+
+export function displayMetricUnit(metric: string, unit: string | null | undefined): string | null {
+	if (isPercentageMetric(metric, unit)) return '%';
+	if (!unit || unit === 'dimensionless' || (metric === 'auc' && unit === 'fraction')) return null;
+	return unit;
+}
+
+export function metricDomain(metric: string, unit?: string | null): MetricDomain {
+	if (RAINFALL_METRICS.has(metric)) return 'rainfall';
+	if (ONSET_METRICS.has(metric) || isAnnualMaeMetric(metric)) return 'onset';
+	if (unit === 'mm' || unit === 'mm/day') return 'rainfall';
+	return 'onset';
+}
+
 export function formatMetricValue(
 	value: number | null | undefined,
 	unit: string | null | undefined
 ): string {
 	if (value == null) return '—';
-	if (unit === 'fraction') return `${(value * 100).toFixed(1)}%`;
+	if (unit === 'fraction' || unit === '%') return `${(value * 100).toFixed(1)}%`;
 	if (unit === 'days') return `${value.toFixed(1)} d`;
 	if (unit === 'mm') return `${value.toFixed(2)} mm`;
 	if (unit === 'dimensionless' || unit == null) return value.toFixed(3);

@@ -1,6 +1,6 @@
 import type { BoundaryLevel, BoundaryStyleDef } from './types';
 
-export { BASEMAP_STYLES, isDarkBasemap, type BasemapStyleId } from '$lib/basemaps';
+export { BASEMAP_STYLES, isDarkBasemap, type BasemapStyleId } from '#lib/basemaps.js';
 
 export const BOUNDARY_LEVELS: Record<BoundaryLevel, BoundaryStyleDef> = {
 	adm1: {
@@ -21,6 +21,12 @@ export const BOUNDARY_LEVELS: Record<BoundaryLevel, BoundaryStyleDef> = {
 		haloWidth: 2.2,
 		zIndex: 36
 	}
+};
+
+/** Outlines drawn over a map's own cells on light tiles: dark, thin, with a pale halo. */
+export const LIGHT_TILE_BOUNDARY_STYLES: Record<BoundaryLevel, BoundaryStyleDef> = {
+	adm1: { ...BOUNDARY_LEVELS.adm1, strokeWidth: 1.2, haloWidth: 2.6 },
+	adm2: { ...BOUNDARY_LEVELS.adm2, strokeWidth: 0.8, haloWidth: 1.6 }
 };
 
 export const COLOR_SCALES: Record<string, string[][]> = {

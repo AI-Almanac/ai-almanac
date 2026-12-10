@@ -20,9 +20,9 @@
 	import { onDestroy } from 'svelte';
 	import uPlot from 'uplot';
 	import 'uplot/dist/uPlot.min.css';
-	import { AXIS_STROKE, GRID_STROKE, REFERENCE_STROKE } from '$lib/chart-colors';
-	import type { LeadBin, SkillCurveSeries } from '$lib/skill-series';
-	import { formatSkillValue } from '$lib/skill-series';
+	import { AXIS_STROKE, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
+	import type { LeadBin, SkillCurveSeries } from '#lib/skill-series.js';
+	import { formatSkillValue } from '#lib/skill-series.js';
 
 	type Props = {
 		title: string;

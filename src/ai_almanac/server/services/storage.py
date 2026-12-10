@@ -12,31 +12,35 @@ Both backends expose the same method surface so routers stay backend-agnostic.
 
 from __future__ import annotations
 
-import threading
+import logging
+import shutil
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
+from typing import BinaryIO
 
-from ai_almanac.paths import uploads_dir
+from ai_almanac.paths import data_root, uploads_dir
+from ai_almanac.server.services import netcdf, skill_files
+
+logger = logging.getLogger(__name__)
 
 # Probed in priority order when a chat figure's extension is unknown.
 _CHAT_FIGURE_EXTS = (".webp", ".png", ".jpg", ".jpeg", ".gif", ".bin")
 
-# HDF5/NetCDF4 is not thread-safe. Serialize all dataset opens with this lock.
-_nc_lock = threading.Lock()
 
 # `open_nc_dataset` holds a whole file in memory, which suits job-output grids
 # (a few MB) but would take the server down on a forecast archive.
-_MAX_EAGER_NC_BYTES = 256 * 2**20
-_METADATA_BLOCK_BYTES = 2 * 2**20
+MAX_EAGER_NC_BYTES = 256 * 2**20
 
 
 def _ensure_small_enough_to_load(path, size: int) -> None:
-    if size > _MAX_EAGER_NC_BYTES:
+    if size > MAX_EAGER_NC_BYTES:
+        # The path holds a job id and the server's layout, and this message can reach
+        # a user, so it is logged rather than put in the error.
+        logger.warning("%s is %d bytes, too large to load whole", path, size)
         raise ValueError(
-            f"{path} is {size / 2**20:.0f} MiB, over the "
-            f"{_MAX_EAGER_NC_BYTES / 2**20:.0f} MiB limit for loading a NetCDF file whole."
+            f"This file is {size / 2**20:.0f} MiB, over the "
+            f"{MAX_EAGER_NC_BYTES / 2**20:.0f} MiB limit for loading a NetCDF file whole."
         )
 
 
@@ -92,9 +96,10 @@ class LocalStorage:
 
     is_local: bool = True
 
-    def __init__(self, upload_dir: Path, job_outputs_dir: Path):
+    def __init__(self, upload_dir: Path, job_outputs_dir: Path, artifacts_dir: Path | None = None):
         self._upload_dir = Path(upload_dir).resolve()
         self._outputs_dir = Path(job_outputs_dir).resolve()
+        self._artifacts_dir = Path(artifacts_dir or data_root() / "artifacts").resolve()
         self._upload_dir.mkdir(parents=True, exist_ok=True)
         self._outputs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -137,17 +142,6 @@ class LocalStorage:
         tmp.write_bytes(data)
         tmp.replace(path)
 
-    def result_file_uri(self, job_id: str, kind: str, filename: str) -> str:
-        """Raw local path for range-read consumers (TiTiler/rio-tiler), as
-        opposed to result_file_path (single-level names only) / open_result_stream
-        (proxied bytes). Unlike result_file_path, filename may contain
-        subdirectories (e.g. a forecast's ``{model_id}/rasters/{var}/{lead}.tif``)
-        — safety against path traversal still comes from ``_contained``.
-        """
-        if kind not in {"output", "figure"}:
-            raise ValueError(f"Unknown result kind: {kind!r}")
-        return str(self._contained(self._outputs_dir, f"{job_id}/{kind}/{filename}"))
-
     @staticmethod
     def _contained(root: Path, relative: str) -> Path:
         path = (root / relative).resolve()
@@ -170,29 +164,23 @@ class LocalStorage:
         output_dir = self._outputs_dir / job_id / "output"
         if not output_dir.exists():
             return []
-        return sorted(
-            output_dir.glob("spatial_metrics_*.nc"),
-            key=lambda p: p.name,
-        ) + sorted(
-            output_dir.glob("e2s_spatial_metrics_*.nc"),
-            key=lambda p: p.name,
-        )
+        return [
+            path
+            for pattern in skill_files.glob_patterns()
+            for path in sorted(output_dir.glob(pattern), key=lambda p: p.name)
+        ]
 
     def find_nc_output_file(self, job_id: str, model: str, window: str) -> str | None:
         output_dir = self._outputs_dir / job_id / "output"
-        for prefix in ("spatial_metrics", "e2s_spatial_metrics"):
-            for w in (window, window.replace("-", ",")):
-                matches = list(output_dir.glob(f"{prefix}_{model}_{w}.nc"))
-                if matches:
-                    return str(matches[0])
+        for name in skill_files.candidate_names(model, window):
+            if matches := list(output_dir.glob(name)):
+                return str(matches[0])
         return None
 
     def open_nc_dataset(self, path):
-        import xarray as xr
 
         _ensure_small_enough_to_load(path, Path(path).stat().st_size)
-        with _nc_lock:
-            return xr.load_dataset(path)
+        return netcdf.load_dataset(path)
 
     def save_chat_figure(self, figure_id: str, data: bytes) -> None:
         ext, _ = detect_chat_figure_format(data)
@@ -229,8 +217,32 @@ class LocalStorage:
         return p
 
     def read_log(self, job_id: str) -> str:
-        p = self._outputs_dir / job_id / "run.log"
+        return self.read_job_text(job_id, "run.log")
+
+    def read_job_text(self, job_id: str, name: str) -> str:
+        """A text file the run wrote under the job's prefix, or "" if absent."""
+        p = self._outputs_dir / job_id / name
         return p.read_text() if p.exists() else ""
+
+    # --- ledger artifacts (P7: bytes only through storage) ---
+
+    def put_artifact(self, key: str, source: Path) -> None:
+        """Store an owned artifact under its content-addressed key; a no-op if present."""
+        target = self._contained(self._artifacts_dir, key)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+    def artifact_path(self, key: str) -> Path | None:
+        return self._contained(self._artifacts_dir, key)
+
+    def open_artifact(self, key: str) -> BinaryIO | None:
+        path = self.artifact_path(key)
+        return path.open("rb") if path is not None and path.is_file() else None
+
+    def open_result(self, job_id: str, kind: str, filename: str) -> BinaryIO | None:
+        path = self.result_file_path(job_id, kind, filename)
+        return path.open("rb") if path is not None and path.is_file() else None
 
 
 # ---------------------------------------------------------------------------
@@ -310,9 +322,9 @@ class GCSStorage:
 
     @staticmethod
     def _fs():
-        import gcsfs
+        from ai_almanac.server.services import object_store
 
-        return gcsfs.GCSFileSystem()
+        return object_store.filesystem("gs")
 
     def job_dir(self, job_id: str) -> Path:
         raise NotImplementedError(
@@ -359,16 +371,6 @@ class GCSStorage:
             data, content_type="application/json"
         )
 
-    def result_file_uri(self, job_id: str, kind: str, filename: str) -> str:
-        """Raw gs:// URI for range-read consumers (TiTiler/rio-tiler via GDAL's
-        /vsigs/ driver with ambient credentials), as opposed to
-        open_result_stream (proxied bytes) / generate_result_url (signed URLs
-        for direct browser access).
-        """
-        if kind not in {"output", "figure"}:
-            raise ValueError(f"Unknown result kind: {kind!r}")
-        return f"gs://{self._outputs_bucket}/{job_id}/{kind}/{filename}"
-
     def open_result_stream(
         self, job_id: str, kind: str, filename: str
     ) -> tuple[Iterator[bytes], str, int] | None:
@@ -389,6 +391,26 @@ class GCSStorage:
                     yield data
 
         return chunks(), (blob.content_type or "application/octet-stream"), int(blob.size or 0)
+
+    # Job ids are UUIDs, so this prefix never collides with a job's outputs.
+    _ARTIFACT_PREFIX = "artifacts/"
+
+    def put_artifact(self, key: str, source: Path) -> None:
+        """Store an owned artifact under its content-addressed key; a no-op if present."""
+        blob = self._bucket(self._outputs_bucket).blob(self._ARTIFACT_PREFIX + key)
+        if not blob.exists():
+            blob.upload_from_filename(str(source))
+
+    def artifact_path(self, key: str) -> Path | None:
+        return None  # read through open_artifact
+
+    def open_artifact(self, key: str) -> BinaryIO | None:
+        blob = self._bucket(self._outputs_bucket).blob(self._ARTIFACT_PREFIX + key)
+        return blob.open("rb") if blob.exists() else None
+
+    def open_result(self, job_id: str, kind: str, filename: str) -> BinaryIO | None:
+        blob = self._bucket(self._outputs_bucket).blob(f"{job_id}/{kind}/{filename}")
+        return blob.open("rb") if blob.exists() else None
 
     def list_result_files(self, job_id: str) -> list[tuple[str, str]]:
         results: list[tuple[str, str]] = []
@@ -430,63 +452,31 @@ class GCSStorage:
     def list_nc_output_files(self, job_id: str) -> list:
         fs = self._fs()
         base = f"{self._outputs_bucket}/{job_id}/output"
-        romp = [f"gs://{f}" for f in sorted(fs.glob(f"{base}/spatial_metrics_*.nc"))]
-        e2s = [f"gs://{f}" for f in sorted(fs.glob(f"{base}/e2s_spatial_metrics_*.nc"))]
-        return romp + e2s
+        return [
+            f"gs://{f}"
+            for pattern in skill_files.glob_patterns()
+            for f in sorted(fs.glob(f"{base}/{pattern}"))
+        ]
 
     def find_nc_output_file(self, job_id: str, model: str, window: str) -> str | None:
         fs = self._fs()
         base = f"{self._outputs_bucket}/{job_id}/output"
-        for prefix in ("spatial_metrics", "e2s_spatial_metrics"):
-            for w in (window, window.replace("-", ",")):
-                matches = fs.glob(f"{base}/{prefix}_{model}_{w}.nc")
-                if matches:
-                    return f"gs://{matches[0]}"
+        for name in skill_files.candidate_names(model, window):
+            if matches := fs.glob(f"{base}/{name}"):
+                return f"gs://{matches[0]}"
         return None
-
-    def list_dataset_files(self, path: str, glob: str) -> list[str]:
-        """List object URIs under a `gs://` source path whose name matches `glob`.
-
-        Used to validate a registered GCS data source the same way the local
-        backend globs a directory.
-        """
-        fs = self._fs()
-        base = str(path).removeprefix("gs://").rstrip("/")
-        return [f"gs://{match}" for match in sorted(fs.glob(f"{base}/{glob}"))]
-
-    @contextmanager
-    def open_nc_metadata(self, path: str) -> Iterator:
-        """Open a `gs://` NetCDF lazily, fetching only what is read from it.
-
-        Inspecting a forecast archive needs its header and coordinates, not
-        its data, so the object is read in ranged blocks rather than whole:
-        memory stays a few blocks however large the archive is.
-        """
-        import xarray as xr
-
-        handle = self._fs().open(
-            str(path).removeprefix("gs://"),
-            "rb",
-            block_size=_METADATA_BLOCK_BYTES,
-            cache_type="blockcache",
-        )
-        with handle, _nc_lock, xr.open_dataset(handle, engine="h5netcdf") as dataset:
-            yield dataset
 
     def open_nc_dataset(self, path):
         import io
-
-        import xarray as xr
 
         fs = self._fs()
         key = str(path).removeprefix("gs://")
         _ensure_small_enough_to_load(path, fs.size(key))
         # One GET for the whole object, outside the lock: h5netcdf over a
         # streaming gcsfs handle turns every internal seek into a separate
-        # GCS range request, all serialized behind _nc_lock.
+        # GCS range request, all serialized behind the HDF5 lock.
         data = fs.cat_file(key)
-        with _nc_lock:
-            return xr.load_dataset(io.BytesIO(data), engine="h5netcdf")
+        return netcdf.load_dataset(io.BytesIO(data), engine="h5netcdf")
 
     def save_chat_figure(self, figure_id: str, data: bytes) -> None:
         ext, content_type = detect_chat_figure_format(data)
@@ -530,7 +520,11 @@ class GCSStorage:
         )
 
     def read_log(self, job_id: str) -> str:
-        blob = self._bucket(self._outputs_bucket).blob(f"{job_id}/run.log")
+        return self.read_job_text(job_id, "run.log")
+
+    def read_job_text(self, job_id: str, name: str) -> str:
+        """A text file the run wrote under the job's prefix, or "" if absent."""
+        blob = self._bucket(self._outputs_bucket).blob(f"{job_id}/{name}")
         return blob.download_as_text() if blob.exists() else ""
 
 

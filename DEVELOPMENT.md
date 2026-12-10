@@ -99,7 +99,7 @@ src/ai_almanac/
     │   ├── local_runner.py submits work to the local supervisor
     │   ├── romp.py        renders per-job ROMP configuration
     │   ├── job_events.py  per-job WebSocket pub/sub broker
-    │   ├── e2s.py         earth2studio RMSE/MAE/ACC/bias subprocess script
+    │   ├── extended_metrics.py  RMSE/MAE/ACC/bias subprocess script
     │   ├── storage.py     local storage implementation
     │   ├── artifacts.py   validates and publishes completed artifacts
     │   ├── metrics.py     ROMP metric domain aggregation
@@ -114,7 +114,7 @@ src/ai_almanac/
 
 ```
 web/
-├── svelte.config.js       adapter-static, fallback: index.html
+├── vite.config.ts         SvelteKit config: adapter-static, fallback: index.html
 ├── src/
 │   ├── app.html           includes <script src="/config.js">
 │   ├── lib/

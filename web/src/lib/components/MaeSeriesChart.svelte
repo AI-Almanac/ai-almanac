@@ -2,8 +2,8 @@
 	import { onDestroy } from 'svelte';
 	import uPlot from 'uplot';
 	import 'uplot/dist/uPlot.min.css';
-	import type { JobCellResponse } from '$lib/api';
-	import { BASELINE_COLOR, MODEL_COLORS } from '$lib/chart-colors';
+	import type { JobCellResponse } from '#lib/api/index.js';
+	import { BASELINE_COLOR, MODEL_COLORS } from '#lib/chart-colors.js';
 
 	type Props = {
 		results: JobCellResponse[];

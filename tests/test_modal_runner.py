@@ -2,6 +2,8 @@
 
 A fake `modal` module stands in for the SDK so submit/inspect/cancel are tested
 without Modal or the network; `_job_config` is stubbed so no DB row is needed.
+Errors raised by the fake are the real SDK's, so classification is tested
+against the types Modal actually raises.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import sys
 import types
 from pathlib import Path
 
+import modal.exception as modal_exc
 import pytest
 
 from ai_almanac.server.services import modal_runner as mr
@@ -72,6 +75,8 @@ def _install_fake_modal(monkeypatch, *, get_behavior="complete", record=None):
             return inst
 
         def get(self, timeout=0):
+            if isinstance(get_behavior, BaseException):
+                raise get_behavior
             if get_behavior == "running":
                 raise TimeoutError
             if get_behavior == "failed":
@@ -84,7 +89,9 @@ def _install_fake_modal(monkeypatch, *, get_behavior="complete", record=None):
 
     modal.Function = FakeFunction
     modal.FunctionCall = FakeFunctionCall
+    modal.exception = modal_exc
     monkeypatch.setitem(sys.modules, "modal", modal)
+    monkeypatch.setitem(sys.modules, "modal.exception", modal_exc)
 
 
 def _runner() -> mr.ModalRunner:
@@ -103,10 +110,14 @@ def test_preflight_requires_outputs_bucket() -> None:
     [
         pytest.param(_GCS_CONFIG, id="all-gcs-paths"),
         pytest.param(
+            {**_GCS_CONFIG, "obs_dir": "s3://open-data/obs", "model_dir": "s3://open-data/model"},
+            id="benchmark-s3-paths",
+        ),
+        pytest.param(
             {
                 "obs_dir": "",
                 "model_dir": "gs://data/models/fuxi",
-                "dataset_config": {"provider": "earth2studio"},
+                "dataset_config": {"provider": "era5_arco"},
             },
             id="remote-obs-provider-needs-no-obs-dir",
         ),
@@ -119,6 +130,10 @@ def test_preflight_requires_outputs_bucket() -> None:
         # A forecast's own config has no obs_dir/model_files — only its
         # blend_config_snapshot does (live inference reads GFS directly).
         pytest.param(_FORECAST_CONFIG, id="forecast-checks-its-blend-snapshot"),
+        pytest.param(
+            {"job_type": "forecast", "blend_config_snapshot": None},
+            id="raw-forecast-stages-nothing",
+        ),
     ],
 )
 def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
@@ -147,6 +162,20 @@ def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
             {**_FORECAST_CONFIG, "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "/local"}},
             "obs_dir",
             id="forecast-snapshot-with-local-obs-dir",
+        ),
+        # Until the blending app that fetches s3:// has been live for a release.
+        pytest.param(
+            {**_BLEND_CONFIG, "model_files": {"aifs": ["s3://open-data/aifs/2019.nc"]}},
+            "s3://open-data/aifs/2019.nc",
+            id="blend-s3-model-file",
+        ),
+        pytest.param(
+            {
+                **_FORECAST_CONFIG,
+                "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "s3://open-data/obs"},
+            },
+            "obs_dir",
+            id="forecast-snapshot-with-s3-obs",
         ),
     ],
 )
@@ -213,6 +242,58 @@ async def test_inspect_maps_modal_states(monkeypatch: pytest.MonkeyPatch) -> Non
 
     _install_fake_modal(monkeypatch, get_behavior="failed")
     assert (await _runner().inspect(handle)).status == "failed"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        modal_exc.ConnectionError("Could not connect to the Modal server."),
+        modal_exc.ServiceError("UNAVAILABLE"),
+        modal_exc.InternalError("INTERNAL"),
+        modal_exc.ResourceExhaustedError("rate limited"),
+        modal_exc.AuthError("token expired"),
+        modal_exc.PermissionDeniedError("token rotated"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+@pytest.mark.asyncio
+async def test_inspect_leaves_the_job_active_when_modal_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    _install_fake_modal(monkeypatch, get_behavior=error)
+
+    snapshot = await _runner().inspect(RunnerHandle(runner="modal", external_id="fc-123"))
+
+    assert snapshot.status == "unknown"
+    assert type(error).__name__ in snapshot.detail
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("raised by the function"),
+        modal_exc.FunctionTimeoutError("exceeded its timeout"),
+        modal_exc.RemoteError("terminated"),
+        # A crash-looping (e.g. OOM-killed) container, as observed on staging.
+        modal_exc.InternalFailure("Server has lost track of input"),
+        modal_exc.OutputExpiredError(),
+        # Unknown or expired call ids: retrying would never succeed.
+        modal_exc.NotFoundError("call not found"),
+        # A function's own network error is re-raised as-is; it is the call's
+        # outcome, not a transient poll failure.
+        OSError("GCS connection reset"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+@pytest.mark.asyncio
+async def test_inspect_fails_the_job_when_the_call_itself_failed(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    _install_fake_modal(monkeypatch, get_behavior=error)
+
+    snapshot = await _runner().inspect(RunnerHandle(runner="modal", external_id="fc-123"))
+
+    assert snapshot.status == "failed"
 
 
 @pytest.mark.asyncio

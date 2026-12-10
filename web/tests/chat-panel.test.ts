@@ -1,21 +1,15 @@
+// @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ChatPanel from '../src/lib/components/ChatPanel.svelte';
 import type { ChatScope, ChatSession, ChatSessionDetail, Job } from '../src/lib/api';
 
-vi.mock('../src/lib/components/FigureCard.svelte', () => ({
-	default: {}
-}));
-
-vi.mock('../src/lib/components/FigureLightbox.svelte', () => ({
-	default: {}
-}));
-
 const api = vi.hoisted(() => ({
 	createChatSession: vi.fn(),
 	getChatSessions: vi.fn(),
 	getChatSession: vi.fn(),
+	getRulesetOptions: vi.fn(),
 	updateChatSession: vi.fn(),
 	deleteChatSession: vi.fn(),
 	sendChatMessage: vi.fn()
@@ -23,15 +17,14 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
-	return {
-		...actual,
-		createChatSession: api.createChatSession,
-		getChatSessions: api.getChatSessions,
-		getChatSession: api.getChatSession,
-		updateChatSession: api.updateChatSession,
-		deleteChatSession: api.deleteChatSession,
-		sendChatMessage: api.sendChatMessage
-	};
+	return { ...actual, ...api };
+});
+
+beforeEach(() => {
+	for (const mock of Object.values(api)) mock.mockReset();
+	api.getRulesetOptions.mockResolvedValue([]);
+	api.getChatSessions.mockResolvedValue([]);
+	localStorage.clear();
 });
 
 function deferred<T>() {
@@ -89,8 +82,61 @@ function jobs(jobIds = ['job-1']): Job[] {
 }
 
 describe('ChatPanel', () => {
-	beforeEach(() => {
-		for (const mock of Object.values(api)) mock.mockReset();
+	async function renderIdleChat(props: Record<string, unknown> = {}) {
+		api.getChatSessions.mockResolvedValue([baseSession()]);
+		api.getChatSession.mockResolvedValue(sessionDetail([]));
+		const view = render(ChatPanel, { jobs: jobs(), scopeKey: 'scope-a', ...props });
+		await screen.findByText('Ask a question about the benchmark results above.');
+		return view;
+	}
+
+	async function ask(text: string) {
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: text } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+	}
+
+	it('reports when the assistant starts and stops working', async () => {
+		const gate = deferred<void>();
+		api.sendChatMessage.mockImplementation(async function* () {
+			await gate.promise;
+			yield {
+				type: 'done',
+				turn: { id: 'turn-assistant-1', role: 'assistant', content: 'Completed', created_at: '' }
+			};
+		});
+		const onWorkingChange = vi.fn();
+		await renderIdleChat({ onWorkingChange });
+		expect(onWorkingChange).not.toHaveBeenCalled();
+
+		await ask('Run once.');
+		await waitFor(() => expect(onWorkingChange.mock.calls).toEqual([[true]]));
+
+		gate.resolve();
+		await screen.findByText('Completed');
+		await waitFor(() => expect(onWorkingChange.mock.calls).toEqual([[true], [false]]));
+	});
+
+	it('stops reporting work once a reply ends by asking for approval', async () => {
+		api.sendChatMessage.mockImplementation(async function* () {
+			yield {
+				type: 'tool_approval_request',
+				turn_id: 'turn-assistant-1',
+				tool_call: {
+					id: 'call-1',
+					name: 'run_forecast',
+					status: 'pending',
+					input: {},
+					artifacts: []
+				},
+				metadata: {}
+			};
+		});
+		const onWorkingChange = vi.fn();
+		await renderIdleChat({ onWorkingChange });
+
+		await ask('Run the forecast.');
+
+		await waitFor(() => expect(onWorkingChange.mock.calls).toEqual([[true], [false]]));
 	});
 
 	it('reloads authoritative session state after a send failure', async () => {

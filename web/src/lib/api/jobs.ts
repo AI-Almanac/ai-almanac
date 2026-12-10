@@ -6,8 +6,22 @@ import { BASE_URL, request } from './core';
 export type JobStatus =
 	'queued' | 'starting' | 'running' | 'canceling' | 'canceled' | 'complete' | 'failed';
 
+export type JobBlendParams = {
+	forecast_years?: string | null;
+	obs_years?: string | null;
+	training_years?: string;
+	cv_holdout_years?: string;
+	true_holdout_years?: string | null;
+	formula_text?: string | null;
+	threshold_mm?: number | null;
+	cutoff_month_day?: string | null;
+	ref_onset_month_day?: string | null;
+	focus_area?: FocusAreaValue | null;
+};
+
 export type Job = {
 	id: string;
+	job_type?: 'benchmark' | 'blend' | 'forecast' | string;
 	status: JobStatus;
 	dataset_id: string;
 	model_name: string;
@@ -16,6 +30,13 @@ export type Job = {
 	model_dir?: string;
 	obs_dir?: string;
 	params?: JobParams;
+	blend_name?: string | null;
+	model_source_ids?: string[] | null;
+	blend_params?: JobBlendParams | null;
+	blend_id?: string | null;
+	forecast_model_ids?: string[] | null;
+	init_source?: string | null;
+	season_year?: number | null;
 	region_id?: string | null;
 	region_name?: string | null;
 	romp_region?: string | null;
@@ -114,9 +135,9 @@ export type JobArtifact = {
 	url: string;
 };
 
-export async function getModels(region?: string) {
-	const qs = region ? `?region=${encodeURIComponent(region)}` : '';
-	return request<ModelConfig[]>(`/jobs/models${qs}`);
+/** The models that have data where an observation dataset does. */
+export async function getModelsScoredWith(datasetId: string) {
+	return request<ModelConfig[]>(`/jobs/models?dataset_id=${encodeURIComponent(datasetId)}`);
 }
 
 export async function getJobs() {
@@ -148,10 +169,6 @@ export async function deleteJob(id: string): Promise<void> {
 
 export async function cancelJob(id: string): Promise<Job> {
 	return request<Job>(`/jobs/${id}/cancel`, { method: 'POST' });
-}
-
-export async function shareJob(id: string): Promise<Job> {
-	return request<Job>(`/jobs/${id}/share`, { method: 'POST' });
 }
 
 export async function unshareJob(id: string): Promise<Job> {
@@ -237,6 +254,14 @@ export async function fetchResultBlob(resultUrl: string): Promise<string> {
 	return objectUrl;
 }
 
+/** Save one of a run's files to the user's downloads, under its own name. */
+export async function downloadJobArtifact(artifact: JobArtifact): Promise<void> {
+	const link = document.createElement('a');
+	link.href = await fetchResultBlob(artifact.url);
+	link.download = artifact.filename;
+	link.click();
+}
+
 // ---- Job metrics / grid / cell -------------------------------------------------
 
 export type MetricStats = {
@@ -264,13 +289,15 @@ export type BboxExtent = {
 	lon_max: number;
 };
 
-/** Named administrative units picked on the map; outlines are attached at submission. */
-/** States or regions, and the districts or zones inside them. */
-export type FocusUnitLevel = 'adm1' | 'adm2';
+/** A country, its states or regions, and the districts or zones inside those. */
+export type FocusUnitLevel = 'adm0' | 'adm1' | 'adm2';
 
+/** Named places picked on the map; outlines are attached at submission. */
 export type FocusUnits = {
 	level: FocusUnitLevel;
 	units: string[];
+	/** The country the places are in. Without it the run's region supplies the country. */
+	iso?: string | null;
 };
 
 export type FocusAreaValue = BboxExtent | FocusUnits;

@@ -67,7 +67,12 @@ async def capabilities(user: CurrentUser) -> dict[str, bool]:
         chat = await chat_available_for_user(user.id)
     else:
         chat = llm_is_configured()
-    return {"chat": chat}
+    # Whether new blends train the day-level blend, so the blend form offers its settings.
+    return {
+        "chat": chat,
+        "day_level_blend": settings.enable_day_level_blend,
+        "forecast_scheduling": settings.forecast_scheduling_allowed(user.is_admin),
+    }
 
 
 # Mounted at the root path (not under /config/) so the SPA's `<script
@@ -83,6 +88,8 @@ def runtime_spa_config() -> Response:
     payload would technically be valid but a global assignment is the simplest
     contract for the frontend.
     """
+    from ai_almanac.server.services.setup import setup_required
+
     payload = {
         "apiUrl": "",  # same-origin by default
         "authMode": settings.auth_mode,
@@ -90,6 +97,7 @@ def runtime_spa_config() -> Response:
         "submittedByHeader": settings.submitted_by_header,
         "version": _app_version(),
         "feedbackEnabled": feedback_enabled(),
+        "setupRequired": setup_required(),
     }
     body = f"window.__ALMANAC_CONFIG__ = {json.dumps(payload)};\n"
     return Response(

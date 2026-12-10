@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any, Literal, get_args, get_origin
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ai_almanac.paths import config_yaml_path
 from ai_almanac.server.auth import AdminUser
@@ -27,6 +27,8 @@ from ai_almanac.settings import (
     RESTART_REQUIRED_FIELDS,
     SENSITIVE_FIELDS,
     SHARED_ENV_ONLY_FIELDS,
+    Settings,
+    get_local_llm_models,
     reload_settings,
     settings,
     write_settings_overlay,
@@ -79,11 +81,36 @@ _FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
                 "'openai-compatible' (vLLM, Ollama, OpenAI) or 'pydantic-ai' (provider-prefixed model strings)",
             ),
             ("llm_base_url", "Provider URL", "Base URL for OpenAI-compatible providers"),
-            ("llm_model", "Model", "Model identifier"),
+            (
+                "llm_model",
+                "Model",
+                "Model identifier; with the managed server, the Hugging Face id it serves",
+            ),
             (
                 "llm_api_key",
                 "API key",
                 "API key (use 'placeholder' for local servers that don't check)",
+            ),
+            (
+                "llm_engine",
+                "Model server",
+                "'managed' runs the bundled vLLM on this machine; 'external' uses the URL above",
+            ),
+            (
+                "llm_gpu_memory_utilization",
+                "Local model memory share",
+                "Fraction of GPU memory the managed vLLM claims (unified memory: system RAM)",
+            ),
+            (
+                "llm_idle_sleep_minutes",
+                "Local model idle sleep (minutes)",
+                "Release the managed model's memory after this long without chat; 0 = never",
+            ),
+            (
+                "llm_serve_args",
+                "Local model server flags",
+                "Extra `vllm serve` flags (tool-call parser, context length); blank uses "
+                "the flags tested for the chosen model",
             ),
             ("llm_timeout_seconds", "Request timeout (seconds)", "Per-request timeout"),
             (
@@ -130,11 +157,20 @@ _FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     (
         "Assistant capabilities",
         [
-            ("enable_run_code", "Allow code execution", "Let the assistant run code"),
+            (
+                "enable_run_code",
+                "Allow code on the Benchmarks and Blends pages",
+                "Let the page assistants run code next to job outputs. Always off on shared deployments; workspace code is controlled by the code sandbox setting",
+            ),
             (
                 "enable_run_code_sandbox",
                 "Allow sandboxed code execution",
                 "Let the assistant run code in a remote sandbox (requires a sandbox runner; off in local builds)",
+            ),
+            (
+                "code_sandbox",
+                "Workspace code sandbox",
+                "Where the assistant runs code against workspace results: 'off', 'srt' (this machine, no network; needs `ai-almanac env prepare`), or 'modal' (a cloud sandbox)",
             ),
         ],
     ),
@@ -154,7 +190,7 @@ _FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
             (
                 "data_management_audience",
                 "Data management",
-                "Who can create custom regions and register datasets. 'admins' keeps the Data page to admins",
+                "Who can register datasets. 'admins' keeps the Data page to admins",
             ),
             (
                 "enable_forecasting",
@@ -170,6 +206,16 @@ _FIELD_GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
                 "assistant_comparisons_audience",
                 "Assistant comparisons",
                 "Who can compare two assistant rulesets side by side and vote; each comparison costs two model replies. 'admins' lets admins test before exposing it to everyone",
+            ),
+            (
+                "workspaces_audience",
+                "Workspaces",
+                "Who can open workspaces, where runs, forecasts and analyses sit together with the assistant. 'admins' keeps them to admins until they are ready for everyone",
+            ),
+            (
+                "forecast_scheduling_audience",
+                "Scheduled forecasts",
+                "Who can set forecasts to update automatically as new initialization data is published. 'admins' keeps them to admins until they are ready for everyone",
             ),
         ],
     ),
@@ -226,6 +272,8 @@ class FieldSchema(BaseModel):
     multiline: bool
     # Set for enum-valued fields (Literal annotations); the UI renders a select.
     choices: list[str] | None = None
+    # Common values for a free-text field; the UI offers them while typing.
+    suggestions: list[str] | None = None
 
 
 class SettingsSchema(BaseModel):
@@ -256,6 +304,13 @@ def _choices(annotation) -> list[str] | None:
         values = get_args(annotation)
         if all(isinstance(value, str) for value in values):
             return list(values)
+    return None
+
+
+def _suggestions(field_name: str) -> list[str] | None:
+    if field_name == "llm_model":
+        # The models the managed local server has serve flags for.
+        return [m["id"] for m in get_local_llm_models()]
     return None
 
 
@@ -307,6 +362,7 @@ def get_schema(_admin: AdminUser) -> SettingsSchema:
                     editable=not (shared and field_name in SHARED_ENV_ONLY_FIELDS),
                     multiline=field_name in MULTILINE_FIELDS,
                     choices=_choices(info.annotation),
+                    suggestions=None if shared else _suggestions(field_name),
                 )
             )
         if rendered:
@@ -341,7 +397,9 @@ def patch_settings(body: SettingsPatch, _admin: AdminUser) -> SettingsValues:
                 status_code=400,
                 detail=f"{key} is environment-only in shared deployments",
             )
-        cleaned[key] = value
+        cleaned[key] = _parsed_setting(key, value)
+    if cleaned.get("code_sandbox") == "srt":
+        _require_local_sandbox()
 
     try:
         write_settings_overlay(cleaned)
@@ -356,6 +414,28 @@ def patch_settings(body: SettingsPatch, _admin: AdminUser) -> SettingsValues:
         ) from exc
     reload_settings()
     return _read_settings()
+
+
+def _parsed_setting(key: str, value: Any) -> Any:
+    """`value` as the field `key` declares it, or a 400; None still clears the override.
+    Settings are not validated on assignment, so a bad value saved here would only fail
+    at the next startup."""
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(Settings.model_fields[key].annotation).validate_python(value)
+    except ValidationError as exc:
+        detail = exc.errors()[0]["msg"]
+        raise HTTPException(status_code=400, detail=f"invalid {key}: {detail}") from exc
+
+
+def _require_local_sandbox() -> None:
+    """Refuse `code_sandbox: srt` on a host that cannot run it, rather than saving a
+    setting that silently hides run_code."""
+    from ai_almanac.server.services import code_sandbox
+
+    if reason := code_sandbox.recheck_sandbox():
+        raise HTTPException(status_code=400, detail=f"code_sandbox=srt, but {reason}")
 
 
 @router.get("/config-yaml-path")

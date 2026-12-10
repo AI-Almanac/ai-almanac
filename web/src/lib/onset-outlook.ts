@@ -1,4 +1,4 @@
-import { argmax, binDateLabel, onsetHasPassed, type OnsetBins } from '$lib/onset';
+import { argmax, binDateLabel, onsetHasPassed, type OnsetBins } from '#lib/onset.js';
 
 // What one cell's season of forecasts says, shaped for the cell inspector.
 // The estimated onset comes from consensusOnsetDay; a forecast issued after it

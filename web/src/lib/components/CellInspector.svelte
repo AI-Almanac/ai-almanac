@@ -1,11 +1,13 @@
 <script lang="ts">
-	import type { BlendForecastPoint } from '$lib/api';
+	import type { BlendForecastPoint } from '#lib/api/index.js';
 	import {
 		rampColor,
 		argmax,
 		binDateLabel,
 		fmtProb,
 		fmtDate,
+		fmtDelta,
+		windowDelta,
 		isoToDay,
 		dayToIso,
 		consensusOnsetDay,
@@ -13,14 +15,14 @@
 		monthLabel,
 		probScaleMax,
 		type OnsetBins
-	} from '$lib/onset';
+	} from '#lib/onset.js';
 	import {
 		ONSET_ESTIMATE_EXPLANATION,
 		consensusBand,
 		forecastOutlook,
 		splitAtOnset
-	} from '$lib/onset-outlook';
-	import { formatCoord } from '$lib/geo';
+	} from '#lib/onset-outlook.js';
+	import { formatCoord } from '#lib/geo/coordinates.js';
 
 	type Props = {
 		point: BlendForecastPoint;
@@ -70,6 +72,21 @@
 	const outlook = $derived(
 		selectedIndex < 0 ? null : forecastOutlook(bins, selectedDate, selectedRow, consensusDay)
 	);
+	const prevIndex = $derived(selectedIndex > 0 ? selectedIndex - 1 : -1);
+	const prevDate = $derived(prevIndex >= 0 ? issueDates[prevIndex] : null);
+	const prevRow = $derived(prevIndex >= 0 ? (point.probs[prevIndex] ?? null) : null);
+	const peakShift = $derived(
+		outlook?.kind === 'forecast' && prevDate && prevRow && outlook.mostLikely < bins.laterIndex
+			? windowDelta(bins, selectedDate, selectedRow, prevDate, prevRow, outlook.mostLikely)
+			: null
+	);
+
+	function deltaDirection(delta: number): 'positive' | 'negative' | 'neutral' {
+		const pct = Math.round(delta * 100);
+		if (pct > 0) return 'positive';
+		if (pct < 0) return 'negative';
+		return 'neutral';
+	}
 
 	const bandLabel = $derived(
 		band ? `${fmtDate(dayToIso(band.start))} – ${fmtDate(dayToIso(band.end))}` : ''
@@ -113,9 +130,10 @@
 	<header class="ins-header">
 		<div>
 			<span class="ins-title">Onset outlook</span>
-			<span class="ins-coords"
-				>{formatCoord(point.lat, 'N', 'S')} {formatCoord(point.lon, 'E', 'W')}</span
-			>
+			<span class="ins-coords">
+				{formatCoord(point.lat, 'N', 'S')}
+				{formatCoord(point.lon, 'E', 'W')}
+			</span>
 		</div>
 		<button class="ins-close" aria-label="Close" onclick={onClose}>×</button>
 	</header>
@@ -133,13 +151,28 @@
 			{:else if outlook.kind === 'forecast'}
 				<p class="summary-headline">
 					{onsetName} most likely
-					<strong
-						>{outlook.mostLikely === bins.laterIndex
+					<strong>
+						{outlook.mostLikely === bins.laterIndex
 							? `more than 4 weeks away (${outlook.when})`
-							: outlook.when}</strong
-					>
+							: outlook.when}
+					</strong>
 					· {fmtProb(outlook.probability)}
 				</p>
+				{#if peakShift && prevDate}
+					<p class="summary-shift">
+						{#if peakShift.delta !== null && peakShift.previous !== null}
+							Shift vs {fmtDate(prevDate)}:
+							<span class="shift-delta {deltaDirection(peakShift.delta)}">
+								{fmtDelta(peakShift.delta)}
+							</span>
+							<span class="shift-range">
+								({fmtProb(peakShift.previous)} → {fmtProb(peakShift.current)})
+							</span>
+						{:else}
+							New to 4-week horizon since {fmtDate(prevDate)}
+						{/if}
+					</p>
+				{/if}
 				<div class="summary-bars" class:daily={bins.resolution === 'daily'}>
 					{#each bins.labels as label, i (label)}
 						{@const p = selectedRow[i] ?? 0}
@@ -269,7 +302,7 @@
 		position: absolute;
 		top: 0;
 		right: 0;
-		bottom: 3.4rem;
+		bottom: 0;
 		z-index: 4;
 		width: 27rem;
 		display: flex;
@@ -355,6 +388,45 @@
 	.summary-headline strong {
 		color: #18252b;
 		font-weight: 800;
+	}
+
+	.summary-shift {
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: 0.68rem;
+		line-height: 1.4;
+		color: #56656b;
+	}
+
+	.shift-delta {
+		display: inline-block;
+		padding: 0.05rem 0.35rem;
+		border-radius: 0.25rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.shift-delta.positive {
+		color: #0f766e;
+		background: rgba(15, 118, 110, 0.12);
+	}
+
+	.shift-delta.negative {
+		color: #c23b22;
+		background: rgba(194, 59, 34, 0.12);
+	}
+
+	.shift-delta.neutral {
+		color: #56656b;
+		background: rgba(31, 43, 52, 0.08);
+	}
+
+	.shift-range {
+		color: #627174;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.summary-note {

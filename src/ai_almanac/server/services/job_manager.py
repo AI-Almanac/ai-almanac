@@ -18,6 +18,8 @@ import sqlalchemy as sa
 
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import trajectory_sets
+from ai_almanac.server.services.execution import ExecutionSnapshot
+from ai_almanac.server.services.job_heartbeat import heartbeat_is_fresh
 from ai_almanac.server.services.storage import get_storage
 from ai_almanac.server.sync_db import lock_capacity, sync_engine
 from ai_almanac.server.tables import jobs
@@ -27,7 +29,27 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = ("queued", "starting", "running", "canceling")
 TERMINAL_STATUSES = ("complete", "failed", "canceled")
-HEARTBEAT_TIMEOUT_SECONDS = 15
+# ~5 minutes of failed Modal polls at the reconciler's 5 s tick.
+UNKNOWN_POLL_ESCALATION = 60
+
+_unknown_poll_streaks: dict[str, int] = {}
+
+# How long a supervisor whose process is still there may go without a heartbeat
+# before it counts as hung. It is counted from when the reconciler first sees the
+# heartbeat stale, so time the computer spent asleep, when nothing heartbeats,
+# never counts against the job.
+STALE_SUPERVISOR_GRACE_SECONDS = 60
+
+SUPERVISOR_GONE = (
+    "The process running this job ended unexpectedly, for example because the "
+    "computer restarted or the process was stopped. Running it again usually works."
+)
+SUPERVISOR_HUNG = (
+    "The run stopped responding for over a minute and was stopped. "
+    "The run log shows the last thing it did."
+)
+
+_stale_since: dict[str, float] = {}
 
 
 def _now() -> str:
@@ -44,14 +66,56 @@ def _process_exists(pid: int | None) -> bool:
     return True
 
 
-def _heartbeat_is_fresh(value: str | None) -> bool:
-    if not value:
-        return False
+def _stale_for(job_id: str, heartbeat_fresh: bool) -> float:
+    """Seconds of reconciler time this job's heartbeat has been stale; 0 while fresh."""
+    if heartbeat_fresh:
+        _stale_since.pop(job_id, None)
+        return 0.0
+    now = time.monotonic()
+    return now - _stale_since.setdefault(job_id, now)
+
+
+def _forget_finished(active_ids: set[str]) -> None:
+    for job_id in _stale_since.keys() - active_ids:
+        del _stale_since[job_id]
+
+
+def _supervisor_loss(row: dict) -> str | None:
+    """Why the job's supervisor counts as lost, or None while it may still be running."""
+    if not _process_exists(row.get("worker_pid")):
+        _stale_since.pop(row["id"], None)
+        return SUPERVISOR_GONE
+    if _stale_for(row["id"], heartbeat_is_fresh(row.get("heartbeat_at"))) < (
+        STALE_SUPERVISOR_GRACE_SECONDS
+    ):
+        return None
+    _stale_since.pop(row["id"], None)
+    return SUPERVISOR_HUNG
+
+
+def _signal_name(number: int) -> str:
+    """SIGTERM for 15; the number itself for one Python does not name, like Linux's
+    real-time signals."""
     try:
-        heartbeat = datetime.fromisoformat(value)
+        return signal.Signals(number).name
     except ValueError:
-        return False
-    return (datetime.now(UTC) - heartbeat).total_seconds() <= HEARTBEAT_TIMEOUT_SECONDS
+        return str(number)
+
+
+def _failure_message(exit_code: int) -> str:
+    """What the user is told when the run's own process exits with an error."""
+    if exit_code == -signal.SIGKILL:
+        return (
+            "The run was killed by the system (SIGKILL), often because the computer "
+            "ran out of memory. The run log shows how far it got."
+        )
+    if exit_code < 0:
+        return (
+            f"The run was stopped by signal {_signal_name(-exit_code)} from "
+            "outside the platform. The run log shows how far it got."
+        )
+    # The log's path is on this host; the user reaches the log from the run page.
+    return f"The run stopped with an error (exit code {exit_code}). The run log has the details."
 
 
 class LocalProcessProvisioner:
@@ -165,15 +229,45 @@ async def _reconcile_modal_job(row: dict) -> None:
             await runner.cancel(handle)
         except Exception:  # noqa: BLE001 — finalize regardless of cancel outcome
             logger.exception("Failed to cancel Modal job %s", row["id"])
-        await _finalize_remote_job(row["id"], "canceled", None)
+        await _finish_modal_job(row["id"], "canceled", None)
         return
 
     snapshot = await runner.inspect(handle)
+    _track_unknown_polls(row["id"], snapshot)
     if snapshot.status == "complete":
-        await _finalize_remote_job(row["id"], "complete", None)
+        await _finish_modal_job(row["id"], "complete", None)
     elif snapshot.status == "failed":
-        await _finalize_remote_job(row["id"], "failed", await _modal_failure_log(row["id"]))
+        await _finish_modal_job(row["id"], "failed", await _modal_failure_log(row["id"]))
     # running/unknown: leave the job active for the next reconcile pass
+
+
+def _track_unknown_polls(job_id: str, snapshot: ExecutionSnapshot) -> None:
+    """Log polls that could not reach Modal, escalating a streak to an error.
+
+    An unknown poll leaves the job active, so without this a job whose status
+    can never be read would poll forever unnoticed.
+    """
+    if snapshot.status != "unknown":
+        _unknown_poll_streaks.pop(job_id, None)
+        return
+    streak = _unknown_poll_streaks.get(job_id, 0) + 1
+    _unknown_poll_streaks[job_id] = streak
+    log = logger.error if streak % UNKNOWN_POLL_ESCALATION == 0 else logger.warning
+    log(
+        "Could not read Modal status for job %s (%d consecutive polls): %s",
+        job_id,
+        streak,
+        snapshot.detail,
+    )
+
+
+async def _finish_modal_job(job_id: str, status: str, error: str | None) -> None:
+    """Finalize the job, then follow or stop a day-level blend it started."""
+    from ai_almanac.server.services import day_level_blends
+
+    _unknown_poll_streaks.pop(job_id, None)
+    await _finalize_remote_job(job_id, status, error)
+    await day_level_blends.hand_off(job_id, status)
 
 
 async def reconcile_jobs() -> None:
@@ -198,6 +292,7 @@ async def reconcile_jobs() -> None:
             .fetchall()
         )
 
+    _forget_finished({row["id"] for row in rows})
     for raw in rows:
         row = dict(raw)
         # Remote runners have no local supervisor; reconcile them from the
@@ -205,10 +300,9 @@ async def reconcile_jobs() -> None:
         if row.get("runner") == "modal":
             await _reconcile_modal_job(row)
             continue
+        loss = _supervisor_loss(row)
         if row["status"] == "queued":
-            if _process_exists(row.get("worker_pid")) and _heartbeat_is_fresh(
-                row.get("heartbeat_at")
-            ):
+            if loss is None:
                 continue
             async with get_db() as conn:
                 await conn.execute(
@@ -218,11 +312,11 @@ async def reconcile_jobs() -> None:
                 )
             await launch_job(row["id"])
             continue
-        if _process_exists(row.get("worker_pid")) and _heartbeat_is_fresh(row.get("heartbeat_at")):
+        if loss is None:
             continue
         _terminate_process_group(row.get("process_group_id"), row.get("workload_pid"))
         final_status = "canceled" if row["status"] == "canceling" else "failed"
-        error = None if final_status == "canceled" else "Job supervisor exited unexpectedly."
+        error = None if final_status == "canceled" else loss
         async with get_db() as conn:
             await conn.execute(
                 sa.update(jobs)
@@ -262,7 +356,7 @@ def _register_supervisor(engine, job_id: str, worker_id: str) -> bool:
             row["worker_id"]
             and row["worker_id"] != worker_id
             and _process_exists(row["worker_pid"])
-            and _heartbeat_is_fresh(row["heartbeat_at"])
+            and heartbeat_is_fresh(row["heartbeat_at"])
         ):
             return False
         conn.execute(
@@ -299,7 +393,7 @@ def _claim_capacity(engine, job_id: str, worker_id: str) -> bool:
                 jobs.c.status.in_(("starting", "running")), jobs.c.id != job_id
             )
         ).fetchall()
-        active = sum(1 for (heartbeat,) in active_rows if _heartbeat_is_fresh(heartbeat))
+        active = sum(1 for (heartbeat,) in active_rows if heartbeat_is_fresh(heartbeat))
         if active >= settings.max_local_jobs:
             return False
         now = _now()
@@ -355,12 +449,17 @@ def execute_job(job_id: str) -> None:
 
         log_path = get_storage().log_path(job_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("")
+        # The job is already `starting`, so chat turns are refused from here
+        # on; the model wakes lazily on the first turn after the job ends.
+        if _is_forecast_job(engine, job_id):
+            _park_local_llm(engine, job_id, worker_id, log_path)
         workload = _start_workload(job_id, log_path)
         pgid = workload.pid
         with engine.begin() as conn:
             conn.execute(
                 sa.update(jobs)
-                .where(jobs.c.id == job_id, jobs.c.worker_id == worker_id)
+                .where(*_still_active(job_id), jobs.c.worker_id == worker_id)
                 .values(
                     status="running",
                     workload_pid=workload.pid,
@@ -389,14 +488,12 @@ def execute_job(job_id: str) -> None:
         elif exit_code == 0:
             status, error = "complete", None
         else:
-            status = "failed"
-            # The log's path is on this host; the user reaches the log from the run page.
-            error = f"The run stopped with an error (exit code {exit_code}). The run log has the details."
+            status, error = "failed", _failure_message(exit_code)
         now = _now()
         with engine.begin() as conn:
             conn.execute(
                 sa.update(jobs)
-                .where(jobs.c.id == job_id, jobs.c.worker_id == worker_id)
+                .where(*_still_active(job_id), jobs.c.worker_id == worker_id)
                 .values(
                     status=status,
                     completed_at=now,
@@ -409,7 +506,7 @@ def execute_job(job_id: str) -> None:
         with engine.begin() as conn:
             conn.execute(
                 sa.update(jobs)
-                .where(jobs.c.id == job_id)
+                .where(*_still_active(job_id))
                 .values(
                     status="failed",
                     completed_at=_now(),
@@ -419,8 +516,51 @@ def execute_job(job_id: str) -> None:
         raise
 
 
+def _still_active(job_id: str) -> tuple:
+    """Where clauses that let only the first final status stick, so a supervisor
+    finishing after the reconciler gave up on it cannot rewrite why the job ended."""
+    return (jobs.c.id == job_id, jobs.c.status.in_(ACTIVE_STATUSES))
+
+
+def _is_forecast_job(engine, job_id: str) -> bool:
+    with engine.connect() as conn:
+        row = conn.execute(sa.select(jobs.c.config_json).where(jobs.c.id == job_id)).fetchone()
+    try:
+        return json.loads((row and row[0]) or "{}").get("job_type") == "forecast"
+    except json.JSONDecodeError:
+        return False
+
+
+def _park_local_llm(
+    engine, job_id: str, worker_id: str, log_path: Path, *, poll_interval: float = 1.0
+) -> None:
+    """Release the managed chat model's memory before a forecast claims the GPU.
+
+    Parking can wait minutes (draining a reply, or a chat-triggered wake that
+    holds the model lock), so it runs in a thread while this loop keeps the
+    heartbeat fresh — a stale one would get the job reconciled as crashed.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ai_almanac.server.services import local_llm
+
+    if not local_llm.is_managed():
+        return
+    with log_path.open("a") as log, ThreadPoolExecutor(max_workers=1) as pool:
+        log.write("==> Parking the local assistant model to free GPU memory...\n")
+        log.flush()
+        future = pool.submit(local_llm.park_for_gpu_job)
+        while True:
+            try:
+                result = future.result(timeout=poll_interval)
+                break
+            except TimeoutError:
+                _heartbeat(engine, job_id, worker_id)
+        log.write(f"==> {result.detail}\n")
+
+
 def _start_workload(job_id: str, log_path: Path) -> subprocess.Popen:
-    log_file = log_path.open("w")
+    log_file = log_path.open("a")
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
         "stdout": log_file,

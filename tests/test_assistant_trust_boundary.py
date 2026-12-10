@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from ai_almanac.server.services import blend_domain, rulesets
 from ai_almanac.server.services.chat_state import ChatScope
+from ai_almanac.server.services.ledger import Attribution
 
 
 def _blinded() -> rulesets.Ruleset:
@@ -174,6 +175,7 @@ async def test_a_model_that_only_calls_submit_still_gets_nowhere(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_a_clean_split_still_submits(client, user_id: str) -> None:
     """Guards the tests above against passing for the wrong reason: if the
     chokepoint refused everything, they would all be green and meaningless."""
@@ -183,7 +185,9 @@ async def test_a_clean_split_still_submits(client, user_id: str) -> None:
     )
     before = await _blend_job_count(user_id)
 
-    payload = await blend_domain.submit_blend_for_session(user_id, scope, session_id)
+    payload = await blend_domain.submit_blend_for_session(
+        user_id, scope, session_id, Attribution.by_user(user_id)
+    )
 
     assert not payload.get("error"), payload
     assert await _blend_job_count(user_id) == before + 1

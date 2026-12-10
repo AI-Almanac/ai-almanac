@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { setContext, type Snippet } from 'svelte';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { ConfigSettingsState } from '$lib/settings/config.svelte';
-	import { settingsNav } from '$lib/settings/sections';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { ConfigSettingsState } from '#lib/settings/config.svelte.js';
+	import { settingsNav } from '#lib/settings/sections.js';
 
 	const { children }: { children: Snippet } = $props();
 
 	// One fetch for the whole settings area: the nav needs the group list and
 	// each section page edits one of those groups.
-	const settings = new ConfigSettingsState();
+	// A saved feature setting can change what the account may use, which the nav
+	// and the guarded pages read from the account.
+	const settings = new ConfigSettingsState(() => account.refresh());
 	setContext('settings', settings);
 
 	// Only admins may read the platform config; a non-admin reaches this area for
@@ -28,7 +30,7 @@
 			comparisonsEnabled: settings.value('assistant_comparisons_audience') !== 'off'
 		})
 	);
-	const currentPath = $derived($page.url.pathname);
+	const currentPath = $derived(page.url.pathname);
 
 	function isCurrent(href: string): boolean {
 		return href === '/settings' ? currentPath === '/settings' : currentPath === href;

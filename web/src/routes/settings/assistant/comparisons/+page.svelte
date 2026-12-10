@@ -1,9 +1,15 @@
 <script lang="ts">
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import ChatCompare from '$lib/components/ChatCompare.svelte';
-	import { ComparisonState } from '$lib/chat/compare.svelte';
-	import { listRulesets, compareRulesets, getRulesetOptions, type RulesetSummary } from '$lib/api';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import ChatCompare from '#lib/components/ChatCompare.svelte';
+	import { ComparisonState } from '#lib/chat/compare.svelte.js';
+	import {
+		listRulesets,
+		compareRulesets,
+		getRulesetOptions,
+		type RulesetSummary
+	} from '#lib/api/index.js';
 
 	let rulesets = $state<RulesetSummary[]>([]);
 	let error = $state<string | null>(null);
@@ -31,7 +37,7 @@
 				arms[1].ruleset_id = (list.find((r) => r.id !== active?.id) ?? active)?.id ?? '';
 			})
 			.catch((e) => {
-				error = (e as Error).message;
+				error = failureMessage(e);
 			});
 	});
 
@@ -55,9 +61,9 @@
 		<h2>Compare rulesets</h2>
 		{#if disabled}
 			<p class="hint">
-				Comparisons are switched off for this deployment. Turn on <strong
-					>Assistant comparisons</strong
-				>
+				Comparisons are switched off for this deployment. Turn on <strong>
+					Assistant comparisons
+				</strong>
 				under <a href="/settings/features">Features</a> to use them.
 			</p>
 		{/if}

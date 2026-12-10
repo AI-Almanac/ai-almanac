@@ -1,5 +1,5 @@
-import type { DataSource } from '$lib/api';
-import { gridStep } from '$lib/source-coverage';
+import type { DataSource } from '#lib/api/index.js';
+import { gridStep } from '#lib/source-coverage.js';
 
 export type GridGroup = { step: number | null; sources: DataSource[] };
 export type RegionGroup = { region: string | null; size: number; grids: GridGroup[] };
