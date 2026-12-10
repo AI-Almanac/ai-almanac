@@ -869,14 +869,26 @@ def blend_layout_errors(layouts: Iterable[tuple[str, dict]]) -> list[str]:
     ]
 
 
-def year_uris(base_uri: str, years: Iterable[int]) -> list[str]:
-    """Per-year ``{year}.nc`` file URIs under a dataset dir (path or ``gs://``).
+def _year_file_pattern(source: Mapping) -> str:
+    """The model's registered file pattern, refused unless it names exactly one file per year."""
+    pattern = str((source.get("metadata") or {}).get("file_pattern") or "{}.nc")
+    if pattern.count("{}") != 1 or any(char in pattern for char in "*?["):
+        raise ValueError(
+            f"Blends read one file per year, so {source['name']!r} needs a file pattern "
+            f"with a single '{{}}' for the year and no wildcards; it has {pattern!r}."
+        )
+    return pattern
 
-    The unit of staging is one ``{year}.nc`` file, so a job pulls exactly the
-    years it uses instead of a whole (potentially GB-scale) dataset dir.
+
+def year_files(source: Mapping, years: Iterable[int]) -> list[str]:
+    """The model's file for each year, at its own location (a local folder, ``gs://`` or ``s3://``).
+
+    The unit of staging is one file per year, so a job pulls exactly the years
+    it uses instead of a whole (potentially GB-scale) folder.
     """
-    base = base_uri.rstrip("/")
-    return [f"{base}/{year}.nc" for year in years]
+    base = str(source["path"]).rstrip("/")
+    pattern = _year_file_pattern(source)
+    return [f"{base}/{pattern.replace('{}', str(year))}" for year in years]
 
 
 # Reanalysis starts in the 1940s and no forecast is staged beyond the next
@@ -1032,24 +1044,26 @@ async def _record_submission(job_id: str, handle: RunnerHandle) -> None:
         await conn.execute(sa.update(jobs).where(jobs.c.id == job_id).values(**values))
 
 
+def blend_obs_file_pattern(obs_source: Mapping) -> str:
+    """The pattern the blend picks observation files out of their folder by."""
+    return str((obs_source.get("metadata") or {}).get("obs_file_pattern") or "{}.nc")
+
+
 def blend_input_error(source: Mapping, *, on_modal: bool) -> str | None:
     """Why a blend can't read `source` where it runs; None when it can.
 
-    Blends stage gs:// inputs on Modal and read folders on this computer locally;
-    only benchmarks copy s3:// and other cloud sources before running.
+    A blend on this computer copies gs:// and s3:// files to disk first. On Modal,
+    s3:// is still refused: the blending app deploys apart from this server and may
+    be one release behind, and a stored blend config is reused by later forecasts,
+    so s3:// inputs must not reach it until a release after the one that taught it
+    to fetch them. In that next release, drop this refusal (and its tests).
     """
-    store = data_source_service.location_type(str(source.get("path") or ""))
-    if store == "local_directory" or (store == "gcs" and on_modal):
-        return None
-    if on_modal:
+    if on_modal and str(source.get("path") or "").startswith("s3://"):
         return (
             f"Blends can't read data kept in s3:// buckets yet, so {source['name']!r} "
             "can be benchmarked but not blended."
         )
-    return (
-        f"Blends on this computer can't read cloud storage yet, so {source['name']!r} "
-        "can be benchmarked but not blended. Register a copy of its files in a local folder."
-    )
+    return None
 
 
 async def create_blend_for_user(
@@ -1075,8 +1089,8 @@ async def create_blend_for_user(
         )
 
     model_names: list[str] = []
-    # Per-model list of {year}.nc URIs to stage — resolved here so the staging
-    # year filter and backend resolution live on the server, and run_blend just
+    # Per-model list of yearly files to stage — resolved here so the staging
+    # year filter and file pattern live on the server, and run_blend just
     # downloads the files it is given.
     model_files: dict[str, list[str]] = {}
     # Per-model dim names and unit conversion from registration, so the blend
@@ -1095,7 +1109,10 @@ async def create_blend_for_user(
             )
         model_names.append(key)
         model_sources.append(source)
-        model_files[key] = year_uris(source["path"], forecast_years)
+        try:
+            model_files[key] = year_files(source, forecast_years)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         model_layouts[key] = blend_model_layout(source.get("metadata") or {})
         model_years.append(source_year_range(source))
 
@@ -1159,6 +1176,7 @@ async def create_blend_for_user(
         "modal_function": "run_blend",
         "blend_name": body.name,
         "obs_dir": obs_dir,
+        "obs_file_pattern": blend_obs_file_pattern(obs_source),
         "model_files": model_files,
         "model_layouts": model_layouts,
         "model_names": model_names,

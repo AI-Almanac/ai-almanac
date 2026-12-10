@@ -370,8 +370,10 @@ async def test_create_forecast_rejects_blend_with_an_unforecastable_member(
     [
         ("gs://data/models/aifs", True, True),
         ("/data/models/aifs", False, True),
+        ("gs://data/models/aifs", False, True),
+        ("s3://open-data/models/aifs", False, True),
+        # Until the Modal blending app that fetches s3:// has been out a release.
         ("s3://open-data/models/aifs", True, False),
-        ("gs://data/models/aifs", False, False),
     ],
 )
 def test_blends_refuse_sources_they_cannot_read_where_they_run(
@@ -405,6 +407,70 @@ async def test_post_blends_names_an_s3_source_it_cannot_blend(
 
     assert response.status_code == 422
     assert "'Open model' can be benchmarked but not blended" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_blend_config_names_files_by_each_sources_registered_pattern(
+    client, user_id: str, _stub_runner
+) -> None:
+    from ai_almanac.server.db import get_db
+
+    obs_id = await seed_source(
+        "obs", "CHIRPS", "gs://data/obs/chirps", extra_metadata={"obs_file_pattern": "chirps_{}.nc"}
+    )
+    model_id = await seed_source(
+        "model",
+        "AIFS",
+        "gs://data/models/aifs",
+        extra_metadata={"file_pattern": "daily/aifs_{}.nc"},
+    )
+
+    out = await create_blend_for_user(
+        BlendCreate(
+            name="patterned",
+            obs_dataset_id=obs_id,
+            model_ids=[model_id],
+            params=BlendParams(training_years="2019:2020", cv_holdout_years="2020"),
+        ),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+
+    async with get_db() as conn:
+        row = (await conn.execute(sa.select(jobs).where(jobs.c.id == out.id))).mappings().fetchone()
+    config = json.loads(row["config_json"])
+    assert config["model_files"]["aifs"] == [
+        "gs://data/models/aifs/daily/aifs_2019.nc",
+        "gs://data/models/aifs/daily/aifs_2020.nc",
+    ]
+    assert config["obs_file_pattern"] == "chirps_{}.nc"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pattern", ["aifs_*.nc", "aifs.nc", "aifs_{}_{}.nc"])
+async def test_a_model_without_one_named_file_per_year_cannot_be_blended(
+    client, user_id: str, _stub_runner, pattern: str
+) -> None:
+    from fastapi import HTTPException
+
+    obs_id = await seed_source("obs", "IMD", "gs://data/obs/imd")
+    model_id = await seed_source(
+        "model", "AIFS", "gs://data/models/aifs", extra_metadata={"file_pattern": pattern}
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await create_blend_for_user(
+            BlendCreate(
+                name="unpatterned",
+                obs_dataset_id=obs_id,
+                model_ids=[model_id],
+                params=BlendParams(training_years="2019:2020", cv_holdout_years="2020"),
+            ),
+            user_id,
+            attribution=Attribution.by_user(user_id),
+        )
+    assert exc.value.status_code == 422
+    assert "'AIFS' needs a file pattern with a single '{}'" in exc.value.detail
 
 
 @pytest.mark.asyncio

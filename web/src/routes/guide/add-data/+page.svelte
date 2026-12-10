@@ -50,7 +50,11 @@ ai-almanac serve             # opens http://localhost:8765`;
 		},
 		{
 			message: "Blends can't read data kept in s3:// buckets yet",
-			fix: 'Benchmark the source instead, or register a copy of its files in a gs:// folder (on the shared site) or a folder on your computer.'
+			fix: 'Benchmark the source instead, register a copy of its files in a gs:// folder, or blend it with the Almanac on your computer.'
+		},
+		{
+			message: "Blends read one file per year, so '…' needs a file pattern with a single '{}'",
+			fix: 'Store one file per year, named by the year, and register the source again with a pattern such as my_model_{}.nc.'
 		},
 		{
 			message: "gs://… holds the platform's own files",
@@ -100,11 +104,13 @@ ai-almanac serve             # opens http://localhost:8765`;
 			everyone.
 		</p>
 		<p>
-			When the Almanac runs on your computer, it copies the cloud files a benchmark scores to its
-			cache folder first, and reuses those copies in later benchmarks. Blends read <code>gs://</code
-			>
-			folders on the shared site and folders on your computer; they can't read <code>s3://</code> folders
-			yet.
+			When the Almanac runs on your computer, it copies the cloud files a benchmark or blend reads
+			to its cache folder first, and reuses those copies in later runs. On the shared site, blends
+			read <code>gs://</code> folders but can't read <code>s3://</code> folders yet.
+		</p>
+		<p>
+			A blend reads one model file per year, so a model's file pattern needs a single
+			<code>{'{}'}</code> for the year and no wildcards, such as <code>my_model_{'{}'}.nc</code>.
 		</p>
 		<h3>Run the Almanac on your own computer</h3>
 		<p>

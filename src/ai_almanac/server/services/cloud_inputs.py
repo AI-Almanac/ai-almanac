@@ -1,8 +1,9 @@
-"""Copy a benchmark's cloud-hosted files to disk so a local run can score them.
+"""Copy a run's cloud-hosted files to disk so a local benchmark or blend can read them.
 
-The scoring engine opens observation and model files by path, so a run on this
-machine reads gs:// and s3:// sources from local copies kept under the app's
-cache folder. Copies are reused by later runs until the object is replaced.
+The scoring engine and the blending workflow open observation and model files by
+path, so a run on this machine reads gs:// and s3:// sources from local copies kept
+under the app's cache folder. Copies are reused by later runs until the object is
+replaced.
 """
 
 from __future__ import annotations
@@ -58,6 +59,17 @@ def copy_cloud_folder(uri: str, glob: str, keep: Callable[[str], bool] = lambda 
     return folder
 
 
+def copy_cloud_file(uri: str) -> Path:
+    """Copy one gs:// or s3:// file to disk; return the copy."""
+    destination = local_copy_dir(CloudPath.parse(uri))
+    _copy_if_changed(uri, destination)
+    return destination
+
+
+def _local_file(value: str) -> str:
+    return str(copy_cloud_file(value)) if is_cloud_uri(value) else value
+
+
 def _file_glob(pattern: str) -> str:
     return pattern.replace("{}", "*")
 
@@ -95,4 +107,21 @@ def with_local_copies(config: dict) -> dict:
         local["model_dir"] = str(
             copy_cloud_folder(config["model_dir"], _file_glob(pattern), _model_file_filter(config))
         )
+    return local
+
+
+def with_local_blend_copies(config: dict) -> dict:
+    """The blend config, with cloud observations and model files replaced by local copies."""
+    local = dict(config)
+    if is_cloud_uri(config.get("obs_dir")):
+        print(f"==> Copying observations from {config['obs_dir']}", flush=True)
+        # Blends saved before the pattern was recorded read every file in the folder.
+        glob = _file_glob(config.get("obs_file_pattern") or "*")
+        local["obs_dir"] = str(copy_cloud_folder(config["obs_dir"], glob))
+    model_files = config.get("model_files") or {}
+    if any(is_cloud_uri(uri) for uris in model_files.values() for uri in uris):
+        print("==> Copying model forecasts from cloud storage", flush=True)
+    local["model_files"] = {
+        name: [_local_file(uri) for uri in uris] for name, uris in model_files.items()
+    }
     return local

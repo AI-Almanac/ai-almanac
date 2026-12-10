@@ -75,13 +75,16 @@ def _load_workflow() -> ModuleType:
             sys.modules["modal"] = previous_modal
 
 
-def _netcdf_files(directory: str) -> list[Path]:
-    root = Path(directory).expanduser()
+def _observation_files(config: dict) -> list[Path]:
+    """The blend's observation files: those in its folder that match its file pattern."""
+    root = Path(config["obs_dir"]).expanduser()
     if not root.is_dir():
-        raise FileNotFoundError(f"NetCDF input directory does not exist: {root}")
-    files = sorted(root.glob("*.nc"))
+        raise FileNotFoundError(f"Observation folder does not exist: {root}")
+    # Blends saved before the pattern was recorded read every .nc file in the folder.
+    pattern = config.get("obs_file_pattern") or "*.nc"
+    files = sorted(path for path in root.glob(pattern.replace("{}", "*")) if path.is_file())
     if not files:
-        raise FileNotFoundError(f"No .nc files found in {root}")
+        raise FileNotFoundError(f"No observation files in {root} match {pattern!r}")
     return files
 
 
@@ -125,7 +128,7 @@ def build_combined_table(config: dict, workflow: ModuleType) -> Path:
 
     print("==> Building blending intermediates", flush=True)
     intermediates = workflow.build_blend_intermediates(
-        _staged_dir(workflow, _netcdf_files(config["obs_dir"])),
+        _staged_dir(workflow, _observation_files(config)),
         {name: _staged_dir(workflow, _forecast_files(config, name)) for name in model_names},
         config.get("blend_params") or {},
         region_id=config.get("region_id"),
