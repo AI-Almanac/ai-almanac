@@ -139,13 +139,3 @@ jobs:
       - name: Summarize rejected tool calls
         if: always()
         run: scripts/summarize-rejected-tool-calls.sh "$RUNNER_TEMP/claude-execution-output.json" >> "$GITHUB_STEP_SUMMARY"
-
-      # TEMPORARY diagnostic: why reviews finish without posting. Revert.
-      - name: Show the agent's commands and tool results
-        if: always()
-        run: |
-          jq -r '.[] | select(.type == "assistant" or .type == "user") | .message.content[]? |
-            if .type == "tool_use" then "CALL " + (.input.command // (.input | tostring))[0:200]
-            elif .type == "tool_result" then "RESULT is_error=\(.is_error // false) " + ((.content | if type == "array" then map(.text? // "") | join(" ") else tostring end)[0:300] | gsub("\n"; " | "))
-            elif .type == "text" then "TEXT " + (.text[0:400] | gsub("\n"; " | "))
-            else empty end' "$RUNNER_TEMP/claude-execution-output.json"
