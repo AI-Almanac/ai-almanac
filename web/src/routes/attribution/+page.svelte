@@ -48,8 +48,10 @@
 									{#if index > 0}<span aria-hidden="true"> · </span>{/if}<a
 										href={link.href}
 										target="_blank"
-										rel="noopener noreferrer">{link.label}</a
+										rel="noopener noreferrer"
 									>
+										{link.label}
+									</a>
 								{/each}
 							</p>
 						</div>

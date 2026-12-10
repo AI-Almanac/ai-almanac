@@ -383,62 +383,59 @@
 							<div class="parameter-grid">
 								<div>
 									<span>Wet threshold</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_threshold,
 											parameterDefaults?.wet_threshold,
 											'millimeters'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Wet initialization</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_init,
 											parameterDefaults?.wet_init,
 											'millimeters'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Wet spell</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.wet_spell,
 											parameterDefaults?.wet_spell,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Dry spell</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.dry_spell,
 											parameterDefaults?.dry_spell,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Dry extent</span>
-									<strong
-										>{parameterValue(
+									<strong>
+										{parameterValue(
 											primaryJob?.params?.dry_extent,
 											parameterDefaults?.dry_extent,
 											'days'
-										)}</strong
-									>
+										)}
+									</strong>
 								</div>
 								<div>
 									<span>Observation variable</span>
-									<strong
-										>{parameterValue(
-											primaryJob?.params?.obs_var,
-											parameterDefaults?.obs_var
-										)}</strong
-									>
+									<strong>
+										{parameterValue(primaryJob?.params?.obs_var, parameterDefaults?.obs_var)}
+									</strong>
 								</div>
 							</div>
 						</div>
@@ -448,11 +445,11 @@
 						<div class="running-state">
 							<div class="spinner"></div>
 							<div>
-								<strong
-									>{activeJobs.some((job) => job.status === 'canceling')
+								<strong>
+									{activeJobs.some((job) => job.status === 'canceling')
 										? 'Canceling benchmark'
-										: 'Running benchmark'}</strong
-								>
+										: 'Running benchmark'}
+								</strong>
 								<p>Results will appear here as soon as the first model completes.</p>
 							</div>
 						</div>

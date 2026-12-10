@@ -35,16 +35,16 @@
 	<div class="model-fieldset-header">
 		<span class="model-fieldset-name">{cfg?.display_name ?? modelId}</span>
 		{#if cfg}
-			<span class="model-avail-range"
-				>available {cfg.start_date.slice(0, 7)} – {cfg.end_date.slice(0, 7)}</span
-			>
+			<span class="model-avail-range">
+				available {cfg.start_date.slice(0, 7)} – {cfg.end_date.slice(0, 7)}
+			</span>
 		{/if}
 	</div>
 	<div class="field-row">
-		<label
-			><span class="label-text"
-				>Evaluation Start <InfoTip text="First date included for this model." /></span
-			>
+		<label>
+			<span class="label-text">
+				Evaluation Start <InfoTip text="First date included for this model." />
+			</span>
 			<input
 				type="date"
 				value={getOverride(modelId, 'start_date', cfg?.start_date ?? '')}
@@ -52,10 +52,10 @@
 				required
 			/>
 		</label>
-		<label
-			><span class="label-text"
-				>Evaluation End <InfoTip text="Last date included for this model." /></span
-			>
+		<label>
+			<span class="label-text">
+				Evaluation End <InfoTip text="Last date included for this model." />
+			</span>
 			<input
 				type="date"
 				value={getOverride(modelId, 'end_date', cfg?.end_date ?? '')}
@@ -63,12 +63,12 @@
 				required
 			/>
 		</label>
-		<label
-			><span class="label-text"
-				>Baseline Start Year <InfoTip
+		<label>
+			<span class="label-text">
+				Baseline Start Year <InfoTip
 					text="First year used to build the baseline seasonal behavior."
-				/></span
-			>
+				/>
+			</span>
 			<input
 				type="number"
 				value={getOverride(modelId, 'start_year_clim', cfg?.start_year_clim ?? '')}
@@ -76,24 +76,22 @@
 					setOverride(modelId, 'start_year_clim', (e.target as HTMLInputElement).value)}
 			/>
 		</label>
-		<label
-			><span class="label-text"
-				>Baseline End Year <InfoTip
-					text="Last year used to build the baseline seasonal behavior."
-				/></span
-			>
+		<label>
+			<span class="label-text">
+				Baseline End Year <InfoTip text="Last year used to build the baseline seasonal behavior." />
+			</span>
 			<input
 				type="number"
 				value={getOverride(modelId, 'end_year_clim', cfg?.end_year_clim ?? '')}
 				oninput={(e) => setOverride(modelId, 'end_year_clim', (e.target as HTMLInputElement).value)}
 			/>
 		</label>
-		<label
-			><span class="label-text"
-				>Initialization Days <InfoTip
+		<label>
+			<span class="label-text">
+				Initialization Days <InfoTip
 					text="Comma-separated forecast initialization days within each week. '0,3' = Mon/Thu."
-				/></span
-			>
+				/>
+			</span>
 			<input
 				value={getOverride(modelId, 'init_days', cfg?.init_days ?? '')}
 				oninput={(e) => setOverride(modelId, 'init_days', (e.target as HTMLInputElement).value)}
@@ -106,11 +104,9 @@
 					checked={getOverride(modelId, 'parallel', true)}
 					onchange={(e) => setOverride(modelId, 'parallel', (e.target as HTMLInputElement).checked)}
 				/>
-				<span class="label-text"
-					>Run Years Concurrently <InfoTip
-						text="Run years concurrently for faster results."
-					/></span
-				>
+				<span class="label-text">
+					Run Years Concurrently <InfoTip text="Run years concurrently for faster results." />
+				</span>
 			</label>
 		{/if}
 		<label class="checkbox-label">
@@ -120,19 +116,19 @@
 				onchange={(e) =>
 					setOverride(modelId, 'probabilistic', (e.target as HTMLInputElement).checked)}
 			/>
-			<span class="label-text"
-				>Ensemble Forecast <InfoTip
+			<span class="label-text">
+				Ensemble Forecast <InfoTip
 					text="Compute ensemble metrics in addition to deterministic metrics."
-				/></span
-			>
+				/>
+			</span>
 		</label>
 		{#if getOverride(modelId, 'probabilistic', cfg?.probabilistic ?? false)}
-			<label
-				><span class="label-text"
-					>Ensemble Members <InfoTip
+			<label>
+				<span class="label-text">
+					Ensemble Members <InfoTip
 						text="Number of ensemble members to use. Enter a count (e.g. '11', '51') or 'All'."
-					/></span
-				>
+					/>
+				</span>
 				<input
 					value={getOverride(modelId, 'members', cfg?.members ?? '')}
 					placeholder="e.g. 11 or All"

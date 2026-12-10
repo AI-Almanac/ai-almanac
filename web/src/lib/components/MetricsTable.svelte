@@ -194,8 +194,8 @@
 			{/if}
 		</div>
 		<div class="bbox-fields">
-			<label
-				>Latitude min
+			<label>
+				Latitude min
 				<input
 					type="number"
 					step={extent?.lat_step ?? 'any'}
@@ -204,8 +204,8 @@
 					max={extent?.lat_max}
 				/>
 			</label>
-			<label
-				>Latitude max
+			<label>
+				Latitude max
 				<input
 					type="number"
 					step={extent?.lat_step ?? 'any'}
@@ -214,8 +214,8 @@
 					max={extent?.lat_max}
 				/>
 			</label>
-			<label
-				>Longitude min
+			<label>
+				Longitude min
 				<input
 					type="number"
 					step={extent?.lon_step ?? 'any'}
@@ -224,8 +224,8 @@
 					max={extent?.lon_max}
 				/>
 			</label>
-			<label
-				>Longitude max
+			<label>
+				Longitude max
 				<input
 					type="number"
 					step={extent?.lon_step ?? 'any'}
@@ -260,43 +260,43 @@
 		<div class="glossary-grid">
 			<div class="glossary-item">
 				<span class="g-term">Mean absolute error</span>
-				<span class="g-def"
-					><strong>Mean Absolute Error</strong> — average absolute difference in days between the
+				<span class="g-def">
+					<strong>Mean Absolute Error</strong> — average absolute difference in days between the
 					model's predicted onset date and the ground-truth observed onset, averaged across all
-					model initializations for a year. <em>Lower is better.</em></span
-				>
+					model initializations for a year. <em>Lower is better.</em>
+				</span>
 			</div>
 			<div class="glossary-item">
 				<span class="g-term">False alarm rate</span>
-				<span class="g-def"
-					><strong>False Alarm Rate</strong> — fraction of forecast windows where the model predicts
+				<span class="g-def">
+					<strong>False Alarm Rate</strong> — fraction of forecast windows where the model predicts
 					onset but no onset actually occurs (FP ÷ (FP + TN)). A model that over-predicts onset will
-					score high here. <em>Lower is better.</em></span
-				>
+					score high here. <em>Lower is better.</em>
+				</span>
 			</div>
 			<div class="glossary-item">
 				<span class="g-term">Miss rate</span>
-				<span class="g-def"
-					><strong>Miss Rate</strong> — fraction of forecast windows where onset occurs but the
-					model fails to predict it (FN ÷ actual onsets). A model that under-predicts onset will
-					score high here. <em>Lower is better.</em></span
-				>
+				<span class="g-def">
+					<strong>Miss Rate</strong> — fraction of forecast windows where onset occurs but the model
+					fails to predict it (FN ÷ actual onsets). A model that under-predicts onset will score
+					high here. <em>Lower is better.</em>
+				</span>
 			</div>
 			<div class="glossary-item">
 				<span class="g-term">Days 1–15 / 16–30</span>
-				<span class="g-def"
-					><strong>Forecast window</strong> — lead-time range in days. Each window groups all model initializations
+				<span class="g-def">
+					<strong>Forecast window</strong> — lead-time range in days. Each window groups all model initializations
 					whose forecast horizon falls within that range, summarizing skill at near-term vs. extended-range
-					prediction.</span
-				>
+					prediction.
+				</span>
 			</div>
 			<div class="glossary-item">
 				<span class="g-term">Statistics</span>
-				<span class="g-def"
-					>Columns show the distribution of the metric <em>across grid points</em>: Mean, Min,
-					Median (P50), P75, P90, and Max. Heat coloring indicates relative performance — greener
-					cells are lower values within each row's range.</span
-				>
+				<span class="g-def">
+					Columns show the distribution of the metric <em>across grid points</em>: Mean, Min, Median
+					(P50), P75, P90, and Max. Heat coloring indicates relative performance — greener cells are
+					lower values within each row's range.
+				</span>
 			</div>
 		</div>
 	</details>
@@ -341,8 +341,9 @@
 												<span class="tolerance">±{win.tolerance_days} day tolerance</span>
 											{/if}
 										</td>
-										<td style="background:{cellColor(s.mean, s.min, s.max)}">{fmt(s.mean, unit)}</td
-										>
+										<td style="background:{cellColor(s.mean, s.min, s.max)}">
+											{fmt(s.mean, unit)}
+										</td>
 										<td style="background:{cellColor(s.min, s.min, s.max)}">{fmt(s.min, unit)}</td>
 										<td style="background:{cellColor(s.p50, s.min, s.max)}">{fmt(s.p50, unit)}</td>
 										<td style="background:{cellColor(s.p75, s.min, s.max)}">{fmt(s.p75, unit)}</td>

@@ -297,14 +297,18 @@
 								class="rating-btn"
 								class:chosen={ratings[msg.id] === 1}
 								aria-label="Helpful"
-								onclick={() => void rate(msg.id, 1)}>&#128077;</button
+								onclick={() => void rate(msg.id, 1)}
 							>
+								&#128077;
+							</button>
 							<button
 								class="rating-btn"
 								class:chosen={ratings[msg.id] === -1}
 								aria-label="Not helpful"
-								onclick={() => void rate(msg.id, -1)}>&#128078;</button
+								onclick={() => void rate(msg.id, -1)}
 							>
+								&#128078;
+							</button>
 						</div>
 					{/if}
 

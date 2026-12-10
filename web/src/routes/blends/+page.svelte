@@ -456,9 +456,9 @@
 								isExample={selected.visibility === 'example'}
 								onChanged={load}
 							/>
-							<span class="status-badge {badgeTone(selected.status)}"
-								>{badgeLabel(selected.status)}</span
-							>
+							<span class="status-badge {badgeTone(selected.status)}">
+								{badgeLabel(selected.status)}
+							</span>
 							{#if isActiveStatus(selected.status)}
 								<button
 									type="button"

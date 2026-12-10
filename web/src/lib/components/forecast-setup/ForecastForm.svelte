@@ -381,8 +381,9 @@
 				<p class="muted">
 					Every model in a blend needs a live forecast model before the blend can forecast. Not
 					linked yet: {unlinked.join(', ')}. Choose one for each in its
-					<a href="/data-sources" target="_blank" rel="noopener noreferrer">data source settings</a
-					>.{#if onRefresh}
+					<a href="/data-sources" target="_blank" rel="noopener noreferrer">
+						data source settings
+					</a>.{#if onRefresh}
 						<button type="button" class="inline-refresh" disabled={refreshing} onclick={refresh}>
 							{refreshing ? 'Refreshing…' : 'Refresh models'}
 						</button>
@@ -507,11 +508,12 @@
 			<div class="preview">
 				<div class="preview-summary">
 					<strong>{preview.cadence_description}</strong>
-					{#if preview.first_issue_date}<span
-							>First issue: {formatScheduleDay(preview.first_issue_date)}</span
-						>{/if}
-					{#if estimate.remaining_runs != null}<span>Est. runs: {estimate.remaining_runs}</span
-						>{/if}
+					{#if preview.first_issue_date}<span>
+							First issue: {formatScheduleDay(preview.first_issue_date)}
+						</span>{/if}
+					{#if estimate.remaining_runs != null}<span>
+							Est. runs: {estimate.remaining_runs}
+						</span>{/if}
 					<span>
 						~{estimate.gpu_minutes_per_run.toFixed(0)} min/run · {estimate.gpu_hours_per_week.toFixed(
 							1
