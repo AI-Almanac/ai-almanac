@@ -291,20 +291,6 @@ def _stage_gcs_prefix(client, uri: str, local_dir: Path) -> int:
     return len(names)
 
 
-DEFAULT_FILE_PATTERN = "{}.nc"
-
-
-def _model_file_pattern(config: dict) -> str:
-    """The pattern ROMP will open model files by, so staging fetches exactly those.
-
-    Mirrors the model pattern in `services.romp.render_romp_config`, which this app
-    cannot import.
-    """
-    params = config.get("romp_params") or {}
-    model = config.get("model_config") or {}
-    return str(params.get("file_pattern") or model.get("file_pattern") or DEFAULT_FILE_PATTERN)
-
-
 def _model_year_names(file_pattern: str, start_year: int, end_year: int) -> set[str]:
     return {file_pattern.replace("{}", str(y)) for y in range(start_year, end_year + 1)}
 
@@ -315,7 +301,7 @@ def _stage_gcs_years(
     local_dir: Path,
     start_year: int,
     end_year: int,
-    file_pattern: str = DEFAULT_FILE_PATTERN,
+    file_pattern: str,
 ) -> int:
     """Download the model files a GCS prefix holds for the given years, named by `file_pattern`.
 
@@ -775,7 +761,7 @@ def _stage_benchmark_inputs(
     dataset_config = config.get("dataset_config", {})
     start_year = int((romp_params.get("start_date") or "1990-01-01")[:4])
     end_year = int((romp_params.get("end_date") or "2024-01-01")[:4])
-    file_pattern = _model_file_pattern(config)
+    file_pattern = _almanac_module("almanac_romp").model_file_pattern(config)
 
     if _uses_remote_obs(dataset_config):
         _fetch_remote_obs(dataset_config, romp_params, local_obs)
