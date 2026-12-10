@@ -9,7 +9,7 @@ describe('models left out of a benchmark for their grid', () => {
 	it('names each one with its grid, and the observations grid', () => {
 		render(OtherGridModels, {
 			props: {
-				models: [{ id: 'gc', display_name: 'GraphCast', grid_step_deg: 0.25 }],
+				models: [{ display_name: 'GraphCast', grid_step_deg: 0.25 }],
 				observationStep: 1
 			}
 		});

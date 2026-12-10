@@ -2345,6 +2345,9 @@ async def create_job_for_user(
         romp_params["obs_file_pattern"] = source_metadata["obs_file_pattern"]
     if "obs_var" not in romp_params and source_metadata.get("obs_var"):
         romp_params["obs_var"] = source_metadata["obs_var"]
+    # ROMP on Modal learns the model pattern only from these settings.
+    if "file_pattern" not in romp_params and model_cfg.get("file_pattern"):
+        romp_params["file_pattern"] = model_cfg["file_pattern"]
     romp_params = parse_benchmark_settings(romp_params)
     fit_errors = onset_fit_errors(
         romp_params,

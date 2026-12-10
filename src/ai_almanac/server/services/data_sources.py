@@ -42,6 +42,8 @@ from ai_almanac.settings import (
 
 Kind = Literal["obs", "model"]
 Status = Literal["ready", "invalid"]
+# A status, the problems found (empty when ready), and the normalized metadata.
+Inspection = tuple[Status, list[str], dict]
 _LATITUDE_NAMES = ("lat", "latitude")
 _LONGITUDE_NAMES = ("lon", "longitude")
 
@@ -236,23 +238,21 @@ def _source_file_pattern(kind: Kind, metadata: dict) -> str:
     return parse_file_pattern(str(metadata.get(pattern_key) or "{}.nc"))
 
 
-def _inspect_local_source(
-    kind: Kind, path: LocalPath, metadata: dict
-) -> tuple[Status, str | None, dict]:
+def _inspect_local_source(kind: Kind, path: LocalPath, metadata: dict) -> Inspection:
     directory = path.directory
     if not directory.exists():
-        return "invalid", "Directory does not exist.", metadata
+        return "invalid", ["Directory does not exist."], metadata
     if not directory.is_dir():
-        return "invalid", "Path is not a directory.", metadata
+        return "invalid", ["Path is not a directory."], metadata
     try:
         next(directory.iterdir(), None)
     except PermissionError:
-        return "invalid", "Directory is not readable.", metadata
+        return "invalid", ["Directory is not readable."], metadata
 
     pattern = _source_file_pattern(kind, metadata)
     files = sorted(file for file in directory.glob(_file_glob(pattern)) if file.is_file())
     if not files:
-        return "invalid", f"No files match {pattern!r}.", metadata
+        return "invalid", [f"No files match {pattern!r}."], metadata
 
     from ai_almanac.server.services import netcdf
 
@@ -261,22 +261,24 @@ def _inspect_local_source(
 
 def _inspect_cloud_source(
     kind: Kind, path: CloudPath, metadata: dict, *, admin_registered: bool
-) -> tuple[Status, str | None, dict]:
+) -> Inspection:
     pattern = _source_file_pattern(kind, metadata)
     try:
         identifiers = _cloud_files(path, _file_glob(pattern), admin_registered=admin_registered)
     except UnreadableFiles as exc:
-        return "invalid", _one_line(exc), metadata
+        return "invalid", [str(exc)], metadata
     except Exception as exc:
         return (
             "invalid",
-            f"Cannot read {path.uri}: {type(exc).__name__}: {_one_line(exc)}. "
-            "Check that the path exists and that the bucket is public or readable with "
-            "this install's cloud credentials.",
+            [
+                f"Cannot read {path.uri}: {type(exc).__name__}: {exc}. "
+                "Check that the path exists and that the bucket is public or readable with "
+                "this install's cloud credentials."
+            ],
             metadata,
         )
     if not identifiers:
-        return "invalid", f"No files match {pattern!r} under {path.uri}.", metadata
+        return "invalid", [f"No files match {pattern!r} under {path.uri}."], metadata
 
     files = [Path(identifier) for identifier in identifiers]
     return _finalize_inspection(
@@ -415,8 +417,7 @@ _MILLIMETRES_PER_UNIT = {
 }
 
 
-def _one_line(text: object) -> str:
-    """Exception text, which may span lines, as one line: each stored problem is one line."""
+def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
@@ -435,9 +436,7 @@ def _precipitation_unit_cvt(units: object) -> float:
         ) from None
 
 
-def _finalize_inspection(
-    kind: Kind, metadata: dict, files: list[Path], open_first
-) -> tuple[Status, str | None, dict]:
+def _finalize_inspection(kind: Kind, metadata: dict, files: list[Path], open_first) -> Inspection:
     """Infer and validate metadata from the matched source files.
 
     `files` supplies basenames for coverage-year inference; `open_first()` opens
@@ -458,7 +457,7 @@ def _finalize_inspection(
                 try:
                     forecast_dims = _forecast_dims(dataset, variable)
                 except ValueError as exc:
-                    layout_error = _one_line(exc)
+                    layout_error = str(exc)
             forecast_steps = (
                 _scored_lead_days(dataset, forecast_dims["step"]) if forecast_dims else None
             )
@@ -472,7 +471,7 @@ def _finalize_inspection(
     except Exception as exc:
         return (
             "invalid",
-            f"Could not open {files[0].name} as NetCDF: {type(exc).__name__}: {_one_line(exc)}",
+            [f"Could not open {files[0].name} as NetCDF: {type(exc).__name__}: {exc}"],
             normalized,
         )
     normalized["spatial_bounds"] = spatial_bounds
@@ -502,7 +501,7 @@ def _finalize_inspection(
             try:
                 normalized["init_days"] = _normalized_initialization_days(configured_init_days)
             except ValueError as exc:
-                problems.append(_one_line(exc))
+                problems.append(str(exc))
             normalized["init_days_source"] = "configured"
             normalized.pop("init_time_coordinate", None)
             normalized.pop("init_time_sample_count", None)
@@ -543,14 +542,12 @@ def _finalize_inspection(
         try:
             normalized["unit_cvt"] = _precipitation_unit_cvt(units)
         except ValueError as exc:
-            problems.append(f"{variable!r} in {files[0].name}: {_one_line(exc)}")
+            problems.append(f"{variable!r} in {files[0].name}: {exc}")
     if kind == "model" and normalized.get("start_year") is None:
         problems.append("Could not infer model coverage years from matching filenames.")
     if kind == "model" and (link_error := _forecast_model_link_error(normalized)):
         problems.append(link_error)
-    if problems:
-        return "invalid", VALIDATION_PROBLEM_SEPARATOR.join(problems), normalized
-    return "ready", None, normalized
+    return ("invalid" if problems else "ready"), problems, normalized
 
 
 def _forecast_model_link_error(metadata: dict) -> str | None:
@@ -570,17 +567,31 @@ def _forecast_model_link_error(metadata: dict) -> str | None:
 async def validate_source(
     kind: Kind, path: str, metadata: dict, *, admin_registered: bool = False
 ) -> tuple[Status, str | None, dict]:
+    """Whether a source can be used, the problems to store if not, and its normalized metadata."""
+    status, problems, normalized = await _inspect(
+        kind, path, metadata, admin_registered=admin_registered
+    )
+    return status, _stored_problems(problems), normalized
+
+
+def _stored_problems(problems: list[str]) -> str | None:
+    """Problems as the stored `validation_error`: one line each, so `validation_problems`
+    splits them back exactly, whatever exception text they embed."""
+    return VALIDATION_PROBLEM_SEPARATOR.join(_one_line(p) for p in problems) or None
+
+
+async def _inspect(kind: Kind, path: str, metadata: dict, *, admin_registered: bool) -> Inspection:
     try:
         location = parse_data_path(path)
         parse_pattern_metadata(metadata or {})
     except ValueError as exc:
-        return "invalid", _one_line(exc), metadata
+        return "invalid", [str(exc)], metadata
     if error := location_error(location, admin_registered=admin_registered):
-        return "invalid", error, metadata
+        return "invalid", [error], metadata
     # Remote-provider sources (e.g. era5_arco) have no file tree to inspect;
     # their metadata (arco_url, variable, bounds) is the contract.
     if (metadata or {}).get("provider") not in (None, "local"):
-        return "ready", None, dict(metadata)
+        return "ready", [], dict(metadata)
     if isinstance(location, CloudPath):
         return await asyncio.to_thread(
             _inspect_cloud_source, kind, location, metadata, admin_registered=admin_registered

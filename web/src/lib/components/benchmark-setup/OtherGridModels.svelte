@@ -1,7 +1,8 @@
 <script lang="ts">
+	import type { ModelConfig } from '$lib/api/jobs';
 	import { formatDegrees } from '$lib/source-coverage';
 
-	type GriddedModel = { id: string; display_name: string; grid_step_deg?: number | null };
+	type GriddedModel = Pick<ModelConfig, 'display_name' | 'grid_step_deg'>;
 
 	let { models, observationStep }: { models: GriddedModel[]; observationStep?: number | null } =
 		$props();
