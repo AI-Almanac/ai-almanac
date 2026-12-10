@@ -347,6 +347,10 @@
 		title="Data sources"
 		description="Register the storage locations that hold your observation datasets and model forecast outputs — a local directory or a gs:// path readable by the service. Each entry is a pointer — the app reads the files but never modifies them."
 	/>
+	<p class="guide-link">
+		New to adding data? Read how to <a href="/guide/forecast-files">structure your files</a> and
+		<a href="/guide/add-data">add them</a>.
+	</p>
 
 	{#if error}
 		<div class="banner err">{error}</div>
@@ -670,6 +674,12 @@
 {/snippet}
 
 <style>
+	.guide-link {
+		margin: 0 0 1.25rem;
+		color: var(--color-text-muted);
+		font-size: 0.88rem;
+	}
+
 	.wrap {
 		width: min(100% - 2rem, 68rem);
 		margin: 2.75rem auto 5rem;

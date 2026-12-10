@@ -77,10 +77,11 @@
 
 	const workflows = [
 		{
-			id: 'almanac',
-			title: 'Browse the almanac',
-			description: 'Read reference pages for model families, datasets, and architectures.',
-			href: '/almanac'
+			id: 'guide',
+			title: 'Read the user guide',
+			description:
+				'Learn how to bring your own forecasts, and read about model families, datasets, and architectures.',
+			href: '/guide'
 		},
 		{
 			id: 'benchmark',

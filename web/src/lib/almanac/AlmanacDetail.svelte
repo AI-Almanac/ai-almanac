@@ -24,7 +24,7 @@
 </script>
 
 <svelte:head>
-	<title>{title} | Almanac of Weather Models</title>
+	<title>{title} | AI Almanac user guide</title>
 	<meta name="description" content={summary} />
 </svelte:head>
 

@@ -4,7 +4,6 @@
 const ANON_ROUTES = new Set([
 	'/',
 	'/assistant',
-	'/almanac',
 	'/attribution',
 	'/privacy',
 	'/benchmarks',
@@ -12,6 +11,13 @@ const ANON_ROUTES = new Set([
 	'/forecasts'
 ]);
 
+// Sections public in full: the user guide, and the old Almanac addresses that redirect to it.
+const ANON_SECTIONS = ['/guide', '/almanac'];
+
 export function isAnonRoute(pathname: string): boolean {
-	return ANON_ROUTES.has(pathname.replace(/\/+$/, '') || '/');
+	const path = pathname.replace(/\/+$/, '') || '/';
+	return (
+		ANON_ROUTES.has(path) ||
+		ANON_SECTIONS.some((section) => path === section || path.startsWith(`${section}/`))
+	);
 }
