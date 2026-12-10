@@ -8,7 +8,7 @@
 </script>
 
 <AlmanacDetail
-	backHref="/almanac#datasets"
+	backHref="/guide/datasets"
 	backLabel="Back to datasets"
 	eyebrow={dataset.role}
 	title={dataset.name}

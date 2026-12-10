@@ -8,7 +8,7 @@
 </script>
 
 <AlmanacDetail
-	backHref="/almanac#models"
+	backHref="/guide/models"
 	backLabel="Back to model families"
 	eyebrow={model.modelType}
 	title={model.name}

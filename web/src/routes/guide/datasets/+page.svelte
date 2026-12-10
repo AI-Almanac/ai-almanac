@@ -1,28 +1,28 @@
 <script lang="ts">
-	import { modelFamilies } from '$lib/almanac/content';
+	import { datasets } from '$lib/almanac/content';
 </script>
 
 <svelte:head>
-	<title>Model Families | Almanac of Weather Models</title>
-	<meta name="description" content="Condensed index of weather model families." />
+	<title>Datasets | AI Almanac user guide</title>
+	<meta name="description" content="Condensed index of weather-model datasets." />
 </svelte:head>
 
 <main class="index-page">
-	<a class="back-link" href="/almanac">Back to almanac</a>
+	<a class="back-link" href="/guide">Back to user guide</a>
 	<header>
-		<p class="eyebrow">Forecast systems</p>
-		<h1>Model families</h1>
-		<p>Condensed entries linking to model-specific reference pages.</p>
+		<p class="eyebrow">Data lineage</p>
+		<h1>Datasets</h1>
+		<p>Training, validation, reanalysis, satellite, and benchmark observation datasets.</p>
 	</header>
 
 	<div class="table-list">
-		{#each modelFamilies as model, index}
-			<a href={`/almanac/models/${model.slug}`}>
+		{#each datasets as dataset, index}
+			<a href={`/guide/datasets/${dataset.slug}`}>
 				<span class="row-number">{String(index + 1).padStart(2, '0')}</span>
-				<span class="primary">{model.name}</span>
-				<span class="type">{model.modelType}</span>
-				<span class="summary">{model.summary}</span>
-				<span class="meta">{model.resolution}</span>
+				<span class="primary">{dataset.name}</span>
+				<span class="type">{dataset.role}</span>
+				<span class="summary">{dataset.summary}</span>
+				<span class="meta">{dataset.coverage}</span>
 			</a>
 		{/each}
 	</div>
@@ -95,7 +95,7 @@
 
 	.table-list a {
 		display: grid;
-		grid-template-columns: 2.2rem minmax(7rem, 10rem) minmax(8rem, 11rem) minmax(0, 1fr) minmax(
+		grid-template-columns: 2.2rem minmax(7rem, 10rem) minmax(6rem, 8rem) minmax(0, 1fr) minmax(
 				7rem,
 				9rem
 			);

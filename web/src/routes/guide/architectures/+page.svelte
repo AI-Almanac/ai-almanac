@@ -9,7 +9,7 @@
 </script>
 
 <svelte:head>
-	<title>Architectures | Almanac of Weather Models</title>
+	<title>Architectures | AI Almanac user guide</title>
 	<meta
 		name="description"
 		content="Weather model architecture families and linked model families."
@@ -17,7 +17,7 @@
 </svelte:head>
 
 <main class="architecture-page">
-	<a class="back-link" href="/almanac">Back to almanac</a>
+	<a class="back-link" href="/guide">Back to user guide</a>
 	<header>
 		<p class="eyebrow">Model design</p>
 		<h1>Architectures</h1>
@@ -50,7 +50,7 @@
 						<h3>Models</h3>
 						<ul class="model-links">
 							{#each modelsForArchitecture(architecture.modelFamilies) as model}
-								<li><a href={`/almanac/models/${model.slug}`}>{model.name}</a></li>
+								<li><a href={`/guide/models/${model.slug}`}>{model.name}</a></li>
 							{/each}
 						</ul>
 					</div>

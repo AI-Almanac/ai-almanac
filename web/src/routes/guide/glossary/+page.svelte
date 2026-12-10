@@ -5,12 +5,12 @@
 </script>
 
 <svelte:head>
-	<title>Glossary | Almanac of Weather Models</title>
+	<title>Glossary | AI Almanac user guide</title>
 	<meta name="description" content="Climate and AI weather prediction glossary." />
 </svelte:head>
 
 <main class="glossary-page">
-	<a class="back-link" href="/almanac">Back to almanac</a>
+	<a class="back-link" href="/guide">Back to user guide</a>
 	<header>
 		<p class="eyebrow">Reference terms</p>
 		<h1>Glossary</h1>

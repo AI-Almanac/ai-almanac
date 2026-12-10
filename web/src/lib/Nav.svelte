@@ -45,7 +45,7 @@
 		<div class="nav-row">
 			<div class="links" aria-label="Primary navigation" data-tour="nav-links">
 				<a href="/" class:active={$page.url.pathname === '/'}>Home</a>
-				<a href="/almanac" class:active={$page.url.pathname.startsWith('/almanac')}>Almanac</a>
+				<a href="/guide" class:active={$page.url.pathname.startsWith('/guide')}>User guide</a>
 				<a href="/benchmarks" class:active={$page.url.pathname === '/benchmarks'}>Benchmarks</a>
 				<a href="/blends" class:active={$page.url.pathname === '/blends'}>Blends</a>
 				{#if account.canUseWorkspaces}
@@ -267,6 +267,7 @@
 	.links a {
 		color: var(--color-text-muted);
 		text-decoration: none;
+		white-space: nowrap;
 		font-size: 0.92rem;
 		font-weight: 650;
 		padding: 0.45rem 0.7rem;

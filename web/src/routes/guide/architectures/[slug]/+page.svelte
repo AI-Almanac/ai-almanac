@@ -8,7 +8,7 @@
 </script>
 
 <AlmanacDetail
-	backHref="/almanac#architectures"
+	backHref="/guide/architectures"
 	backLabel="Back to architectures"
 	eyebrow="Architecture"
 	title={architecture.name}
