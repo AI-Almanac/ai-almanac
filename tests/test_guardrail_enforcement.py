@@ -60,6 +60,7 @@ def _leaky_body(obs_id: str, model_ids: list[str]) -> dict:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_post_blends_rejects_a_true_holdout_that_was_trained_on(
     client: httpx.AsyncClient, as_new_user: dict[str, str]
 ) -> None:
@@ -75,6 +76,7 @@ async def test_post_blends_rejects_a_true_holdout_that_was_trained_on(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_a_clean_split_is_accepted_on_the_same_path(
     client: httpx.AsyncClient, as_new_user: dict[str, str]
 ) -> None:
@@ -95,6 +97,7 @@ async def test_a_clean_split_is_accepted_on_the_same_path(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_submitted_blend_freezes_guardrail_warnings_with_the_job(
     client: httpx.AsyncClient, as_new_user: dict[str, str]
 ) -> None:

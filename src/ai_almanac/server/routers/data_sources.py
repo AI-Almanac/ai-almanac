@@ -73,7 +73,7 @@ class DataSourceOut(_ValidationResult):
     path: str
     region: str | None
     metadata: dict
-    location_type: Literal["local_directory", "gcs"]
+    location_type: svc.LocationType
     status: Literal["ready", "invalid"]
     visibility: Literal["private", "shared"]
     live_forecast: LiveForecastOut | None
@@ -115,7 +115,7 @@ def _to_out(row: dict, user) -> DataSourceOut:
         path=row["path"],
         region=row.get("region"),
         metadata=raw,
-        location_type=row.get("location_type") or "local_directory",
+        location_type=svc.location_type(row["path"]),
         status=row.get("status") or "invalid",
         validation_error=row.get("validation_error"),
         visibility=row.get("visibility") or "shared",

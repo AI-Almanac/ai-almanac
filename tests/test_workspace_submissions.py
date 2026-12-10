@@ -80,6 +80,7 @@ async def test_a_submission_waits_for_approval_and_submits_nothing(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_an_approved_blend_is_linked_and_its_step_carries_who_proposed_and_approved_it(
     client, as_new_user, user_id
 ) -> None:
@@ -176,6 +177,7 @@ def _square_unit(name: str) -> dict:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_a_blend_spec_carries_its_area_and_onset_definition_into_the_job(
     client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
 ) -> None:

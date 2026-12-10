@@ -26,8 +26,8 @@ Two paths, chosen by where the user's data is:
 
 | Data | Path |
 |---|---|
-| Public, or in GCS and fine to share | **Cloud**, as today: register a `gs://` source. |
-| Private, on AWS, or on a cluster | **On your machine**: the local install pulls the Almanac's observations and baseline models, scores the new model locally, and optionally publishes its scores, never its forecasts, to the shared Almanac. |
+| Public, or in GCS and fine to share | **Cloud**: register a public `gs://` or `s3://` folder, or a `gs://` folder the Almanac can read. |
+| Private, on AWS, or on a cluster | **On your machine**: the local install points at the Almanac's public observation and baseline folders, scores the new model locally, and optionally publishes its scores, never its forecasts, to the shared Almanac. |
 
 We do not add uploads to platform buckets (privacy-minded teams would not
 upload either, and it reverses the [pointer-only registry](#non-goals)), and we
@@ -35,13 +35,13 @@ do not store users' AWS or cluster credentials.
 
 ## Phases
 
-Each phase ships on its own. Phase 1 helps both paths and goes first. Phases 2
-and 3 share the reference version (below), so they are designed together.
+Each phase ships on its own. Phase 1 helps both paths and goes first. Phase 3
+relies on the reference version from Phase 2.
 
 1. **Easier archive format**: every validation problem at once, fewer rejected
    layouts, onset scoring across grids.
-2. **Reference data on your machine**: `ai-almanac data pull` and a matching
-   setup step.
+2. **Cloud storage pointers**: register `gs://` and `s3://` folders on any
+   install, including public archives, and use them as reference data locally.
 3. **Publish results**: send a local run's scores to the shared Almanac,
    labelled self-reported.
 4. **"Add your model" in the workspace**: one entry point that routes to the
@@ -104,22 +104,60 @@ out for being on another grid, and the observations' grid. *Done.*
 
 ---
 
-## Phase 2: reference data on your machine
+## Phase 2: cloud storage pointers
 
 A local install has no observations and no baseline models, so a local
-benchmark has nothing to compare against. Phase 2 lets it download the
-Almanac's built-in sources.
+benchmark has nothing to compare against. Rather than download them through the
+shared Almanac, every install reads cloud folders directly: the same registry
+entry works for a user's own bucket, for public archives such as ECMWF and NOAA
+data on AWS Open Data, and for the Almanac's own reference data once it is
+published to the public hindcast archive.
 
-### What is offered
+### Pointers *(done)*
+
+- A source path is a local folder, `gs://<bucket>/<folder>` or
+  `s3://<bucket>/<folder>` (`CloudPath` in `data_paths.py`).
+- `object_store.py` is the one reader for both stores. Public buckets are read
+  anonymously. A private bucket is read with whatever the install already has:
+  the service account on Cloud Run, or the user's own `gcloud` or AWS login on a
+  laptop. The Almanac never stores credentials.
+- `gcsfs` and `s3fs` are base dependencies, so a personal install can validate
+  and run cloud sources.
+- Listing reads only the folder the file pattern names, not everything beneath
+  it, so pointing at a folder in a large public bucket stays fast.
+- On the shared site a user's source must be a cloud folder (`gs://` or
+  `s3://`). The platform-bucket and run-cache checks apply to `gs://` only.
+
+### Runs *(done)*
+
+| Run | `gs://` | `s3://` |
+|---|---|---|
+| Benchmark on this computer | Copied to `<data dir>/cache/cloud-sources/…` first | Same |
+| Benchmark on Modal | Staged with the GCS client | Staged anonymously with `s3fs` (public buckets only) |
+| Blend on Modal | Staged as today | Refused at submit with a plain message |
+| Blend on this computer | Refused at submit | Refused at submit |
+
+Local copies hold only the files ROMP opens (observation files matching the
+pattern; model files for the scored years) and are reused while each object's
+size is unchanged. Blends read their inputs through a different stager and
+gain cloud support separately.
+
+### Rollback compatibility
+
+- `data_sources.location_type` stays `gcs` for every cloud store, because the
+  previous release only accepts `gcs` and `local_directory` there. The API
+  reads the store from the path instead.
+- Modal deploys separately. An `s3://` benchmark sent to a Modal app one
+  version back fails while staging ("must be a GCS URI"); `gs://` and local
+  sources are unaffected.
+
+### Reference data
 
 Only **admin-registered, `ready`** sources that an admin has marked
-redistributable. Never another user's data, and never run caches
+redistributable are published. Never another user's data, and never run caches
 (`registered_by_admin`, `platform_bucket_error` already draw that line).
 
-A new admin-set metadata key, `redistribution`, holds the terms shown at
-download:
-
-| Source | Offered | Terms shown |
+| Source | Published | Terms shown |
 |---|---|---|
 | CHIRPS v3 daily, IMERG | yes | Free use with attribution |
 | AIFS family | yes | CC BY 4.0 |
@@ -136,63 +174,23 @@ conservative, and the share-alike clause reaches the user.
 Leaving out IFS-S2S means local runs have **no physics-based baseline**. That
 is a known gap, not an oversight.
 
-### How it is fetched
+Published sources live in the public AWS Open Data archive, so a local install
+registers their `s3://` folders like any other source. No login, no signed
+links, and no egress cost to us. What remains:
 
-The local app never gets bucket access. It asks the shared Almanac, which
-signs short-lived download links:
-
-```
-local app                                shared Almanac                    GCS
-GET  /api/reference-data?region=…&years=…    → offered sources: name, terms,
-                                               files, bytes, reference version
-POST /api/reference-data/{id}/download       → signed URL per file (~15 min)
-GET  <signed url>  ─────────────────────────────────────────────────────→ bytes
-```
-
-- **Signing already works.** Chat figures use signed URLs
-  (`storage.py`, `generate_signed_url` via IAM `signBlob`), and the backend
-  service account holds `roles/iam.serviceAccountTokenCreator` on itself
-  (`terraform/modules/almanac-env/main.tf`).
-- **Login is the user's Almanac account.** The local backend signs in with
-  Globus (the `globus_sdk.UserApp` flow from the CLI design) and keeps the
-  token in its secrets file. Anonymous downloads are not offered.
-- **Limits.** Download routes are rate-limited per user, with a daily byte
-  quota setting, and every grant is logged (user, source, version, bytes).
-- **Granularity.** Built-in archives are already split by region and year, so
-  a pull takes the files for the chosen region and years. No server-side
-  cropping.
+1. A manifest of published sources (folder, variable, file pattern, live
+   forecast model link, terms) that a "Get reference data" setup step and an
+   `ai-almanac data add-reference` command register through the normal path
+   (`data_sources.create_source`), so one validator covers every source.
+2. A `metadata.reference = {source_id, version}` key on those local rows.
 
 ### Reference version
 
-Each offered source has a **reference version**: a hash over its sorted
-`(file name, crc32c, size)`. GCS already stores `crc32c` for every object, so
-computing it needs no download. Archives get rebuilt and corrected, and the version is how a local install knows its copy is
-stale and how a published score says what it was scored against.
-
-### On the local install
-
-```bash
-ai-almanac data pull chirps-v3 aifs-single-v2 graphcast --region ethiopia --years 2000-2022
-```
-
-and the same choice as a "Get reference data" step in the setup wizard
-(personal mode only).
-
-1. Download into `<data dir>/reference/<source>/<version>/`, checking each
-   file's crc32c.
-2. Register it as a local source through the normal path
-   (`data_sources.create_source`), so one validator covers every source. The
-   manifest supplies the registration *inputs* (variable, file pattern,
-   live forecast model link, configured init days), not the inferred metadata.
-3. Store `metadata.reference = {almanac_url, source_id, version}` on the local row.
-4. `ai-almanac data status` lists pulled sources and any newer versions.
-
-A new setting, `shared_almanac_url` (default `https://ai-almanac.org`), says
-where to pull from.
-
-When the external hindcast archive lands on AWS Open Data, its sources are
-offered the same way but fetched straight from the public bucket (no signing,
-no egress cost to us).
+Each published source has a **reference version**: a hash over its sorted
+`(file name, checksum, size)`, using the checksum the store already keeps (S3
+ETag, GCS crc32c), so computing it needs no download. Archives get rebuilt and
+corrected; the version is how a local install knows its copy is stale and how
+a published score says what it was scored against.
 
 ---
 
@@ -259,11 +257,9 @@ so the label ships one release **before** the publish route is switched on.
 A panel opened from benchmark setup ("Add your model") asks one question:
 *where are your forecasts?*
 
-- **Google Cloud Storage** → the registration form (moved from the Data page
-  into a workspace panel), with the format rules shown up front and the
-  service account it must be readable by named.
-- **Somewhere else, or private** → the install command, the
-  `ai-almanac data pull` line for the region in view, and how to publish
+- **Cloud storage** → the registration form (shared with the Data page), with
+  the format rules shown up front.
+- **Somewhere else, or private** → the install command and how to publish
   results back.
 
 The Data page stays for managing sources but stops being the only way in.
@@ -273,16 +269,16 @@ The Data page stays for managing sources but stops being the only way in.
 ## Non-goals
 
 - Uploads into platform buckets.
-- Storing users' AWS, cluster or other cloud credentials.
-- Pointers to private `s3://` or `https://` locations. Public ones may come
-  later; they need no credentials.
+- Storing users' AWS, cluster or other cloud credentials. Private buckets are
+  read only with the install's own login.
+- `https://` pointers.
 - Verifying a self-reported model's forecasts.
 
 ## Open questions
 
-1. **Egress cost.** Internet egress from GCS is paid per GB. Measure the
-   offered archives (`gcloud storage du -s` per source) before setting the
-   daily quota.
+1. **Egress cost.** Published reference data on AWS Open Data costs us
+   nothing to download. Public `gs://` folders we host would be paid per GB;
+   measure them (`gcloud storage du -s`) before pointing users at them.
 2. **Where published runs live.** An `origin` column on `jobs` puts them in
    the workspace and comparisons for free, but they have no runner. A separate
    table avoids that at the cost of teaching every view about it.
@@ -291,9 +287,9 @@ The Data page stays for managing sources but stops being the only way in.
    either way?
 4. **Regridding method** for onset scoring: conservative (correct for totals,
    new dependency) or bilinear (matches rainfall verification metrics today).
-5. **CLI dependency.** Phases 2 and 3 assume the Globus login and HTTP client
-   from the CLI design (`hholb/cli-skill-spec`, not merged). Land that first,
-   or build a minimal login just for these commands?
+5. **CLI dependency.** Phase 3 assumes the Globus login and HTTP client from
+   the CLI design (`hholb/cli-skill-spec`, not merged). Land that first, or
+   build a minimal login just for publishing?
 
 ---
 

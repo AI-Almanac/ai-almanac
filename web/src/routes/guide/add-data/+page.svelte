@@ -38,12 +38,16 @@
 		},
 		{
 			message:
-				'Cannot read gs://… Check that the path exists and is readable by the service account.',
-			fix: 'Check the path, and that the Almanac has read access to the bucket.'
+				"Cannot read s3://… Check that the path exists and that the bucket is public or readable with this install's cloud credentials.",
+			fix: 'Check the path. On the shared site, the bucket must be public or shared with the Almanac. On your computer, sign in to the cloud account that can read it.'
 		},
 		{
-			message: 'user datasets must be gs:// URLs',
-			fix: 'On the shared site, files must be in Google Cloud Storage. For other storage, run the Almanac on your computer.'
+			message: 'user datasets must be gs:// or s3:// URLs',
+			fix: 'On the shared site, files must be in cloud storage. For files on a disk or cluster, run the Almanac on your computer.'
+		},
+		{
+			message: "Blends can't read data kept in s3:// buckets yet",
+			fix: 'Benchmark the source instead, or register a copy of its files in a gs:// folder (on the shared site) or a folder on your computer.'
 		},
 		{
 			message: "gs://… holds the platform's own files",
@@ -55,7 +59,7 @@
 <GuideArticle
 	eyebrow="Bring your own forecasts"
 	title="Add your data"
-	lede="Once your files are in shape, register their folder on the Data page. The Almanac keeps a pointer to the folder and reads the files when it scores them. It never copies or changes them."
+	lede="Once your files are in shape, register their folder on the Data page. The Almanac keeps a pointer to the folder and reads the files when it scores them. It never changes them."
 >
 	<section>
 		<h2>Where your files can live</h2>
@@ -72,15 +76,18 @@
 					<tr>
 						<td>On ai-almanac.org</td>
 						<td>
-							A Google Cloud Storage folder, such as <code>gs://my-bucket/forecasts/my-model</code>,
-							that the Almanac can read
+							A public cloud folder, such as <code>s3://my-open-data/forecasts/my-model</code>, or a
+							<code>gs://</code> folder in your own bucket that the Almanac can read
 						</td>
-						<td>Data already in Google Cloud that you are happy for the Almanac to read</td>
+						<td>Public archives, such as AWS Open Data, and data already in Google Cloud</td>
 					</tr>
 					<tr>
 						<td>On your own computer</td>
-						<td>A folder on that computer, or a cluster or network drive it mounts</td>
-						<td>Private data, and data on AWS or a university cluster</td>
+						<td>
+							A folder on that computer or a drive it mounts, or a <code>gs://</code> or
+							<code>s3://</code> folder that is public or that your own cloud login can read
+						</td>
+						<td>Private data, and data on AWS, Google Cloud or a university cluster</td>
 					</tr>
 				</tbody>
 			</table>
@@ -88,6 +95,13 @@
 		<p>
 			Sources you add are private to you. The Almanac's own observations and models are shared with
 			everyone.
+		</p>
+		<p>
+			When the Almanac runs on your computer, it copies the cloud files a benchmark scores to its
+			cache folder first, and reuses those copies in later benchmarks. Blends read <code>gs://</code
+			>
+			folders on the shared site and folders on your computer; they can't read <code>s3://</code> folders
+			yet.
 		</p>
 		<h3>Run the Almanac on your own computer</h3>
 		<p>
@@ -102,8 +116,8 @@
 			<li>Open <a href="/data-sources">Data</a> from the menu.</li>
 			<li>Set <strong>Kind</strong> to <em>Model forecasts</em> and give the source a name.</li>
 			<li>
-				Enter the folder: a <code>gs://</code> path, or a folder on your computer (<em>Browse</em> picks
-				one when the Almanac runs locally).
+				Enter the folder: a <code>gs://</code> or <code>s3://</code> path, or a folder on your
+				computer (<em>Browse</em> picks one when the Almanac runs locally).
 			</li>
 			<li>
 				Enter the <strong>file pattern</strong>, such as <code>{'my_model_{}.nc'}</code>, and the

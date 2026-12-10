@@ -175,6 +175,7 @@ async def test_a_model_that_only_calls_submit_still_gets_nowhere(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_a_clean_split_still_submits(client, user_id: str) -> None:
     """Guards the tests above against passing for the wrong reason: if the
     chokepoint refused everything, they would all be green and meaningless."""

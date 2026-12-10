@@ -172,6 +172,25 @@ def model_file_pattern(config: dict) -> str:
     return str(params.get("file_pattern") or model.get("file_pattern") or "{}.nc")
 
 
+def _scored_dates(config: dict) -> tuple[object, object]:
+    params = config.get("romp_params") or {}
+    model = config.get("model_config") or {}
+    return (
+        params.get("start_date") or model.get("start_date"),
+        params.get("end_date") or model.get("end_date"),
+    )
+
+
+def model_file_names(config: dict) -> frozenset[str] | None:
+    """The model files a run scores, one per year of its dates; None when it has no dates."""
+    start, end = _scored_dates(config)
+    if not (start and end):
+        return None
+    pattern = model_file_pattern(config)
+    years = range(_date_tuple(start)[0], _date_tuple(end)[0] + 1)
+    return frozenset(pattern.replace("{}", str(year)) for year in years)
+
+
 def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     params = config.get("romp_params") or {}
     model = config.get("model_config") or {}
@@ -184,8 +203,7 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     obs_var = str(params.get("obs_var") or dataset.get("obs_var") or "RAINFALL")
     model_pattern = model_file_pattern(config)
     model_var = str(params.get("model_var") or model.get("model_var") or "tp")
-    start_date = _date_tuple(params.get("start_date") or model.get("start_date"))
-    end_date = _date_tuple(params.get("end_date") or model.get("end_date"))
+    start_date, end_date = map(_date_tuple, _scored_dates(config))
     ref_model_dir = str(params.get("ref_model_dir") or obs_dir)
 
     values = {

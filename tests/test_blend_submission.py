@@ -365,6 +365,48 @@ async def test_create_forecast_rejects_blend_with_an_unforecastable_member(
     assert "fuxi:" not in exc.value.detail
 
 
+@pytest.mark.parametrize(
+    ("path", "on_modal", "readable"),
+    [
+        ("gs://data/models/aifs", True, True),
+        ("/data/models/aifs", False, True),
+        ("s3://open-data/models/aifs", True, False),
+        ("gs://data/models/aifs", False, False),
+    ],
+)
+def test_blends_refuse_sources_they_cannot_read_where_they_run(
+    path: str, on_modal: bool, readable: bool
+) -> None:
+    error = job_submission.blend_input_error({"name": "AIFS", "path": path}, on_modal=on_modal)
+
+    assert (error is None) == readable
+    assert readable or "'AIFS' can be benchmarked but not blended" in error
+
+
+@pytest.mark.asyncio
+async def test_post_blends_names_an_s3_source_it_cannot_blend(
+    client, user_id: str, as_new_user: dict[str, str], _stub_runner
+) -> None:
+    obs_id = await seed_source("obs", "IMD", "gs://data/obs/imd", years=(1990, 2024))
+    model_id = await seed_source(
+        "model", "Open model", "s3://open-data/models/m", years=(1990, 2024)
+    )
+
+    response = await client.post(
+        "/blends",
+        headers=as_new_user,
+        json={
+            "name": "s3 blend",
+            "obs_dataset_id": obs_id,
+            "model_ids": [model_id],
+            "params": {"training_years": "2010:2020", "cv_holdout_years": "2020"},
+        },
+    )
+
+    assert response.status_code == 422
+    assert "'Open model' can be benchmarked but not blended" in response.json()["detail"]
+
+
 @pytest.mark.asyncio
 async def test_create_blend_rejects_non_model_source(client, user_id: str, _stub_runner) -> None:
     from fastapi import HTTPException

@@ -132,7 +132,7 @@
 	<DataCatalogPageHeader
 		eyebrow="Catalog entries"
 		title="Data sources"
-		description="Register the storage locations that hold your observation datasets and model forecast outputs — a local directory or a gs:// path readable by the service. Each entry is a pointer — the app reads the files but never modifies them."
+		description="Register the storage locations that hold your observation datasets and model forecast outputs — a folder on this computer, or a gs:// or s3:// folder that is public or readable by the Almanac. Each entry is a pointer — the app reads the files but never modifies them."
 	/>
 	<p class="guide-link">
 		New to adding data? Read how to <a href="/guide/forecast-files">structure your files</a> and

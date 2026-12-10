@@ -135,7 +135,7 @@ def test_a_model_year_that_fails_to_download_stops_the_run_before_romp(
     client = _FakeGcsClient(["2005.nc", "2006.nc", "2007.nc"])
 
     with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2006\.nc: Broken pipe"):
-        module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
+        module._stage_gcs_prefix(client, "gs://bucket/models/", tmp_path, "model")
 
 
 @pytest.fixture
@@ -153,13 +153,14 @@ def requested_downloads(monkeypatch) -> list[str]:
     return requested
 
 
-def test_model_years_outside_the_benchmark_range_are_not_staged(
+def test_only_the_files_a_run_keeps_are_staged(
     tmp_path: Path, requested_downloads: list[str]
 ) -> None:
     module = _load_modal_app()
     client = _FakeGcsClient(["1999.nc", "2005.nc", "2006.nc", "notes.txt"])
+    keep = {"2005.nc", "2006.nc", "2007.nc"}.__contains__
 
-    staged = module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
+    staged = module._stage_gcs_prefix(client, "gs://bucket/models/", tmp_path, "model", keep)
 
     assert (staged, requested_downloads) == (2, ["2005.nc", "2006.nc"])
 
@@ -176,7 +177,7 @@ def test_model_files_are_staged_by_the_pattern_romp_opens_them_by(
         "model_config": {"file_pattern": "my_model_{}.nc"},
     }
 
-    module._stage_gcs_benchmark_inputs(client, config, tmp_path / "obs", tmp_path / "model")
+    module._stage_benchmark_inputs(client, config, tmp_path / "obs", tmp_path / "model")
 
     # The fake lists the same three objects in both folders; obs staging takes them all.
     obs_files, model_files = requested_downloads[:3], requested_downloads[3:]
@@ -197,3 +198,55 @@ def test_a_failing_benchmark_step_leaves_its_error_in_the_run_log() -> None:
 
     assert exit_code == 1
     assert "Not enough forecast time steps" in run_log.getvalue()
+
+
+class _FakeS3:
+    def __init__(self, keys: list[str], broken: frozenset[str] = frozenset()) -> None:
+        self.keys = keys
+        self.broken = broken
+
+    def find(self, prefix: str, maxdepth: int):
+        return [key for key in self.keys if key.rpartition("/")[0] == prefix]
+
+    def get_file(self, key: str, destination: str) -> None:
+        if key.rpartition("/")[2] in self.broken:
+            raise ConnectionError("Broken pipe")
+        Path(destination).write_text(key)
+
+
+def test_a_benchmark_stages_s3_observations_and_its_years_of_model_files(
+    tmp_path: Path, almanac_modules
+) -> None:
+    module = _load_modal_app()
+    fs = _FakeS3(
+        [
+            "open-data/obs/1999.nc",
+            "open-data/obs/2005.nc",
+            "open-data/model/m_1999.nc",
+            "open-data/model/m_2005.nc",
+            "open-data/model/sub/m_2006.nc",
+        ]
+    )
+    module._s3_filesystem = lambda: fs
+    local_obs, local_model = tmp_path / "obs", tmp_path / "model"
+    local_obs.mkdir()
+    local_model.mkdir()
+    config = {
+        "obs_dir": "s3://open-data/obs",
+        "model_dir": "s3://open-data/model/",
+        "romp_params": {"start_date": "2005-05-01", "end_date": "2006-07-31"},
+        "model_config": {"file_pattern": "m_{}.nc"},
+    }
+
+    module._stage_benchmark_inputs(None, config, local_obs, local_model)
+
+    assert sorted(p.name for p in local_obs.iterdir()) == ["1999.nc", "2005.nc"]
+    assert [p.name for p in local_model.iterdir()] == ["m_2005.nc"]
+
+
+def test_an_s3_file_that_fails_to_download_stops_the_run(tmp_path: Path) -> None:
+    module = _load_modal_app()
+    fs = _FakeS3(["open-data/model/2005.nc"], broken=frozenset({"2005.nc"}))
+
+    with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2005\.nc: Broken pipe"):
+        module._stage_s3_prefix(fs, "s3://open-data/model", tmp_path, "model")

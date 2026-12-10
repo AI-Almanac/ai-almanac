@@ -56,12 +56,15 @@
 		<p class="lede">Where are your forecasts?</p>
 		<div class="choices">
 			<button type="button" class="choice" onclick={() => (step = 'register')}>
-				<strong>In Google Cloud Storage</strong>
-				<span>Register the folder here. The Almanac reads your files where they are.</span>
+				<strong>In cloud storage the Almanac can read</strong>
+				<span
+					>A public gs:// or s3:// folder, or a gs:// folder shared with the Almanac. It reads your
+					files where they are.</span
+				>
 			</button>
 			<button type="button" class="choice" onclick={() => (step = 'run-locally')}>
 				<strong>Somewhere else, or private</strong>
-				<span>On AWS, a university cluster, or your own computer.</span>
+				<span>In a private bucket, on a university cluster, or on your own computer.</span>
 			</button>
 		</div>
 	{:else if step === 'register'}
@@ -81,7 +84,8 @@
 	{:else}
 		<p class="lede">
 			Run the Almanac on your own computer. Your forecasts never leave it, and it reads them from
-			any folder it can reach, including cluster and network drives.
+			any folder it can reach, including cluster and network drives and cloud buckets your own login
+			can read.
 		</p>
 		<CodeBlock code={installCommands} />
 		<p>

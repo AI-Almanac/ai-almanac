@@ -1,6 +1,6 @@
-"""GCS data-source validation — `gs://` sources are inspected like local ones.
+"""Cloud data-source validation — `gs://` and `s3://` sources are inspected like local ones.
 
-The real `GCSStorage` runs over a filesystem that serves `testdata/` fixtures
+The real cloud reader runs over a filesystem that serves `testdata/` fixtures
 through gcsfs-style ranged reads, so the full inference path (coverage years,
 spatial bounds, variable check) runs without real GCS, and tests can see how
 much of each object validation fetched.
@@ -16,9 +16,8 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from ai_almanac.server.services import data_sources
-from ai_almanac.server.services import storage as storage_mod
-from tests.range_read_fs import gcs_storage_over
+from ai_almanac.server.services import data_sources, object_store
+from tests.range_read_fs import serve_cloud_objects
 
 _OBS_DIR = Path(__file__).parents[1] / "testdata" / "ethiopia" / "obs"
 _ARCHIVE_PREFIX = "gs://bucket/aifs-ens"
@@ -54,26 +53,24 @@ def ensemble_archive(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def archive_storage(ensemble_archive: Path, monkeypatch: pytest.MonkeyPatch):
     # Small blocks keep the fixture small while still dwarfing what is read.
-    monkeypatch.setattr(storage_mod, "_METADATA_BLOCK_BYTES", 64 * 2**10)
-    storage, fs = gcs_storage_over(ensemble_archive.parent, _ARCHIVE_PREFIX)
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
-    return fs
+    monkeypatch.setattr(object_store, "_METADATA_BLOCK_BYTES", 64 * 2**10)
+    return serve_cloud_objects(monkeypatch, ensemble_archive.parent, _ARCHIVE_PREFIX)
 
 
 async def _validate_archive() -> tuple[str, str | None, dict]:
     return await data_sources.validate_source("model", _ARCHIVE_PREFIX, _MODEL_METADATA)
 
 
+@pytest.mark.parametrize("prefix", ["gs://bucket/ethiopia/obs", "s3://bucket/ethiopia/obs"])
 @pytest.mark.asyncio
-async def test_gcs_obs_source_validates_and_infers_coverage(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_cloud_obs_source_validates_and_infers_coverage(
+    monkeypatch: pytest.MonkeyPatch, prefix: str
 ) -> None:
-    storage, _ = gcs_storage_over(_OBS_DIR, "gs://bucket/ethiopia/obs")
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
+    serve_cloud_objects(monkeypatch, _OBS_DIR, prefix)
 
     status, error, normalized = await data_sources.validate_source(
         "obs",
-        "gs://bucket/ethiopia/obs",
+        prefix,
         {"obs_file_pattern": "{}.nc", "obs_var": "RAINFALL"},
     )
 
@@ -153,8 +150,7 @@ async def test_gcs_archive_validation_reads_only_the_header(
 async def test_gcs_source_with_no_matching_objects_is_invalid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    storage, _ = gcs_storage_over(_OBS_DIR, "gs://bucket/ethiopia/obs")
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
+    serve_cloud_objects(monkeypatch, _OBS_DIR, "gs://bucket/ethiopia/obs")
 
     status, error, _ = await data_sources.validate_source(
         "obs",
@@ -170,8 +166,7 @@ async def test_gcs_source_with_no_matching_objects_is_invalid(
 async def test_gcs_source_with_wrong_variable_is_invalid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    storage, _ = gcs_storage_over(_OBS_DIR, "gs://bucket/ethiopia/obs")
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
+    serve_cloud_objects(monkeypatch, _OBS_DIR, "gs://bucket/ethiopia/obs")
 
     status, error, _ = await data_sources.validate_source(
         "obs",

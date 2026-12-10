@@ -3048,7 +3048,7 @@ export interface components {
              * Location Type
              * @enum {string}
              */
-            location_type: "local_directory" | "gcs";
+            location_type: "local_directory" | "gcs" | "s3";
             /**
              * Status
              * @enum {string}

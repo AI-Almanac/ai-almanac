@@ -110,6 +110,10 @@ def test_preflight_requires_outputs_bucket() -> None:
     [
         pytest.param(_GCS_CONFIG, id="all-gcs-paths"),
         pytest.param(
+            {**_GCS_CONFIG, "obs_dir": "s3://open-data/obs", "model_dir": "s3://open-data/model"},
+            id="benchmark-s3-paths",
+        ),
+        pytest.param(
             {
                 "obs_dir": "",
                 "model_dir": "gs://data/models/fuxi",
@@ -153,6 +157,9 @@ def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
         ),
         pytest.param(
             {**_BLEND_CONFIG, "model_files": {}}, "at least one model", id="no-blend-models"
+        ),
+        pytest.param(
+            {**_BLEND_CONFIG, "obs_dir": "s3://open-data/obs"}, "obs_dir", id="blend-s3-obs"
         ),
         pytest.param(
             {**_FORECAST_CONFIG, "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "/local"}},
