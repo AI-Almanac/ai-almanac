@@ -30,6 +30,8 @@
 		onCancel?: () => void;
 		/** Shown above the form; leave out where the surrounding page already names it. */
 		heading?: string;
+		/** Whether the folder picker is open, so a surrounding dialog leaves Escape to it. */
+		picking?: boolean;
 	}
 
 	let {
@@ -39,7 +41,8 @@
 		forecastModels,
 		onSaved,
 		onCancel,
-		heading
+		heading,
+		picking = $bindable(false)
 	}: Props = $props();
 
 	// The page remounts the form for each source it edits, so the props are read once.
@@ -64,7 +67,6 @@
 	let formInitDaysSource = $state(String(start.editing?.metadata.init_days_source ?? ''));
 	let formForecastModelId = $state(String(start.editing?.metadata.forecast_model_id ?? ''));
 	let submitting = $state(false);
-	let pickerOpen = $state(false);
 	let validationDraft = $state<DataSourceValidation | null>(null);
 	let validatedSignature = $state('');
 
@@ -278,7 +280,7 @@
 				/>
 			</label>
 			{#if account.canBrowseFs}
-				<button type="button" class="browse" onclick={() => (pickerOpen = true)}>Browse</button>
+				<button type="button" class="browse" onclick={() => (picking = true)}>Browse</button>
 			{/if}
 		</div>
 		<div class="row">
@@ -465,11 +467,11 @@
 </section>
 
 <FilePicker
-	bind:open={pickerOpen}
+	bind:open={picking}
 	mode="directory"
 	initialPath={formPath}
 	title="Choose data source directory"
-	onclose={() => (pickerOpen = false)}
+	onclose={() => (picking = false)}
 	onselect={(p) => (formPath = p)}
 />
 
