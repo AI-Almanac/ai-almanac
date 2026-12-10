@@ -47,6 +47,7 @@ import tempfile
 import traceback
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
+from fnmatch import fnmatch
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -263,7 +264,7 @@ def _image() -> modal.Image:
             f"cd {BLENDING_ROOT} && uv pip install --system -r requirements.txt",
             f"uv pip install --system git+{forest_url}@{forest_ref}",
         )
-        .pip_install("google-cloud-storage")
+        .pip_install("google-cloud-storage", "s3fs")
         # numba's on-disk JIT cache must be writable; the install dir is not.
         .env({"NUMBA_CACHE_DIR": "/tmp/numba"})
     )
@@ -310,58 +311,81 @@ def _split_gcs_uri(uri: str, label: str) -> tuple[str, str]:
     return bucket_name, prefix
 
 
-def _stage_gcs_prefix(client, uri: str, local_dir: Path, label: str) -> int:
-    """Download all direct children of a GCS prefix into local_dir."""
-    from google.cloud.storage import transfer_manager
+def _s3_filesystem():
+    import s3fs
 
-    bucket_name, prefix = _split_gcs_uri(uri, label)
+    # Modal holds no AWS credentials, so only public buckets are readable.
+    return s3fs.S3FileSystem(anon=True)
+
+
+def _folder_files(client, uri: str) -> list[str]:
+    """URIs of the files directly inside a gs:// or s3:// folder."""
+    folder = str(uri).rstrip("/")
+    if folder.startswith("s3://"):
+        prefix = folder.removeprefix("s3://")
+        return [f"s3://{key}" for key in _s3_filesystem().find(prefix, maxdepth=1) if key != prefix]
+    bucket_name, prefix = _split_gcs_uri(folder, "obs_dir")
     prefix = prefix.rstrip("/") + "/"
-    bucket = client.bucket(bucket_name)
-    names = [
-        blob.name[len(prefix) :]
+    return [
+        f"gs://{bucket_name}/{blob.name}"
         for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
-        if blob.name[len(prefix) :] and not blob.name[len(prefix) :].endswith("/")
+        if blob.name != prefix and not blob.name.endswith("/")
     ]
-    if names:
-        results = transfer_manager.download_many_to_path(
-            bucket,
-            names,
-            str(local_dir),
-            blob_name_prefix=prefix,
-            worker_type="thread",
-        )
-        for name, result in zip(names, results, strict=True):
-            if isinstance(result, Exception):
-                print(f"  {label} FAILED: {name}: {result}")
-    return len(names)
+
+
+def _observation_files(client, config: dict) -> list[str]:
+    """The blend's observation files: those in its folder that match its file pattern."""
+    obs_dir = str(config["obs_dir"]).rstrip("/")
+    # Blends saved before the pattern was recorded trained on every file in the folder.
+    pattern = config.get("obs_file_pattern") or "*"
+    folder, _, name_glob = pattern.replace("{}", "*").rpartition("/")
+    files = [
+        uri
+        for uri in _folder_files(client, "/".join(filter(None, [obs_dir, folder])))
+        if fnmatch(uri.rpartition("/")[2], name_glob)
+    ]
+    if not files:
+        raise FileNotFoundError(f"No observation files in {obs_dir} match {pattern!r}")
+    return files
+
+
+def _download(client, uri: str, destination: Path) -> None:
+    """Copy one gs:// or s3:// object to `destination`; a missing object raises FileNotFoundError."""
+    if uri.startswith("s3://"):
+        _s3_filesystem().get_file(uri.removeprefix("s3://"), str(destination))
+        return
+    bucket_name, blob_path = _split_gcs_uri(uri, "input")
+    if not blob_path:
+        raise ValueError(f"Input URI has no object path: {uri!r}")
+    blob = client.bucket(bucket_name).blob(blob_path)
+    if not blob.exists():
+        raise FileNotFoundError(uri)
+    blob.download_to_filename(str(destination))
 
 
 def _stage_uris(client, uris, local_dir: Path, label: str) -> int:
-    """Download an explicit list of gs:// file URIs into local_dir.
+    """Download an explicit list of gs:// or s3:// file URIs into local_dir.
 
     The server pre-resolves the exact per-year files to stage (see
-    ``data_catalog.year_uris``), so the run just fetches the URIs it is handed —
-    no prefix listing or year filtering here. A URI missing its object on the
-    bucket raises, so a partial year set fails loudly instead of training short.
+    ``job_submission.year_files``), so the run just fetches the URIs it is handed.
+    Any failed download raises, so a partial set fails loudly instead of training short.
     """
     from concurrent.futures import ThreadPoolExecutor
 
-    blobs = []
-    for uri in uris:
-        bucket_name, blob_path = _split_gcs_uri(uri, label)
-        if not blob_path:
-            raise ValueError(f"{label} URI has no object path: {uri!r}")
-        blobs.append((uri, client.bucket(bucket_name).blob(blob_path)))
-
-    def download(item) -> None:
-        uri, blob = item
-        if not blob.exists():
-            raise FileNotFoundError(f"{label} file not found: {uri}")
-        blob.download_to_filename(str(local_dir / Path(blob.name).name))
+    def fetch(uri: str) -> None:
+        try:
+            _download(client, uri, local_dir / uri.rpartition("/")[2])
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"{label} file not found: {uri}") from exc
 
     with ThreadPoolExecutor(max_workers=STAGE_DOWNLOAD_WORKERS) as pool:
-        list(pool.map(download, blobs))
-    return len(blobs)
+        list(pool.map(fetch, uris))
+    return len(uris)
+
+
+def _stage_observations(client, config: dict, local_dir: Path) -> int:
+    """Download every observation file the blend reads into local_dir."""
+    return _stage_uris(client, _observation_files(client, config), local_dir, "obs")
 
 
 def _upload_output_dir_to_gcs(client, outputs_bucket: str, job_id: str, local_dir: Path) -> None:
@@ -794,7 +818,7 @@ def _cached_pickle(cache_dir: str | None, scope: str, key_material: dict, comput
     secrets=[gcp_secret],
 )
 def run_blend(job_id: str, config: dict, outputs_bucket: str) -> dict:
-    """Stage obs + forecasts from GCS, build intermediates, train the weekly
+    """Stage obs + forecasts from gs:// or s3://, build intermediates, train the weekly
     blend, and publish weights/summary artifacts to
     gs://{outputs_bucket}/{job_id}/output/. With config["train_day_level_blend"]
     the day-level blend trains alongside it in its own container
@@ -813,8 +837,8 @@ def _run_blend(job_id: str, config: dict, outputs_bucket: str, client) -> dict:
 
     params = config.get("blend_params") or {}
     model_names = config["model_names"]
-    # Per-model {year}.nc URIs, year-filtered and backend-resolved by the
-    # server (data_catalog.year_uris). The run stages exactly these.
+    # Per-model yearly file URIs, resolved by the server
+    # (job_submission.year_files). The run stages exactly these.
     model_files = config["model_files"]
     missing = [name for name in model_names if not model_files.get(name)]
     if missing:
@@ -827,7 +851,7 @@ def _run_blend(job_id: str, config: dict, outputs_bucket: str, client) -> dict:
     # Obs is staged in full: the climatology needs the historical record,
     # and obs files are ~MB/year (forecasts are GB/year).
     print(f"==> Staging obs from {config['obs_dir']}")
-    _stage_gcs_prefix(client, config["obs_dir"], obs_local, "obs")
+    _stage_observations(client, config, obs_local)
 
     forecast_dirs: dict[str, Path] = {}
     for key in model_names:
@@ -3945,7 +3969,7 @@ def score_live_forecast_bundle(
             obs_local = stage_root / "obs"
             obs_local.mkdir()
             print(f"==> Staging obs from {blend_config['obs_dir']}")
-            _stage_gcs_prefix(client, blend_config["obs_dir"], obs_local, "obs")
+            _stage_observations(client, blend_config, obs_local)
 
             def load_historical(name: str) -> bytes:
                 model_local = stage_root / f"fc_{name}"

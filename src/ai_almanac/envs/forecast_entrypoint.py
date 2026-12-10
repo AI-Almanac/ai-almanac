@@ -28,7 +28,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from ai_almanac.envs.blend_entrypoint import _forecast_files, _load_workflow, _netcdf_files
+from ai_almanac.envs.blend_entrypoint import _forecast_files, _load_workflow, _observation_files
 from ai_almanac.paths import cache_dir
 from ai_almanac.server.services import forecast_pipeline
 from ai_almanac.server.services.forecast_pipeline import (
@@ -77,7 +77,7 @@ def _score_live(
         blend_config,
         {name: workflow._bundle_files([path]) for name, path in live_forecast_paths.items()},
         live_year,
-        obs_bundle=workflow._bundle_files(_netcdf_files(blend_config["obs_dir"])),
+        obs_bundle=workflow._bundle_files(_observation_files(blend_config)),
         load_historical=lambda name: workflow._bundle_files(_forecast_files(blend_config, name)),
         read_artifact=lambda filename: _local_blend_artifact(blend_output_uri, filename),
         cache_dir=str(cache_dir() / "blend-intermediates"),

@@ -17,7 +17,7 @@ from ai_almanac.envs.manager import run_forecast as forecast_pixi_run
 from ai_almanac.paths import blending_env_dir, cache_dir
 from ai_almanac.server.services import stub_outputs
 from ai_almanac.server.services.bundle import build_job_env
-from ai_almanac.server.services.cloud_inputs import with_local_copies
+from ai_almanac.server.services.cloud_inputs import with_local_blend_copies, with_local_copies
 from ai_almanac.server.services.focus_area import materialize_focus_mask
 from ai_almanac.server.services.romp import write_romp_config
 from ai_almanac.server.services.storage import get_storage
@@ -79,7 +79,10 @@ def _run_blend(job_id: str, config: dict) -> None:
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "blend-config.json"
-    config = {**config, "cache_dir": str(cache_dir() / "blend-intermediates")}
+    config = {
+        **with_local_blend_copies(config),
+        "cache_dir": str(cache_dir() / "blend-intermediates"),
+    }
     config_path.write_text(json.dumps(config))
     entrypoint = Path(__file__).parents[2] / "envs" / "blend_entrypoint.py"
     process_env = os.environ.copy()
@@ -122,6 +125,11 @@ def _run_forecast(job_id: str, config: dict) -> None:
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "forecast-config.json"
+    if forecast_pipeline.scores_against_blend(config):
+        config = {
+            **config,
+            "blend_config_snapshot": with_local_blend_copies(config["blend_config_snapshot"]),
+        }
     config_path.write_text(json.dumps(config))
     staging_dir = output_dir.parent / "season-staging"
     entrypoint = Path(__file__).parents[2] / "envs" / "forecast_entrypoint.py"

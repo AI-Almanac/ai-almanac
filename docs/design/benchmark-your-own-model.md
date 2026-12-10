@@ -134,13 +134,28 @@ published to the public hindcast archive.
 |---|---|---|
 | Benchmark on this computer | Copied to `<data dir>/cache/cloud-sources/…` first | Same |
 | Benchmark on Modal | Staged with the GCS client | Staged anonymously with `s3fs` (public buckets only) |
-| Blend on Modal | Staged as today | Refused at submit with a plain message |
-| Blend on this computer | Refused at submit | Refused at submit |
+| Blend on Modal | Staged with the GCS client | Staging supported (anonymous `s3fs`), but refused at submit for one more release |
+| Blend on this computer | Copied to `<data dir>/cache/cloud-sources/…` first | Same |
 
-Local copies hold only the files ROMP opens (observation files matching the
-pattern; model files for the scored years) and are reused while each object's
-size is unchanged. Blends read their inputs through a different stager and
-gain cloud support separately.
+Forecasts scored against a trained blend read the blend's saved inputs the same
+way as the blend did.
+
+Local copies hold only the files a run opens (observation files matching the
+pattern; model files for the scored or blended years) and are reused while each
+object's size and modified time are unchanged.
+
+Blends follow both registered file patterns. The server builds each model's
+yearly file list from its `file_pattern`, which must hold a single `{}` and no
+wildcards (otherwise the blend is refused with a 422). It also saves the
+observations' `obs_file_pattern` in the blend config, and Modal and local runs
+read only the observation files that match it. A blend config saved without the
+pattern reads every file in the folder, as before. A failed download on Modal
+fails the run, so a blend never trains on a partial record.
+
+`s3://` blends on Modal stay refused at submit (`blend_input_error`) until the
+blending app that fetches them has been deployed for a release. A stored blend
+config is reused by later forecasts, so it must never carry `s3://` inputs to a
+Modal app one version back. In the next release, drop that refusal.
 
 ### Rollback compatibility
 

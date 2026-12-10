@@ -230,7 +230,8 @@ def _normalized_metadata(kind: Kind, metadata: dict, files: list[Path]) -> dict:
     return normalized
 
 
-def _source_file_pattern(kind: Kind, metadata: dict) -> str:
+def source_file_pattern(kind: Kind, metadata: dict) -> str:
+    """The source's registered file pattern, or the default one file per year named by the year."""
     pattern_key = "obs_file_pattern" if kind == "obs" else "file_pattern"
     return parse_file_pattern(str(metadata.get(pattern_key) or "{}.nc"))
 
@@ -246,7 +247,7 @@ def _inspect_local_source(kind: Kind, path: LocalPath, metadata: dict) -> Inspec
     except PermissionError:
         return "invalid", ["Directory is not readable."], metadata
 
-    pattern = _source_file_pattern(kind, metadata)
+    pattern = source_file_pattern(kind, metadata)
     files = sorted(file for file in directory.glob(file_glob(pattern)) if file.is_file())
     if not files:
         return "invalid", [f"No files match {pattern!r}."], metadata
@@ -259,7 +260,7 @@ def _inspect_local_source(kind: Kind, path: LocalPath, metadata: dict) -> Inspec
 def _inspect_cloud_source(
     kind: Kind, path: CloudPath, metadata: dict, *, admin_registered: bool
 ) -> Inspection:
-    pattern = _source_file_pattern(kind, metadata)
+    pattern = source_file_pattern(kind, metadata)
     try:
         objects = _cloud_files(path, file_glob(pattern), admin_registered=admin_registered)
     except UnreadableFiles as exc:
@@ -924,7 +925,7 @@ def list_source_files(source: Mapping) -> list[str]:
     Raises UnreadableFiles when the saved path or pattern no longer parses, or when the files
     lie somewhere the source's owner may not read from."""
     path = readable_location(source)
-    glob = file_glob(_source_file_pattern(source["kind"], source.get("metadata") or {}))
+    glob = file_glob(source_file_pattern(source["kind"], source.get("metadata") or {}))
     if isinstance(path, LocalPath):
         return [str(file) for file in sorted(path.directory.glob(glob)) if file.is_file()]
     objects = _cloud_files(path, glob, admin_registered=registered_by_admin(source))

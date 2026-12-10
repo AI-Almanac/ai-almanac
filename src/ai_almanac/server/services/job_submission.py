@@ -43,7 +43,7 @@ from ai_almanac.server.services import (
 )
 from ai_almanac.server.services import coverage as data_coverage
 from ai_almanac.server.services import data_sources as data_source_service
-from ai_almanac.server.services.data_paths import is_cloud_uri
+from ai_almanac.server.services.data_paths import GLOB_CHARACTERS, is_cloud_uri
 from ai_almanac.server.services.events import audit, usage
 from ai_almanac.server.services.execution import (
     ExecutionRequest,
@@ -99,6 +99,7 @@ from ai_almanac.server.services.romp import (
     Year,
     parse_model_dims,
     romp_safe_model_name,
+    year_file_name,
 )
 from ai_almanac.server.services.runner_registry import get_job_runner
 from ai_almanac.server.services.seasons import SeasonState, SeasonWindow, resolve_season
@@ -871,14 +872,35 @@ def blend_layout_errors(layouts: Iterable[tuple[str, dict]]) -> list[str]:
     ]
 
 
-def year_uris(base_uri: str, years: Iterable[int]) -> list[str]:
-    """Per-year ``{year}.nc`` file URIs under a dataset dir (path or ``gs://``).
+def _file_pattern(source: Mapping) -> str:
+    return data_source_service.source_file_pattern(source["kind"], source.get("metadata") or {})
 
-    The unit of staging is one ``{year}.nc`` file, so a job pulls exactly the
-    years it uses instead of a whole (potentially GB-scale) dataset dir.
+
+def blend_pattern_error(source: Mapping) -> str | None:
+    """Why a blend can't pick `source`'s files out by its file pattern; None when it can."""
+    pattern = _file_pattern(source)
+    if source["kind"] == "model" and (pattern.count("{}") != 1 or GLOB_CHARACTERS & set(pattern)):
+        return (
+            f"Blends read one file per year, so {source['name']!r} needs a file pattern "
+            f"with a single '{{}}' for the year and no wildcards; it has {pattern!r}."
+        )
+    if GLOB_CHARACTERS & set(pattern.rpartition("/")[0]):
+        return (
+            f"Blends read files from one folder, so {source['name']!r} needs a file pattern "
+            f"without wildcards in its folders; it has {pattern!r}."
+        )
+    return None
+
+
+def year_files(source: Mapping, years: Iterable[int]) -> list[str]:
+    """The model's file for each year, at its own location (a local folder, ``gs://`` or ``s3://``).
+
+    The unit of staging is one file per year, so a job pulls exactly the years
+    it uses instead of a whole (potentially GB-scale) folder. The source's pattern
+    has passed `blend_pattern_error`.
     """
-    base = base_uri.rstrip("/")
-    return [f"{base}/{year}.nc" for year in years]
+    base = str(source["path"]).rstrip("/")
+    return [f"{base}/{year_file_name(_file_pattern(source), year)}" for year in years]
 
 
 # Reanalysis starts in the 1940s and no forecast is staged beyond the next
@@ -1037,22 +1059,27 @@ async def _record_submission(job_id: str, handle: RunnerHandle) -> None:
 def blend_input_error(source: Mapping, *, on_modal: bool) -> str | None:
     """Why a blend can't read `source` where it runs; None when it can.
 
-    Blends stage some cloud stores on Modal and read only folders on this computer
-    locally; benchmarks copy any cloud source before running.
+    A blend on this computer copies gs:// and s3:// files to disk first. On Modal,
+    s3:// is still refused: the blending app deploys apart from this server and may
+    be one release behind, and a stored blend config is reused by later forecasts,
+    so s3:// inputs must not reach it until a release after the one that taught it
+    to fetch them. In that next release, widen `BLEND_INPUT_PREFIXES` (and drop its tests).
     """
-    path = str(source.get("path") or "")
-    readable_stores = BLEND_INPUT_PREFIXES if on_modal else ()
-    if not is_cloud_uri(path) or path.startswith(readable_stores):
-        return None
-    if on_modal:
+    if _modal_cannot_stage_for_blend(str(source.get("path") or ""), on_modal=on_modal):
         return (
             f"Blends can't read data kept in s3:// buckets yet, so {source['name']!r} "
             "can be benchmarked but not blended."
         )
-    return (
-        f"Blends on this computer can't read cloud storage yet, so {source['name']!r} "
-        "can be benchmarked but not blended. Register a copy of its files in a local folder."
-    )
+    return None
+
+
+def _modal_cannot_stage_for_blend(uri: str, *, on_modal: bool) -> bool:
+    return on_modal and is_cloud_uri(uri) and not uri.startswith(BLEND_INPUT_PREFIXES)
+
+
+def blend_source_error(source: Mapping, *, on_modal: bool) -> str | None:
+    """Why a blend can't use `source`'s files where it runs; None when it can."""
+    return blend_pattern_error(source) or blend_input_error(source, on_modal=on_modal)
 
 
 async def create_blend_for_user(
@@ -1066,6 +1093,9 @@ async def create_blend_for_user(
 
     obs_dir = await _resolve_obs_dir(body.obs_dataset_id, user_id)
     obs_source = await data_source_service.get_source(body.obs_dataset_id)
+    on_modal = get_job_runner().name == "modal"
+    if blocked := blend_source_error(obs_source, on_modal=on_modal):
+        raise HTTPException(status_code=422, detail=blocked)
 
     try:
         forecast_years = _blend_forecast_years(body.params)
@@ -1078,8 +1108,8 @@ async def create_blend_for_user(
         )
 
     model_names: list[str] = []
-    # Per-model list of {year}.nc URIs to stage — resolved here so the staging
-    # year filter and backend resolution live on the server, and run_blend just
+    # Per-model list of yearly files to stage — resolved here so the staging
+    # year filter and file pattern live on the server, and run_blend just
     # downloads the files it is given.
     model_files: dict[str, list[str]] = {}
     # Per-model dim names and unit conversion from registration, so the blend
@@ -1096,16 +1126,13 @@ async def create_blend_for_user(
             raise HTTPException(
                 status_code=400, detail=f"Duplicate model in blend: {source['name']!r}"
             )
+        if blocked := blend_source_error(source, on_modal=on_modal):
+            raise HTTPException(status_code=422, detail=blocked)
         model_names.append(key)
         model_sources.append(source)
-        model_files[key] = year_uris(source["path"], forecast_years)
+        model_files[key] = year_files(source, forecast_years)
         model_layouts[key] = blend_model_layout(source.get("metadata") or {})
         model_years.append(source_year_range(source))
-
-    on_modal = get_job_runner().name == "modal"
-    for source in [obs_source, *model_sources]:
-        if blocked := blend_input_error(source, on_modal=on_modal):
-            raise HTTPException(status_code=422, detail=blocked)
 
     missing = set().union(
         *(source_missing_years(s.get("metadata")) for s in [obs_source, *model_sources])
@@ -1162,6 +1189,7 @@ async def create_blend_for_user(
         "modal_function": "run_blend",
         "blend_name": body.name,
         "obs_dir": obs_dir,
+        "obs_file_pattern": _file_pattern(obs_source),
         "model_files": model_files,
         "model_layouts": model_layouts,
         "model_names": model_names,
@@ -1695,6 +1723,7 @@ async def _blend_basis(body: ForecastCreate, blend_id: str, user_id: str) -> For
         )
     obs_source = await data_source_service.get_source(blend_row["dataset_id"])
     _require_readable_training_files(blend_config, obs_source, sources_by_name)
+    _require_stageable_training_files(blend_config, obs_source, sources_by_name)
     # The blockers cover every member, not just the requested subset: live
     # scoring applies the blend's whole formula, so it needs a rolled-out season
     # for each member (score_live_forecast_bundle rejects a bundle set that is
@@ -2139,6 +2168,19 @@ def _require_readable_training_files(
         admin_registered = source is not None and data_source_service.registered_by_admin(source)
         if data_source_service.file_location_error(uri, admin_registered=admin_registered):
             raise HTTPException(status_code=409, detail=_unreadable_training_detail(source))
+
+
+def _require_stageable_training_files(
+    blend_config: dict, obs_source: dict | None, sources_by_name: dict[str, dict | None]
+) -> None:
+    """A forecast reuses its blend's saved inputs, so they meet the same store rule as a new blend's."""
+    on_modal = get_job_runner().name == "modal"
+    training_files = _training_files(blend_config, obs_source, sources_by_name)
+    if any(_modal_cannot_stage_for_blend(uri, on_modal=on_modal) for uri, _ in training_files):
+        raise HTTPException(
+            status_code=422,
+            detail="This blend was trained on data kept in s3:// buckets, which forecasts can't read yet.",
+        )
 
 
 def _unreadable_training_detail(source: dict | None) -> str:
