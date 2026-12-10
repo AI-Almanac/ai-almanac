@@ -405,6 +405,24 @@ async def test_every_problem_with_a_model_archive_is_reported_at_once(
     assert any("mm/6h" in problem for problem in problems)
 
 
+@pytest.mark.asyncio
+async def test_an_error_spanning_lines_is_reported_as_one_problem(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services import netcdf
+
+    def unreadable(*args, **kwargs):
+        raise OSError("HDF5 error\n  in H5Fopen: file signature not found")
+
+    monkeypatch.setattr(netcdf, "open_dataset", unreadable)
+
+    draft = await _validate_model(client, _FUXI_ROOT)
+
+    assert draft["status"] == "invalid"
+    assert len(draft["validation_problems"]) == 1
+    assert "HDF5 error in H5Fopen: file signature not found" in draft["validation_problems"][0]
+
+
 @pytest.mark.parametrize(
     ("units", "unit_cvt"),
     [("m", 1000.0), (None, 1.0), ("kg m-2 s-1", 86400.0), ("mm/h", 24.0)],
