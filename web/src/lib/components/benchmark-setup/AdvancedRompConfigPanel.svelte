@@ -179,57 +179,58 @@
 
 							{#if !form.selectedDatasetId}
 								<p class="empty">Select ground truth to see available models.</p>
-							{:else if form.availableModels.length === 0}
-								<p class="empty">
-									No models have data where the selected ground truth does, on the same grid.
-								</p>
-								<OtherGridModels
-									models={form.otherGridModels}
-									observationStep={form.selectedDataset?.grid_step_deg}
-								/>
 							{:else}
-								<div class="model-table">
-									<div class="model-row header" aria-hidden="true">
-										<span>Use</span>
-										<span>Model</span>
-										<span>Type</span>
-										<span>Coverage</span>
+								{#if form.availableModels.length === 0}
+									<p class="empty">
+										No models have data where the selected ground truth does, on the same grid.
+									</p>
+								{:else}
+									<div class="model-table">
+										<div class="model-row header" aria-hidden="true">
+											<span>Use</span>
+											<span>Model</span>
+											<span>Type</span>
+											<span>Coverage</span>
+										</div>
+										{#each form.availableModels as model}
+											<label class="model-row" class:selected={isSelected(model.id)}>
+												<span>
+													<input
+														type="checkbox"
+														checked={isSelected(model.id)}
+														onchange={() => form.toggleModel(model.id)}
+													/>
+												</span>
+												<span>
+													<strong>{model.display_name}</strong>
+													{#if model.forecast_model_id}
+														<span
+															class="forecast-badge"
+															title="This model can also generate live forecasts."
+															>Live forecast</span
+														>
+													{/if}
+													{#if model.probabilistic}
+														<small>Ensemble forecast</small>
+													{/if}
+												</span>
+												<span>{model.model_type}</span>
+												<span>{model.start_date.slice(0, 7)} to {model.end_date.slice(0, 7)}</span>
+											</label>
+										{/each}
 									</div>
-									{#each form.availableModels as model}
-										<label class="model-row" class:selected={isSelected(model.id)}>
-											<span>
-												<input
-													type="checkbox"
-													checked={isSelected(model.id)}
-													onchange={() => form.toggleModel(model.id)}
-												/>
-											</span>
-											<span>
-												<strong>{model.display_name}</strong>
-												{#if model.forecast_model_id}
-													<span
-														class="forecast-badge"
-														title="This model can also generate live forecasts.">Live forecast</span
-													>
-												{/if}
-												{#if model.probabilistic}
-													<small>Ensemble forecast</small>
-												{/if}
-											</span>
-											<span>{model.model_type}</span>
-											<span>{model.start_date.slice(0, 7)} to {model.end_date.slice(0, 7)}</span>
-										</label>
-									{/each}
-								</div>
+								{/if}
 								<OtherGridModels
 									models={form.otherGridModels}
 									observationStep={form.selectedDataset?.grid_step_deg}
 								/>
-								<p class="forecast-legend">
-									<span class="forecast-badge">Live forecast</span> models can be extended into the current
-									season. Any model can be blended and benchmarked — those without the badge cover past
-									seasons only.
-								</p>
+								{#if form.availableModels.length}
+									<p class="forecast-legend">
+										<span class="forecast-badge">Live forecast</span> models can be extended into the
+										current season. Any model can be blended and benchmarked — those without the badge
+										cover past seasons only.
+									</p>
+								{/if}
 							{/if}
 						</div>
 					</section>

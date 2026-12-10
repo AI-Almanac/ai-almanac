@@ -117,16 +117,9 @@ export class BenchmarkSetupForm {
 	readonly selectedDataset = $derived(
 		this.datasets.find((dataset) => dataset.id === this.selectedDatasetId) ?? null
 	);
-	readonly availableModels = $derived(
-		this.models.filter((model) =>
-			gridsMatch(this.selectedDataset?.grid_step_deg, model.grid_step_deg)
-		)
-	);
-	/** Models with data where the observations are, but on another grid, so not offered. */
+	readonly availableModels = $derived(this.models.filter((model) => this.onObservationGrid(model)));
 	readonly otherGridModels = $derived(
-		this.models.filter(
-			(model) => !gridsMatch(this.selectedDataset?.grid_step_deg, model.grid_step_deg)
-		)
+		this.models.filter((model) => !this.onObservationGrid(model))
 	);
 	readonly selectedModels = $derived(
 		this.models.filter((model) => this.selectedModelIds.includes(model.id))
@@ -299,6 +292,11 @@ export class BenchmarkSetupForm {
 		void this.loadModels(id);
 		this.markManualConfigDirty();
 	};
+
+	/** Whether a model can be scored against the selected observations without regridding. */
+	private onObservationGrid(model: ModelConfig): boolean {
+		return gridsMatch(this.selectedDataset?.grid_step_deg, model.grid_step_deg);
+	}
 
 	private dropUnavailableModels() {
 		const available = new Set(this.availableModels.map((model) => model.id));
