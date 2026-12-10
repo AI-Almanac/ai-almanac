@@ -31,14 +31,24 @@
 		draft?: BlendDraft;
 		/** Where the workspace works: where a blend with no setup of its own starts. */
 		area?: FocusAreaValue | null;
-		/** The workspace's season, whose onset search start and reference onset seed the form. */
+		/** The workspace's season, whose start seeds where the blend searches for onset. */
 		season?: SeasonWindow | null;
+		/** The reference onset the workspace scores new blends against when they name none. */
+		referenceOnset?: string | null;
 		/** The blend has been submitted; resolves once it is in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
 		onCancel: () => void;
 	}
 
-	let { jobs = [], draft, area = null, season = null, onStarted, onCancel }: Props = $props();
+	let {
+		jobs = [],
+		draft,
+		area = null,
+		season = null,
+		referenceOnset = null,
+		onStarted,
+		onCancel
+	}: Props = $props();
 
 	let obsSources = $state<DataSource[]>([]);
 	let modelSources = $state<DataSource[]>([]);
@@ -96,7 +106,8 @@
 			obsSources,
 			modelSources,
 			area,
-			season
+			season,
+			referenceOnset
 		});
 		startFrom = resolved?.spec ?? null;
 		loadedNote = resolved?.note ?? null;

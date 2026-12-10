@@ -2,9 +2,27 @@
 import type { SeasonWindow, WorkspaceSettings } from '$lib/api/workspace-settings';
 import { dayMonth, MONTH_NAMES } from '$lib/format/dates';
 
-/** The season a workspace works in, from the onset search start to the last issue date. */
+/** The season a workspace works in, from its start to its end. */
 export function seasonLabel(season: SeasonWindow): string {
-	return `${season.name} · ${dayMonth(season.onset_search_start)} – ${dayMonth(season.last_issue_date)}`;
+	return `${season.name} · ${dayMonth(season.starts)} – ${dayMonth(season.ends)}`;
+}
+
+/** Whether a season ends before it starts, and so runs into the next year. */
+export function crossesNewYear(season: SeasonWindow): boolean {
+	return season.ends < season.starts;
+}
+
+/** `Kiremt 2026`, or `Winter 2026–27` for a season that runs into the next year. */
+export function seasonYearLabel(season: SeasonWindow | null, year: number): string {
+	if (!season) return String(year);
+	if (!crossesNewYear(season)) return `${season.name} ${year}`;
+	return `${season.name} ${year}–${String((year + 1) % 100).padStart(2, '0')}`;
+}
+
+/** The seasons a forecast can be made for, newest first: this year's and the ten before it, plus the one already chosen if it is older. */
+export function seasonYearChoices(currentYear: number, chosen?: number): number[] {
+	const recent = Array.from({ length: 11 }, (_, back) => currentYear - back);
+	return chosen === undefined || recent.includes(chosen) ? recent : [...recent, chosen];
 }
 
 // A season's dates must exist in every year, so February stops at the 28th.
@@ -12,24 +30,19 @@ const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export type MonthDay = { month: number; day: number };
 
-export type SeasonDateField = 'onset_search_start' | 'reference_onset' | 'last_issue_date';
+export type SeasonDateField = 'starts' | 'ends';
 export type SeasonField = 'name' | SeasonDateField;
 
 export const SEASON_DATE_FIELDS: { field: SeasonDateField; label: string; hint: string }[] = [
 	{
-		field: 'onset_search_start',
-		label: 'Onset search starts',
-		hint: 'First forecast issue date and start of the onset scan.'
+		field: 'starts',
+		label: 'Starts',
+		hint: 'First forecast issue date.'
 	},
 	{
-		field: 'reference_onset',
-		label: 'Reference onset',
-		hint: 'Typical climatological onset date scored against.'
-	},
-	{
-		field: 'last_issue_date',
-		label: 'Last issue date',
-		hint: 'Final forecast issue date; each rollout still runs 45 days ahead.'
+		field: 'ends',
+		label: 'Ends',
+		hint: 'Last forecast issue date; each forecast still looks 45 days ahead.'
 	}
 ];
 
@@ -60,18 +73,16 @@ export function formatMonthDay({ month, day }: MonthDay): string {
 export function seasonDraft(season: SeasonWindow): SeasonDraft {
 	return {
 		name: season.name,
-		onset_search_start: parseMonthDay(season.onset_search_start),
-		reference_onset: parseMonthDay(season.reference_onset),
-		last_issue_date: parseMonthDay(season.last_issue_date)
+		starts: parseMonthDay(season.starts),
+		ends: parseMonthDay(season.ends)
 	};
 }
 
 export function seasonFromDraft(draft: SeasonDraft): SeasonWindow {
 	return {
 		name: draft.name.trim(),
-		onset_search_start: formatMonthDay(draft.onset_search_start),
-		reference_onset: formatMonthDay(draft.reference_onset),
-		last_issue_date: formatMonthDay(draft.last_issue_date)
+		starts: formatMonthDay(draft.starts),
+		ends: formatMonthDay(draft.ends)
 	};
 }
 
@@ -95,18 +106,9 @@ export function draftProblems(draft: SeasonDraft): SeasonProblems {
 }
 
 const SERVER_PREFIX = 'Invalid workspace settings: ';
-const SEASON_FIELDS: SeasonField[] = [
-	'name',
-	'onset_search_start',
-	'reference_onset',
-	'last_issue_date'
-];
-// A rule about two dates is reported against the season; it reads as being about
-// the date it names first.
-const SUBJECT_OF_RULE: [RegExp, SeasonField][] = [
-	[/^the reference onset/i, 'reference_onset'],
-	[/^the last issue date/i, 'last_issue_date']
-];
+const SEASON_FIELDS: SeasonField[] = ['name', 'starts', 'ends'];
+// The season.s one rule about both dates is reported beside its end.
+const ENDS_RULE = /^the season ends/i;
 
 /** `05-01` → `1 May`, wherever a message quotes a date the way it is stored. */
 function spokenDates(message: string): string {
@@ -127,7 +129,7 @@ function plainWords(message: string): string {
 function fieldOf(where: string, message: string): SeasonField | null {
 	const named = SEASON_FIELDS.find((field) => where === `season.${field}`);
 	if (named) return named;
-	return SUBJECT_OF_RULE.find(([pattern]) => pattern.test(message))?.[1] ?? null;
+	return ENDS_RULE.test(message) ? 'ends' : null;
 }
 
 /**

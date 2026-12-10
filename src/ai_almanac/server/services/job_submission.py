@@ -27,6 +27,7 @@ from pydantic import (
     FiniteFloat,
     ValidationError,
     ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -102,7 +103,12 @@ from ai_almanac.server.services.romp import (
     year_file_name,
 )
 from ai_almanac.server.services.runner_registry import get_job_runner
-from ai_almanac.server.services.seasons import SeasonState, SeasonWindow, resolve_season
+from ai_almanac.server.services.seasons import (
+    SeasonState,
+    SeasonWindow,
+    refuse_crossing_new_year,
+    resolve_season,
+)
 from ai_almanac.server.services.storage import get_storage
 from ai_almanac.server.tables import jobs, users
 from ai_almanac.settings import (
@@ -389,7 +395,7 @@ async def _resolve_obs_dir(dataset_id: str, user_id: str) -> str | None:
 
 # Workflow defaults the blend uses when a field is unset: the platform's season
 # defaults, which mirror build_intermediates' defaults in modal/blending_app.py.
-DEFAULT_CUTOFF_MONTH_DAY = seasons.DEFAULT_ONSET_SEARCH_START
+DEFAULT_CUTOFF_MONTH_DAY = seasons.DEFAULT_SEASON_START
 DEFAULT_THRESHOLD_MM = 20.0
 DEFAULT_REF_ONSET_MONTH_DAY = seasons.DEFAULT_REFERENCE_ONSET
 
@@ -1353,12 +1359,13 @@ def plan_live_season(
                 )
                 for name, (model, layout) in inputs.items()
             )
-            return SeasonPlan(issue_dates_override[-1].year, params.init_source, lead_day, runs)
+            season_key = season.window.start_year_on(issue_dates_override[-1])
+            return SeasonPlan(season_key, params.init_source, lead_day, runs)
         return plan_season(
             inputs,
             season=season.year,
-            season_start_month_day=season.window.onset_search_start,
-            last_issue_month_day=season.window.last_issue_date,
+            season_start_month_day=season.window.starts,
+            last_issue_month_day=season.window.ends,
             init_source=params.init_source,
             today=today,
             max_issue_dates=params.max_issue_dates,
@@ -1516,11 +1523,22 @@ class ForecastCreate(BaseModel):
     season: SeasonWindow | None = Field(
         default=None,
         description=(
-            "Season window. A blend keeps the onset dates it was trained on and takes only "
-            "this window's name and last issue date."
+            "Season to forecast over. A blend starts on the onset search start it was "
+            "trained on and takes only this season's name and end."
         ),
     )
     run_id: str | None = None
+
+    @field_validator("season")
+    @classmethod
+    def _storable_when_new(
+        cls, season: SeasonWindow | None, info: ValidationInfo
+    ) -> SeasonWindow | None:
+        """A new request's season must be one that can be stored; a stored request
+        replays whatever season the release that saved it accepted."""
+        if season is not None and not replays_stored_request(info):
+            refuse_crossing_new_year(season)
+        return season
 
     @model_validator(mode="after")
     def _one_basis(self, info: ValidationInfo) -> Self:
@@ -1762,10 +1780,8 @@ def _score_through(blend_config: dict, window: SeasonWindow) -> None:
     to. Left unset when it is already the date scoring uses, so blends and their
     saved forecasts stay exactly as they were."""
     params = blend_config.get("blend_params") or {}
-    if window.last_issue_date != (
-        params.get("issue_end_month_day") or seasons.DEFAULT_LAST_ISSUE_DATE
-    ):
-        blend_config["blend_params"] = {**params, "issue_end_month_day": window.last_issue_date}
+    if window.ends != (params.get("issue_end_month_day") or seasons.DEFAULT_SEASON_END):
+        blend_config["blend_params"] = {**params, "issue_end_month_day": window.ends}
 
 
 async def _resolve_forecast_model_source(model_id: str, user_id: str) -> dict:
@@ -1862,9 +1878,9 @@ async def build_forecast_job(
         # What the runners execute and the coverage markers record. The fields
         # beside it are the request as submitted, kept for display and re-runs.
         "season_plan": plan.to_dict(),
-        "season_window": basis.window.model_dump(),
+        "season_window": basis.window.stored(),
         "season_year": body.season_year,
-        "season": body.season.model_dump() if body.season else None,
+        "season": body.season.stored() if body.season else None,
         "init_source": plan.init_source,
         "max_issue_dates": body.params.max_issue_dates,
         **body.params.model_dump(

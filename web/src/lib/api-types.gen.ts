@@ -3287,7 +3287,7 @@ export interface components {
              * @description Season to forecast; defaults to this year's. A past year is a re-forecast.
              */
             season_year?: number | null;
-            /** @description Season window. A blend keeps the onset dates it was trained on and takes only this window's name and last issue date. */
+            /** @description Season to forecast over. A blend starts on the onset search start it was trained on and takes only this season's name and end. */
             season?: components["schemas"]["SeasonWindow"] | null;
             /** Run Id */
             run_id?: string | null;
@@ -4094,6 +4094,20 @@ export interface components {
             title: string | null;
         };
         /**
+         * RequestedSettings
+         * @description Settings as a request sends them: a season it saves must be one that can be
+         *     stored. Stored settings parse as WorkspaceSettings, whatever release saved them.
+         */
+        RequestedSettings: {
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Study Area */
+            study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
+            /** Reference Onset */
+            reference_onset?: string | null;
+        };
+        /**
          * ResourceEstimate
          * @description Upfront GPU resource estimate and warning for a schedule.
          */
@@ -4462,10 +4476,7 @@ export interface components {
             blend_id?: string | null;
             /** Model Source Ids */
             model_source_ids?: string[] | null;
-            /** Season Window */
-            season_window?: {
-                [key: string]: unknown;
-            } | null;
+            season_window?: components["schemas"]["SeasonWindow"] | null;
             /** Season Year */
             season_year?: number | null;
             /** Params */
@@ -4544,10 +4555,7 @@ export interface components {
             blend_id?: string | null;
             /** Model Source Ids */
             model_source_ids?: string[] | null;
-            /** Season Window */
-            season_window?: {
-                [key: string]: unknown;
-            } | null;
+            season_window?: components["schemas"]["SeasonWindow"] | null;
             /** Season Year */
             season_year?: number | null;
             /** Params */
@@ -4722,6 +4730,8 @@ export interface components {
              * @default false
              */
             re_forecast: boolean;
+            /** Label */
+            readonly label: string;
             /** Summary */
             readonly summary: string;
         };
@@ -4731,6 +4741,8 @@ export interface components {
             name: string;
             /** Year */
             year: number;
+            /** Label */
+            label: string;
             /**
              * Phase
              * @enum {string}
@@ -4757,7 +4769,7 @@ export interface components {
         };
         /**
          * SeasonWindow
-         * @description A workspace's rainy season, e.g. Ethiopia's Kiremt.
+         * @description A named period of the year that forecasts issue on.
          */
         SeasonWindow: {
             /**
@@ -4766,20 +4778,15 @@ export interface components {
              */
             name: string;
             /**
-             * Onset Search Start
+             * Starts
              * @default 05-01
              */
-            onset_search_start: string;
+            starts: string;
             /**
-             * Reference Onset
-             * @default 06-01
-             */
-            reference_onset: string;
-            /**
-             * Last Issue Date
+             * Ends
              * @default 07-31
              */
-            last_issue_date: string;
+            ends: string;
         };
         /** SessionCreate */
         SessionCreate: {
@@ -5225,7 +5232,7 @@ export interface components {
              * @default
              */
             description: string;
-            settings?: components["schemas"]["WorkspaceSettings"] | null;
+            settings?: components["schemas"]["RequestedSettings"] | null;
         };
         /** WorkspaceJobOut */
         WorkspaceJobOut: {
@@ -5325,6 +5332,8 @@ export interface components {
             season_year?: number | null;
             /** Study Area */
             study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
+            /** Reference Onset */
+            reference_onset?: string | null;
         };
         /** WorkspaceSummary */
         WorkspaceSummary: {

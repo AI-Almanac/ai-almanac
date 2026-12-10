@@ -144,8 +144,15 @@ export function resolveBenchmarkStart(options: {
 	return null;
 }
 
-/** A draft as the blend form takes a setup: every field present, with unset season dates filled from the workspace season. */
-export function blendSetupFromDraft(draft: BlendDraft, season?: SeasonWindow | null): BlendRunSpec {
+/** What a workspace starts a new blend from where the blend leaves a field unset. */
+export type BlendDefaults = {
+	area?: FocusAreaValue | null;
+	season?: SeasonWindow | null;
+	referenceOnset?: string | null;
+};
+
+/** A draft as the blend form takes a setup: every field present, with unset onset dates filled from the workspace's season and reference onset. */
+export function blendSetupFromDraft(draft: BlendDraft, defaults: BlendDefaults = {}): BlendRunSpec {
 	return {
 		intent: '',
 		name: draft.name ?? '',
@@ -159,8 +166,8 @@ export function blendSetupFromDraft(draft: BlendDraft, season?: SeasonWindow | n
 		formula_text: draft.formula_text ?? '',
 		focus_area: draft.focus_area ?? null,
 		threshold_mm: draft.threshold_mm ?? null,
-		cutoff_month_day: draft.cutoff_month_day || season?.onset_search_start || '',
-		ref_onset_month_day: draft.ref_onset_month_day || season?.reference_onset || '',
+		cutoff_month_day: draft.cutoff_month_day || defaults.season?.starts || '',
+		ref_onset_month_day: draft.ref_onset_month_day || defaults.referenceOnset || '',
 		status: 'collecting',
 		missing_fields: [],
 		assumptions: []
@@ -247,10 +254,7 @@ function matchModelSource(
 }
 
 /** A new blend seeded from an earlier blend job, falling back to the workspace's study area and season when unset. */
-export function blendSetupFromBlendJob(
-	job: Job,
-	defaults: { area?: FocusAreaValue | null; season?: SeasonWindow | null } = {}
-): BlendRunSpec {
+export function blendSetupFromBlendJob(job: Job, defaults: BlendDefaults = {}): BlendRunSpec {
 	const params = job.blend_params;
 	return blendSetupFromDraft(
 		{
@@ -266,18 +270,16 @@ export function blendSetupFromBlendJob(
 			ref_onset_month_day: params?.ref_onset_month_day ?? undefined,
 			focus_area: params?.focus_area ?? defaults.area ?? undefined
 		},
-		defaults.season
+		defaults
 	);
 }
 
 /** A new blend seeded from an earlier benchmark's observations, models and study area, plus the workspace season. */
 export function blendSetupFromBenchmarkJobs(
 	jobs: Job[],
-	context: {
+	context: BlendDefaults & {
 		obsSources: MatchableSource[];
 		modelSources: MatchableSource[];
-		area?: FocusAreaValue | null;
-		season?: SeasonWindow | null;
 	}
 ): BlendRunSpec | null {
 	const first = jobs[0];
@@ -299,7 +301,7 @@ export function blendSetupFromBenchmarkJobs(
 			model_ids: modelIds,
 			focus_area: focusArea
 		},
-		context.season
+		context
 	);
 }
 
@@ -325,54 +327,46 @@ export function blendStartNote(
 	}
 	if (source === 'previous_benchmark') {
 		return context.hasSeason
-			? 'Starts from this workspace’s most recent benchmark: its observations, models and study area, with this workspace’s season onset dates. Name the blend and check the years before you train it.'
+			? 'Starts from this workspace’s most recent benchmark: its observations, models and study area, searching for onset from the start of this workspace’s season. Name the blend and check the years before you train it.'
 			: 'Starts from this workspace’s most recent benchmark: its observations, models and study area. Name the blend and check the years before you train it.';
 	}
 	if (context.hasArea && context.hasSeason) {
-		return 'Starts in this workspace’s study area with its season’s onset dates. Choose observations and models to train a blend.';
+		return 'Starts in this workspace’s study area, searching for onset from the start of its season. Choose observations and models to train a blend.';
 	}
 	if (context.hasSeason) {
-		return 'Starts with this workspace’s season onset dates. Choose observations and models to train a blend.';
+		return 'Searches for onset from the start of this workspace’s season. Choose observations and models to train a blend.';
 	}
 	return 'Starts in this workspace’s study area. Choose observations and models to train a blend.';
 }
 
 /** Picks what a new blend starts from across draft, most recent blend, most recent benchmark, and workspace settings. */
-export function resolveBlendStart(options: {
-	draft?: BlendDraft;
-	previousBlend?: Job | null;
-	previousBenchmark?: Job[];
-	obsSources: MatchableSource[];
-	modelSources: MatchableSource[];
-	area?: FocusAreaValue | null;
-	season?: SeasonWindow | null;
-}): ResolvedBlendStart | null {
+export function resolveBlendStart(
+	options: BlendDefaults & {
+		draft?: BlendDraft;
+		previousBlend?: Job | null;
+		previousBenchmark?: Job[];
+		obsSources: MatchableSource[];
+		modelSources: MatchableSource[];
+	}
+): ResolvedBlendStart | null {
 	const hasArea = Boolean(options.area);
 	const hasSeason = Boolean(options.season);
 	if (options.draft) {
 		return {
-			spec: blendSetupFromDraft(options.draft, options.season),
+			spec: blendSetupFromDraft(options.draft, options),
 			source: 'draft',
 			note: blendStartNote('draft')!
 		};
 	}
 	if (options.previousBlend) {
 		return {
-			spec: blendSetupFromBlendJob(options.previousBlend, {
-				area: options.area,
-				season: options.season
-			}),
+			spec: blendSetupFromBlendJob(options.previousBlend, options),
 			source: 'previous_blend',
 			note: blendStartNote('previous_blend')!
 		};
 	}
 	if (options.previousBenchmark && options.previousBenchmark.length > 0) {
-		const fromBenchmark = blendSetupFromBenchmarkJobs(options.previousBenchmark, {
-			obsSources: options.obsSources,
-			modelSources: options.modelSources,
-			area: options.area,
-			season: options.season
-		});
+		const fromBenchmark = blendSetupFromBenchmarkJobs(options.previousBenchmark, options);
 		if (fromBenchmark) {
 			return {
 				spec: fromBenchmark,
@@ -388,7 +382,7 @@ export function resolveBlendStart(options: {
 					model_ids: [],
 					...(options.area ? { focus_area: options.area } : {})
 				},
-				options.season
+				options
 			),
 			source: 'workspace_defaults',
 			note: blendStartNote('workspace_defaults', { hasArea, hasSeason })!

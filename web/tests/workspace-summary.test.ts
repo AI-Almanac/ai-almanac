@@ -13,9 +13,10 @@ import { formatDay } from '../src/lib/format/dates';
 const season: SeasonSummary = {
 	name: 'Kiremt',
 	year: 2026,
+	label: 'Kiremt 2026',
 	phase: 'in_season',
 	first_issue_date: '2026-05-01',
-	starts_label: 'onset search starts 1 May',
+	starts_label: 'starts 1 May',
 	last_issue_date: '2026-07-31',
 	issued_through: '2026-07-09',
 	days_until_start: null,
@@ -61,11 +62,12 @@ describe('summary words', () => {
 			seasonFact({
 				...season,
 				year: 2027,
+				label: 'Kiremt 2027',
 				phase: 'upcoming',
 				first_issue_date: '2027-05-01',
 				days_until_start: 173
 			})
-		).toEqual({ headline: 'Kiremt 2027 · onset search starts 1 May', detail: 'in 173 days' });
+		).toEqual({ headline: 'Kiremt 2027 · starts 1 May', detail: 'in 173 days' });
 	});
 
 	it('names the season that ended rather than moving on to the next one', () => {

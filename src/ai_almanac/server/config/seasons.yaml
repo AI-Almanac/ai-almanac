@@ -1,7 +1,7 @@
 # Season presets
 #
-# A season is a named window: when the search for onset starts, the reference onset
-# date, and the last date a forecast is issued on, each as MM-DD.
+# A season is a named period of the year: the first and last dates a forecast is
+# issued on, each as MM-DD. One that ends before it starts runs into the next year.
 #
 # `countries` (three-letter codes) says where a preset is the usual season, so a
 # workspace working there starts in it until it sets a season of its own. A season is
@@ -10,7 +10,6 @@
 
 - id: kiremt
   name: "Kiremt"
-  onset_search_start: "05-01"
-  reference_onset: "06-01"
-  last_issue_date: "07-31"
+  starts: "05-01"
+  ends: "07-31"
   countries: ["ETH"]

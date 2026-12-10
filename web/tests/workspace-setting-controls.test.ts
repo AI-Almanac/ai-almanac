@@ -16,9 +16,8 @@ import SeasonControl from '../src/lib/components/workspace/SeasonControl.svelte'
 
 const kiremt: SeasonWindow = {
 	name: 'Kiremt',
-	onset_search_start: '05-01',
-	reference_onset: '06-15',
-	last_issue_date: '07-31'
+	starts: '05-01',
+	ends: '07-31'
 };
 
 const amhara: FocusAreaValue = { level: 'adm1', units: ['Amhara'] };

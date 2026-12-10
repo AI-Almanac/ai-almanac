@@ -49,10 +49,11 @@ class SeasonSummary(BaseModel):
 
     name: str
     year: int
+    # The season and its year as people say them: `Kiremt 2026`, `Winter 2026–27`.
+    label: str
     phase: SeasonPhase
     first_issue_date: date
-    # What ``first_issue_date`` is, in words to show beside the season's name: the day
-    # the search for onset opens, which is earlier than the rains themselves.
+    # What ``first_issue_date`` is, in words to show beside the season's name.
     starts_label: str
     last_issue_date: date
     issued_through: date | None
@@ -136,9 +137,10 @@ def season_summary(
     return SeasonSummary(
         name=window.name,
         year=state.year,
+        label=state.label,
         phase=state.phase,
         first_issue_date=state.first_issue_date,
-        starts_label=f"onset search starts {spoken_date(window.onset_search_start)}",
+        starts_label=f"starts {spoken_date(window.starts)}",
         last_issue_date=state.last_issue_date,
         issued_through=state.issued_through,
         days_until_start=state.days_until_start,

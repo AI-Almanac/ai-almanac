@@ -184,9 +184,7 @@ async def test_a_raw_forecast_of_an_ended_season_is_refused_unless_asked_for_by_
         )
 
     assert refused.value.status_code == 409
-    assert "ended on 31 July 2026; the first 2027 issue date is 1 May 2027" in (
-        refused.value.detail
-    )
+    assert "ended on 31 July 2026; the next season starts on 1 May 2027" in (refused.value.detail)
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,8 @@
 		area?: FocusAreaValue | null;
 		/** The workspace's season; seeds onset dates for a new blend and schedule dates. */
 		season?: SeasonWindow | null;
+		/** The reference onset new blends here are scored against when they name none. */
+		referenceOnset?: string | null;
 		/** The year of the season the workspace works on; unset, the current year. */
 		seasonYear?: number | null;
 		/** The workspace's region or country name, so the run picker can flag runs from elsewhere. */
@@ -34,6 +36,7 @@
 		jobs,
 		area = null,
 		season = null,
+		referenceOnset = null,
 		seasonYear = null,
 		workspacePlace = null,
 		onStarted,
@@ -51,7 +54,15 @@
 		{#if request.panel === 'benchmark_setup'}
 			<NewBenchmarkPanel {jobs} {area} draft={request.draft} {onStarted} onCancel={onClose} />
 		{:else if request.panel === 'blend_setup'}
-			<NewBlendPanel {jobs} {area} {season} draft={request.draft} {onStarted} onCancel={onClose} />
+			<NewBlendPanel
+				{jobs}
+				{area}
+				{season}
+				{referenceOnset}
+				draft={request.draft}
+				{onStarted}
+				onCancel={onClose}
+			/>
 		{:else if request.panel === 'forecast_setup'}
 			<NewForecastPanel
 				{jobs}

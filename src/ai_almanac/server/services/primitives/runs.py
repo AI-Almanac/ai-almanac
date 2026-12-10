@@ -148,22 +148,23 @@ async def _linked_job(ctx: RunContext, job_id: str) -> dict | None:
 # --- what a run takes from the workspace ---------------------------------------
 
 
-def with_season_dates(spec: BlendSpec, season: SeasonWindow | None) -> BlendSpec:
-    """The spec with the season dates it leaves unset taken from the workspace season."""
-    if season is None:
-        return spec
-    return spec.model_copy(
-        update={
-            "cutoff_month_day": spec.cutoff_month_day or season.onset_search_start,
-            "ref_onset_month_day": spec.ref_onset_month_day or season.reference_onset,
-        }
-    )
+def with_season_dates(
+    spec: BlendSpec, season: SeasonWindow | None, reference_onset: str | None = None
+) -> BlendSpec:
+    """The spec with the onset dates it leaves unset taken from the workspace: the search
+    starts at its season's start, and onset is scored against its reference onset."""
+    update = {}
+    if season is not None and not spec.cutoff_month_day:
+        update["cutoff_month_day"] = season.starts
+    if reference_onset and not spec.ref_onset_month_day:
+        update["ref_onset_month_day"] = reference_onset
+    return spec.model_copy(update=update)
 
 
 async def _workspace_blend(ctx: RunContext, spec: BlendSpec) -> BlendSpec:
     """The spec with what it leaves unset taken from the workspace: season dates and area."""
     settings_ = await workspace_settings.get_settings(ctx.deps.scope.key)
-    spec = with_season_dates(spec, settings_.season)
+    spec = with_season_dates(spec, settings_.season, settings_.reference_onset)
     return spec.model_copy(update={"focus_area": spec.focus_area or settings_.study_area})
 
 
@@ -470,8 +471,8 @@ async def run_forecast(
       against that model's benchmark skill for the region, and say when it has none here.
 
     `season_year` defaults to the current season; a past year re-forecasts an ended season.
-    `season` is the season window (name, onset search start, reference onset, last issue
-    date); a blend keeps the onset dates it was trained on. `extent` is where a forecast from
+    `season` is the season (a name and the dates it starts and ends); a blend starts on the
+    onset search start it was trained on. `extent` is where a forecast from
     `models` covers: `"global"` for the whole world, or an area; left unset it is the
     workspace's study area. A blend always covers its own area and takes no `extent`. Call
     `check_forecast` first: a

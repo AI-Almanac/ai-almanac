@@ -148,17 +148,29 @@ describe('starting a blend from the workspace', () => {
 		render(NewBlendPanel, {
 			season: {
 				name: 'Kiremt',
-				onset_search_start: '05-01',
-				reference_onset: '06-01',
-				last_issue_date: '07-31'
+				starts: '05-01',
+				ends: '07-31'
 			},
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
 		});
 
-		expect(await screen.findByText(/Starts with this workspace’s season onset dates/)).toBeTruthy();
+		expect(
+			await screen.findByText(/Searches for onset from the start of this workspace’s season/)
+		).toBeTruthy();
 		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
-		expect((screen.getByDisplayValue('06-01') as HTMLInputElement).value).toBe('06-01');
+		expect(screen.queryByDisplayValue('06-01')).toBeNull();
+	});
+
+	it('scores a new blend against the workspace reference onset when it has one', async () => {
+		render(NewBlendPanel, {
+			season: { name: 'Kiremt', starts: '05-01', ends: '07-31' },
+			referenceOnset: '06-15',
+			onStarted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		expect(await screen.findByDisplayValue('06-15')).toBeTruthy();
 	});
 
 	it('carries over the workspace’s most recent blend settings', async () => {
@@ -221,9 +233,8 @@ describe('starting a blend from the workspace', () => {
 			],
 			season: {
 				name: 'Kiremt',
-				onset_search_start: '05-01',
-				reference_onset: '06-01',
-				last_issue_date: '07-31'
+				starts: '05-01',
+				ends: '07-31'
 			},
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
@@ -231,7 +242,7 @@ describe('starting a blend from the workspace', () => {
 
 		expect(
 			await screen.findByText(
-				/Starts from this workspace’s most recent benchmark.*season onset dates/
+				/Starts from this workspace’s most recent benchmark.*searching for onset from the start of this workspace’s season/
 			)
 		).toBeTruthy();
 		expect(api.getJob).toHaveBeenCalledWith('prev-bench');

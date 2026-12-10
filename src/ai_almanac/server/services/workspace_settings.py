@@ -19,7 +19,13 @@ from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
 from .focus_area import FocusArea, FocusUnits, area_label, country_of
-from .seasons import SeasonWindow, default_season, spoken_date
+from .seasons import (
+    MonthDay,
+    SeasonWindow,
+    StorableSeason,
+    default_season,
+    spoken_date,
+)
 
 
 class WorkspaceSettings(BaseModel):
@@ -33,6 +39,9 @@ class WorkspaceSettings(BaseModel):
     season_year: Annotated[int, Field(ge=1900, le=2200)] | None = None
     # Where runs here are scored unless a run names its own area: a box, or places.
     study_area: FocusArea | None = None
+    # The reference onset new blends here are scored against when they name none;
+    # unset, the blend default.
+    reference_onset: MonthDay | None = None
 
     @field_validator("study_area")
     @classmethod
@@ -43,6 +52,13 @@ class WorkspaceSettings(BaseModel):
                 "region to find them in"
             )
         return area
+
+
+class RequestedSettings(WorkspaceSettings):
+    """Settings as a request sends them: a season it saves must be one that can be
+    stored. Stored settings parse as WorkspaceSettings, whatever release saved them."""
+
+    season: StorableSeason | None = None
 
 
 class InvalidWorkspaceSettings(ValueError):
@@ -60,7 +76,17 @@ def parse_settings(raw_json: str | None) -> WorkspaceSettings:
     """
     stored = json.loads(raw_json) if raw_json else {}
     known = {key: value for key, value in stored.items() if key in WorkspaceSettings.model_fields}
-    return WorkspaceSettings.model_validate(known)
+    return WorkspaceSettings.model_validate({**_reference_onset_of_stored_season(stored), **known})
+
+
+def _reference_onset_of_stored_season(stored: Mapping) -> dict:
+    """The reference onset a season saved before seasons were general carried, as the
+    workspace setting blends now take it from. Settings saved since name their own
+    (possibly null), so theirs wins."""
+    season = stored.get("season")
+    if "reference_onset" in stored or not isinstance(season, Mapping):
+        return {}
+    return {"reference_onset": season.get("reference_onset")}
 
 
 def _plain_problem(error: Mapping) -> str:
@@ -74,7 +100,7 @@ def _plain_problem(error: Mapping) -> str:
 def parse_patch(patch: Mapping[str, object]) -> WorkspaceSettings:
     """A settings change from outside; the fields it names are the ones to change."""
     try:
-        return WorkspaceSettings.model_validate(patch)
+        return RequestedSettings.model_validate(patch)
     except ValidationError as exc:
         problems = "; ".join(_plain_problem(error) for error in exc.errors())
         raise InvalidWorkspaceSettings(f"Invalid workspace settings: {problems}") from exc
@@ -96,15 +122,18 @@ def effective(settings: WorkspaceSettings) -> WorkspaceSettings:
 
 
 def serialize(settings: WorkspaceSettings) -> str:
-    return settings.model_dump_json(exclude_none=True)
+    stored = settings.model_dump(mode="json", exclude_none=True)
+    # Written even when null: its presence marks settings whose reference onset is
+    # their own, so parse_settings no longer takes one from the stored season.
+    stored["reference_onset"] = settings.reference_onset
+    if settings.season is not None:
+        stored["season"] = settings.season.stored(settings.reference_onset)
+    return json.dumps(stored)
 
 
 def describe_season(season: SeasonWindow) -> str:
-    return (
-        f"onset searched from {spoken_date(season.onset_search_start)}, "
-        f"reference onset {spoken_date(season.reference_onset)}, "
-        f"last issue date {spoken_date(season.last_issue_date)}"
-    )
+    period = f"issue dates from {spoken_date(season.starts)} to {spoken_date(season.ends)}"
+    return f"{period}, running into the next year" if season.crosses_new_year else period
 
 
 def describe_set_season(settings: WorkspaceSettings) -> str:

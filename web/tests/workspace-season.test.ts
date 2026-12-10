@@ -13,6 +13,8 @@ import {
 	seasonDraft,
 	seasonFromDraft,
 	seasonProblems,
+	seasonYearChoices,
+	seasonYearLabel,
 	seasonYearProblem,
 	type SeasonInForce,
 	type SeasonSave
@@ -20,18 +22,18 @@ import {
 
 const kiremt: SeasonWindow = {
 	name: 'Kiremt',
-	onset_search_start: '05-01',
-	reference_onset: '06-01',
-	last_issue_date: '07-31'
+	starts: '05-01',
+	ends: '07-31'
 };
 
 const summary: WorkspaceSummary = {
 	season: {
 		name: 'Kiremt',
 		year: 2026,
+		label: 'Kiremt 2026',
 		phase: 'in_season',
 		first_issue_date: '2026-05-01',
-		starts_label: 'onset search starts 1 May',
+		starts_label: 'starts 1 May',
 		last_issue_date: '2026-07-31',
 		issued_through: null,
 		days_until_start: null,
@@ -62,14 +64,13 @@ describe('season dates', () => {
 describe('a refused season, in plain words', () => {
 	it('puts a rule about two dates beside the date it is about, with dates as spoken', () => {
 		const problems = seasonProblems(
-			'Invalid workspace settings: season: the reference onset date 04-01 is before the onset ' +
-				'search start 05-01; onset cannot be found before the search begins'
+			'Invalid workspace settings: season: the season ends on 02-28, before it starts on 05-01; ' +
+				'a season that runs into the next year is not supported yet'
 		);
 
 		expect(problems).toEqual({
 			fields: {
-				reference_onset:
-					'The reference onset date 1 April is before the onset search start 1 May; onset cannot be found before the search begins.'
+				ends: 'The season ends on 28 February, before it starts on 1 May; a season that runs into the next year is not supported yet.'
 			},
 			general: null
 		});
@@ -78,12 +79,12 @@ describe('a refused season, in plain words', () => {
 	it('splits a refusal that names more than one field', () => {
 		const problems = seasonProblems(
 			'Invalid workspace settings: season.name: Input should be a valid string; ' +
-				"season.last_issue_date: must be a calendar date in MM-DD form (e.g. 05-01, not Feb 29), got '02-30'"
+				"season.ends: must be a calendar date in MM-DD form (e.g. 05-01, not Feb 29), got '02-30'"
 		);
 
 		expect(problems.fields).toEqual({
 			name: 'Input should be a valid string.',
-			last_issue_date: 'Choose a date that exists in every year.'
+			ends: 'Choose a date that exists in every year.'
 		});
 	});
 
@@ -114,13 +115,13 @@ describe('the season in the workspace header', () => {
 		const name = await form.findByRole('textbox', { name: 'Season name' });
 		expect((name as HTMLInputElement).value).toBe('Kiremt');
 		await fireEvent.input(name, { target: { value: 'Belg' } });
-		await fireEvent.change(form.getByRole('combobox', { name: 'Last issue date: day' }), {
+		await fireEvent.change(form.getByRole('combobox', { name: 'Ends: day' }), {
 			target: { value: '15' }
 		});
 		await fireEvent.click(form.getByRole('button', { name: 'Save' }));
 
 		expect(save).toHaveBeenCalledWith({
-			season: { ...kiremt, name: 'Belg', last_issue_date: '07-15' }
+			season: { ...kiremt, name: 'Belg', ends: '07-15' }
 		});
 		await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Season' })).toBeNull());
 	});
@@ -130,21 +131,21 @@ describe('the season in the workspace header', () => {
 			.fn()
 			.mockRejectedValue(
 				refusal(
-					'Invalid workspace settings: season: the last issue date 04-30 must come after the ' +
-						'onset search start 05-01; a season that crosses the new year is not supported yet'
+					'Invalid workspace settings: season: the season ends on 04-30, before it starts on ' +
+						'05-01; a season that runs into the next year is not supported yet'
 				)
 			);
 		const form = await openForm({ load: async () => inForce, save });
 
 		await fireEvent.click(await form.findByRole('button', { name: 'Save' }));
 
-		const problem = await form.findByText(/The last issue date 30 April must come after/);
+		const problem = await form.findByText(/The season ends on 30 April, before it starts/);
 		const fieldset = problem.closest('fieldset');
-		expect(fieldset?.textContent).toContain('Last issue date');
+		expect(fieldset?.textContent).toContain('Ends');
 		const describedBy = fieldset?.getAttribute('aria-describedby') ?? '';
 		expect(describedBy).toContain(problem.id);
 		expect(
-			form.getByText('Final forecast issue date; each rollout still runs 45 days ahead.').id
+			form.getByText('Last forecast issue date; each forecast still looks 45 days ahead.').id
 		).toSatisfy((hintId: string) => describedBy.includes(hintId));
 		expect(screen.getByRole('dialog', { name: 'Season' })).toBeTruthy();
 	});
@@ -202,5 +203,21 @@ describe('a season year', () => {
 		expect(seasonYearProblem(1066)).toMatch(/between 1900 and 2200/);
 		expect(seasonYearProblem(2026.5)).toMatch(/between 1900 and 2200/);
 		expect(seasonYearProblem(null)).toMatch(/between 1900 and 2200/);
+	});
+});
+
+describe('the seasons a forecast can choose', () => {
+	it('names a season that runs into the next year by both years', () => {
+		expect(seasonYearLabel(kiremt, 2026)).toBe('Kiremt 2026');
+		expect(seasonYearLabel({ name: 'Winter', starts: '12-01', ends: '02-28' }, 2026)).toBe(
+			'Winter 2026–27'
+		);
+		expect(seasonYearLabel(null, 2026)).toBe('2026');
+	});
+
+	it('offers this year and the ten before it, plus an older year already chosen', () => {
+		expect(seasonYearChoices(2026)).toEqual(Array.from({ length: 11 }, (_, back) => 2026 - back));
+		expect(seasonYearChoices(2026, 2012).at(-1)).toBe(2012);
+		expect(seasonYearChoices(2026, 2020)).toHaveLength(11);
 	});
 });

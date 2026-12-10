@@ -53,7 +53,7 @@ from ai_almanac.server.services.schedule_domain import (
     resolve_catchup_target,
     validate_cadence_and_lead_day,
 )
-from ai_almanac.server.services.seasons import SeasonWindow
+from ai_almanac.server.services.seasons import SeasonWindow, StorableSeason
 from ai_almanac.server.tables import forecast_schedules, jobs
 from ai_almanac.settings import get_packaged_forecast_models
 
@@ -89,7 +89,7 @@ class SchedulePreviewRequest(BaseModel):
     cadence_kind: CadenceKind | None = None
     cadence_weekdays: list[Weekday] | None = None
     lead_day: LeadDay | None = None
-    season: SeasonWindow | None = None
+    season: StorableSeason | None = None
     season_year: int | None = Field(default=None, ge=1900, le=2200)
     start_date: date | None = None
     end_date: date | None = None
@@ -139,7 +139,7 @@ class ScheduleOut(ScheduleCadenceOut):
     source_forecast_id: str | None = None
     blend_id: str | None = None
     model_source_ids: list[str] | None = None
-    season_window: dict | None = None
+    season_window: SeasonWindow | None = None
     season_year: int | None = None
     params: dict
     next_issue_date: str | None = None
@@ -363,7 +363,7 @@ class _ScheduleSpec:
             "cadence_kind": self.cadence.kind,
             "cadence_weekdays": list(self.cadence.weekdays),
             "lead_day": self.lead_day,
-            "season_window_json": self.season_window.model_dump() if self.season_window else None,
+            "season_window_json": self.season_window.stored() if self.season_window else None,
             "season_year": self.season_year,
             "start_date": self.start_date.isoformat(),
             "end_date": self.end_date.isoformat() if self.end_date else None,
@@ -472,7 +472,7 @@ def _default_name(basis: ForecastBasis, season_year: int, *, is_blend: bool) -> 
         subject = ", ".join(
             (basis.sources_by_name.get(key) or {}).get("name") or key for key in basis.model_names
         )
-    return f"{basis.window.name} {season_year} — {subject}"
+    return f"{basis.window.label(season_year)} — {subject}"
 
 
 def _schedule_window(
@@ -505,7 +505,7 @@ def _plan_schedule(
     today: date,
 ) -> _ScheduleSpec:
     is_blend = request.blend_id is not None
-    season_year = request.season_year or today.year
+    season_year = request.season_year or basis.window.start_year_on(today)
     start, end = _schedule_window(body, basis, season_year, is_blend=is_blend, today=today)
     cadence, lead_day = validate_cadence_and_lead_day(
         cadence_kind=body.cadence_kind,
