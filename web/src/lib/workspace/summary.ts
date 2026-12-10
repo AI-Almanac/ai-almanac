@@ -17,7 +17,7 @@ export type Fact = { headline: string; detail: string | null };
 /** The season's name carries its year, so the start date is said without one. */
 function startsFact(name: string, start: string, days: number | null): Fact {
 	return {
-		headline: `${name} · onset search starts ${formatDay(start, false)}`,
+		headline: `${name} · starts ${formatDay(start, false)}`,
 		detail: days === null || days < 1 ? null : `in ${plural(days, 'day')}`
 	};
 }
@@ -25,7 +25,7 @@ function startsFact(name: string, start: string, days: number | null): Fact {
 /** Where the season stands, in the year the workspace works on: once it has ended it
  * says so, and the year only moves on when the user chooses another. */
 export function seasonFact(season: SeasonSummary): Fact {
-	const name = `${season.name} ${season.year}`;
+	const name = season.label;
 	if (season.phase === 'upcoming') {
 		return startsFact(name, season.first_issue_date, season.days_until_start);
 	}

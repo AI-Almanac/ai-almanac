@@ -136,9 +136,22 @@ def test_a_workspace_blend_takes_only_the_season_dates_it_leaves_unset():
         cv_holdout_years="2008:2021",
         ref_onset_month_day="06-15",
     )
-    season = KIREMT.model_copy(update={"onset_search_start": "04-15"})
+    season = KIREMT.model_copy(update={"starts": "04-15"})
 
     filled = runs.with_season_dates(spec, season)
 
     assert (filled.cutoff_month_day, filled.ref_onset_month_day) == ("04-15", "06-15")
     assert runs.with_season_dates(spec, None) == spec
+
+
+def test_a_workspace_blend_takes_its_reference_onset_from_the_workspace_not_the_season():
+    spec = runs.BlendSpec(
+        name="Kiremt blend",
+        obs_dataset_id="obs",
+        model_ids=["a", "b"],
+        training_years="2008:2021",
+        cv_holdout_years="2008:2021",
+    )
+
+    assert not runs.with_season_dates(spec, KIREMT).ref_onset_month_day
+    assert runs.with_season_dates(spec, KIREMT, "06-15").ref_onset_month_day == "06-15"

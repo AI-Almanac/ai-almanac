@@ -315,6 +315,8 @@ def _forecast_models(
 
 
 def _season_label(season: object, year: object) -> str:
+    if isinstance(season, SeasonWindow) and isinstance(year, int):
+        return season.label(year)
     name = season.name if isinstance(season, SeasonWindow) else ""
     return " ".join(part for part in (name, str(year or "")) if part) or "This season"
 

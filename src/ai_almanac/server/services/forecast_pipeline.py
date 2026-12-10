@@ -260,7 +260,8 @@ def season_issue_dates(
     last_issue_month_day: str | None = None,
 ) -> list[dt.date]:
     """Issue dates in [season_start, min(today, last issue date)] for one
-    season/model. With no last issue date the season runs to Dec 31.
+    season/model. With no last issue date the season runs to Dec 31; a last
+    issue date before the start runs into the next year.
 
     The archives pin issue dates to fixed *calendar dates* (e.g. Apr 1, 4, 8),
     not weekdays — the weekday of a given issue date drifts year to year, so a
@@ -274,18 +275,18 @@ def season_issue_dates(
     sources registered before a schedule was inferred.
     """
     start = _date_in(year, season_start_month_day)
-    end = min(today, _date_in(year, last_issue_month_day or "12-31"))
+    end = min(today, _season_end(year, season_start_month_day, last_issue_month_day))
 
     if schedule_month_days:
         dates = []
-        for entry in schedule_month_days:
-            entry_month, entry_day = (int(part) for part in entry.split("-"))
-            try:
-                candidate = dt.date(year, entry_month, entry_day)
-            except ValueError:
-                continue  # e.g. 02-29 in a non-leap year — no such date this year
-            if start <= candidate <= end:
-                dates.append(candidate)
+        for candidate_year in range(start.year, end.year + 1):
+            for entry in schedule_month_days:
+                try:
+                    candidate = _date_in(candidate_year, entry)
+                except ValueError:
+                    continue  # e.g. 02-29 in a non-leap year — no such date this year
+                if start <= candidate <= end:
+                    dates.append(candidate)
         return sorted(dates)
 
     dates = []
@@ -295,6 +296,20 @@ def season_issue_dates(
             dates.append(current)
         current += dt.timedelta(days=1)
     return dates
+
+
+def _season_end(year: int, start_month_day: str, last_month_day: str | None) -> dt.date:
+    """The last issue date of the season starting in `year`: Dec 31 when it names
+    none, and in the next year when it falls before the start."""
+    if last_month_day is None:
+        return dt.date(year, 12, 31)
+    end_year = year + 1 if last_month_day < start_month_day else year
+    try:
+        return _date_in(end_year, last_month_day)
+    except ValueError as exc:
+        raise PlanError(
+            f"The last issue date {last_month_day!r} is not a date in {end_year}"
+        ) from exc
 
 
 def _date_in(year: int, month_day: str) -> dt.date:
@@ -777,13 +792,14 @@ def plan_season(
         else None
     )
     season_first = _date_in(season, season_start)
-    season_last = _date_in(season, last_issue) if last_issue is not None else None
+    season_end = _season_end(season, season_start, last_issue)
+    season_last = season_end if last_issue is not None else None
     if first_issue_date is None:
         start = init_data_start_in_season(
             ((member, model) for member, (model, _) in members.items()),
             init_source,
             season_first,
-            season_last or _date_in(season, "12-31"),
+            season_end,
         )
         first_issue_date = start.date if start else None
     issue_range = IssueDateRange.inside_season(

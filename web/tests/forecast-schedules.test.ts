@@ -58,9 +58,8 @@ describe('schedule-helpers', () => {
 			defaultSeasonDates(
 				{
 					name: 'Kiremt',
-					onset_search_start: '05-01',
-					reference_onset: '06-01',
-					last_issue_date: '07-31'
+					starts: '05-01',
+					ends: '07-31'
 				},
 				now
 			)
@@ -70,9 +69,8 @@ describe('schedule-helpers', () => {
 			defaultSeasonDates(
 				{
 					name: 'Austral',
-					onset_search_start: '11-01',
-					reference_onset: '12-01',
-					last_issue_date: '02-15'
+					starts: '11-01',
+					ends: '02-15'
 				},
 				now
 			)

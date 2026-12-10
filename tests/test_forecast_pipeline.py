@@ -1293,3 +1293,25 @@ def test_rainfall_is_found_under_the_12_hour_statistic_label_earth2studio_1_uses
     rain = select_variable(dataset, "tp")
 
     assert rain.name == "tp:sum:12h"
+
+
+def test_a_season_ending_before_it_starts_issues_into_the_next_year():
+    dates = season_issue_dates(
+        "12-01",
+        [],
+        2026,
+        ["12-01", "01-15", "02-20", "06-01"],
+        today=dt.date(2027, 3, 1),
+        last_issue_month_day="02-28",
+    )
+
+    assert dates == [dt.date(2026, 12, 1), dt.date(2027, 1, 15), dt.date(2027, 2, 20)]
+
+
+def test_a_last_issue_date_missing_from_the_year_it_falls_in_is_a_plan_error():
+    from ai_almanac.server.services.forecast_pipeline import PlanError
+
+    with pytest.raises(PlanError, match="not a date in 2029"):
+        season_issue_dates(
+            "12-01", [0], 2028, today=dt.date(2029, 3, 1), last_issue_month_day="02-29"
+        )

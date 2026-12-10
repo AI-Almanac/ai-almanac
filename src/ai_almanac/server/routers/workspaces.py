@@ -58,7 +58,7 @@ from ..services.focus_area import FocusArea, FocusUnits, area_label
 from ..services.run_summaries import OnsetDefinition
 from ..services.seasons import SeasonPhase, resolve_season
 from ..services.skill_area_summaries import SkillByArea
-from ..services.workspace_settings import WorkspaceSettings
+from ..services.workspace_settings import RequestedSettings, WorkspaceSettings
 from ..services.workspace_summary import JobHeadline, WorkspaceSummary
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ router = APIRouter(
 class WorkspaceIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
-    settings: WorkspaceSettings | None = None
+    settings: RequestedSettings | None = None
 
 
 class WorkspaceOut(BaseModel):
@@ -293,7 +293,7 @@ def _triage_fields(
     if settings.season is not None:
         state = resolve_season(settings.season, today, settings.season_year)
         season_phase = state.phase
-        season_badge = f"{settings.season.name} {state.year} · {_SEASON_PHASE_LABELS[state.phase]}"
+        season_badge = f"{state.label} · {_SEASON_PHASE_LABELS[state.phase]}"
     run_count, failed_run_count = counts
     return {
         "study_area": study_area,

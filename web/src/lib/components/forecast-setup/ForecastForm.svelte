@@ -17,7 +17,7 @@
 	import type { FocusAreaValue } from '#lib/api/jobs.js';
 	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
-	import { SEASON_YEARS } from '#lib/workspace/season-form.js';
+	import { SEASON_YEARS, seasonYearChoices, seasonYearLabel } from '#lib/workspace/season-form.js';
 	import { studyAreaWords } from '#lib/workspace/study-area.js';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
@@ -94,6 +94,15 @@
 	// plans this year's season, and an update follows the season under way.
 	// svelte-ignore state_referenced_locally
 	let seasonYear = $state<number | undefined>(startSeasonYear ?? undefined);
+	const currentSeasonYear = new Date().getUTCFullYear();
+	// Typing a year the list doesn't offer; once chosen, the list shows it.
+	let typingYear = $state(false);
+	const seasonChoices = $derived(
+		seasonYearChoices(currentSeasonYear, seasonYear).map((year) => ({
+			year,
+			label: seasonYearLabel(defaultSeasonWindow, year)
+		}))
+	);
 	// Blank until someone picks a date; the server then starts where every model's init data does.
 	let pickedFirstIssueDate = $state('');
 	let lastIssueDate = $state('');
@@ -438,19 +447,37 @@
 	{/if}
 
 	<label class="field">
-		<span>Season year</span>
-		<input
-			type="number"
-			min={SEASON_YEARS.min}
-			max={SEASON_YEARS.max}
-			bind:value={seasonYear}
-			placeholder={String(checkedSeason?.year ?? new Date().getUTCFullYear())}
-			onchange={seasonYearChanged}
-		/>
+		<span>Season</span>
+		<select
+			value={typingYear ? 'other' : (seasonYear ?? '')}
+			onchange={(event) => {
+				const picked = event.currentTarget.value;
+				typingYear = picked === 'other';
+				if (typingYear) return;
+				seasonYear = picked ? Number(picked) : undefined;
+				seasonYearChanged();
+			}}
+		>
+			<option value="">Current season</option>
+			{#each seasonChoices as { year, label } (year)}
+				<option value={year}>{label}</option>
+			{/each}
+			<option value="other">Another year…</option>
+		</select>
+		{#if typingYear}
+			<input
+				type="number"
+				aria-label="Year the season starts"
+				min={SEASON_YEARS.min}
+				max={SEASON_YEARS.max}
+				bind:value={seasonYear}
+				onchange={seasonYearChanged}
+			/>
+		{/if}
 		<p class="muted">
 			{checkedSeason && !schedulingMode
 				? checkedSeason.summary
-				: 'Choose a past year to forecast a season that has ended again.'}
+				: 'Choose an earlier season to forecast it again.'}
 		</p>
 	</label>
 
@@ -483,7 +510,7 @@
 					{startsForInitData.model} has {initSourceName} data from
 					{formatScheduleDay(startsForInitData.date)}, so the forecast starts there.
 				{:else}
-					Leave blank to cover the whole season to date.
+					Leave blank to cover the season so far.
 				{/if}
 			</p>
 		</fieldset>

@@ -119,9 +119,8 @@ describe('the request a forecast is submitted with', () => {
 	it('runs over the workspace season when there is one', () => {
 		const season = {
 			name: 'Kiremt',
-			onset_search_start: '06-01',
-			reference_onset: '06-15',
-			last_issue_date: '09-30'
+			starts: '06-01',
+			ends: '09-30'
 		};
 		expect(forecastRequest({ ...fields, season }).season).toEqual(season);
 	});
@@ -129,6 +128,7 @@ describe('the request a forecast is submitted with', () => {
 	it('names a season year only when one was chosen, to forecast an ended season again', () => {
 		expect(forecastRequest({ ...fields, seasonYear: 2026 }).season_year).toBe(2026);
 		expect(forecastRequest({ ...fields, seasonYear: NaN })).not.toHaveProperty('season_year');
+		expect(forecastRequest({ ...fields, seasonYear: undefined })).not.toHaveProperty('season_year');
 	});
 });
 
@@ -242,7 +242,9 @@ describe('ForecastForm season', () => {
 
 		renderForm();
 
-		expect((screen.getByLabelText(/^Season year/) as HTMLInputElement).value).toBe('2026');
+		expect((screen.getByRole('combobox', { name: /^Season/ }) as HTMLInputElement).value).toBe(
+			'2026'
+		);
 		await waitFor(() =>
 			expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-05-13')
 		);
