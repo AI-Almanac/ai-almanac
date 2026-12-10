@@ -47,8 +47,10 @@ ai-almanac serve`;
 		onClose();
 	}
 
+	let picking = $state(false);
+
 	function closeOnEscape(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') onClose();
+		if (open && !picking && event.key === 'Escape') onClose();
 	}
 </script>
 
@@ -82,6 +84,7 @@ ai-almanac serve`;
 				>. The Almanac checks them before adding the model.
 			</p>
 			<SourceForm
+				bind:picking
 				kind="model"
 				{regions}
 				{forecastModels}

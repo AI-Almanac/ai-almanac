@@ -209,7 +209,12 @@ export class BenchmarkSetupForm {
 
 	/** Reload the models offered with the chosen observations, and select a newly added one if it fits. */
 	modelAdded = async (id: string) => {
-		await this.loadModels(this.selectedDatasetId);
+		try {
+			await this.loadModels(this.selectedDatasetId);
+		} catch (e) {
+			this.error = `Your model was added, but the model list couldn't be refreshed: ${failureMessage(e)}`;
+			return;
+		}
 		const offered = this.availableModels.some((model) => model.id === id);
 		if (offered && !this.selectedModelIds.includes(id)) this.toggleModel(id);
 	};

@@ -20,6 +20,31 @@ function openDialog() {
 	render(AddModelDialog, { props: { open: true, onClose: () => {}, onAdded: () => {} } });
 }
 
+describe('adding a model on a local install', () => {
+	beforeEach(() => {
+		accountMock.canBrowseFs = true;
+	});
+
+	it('leaves Escape to the folder picker while it is open', async () => {
+		const onClose = vi.fn();
+		render(AddModelDialog, { props: { open: true, onClose, onAdded: () => {} } });
+
+		await fireEvent.click(screen.getByText('Browse'));
+		await fireEvent.keyDown(window, { key: 'Escape' });
+
+		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it('closes on Escape when the folder picker is not open', async () => {
+		const onClose = vi.fn();
+		render(AddModelDialog, { props: { open: true, onClose, onAdded: () => {} } });
+
+		await fireEvent.keyDown(window, { key: 'Escape' });
+
+		expect(onClose).toHaveBeenCalledOnce();
+	});
+});
+
 describe('adding a model on the shared site', () => {
 	beforeEach(() => {
 		accountMock.canBrowseFs = false;
