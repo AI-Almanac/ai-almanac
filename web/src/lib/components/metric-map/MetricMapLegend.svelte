@@ -49,30 +49,30 @@
 				<div class="legend-title">
 					{displayName} · {windowLabelFor(vWindow)} — {metricLabel(vMetric)}
 					{#if vl.isDelta && referenceName}
-						<span class="legend-delta-badge"
-							>Δ vs {referenceName} · {windowLabelFor(referenceWindow)}</span
-						>
+						<span class="legend-delta-badge">
+							Δ vs {referenceName} · {windowLabelFor(referenceWindow)}
+						</span>
 					{/if}
 				</div>
 				<div class="scale-bar" style="background: {gradient}"></div>
 				{#if vl.isDelta && vl.deltaMaxAbs != null}
 					<div class="scale-labels">
 						<span>{scaleEnd(`−${vl.deltaMaxAbs.toFixed(3)}`, 'low', vl.clipped?.low)}</span>
-						<span class="scale-unit"
-							>{isNeutralDeltaMetric(vMetric)
+						<span class="scale-unit">
+							{isNeutralDeltaMetric(vMetric)
 								? '(negative)'
 								: isHigherBetterMetric(vMetric)
 									? '(worse)'
-									: '(better)'}</span
-						>
+									: '(better)'}
+						</span>
 						<span>0</span>
-						<span class="scale-unit"
-							>{isNeutralDeltaMetric(vMetric)
+						<span class="scale-unit">
+							{isNeutralDeltaMetric(vMetric)
 								? '(positive)'
 								: isHigherBetterMetric(vMetric)
 									? '(better)'
-									: '(worse)'}</span
-						>
+									: '(worse)'}
+						</span>
 						<span>{scaleEnd(`+${vl.deltaMaxAbs.toFixed(3)}`, 'high', vl.clipped?.high)}</span>
 					</div>
 				{:else}

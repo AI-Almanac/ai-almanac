@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api';
-	import type { AnalysisProduct } from '$lib/workspace/products';
+	import { failureMessage } from '#lib/api/index.js';
+	import type { AnalysisProduct } from '#lib/workspace/products.js';
 
 	interface Props {
 		/** The analyses the user hid from the products list. */

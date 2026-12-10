@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { actionFromToolCall, actionLabel } from '$lib/interface-actions/actions';
+	import { actionFromToolCall, actionLabel } from '#lib/interface-actions/actions.js';
 	import type { ResultCardProps } from './step-context';
 
 	const { call, context }: ResultCardProps = $props();

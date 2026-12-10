@@ -1,14 +1,14 @@
 /** Where a new run started from the workspace begins: an earlier run, a draft, or nothing. */
-import type { BlendRunSpec } from '$lib/api/chat';
-import type { DataSource } from '$lib/api/data-sources';
-import type { FocusAreaValue, Job } from '$lib/api/jobs';
-import type { SeasonWindow } from '$lib/api/workspace-settings';
-import type { WorkspaceJob } from '$lib/api/workspaces';
+import type { BlendRunSpec } from '#lib/api/chat.js';
+import type { DataSource } from '#lib/api/data-sources.js';
+import type { FocusAreaValue, Job } from '#lib/api/jobs.js';
+import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+import type { WorkspaceJob } from '#lib/api/workspaces.js';
 import type {
 	BenchmarkStart,
 	SharedParamValue
-} from '$lib/components/benchmark-setup/setup-form.svelte';
-import type { BenchmarkDraft, BlendDraft, ForecastDraft } from '$lib/interface-actions/actions';
+} from '#lib/components/benchmark-setup/setup-form.svelte.js';
+import type { BenchmarkDraft, BlendDraft, ForecastDraft } from '#lib/interface-actions/actions.js';
 import type { PanelRequest } from './panels';
 import { groupByRun, jobKind, runKind, type RunKind } from './runs';
 

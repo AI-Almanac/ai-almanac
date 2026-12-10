@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import {
 		checkForecast,
 		createForecast,
@@ -13,12 +13,12 @@
 		type ForecastSchedulePreviewOut,
 		type InitSource,
 		type SeasonState
-	} from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
-	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
-	import { SEASON_YEARS, seasonYearChoices, seasonYearLabel } from '$lib/workspace/season-form';
-	import { studyAreaWords } from '$lib/workspace/study-area';
+	} from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
+	import { SEASON_YEARS, seasonYearChoices, seasonYearLabel } from '#lib/workspace/season-form.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
 		canSubmit,
@@ -390,8 +390,9 @@
 				<p class="muted">
 					Every model in a blend needs a live forecast model before the blend can forecast. Not
 					linked yet: {unlinked.join(', ')}. Choose one for each in its
-					<a href="/data-sources" target="_blank" rel="noopener noreferrer">data source settings</a
-					>.{#if onRefresh}
+					<a href="/data-sources" target="_blank" rel="noopener noreferrer">
+						data source settings
+					</a>.{#if onRefresh}
 						<button type="button" class="inline-refresh" disabled={refreshing} onclick={refresh}>
 							{refreshing ? 'Refreshing…' : 'Refresh models'}
 						</button>
@@ -534,11 +535,12 @@
 			<div class="preview">
 				<div class="preview-summary">
 					<strong>{preview.cadence_description}</strong>
-					{#if preview.first_issue_date}<span
-							>First issue: {formatScheduleDay(preview.first_issue_date)}</span
-						>{/if}
-					{#if estimate.remaining_runs != null}<span>Est. runs: {estimate.remaining_runs}</span
-						>{/if}
+					{#if preview.first_issue_date}<span>
+							First issue: {formatScheduleDay(preview.first_issue_date)}
+						</span>{/if}
+					{#if estimate.remaining_runs != null}<span>
+							Est. runs: {estimate.remaining_runs}
+						</span>{/if}
 					<span>
 						~{estimate.gpu_minutes_per_run.toFixed(0)} min/run · {estimate.gpu_hours_per_week.toFixed(
 							1

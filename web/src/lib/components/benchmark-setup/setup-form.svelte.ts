@@ -1,4 +1,4 @@
-import { failureMessage } from '$lib/api/core';
+import { failureMessage } from '#lib/api/core.js';
 import {
 	getModelsScoredWith,
 	submitChatBenchmark,
@@ -13,9 +13,9 @@ import {
 	type GuardrailThresholds,
 	type Region,
 	type RompDefaults
-} from '$lib/api';
-import type { BenchmarkStore } from '$lib/benchmarks.svelte';
-import { gridsMatch } from '$lib/source-coverage';
+} from '#lib/api/index.js';
+import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+import { gridsMatch } from '#lib/source-coverage.js';
 
 export type SharedParamValue = string | number | FocusAreaValue | null;
 

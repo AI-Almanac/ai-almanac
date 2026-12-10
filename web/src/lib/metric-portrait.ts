@@ -19,8 +19,8 @@
  *
  * Kept out of the component so it can be unit tested.
  */
-import type { JobMetrics, JobSkillScores, MetricDefinition } from '$lib/api';
-import { lowerIsBetter } from '$lib/metric-metadata';
+import type { JobMetrics, JobSkillScores, MetricDefinition } from '#lib/api/index.js';
+import { lowerIsBetter } from '#lib/metric-metadata.js';
 
 /** Per-year MAE variables are a series, not a portrait row. */
 const ANNUAL_MAE_RE = /^mae_\d{4}$/;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { feedbackEnabled } from '$lib/api';
+	import { feedbackEnabled } from '#lib/api/index.js';
 
 	interface Props {
 		/** A workspace fills the screen with its zones, so the footer only follows them once they stack. */
@@ -27,9 +27,9 @@
 	</div>
 	<div class="mx-auto mb-3 flex max-w-[1160px] items-center justify-center">
 		<p class="supported-by">
-			Supported by the <a href="https://laude.org" target="_blank" rel="noopener noreferrer"
-				>Laude Institute</a
-			>
+			Supported by the <a href="https://laude.org" target="_blank" rel="noopener noreferrer">
+				Laude Institute
+			</a>
 		</p>
 	</div>
 	<div class="mx-auto mb-5 flex max-w-[1160px] flex-wrap items-center justify-center gap-8">

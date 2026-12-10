@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { failureMessage, fetchWorkspaceArtifact } from '$lib/api';
+	import { failureMessage, fetchWorkspaceArtifact } from '#lib/api/index.js';
 
 	interface Props {
 		workspaceId: string;

@@ -10,7 +10,7 @@ import {
 	streamPrepareEvents,
 	type PrepareEvent,
 	type SetupState
-} from '$lib/api/setup';
+} from '#lib/api/setup.js';
 
 export type WizardStep = 'system' | 'storage' | 'llm' | 'envs' | 'finish';
 

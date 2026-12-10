@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { approvalCardCopy, approvalSummary, type PendingApproval } from '$lib/chat/approval';
+	import { approvalCardCopy, approvalSummary, type PendingApproval } from '#lib/chat/approval.js';
 
 	interface Props {
 		approval: PendingApproval;

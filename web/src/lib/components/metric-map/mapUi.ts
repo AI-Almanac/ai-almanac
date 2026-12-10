@@ -1,4 +1,4 @@
-import { modelDisplayName } from '$lib/model-names';
+import { modelDisplayName } from '#lib/model-names.js';
 
 import type { MapViewMode, RunDef } from './types';
 

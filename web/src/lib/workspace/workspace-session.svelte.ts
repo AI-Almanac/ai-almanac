@@ -27,13 +27,13 @@ import {
 	type WorkspaceDetail,
 	type WorkspaceEvent,
 	type WorkspaceSummary
-} from '$lib/api';
+} from '#lib/api/index.js';
 import {
 	getEffectiveWorkspaceSettings,
 	updateWorkspaceSettings,
 	type SeasonWindow,
 	type WorkspaceSettings
-} from '$lib/api/workspace-settings';
+} from '#lib/api/workspace-settings.js';
 import { byVisibility, withAnalysisName, withHidden, type Analysis } from './analyses';
 import { applyWorkspaceEvent, newestArtifactAt } from './live-updates';
 import { groupByRun, type WorkspaceResults } from './runs';

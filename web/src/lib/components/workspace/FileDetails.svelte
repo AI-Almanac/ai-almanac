@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
-	import { midnightAsDate } from '$lib/format/dates';
-	import { parseFileSummary } from '$lib/workspace/file-summary';
-	import { griddedFile } from '$lib/workspace/gridded-file';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
+	import { midnightAsDate } from '#lib/format/dates.js';
+	import { parseFileSummary } from '#lib/workspace/file-summary.js';
+	import { griddedFile } from '#lib/workspace/gridded-file.js';
 
 	let { file }: { file: WorkspaceArtifact } = $props();
 

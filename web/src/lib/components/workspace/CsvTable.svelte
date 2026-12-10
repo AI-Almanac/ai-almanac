@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { numericColumns, parseCsv } from '$lib/workspace/file-preview';
-	import { nextSort, sortRows, sortState, type TableSort } from '$lib/workspace/table-sort';
+	import { numericColumns, parseCsv } from '#lib/workspace/file-preview.js';
+	import { nextSort, sortRows, sortState, type TableSort } from '#lib/workspace/table-sort.js';
 	import SortButton from './SortButton.svelte';
 
 	let { text }: { text: string } = $props();

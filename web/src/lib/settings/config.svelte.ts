@@ -5,7 +5,7 @@ import {
 	patchSettings,
 	type SettingsField,
 	type SettingsGroup
-} from '$lib/api';
+} from '#lib/api/index.js';
 
 /**
  * The platform configuration form: schema, current values, and per-group saves.

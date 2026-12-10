@@ -1,4 +1,4 @@
-import type { ArtifactProvenance, ProvenanceStep } from '$lib/api/workspaces';
+import type { ArtifactProvenance, ProvenanceStep } from '#lib/api/workspaces.js';
 
 export type VerificationTone = 'ok' | 'problem' | 'neutral';
 

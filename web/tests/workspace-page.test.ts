@@ -12,36 +12,11 @@ import {
 	type WorkspaceDetail
 } from '../src/lib/api';
 import { metricsFor, provenanceStep, workspaceArtifact, workspaceJob } from './fixtures/workspace';
+import { setPageUrl } from './fixtures/page-state.svelte';
 
-const nav = vi.hoisted(() => {
-	const at = (url: string) => {
-		const parsed = new URL(url);
-		return { params: { id: parsed.pathname.split('/').pop() }, url: parsed };
-	};
-	const watching = new Set<(value: unknown) => void>();
-	return {
-		goto: vi.fn(),
-		url: 'http://localhost/workspace/ws-1',
-		at,
-		watching,
-		/** A client-side move: the page stays mounted and its store changes. */
-		moveTo(url: string) {
-			this.url = url;
-			for (const run of watching) run(at(url));
-		}
-	};
-});
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 
-// Read nav.url per subscription so each test can start at its own URL.
-vi.mock('$app/stores', () => ({
-	page: {
-		subscribe: (run: (value: unknown) => void) => {
-			run(nav.at(nav.url));
-			nav.watching.add(run);
-			return () => nav.watching.delete(run);
-		}
-	}
-}));
+vi.mock('$app/state', () => import('./fixtures/page-state.svelte'));
 vi.mock('$app/navigation', () => ({ goto: nav.goto }));
 
 vi.mock('../src/lib/components/ChatPanel.svelte', async () => ({
@@ -193,7 +168,7 @@ beforeEach(() => {
 	localStorage.clear();
 	// Wide enough for the products list to start open.
 	window.innerWidth = 1440;
-	nav.url = 'http://localhost/workspace/ws-1';
+	setPageUrl('http://localhost/workspace/ws-1');
 	api.getWorkspace.mockResolvedValue(workspace);
 	// Most tests run without the header's summary, as when it cannot be read.
 	api.getWorkspaceSummary.mockRejectedValue(new Error('no summary'));
@@ -265,9 +240,8 @@ describe('workspace page', () => {
 		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
 
 		expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-1?run=run-1', {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 		expect(
 			screen.getByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' })
@@ -275,7 +249,7 @@ describe('workspace page', () => {
 	});
 
 	it('restores a file from the URL, checks it against the record and shows how it was made', async () => {
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-2';
+		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
 
 		expect(await screen.findByRole('heading', { name: 'False alarm rate map' })).toBeTruthy();
@@ -323,7 +297,7 @@ describe('workspace page', () => {
 	});
 
 	it('hides an analysis on the stage from the list, keeping it a press away to show again', async () => {
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-2';
+		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
 		await screen.findByRole('navigation', { name: 'Products' });
 		const analysisName = within(productsList()).getByText(/^Analysis from /).textContent ?? '';
@@ -365,7 +339,7 @@ describe('workspace page', () => {
 			id: 'ws-2',
 			jobs: [...workspace.jobs, laterRun]
 		});
-		nav.moveTo('http://localhost/workspace/ws-2');
+		setPageUrl('http://localhost/workspace/ws-2');
 
 		// The list is drawn again for the new workspace, so it is looked up on each try.
 		await waitFor(() =>
@@ -446,7 +420,7 @@ describe('workspace page', () => {
 			created_at: '2026-09-23T00:00:00Z',
 			scope: { place: 'Kenya long rains onset', years: null, lead_days: null }
 		});
-		nav.url = 'http://localhost/workspace/ws-1?run=run-7';
+		setPageUrl('http://localhost/workspace/ws-1?run=run-7');
 		api.getWorkspace.mockResolvedValue({ ...workspace, jobs: [...workspace.jobs, failed] });
 		render(WorkspacePage);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete benchmark' }));
@@ -575,7 +549,7 @@ describe('workspace page', () => {
 	});
 
 	it('renames a file on the stage, and an emptied name restores the original', async () => {
-		nav.url = 'http://localhost/workspace/ws-1?artifact=art-2';
+		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		api.renameWorkspaceArtifact.mockResolvedValue({ ...workspace.artifacts[1], title: 'far_map' });
 		render(WorkspacePage);
 		await screen.findByRole('heading', { name: 'False alarm rate map' });

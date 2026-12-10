@@ -1,22 +1,22 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { Job, JobMetrics, MetricDefinition } from '$lib/api';
-	import { getCachedJobMetrics } from '$lib/benchmarks.svelte';
+	import type { Job, JobMetrics, MetricDefinition } from '#lib/api/index.js';
+	import { getCachedJobMetrics } from '#lib/benchmarks.svelte.js';
 	import {
 		loadMetricDefinitions,
 		metricMap,
 		metricOptions,
 		windowLabel
-	} from '$lib/metric-metadata';
-	import { compareWindows } from '$lib/metric-comparison';
-	import { modelDisplayName } from '$lib/model-names';
-	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	} from '#lib/metric-metadata.js';
+	import { compareWindows } from '#lib/metric-comparison.js';
+	import { modelDisplayName } from '#lib/model-names.js';
+	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import {
 		areaWords,
 		shouldRepickView,
 		stageMapView,
 		yearsWords
-	} from '$lib/components/metric-map/stage-map';
+	} from '#lib/components/metric-map/stage-map.js';
 	import MetricsTable from './MetricsTable.svelte';
 	import SkillScoresTable from './SkillScoresTable.svelte';
 	import MetricMap from './MetricMap.svelte';

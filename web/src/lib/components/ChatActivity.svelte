@@ -1,10 +1,10 @@
 <script lang="ts">
-	import FigureCard from '$lib/components/FigureCard.svelte';
-	import { technicalDetails } from '$lib/chat/technical-details';
-	import { artifactToFigure, copyCode } from '$lib/chat/format';
-	import { renderMarkdown } from '$lib/chat/markdown';
-	import { resultError } from '$lib/chat/tool-results';
-	import { toolLabel } from '$lib/chat/tools';
+	import FigureCard from '#lib/components/FigureCard.svelte';
+	import { technicalDetails } from '#lib/chat/technical-details.js';
+	import { artifactToFigure, copyCode } from '#lib/chat/format.js';
+	import { renderMarkdown } from '#lib/chat/markdown.js';
+	import { resultError } from '#lib/chat/tool-results.js';
+	import { toolLabel } from '#lib/chat/tools.js';
 	import {
 		groupState,
 		groupSummary,
@@ -12,7 +12,7 @@
 		stepState,
 		type ActivityGroup,
 		type StepState
-	} from '$lib/chat/timeline';
+	} from '#lib/chat/timeline.js';
 
 	interface Props {
 		group: ActivityGroup;

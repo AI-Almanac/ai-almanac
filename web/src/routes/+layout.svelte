@@ -1,18 +1,18 @@
 <script lang="ts">
 	import './layout.css';
-	import favicon from '$lib/assets/favicon.svg';
-	import Nav from '$lib/Nav.svelte';
-	import Footer from '$lib/Footer.svelte';
-	import ViewAsUserBanner from '$lib/components/ViewAsUserBanner.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
-	import { browser } from '$app/environment';
+	import favicon from '#lib/assets/favicon.svg';
+	import Nav from '#lib/Nav.svelte';
+	import Footer from '#lib/Footer.svelte';
+	import ViewAsUserBanner from '#lib/components/ViewAsUserBanner.svelte';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
+	import { browser } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { isAnonRoute } from '$lib/anon-routes';
-	import { account } from '$lib/account.svelte';
-	import { addBreadcrumb } from '$lib/breadcrumbs';
-	import { isAuthenticated } from '$lib/auth-store';
-	import { USE_BEARER_AUTH } from '$lib/api/core';
+	import { page } from '$app/state';
+	import { isAnonRoute } from '#lib/anon-routes.js';
+	import { account } from '#lib/account.svelte.js';
+	import { addBreadcrumb } from '#lib/breadcrumbs.js';
+	import { isAuthenticated } from '#lib/auth-store.js';
+	import { USE_BEARER_AUTH } from '#lib/api/core.js';
 
 	let { children } = $props();
 
@@ -40,7 +40,7 @@
 		}
 	}
 
-	const isSetupPage = $derived($page.url.pathname.startsWith('/setup'));
+	const isSetupPage = $derived(page.url.pathname.startsWith('/setup'));
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
@@ -48,11 +48,11 @@
 	<ViewAsUserBanner />
 	<Nav />
 {/if}
-{#if browser && USE_BEARER_AUTH && !isCallback && !isSetupPage && !$isAuthenticated && !isAnonRoute($page.url.pathname)}
+{#if browser && USE_BEARER_AUTH && !isCallback && !isSetupPage && !$isAuthenticated && !isAnonRoute(page.url.pathname)}
 	<LoginPrompt />
 {:else}
 	{@render children()}
 {/if}
 {#if !isSetupPage}
-	<Footer inWorkspace={$page.url.pathname.startsWith('/workspace/')} />
+	<Footer inWorkspace={page.url.pathname.startsWith('/workspace/')} />
 {/if}

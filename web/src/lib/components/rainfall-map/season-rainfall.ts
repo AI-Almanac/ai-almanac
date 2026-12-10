@@ -1,7 +1,7 @@
 /**
  * How a forecast's rainfall is described on the map: its colours and how amounts read.
  */
-import { colourBands } from '$lib/map-fields/colourBands';
+import { colourBands } from '#lib/map-fields/colourBands.js';
 
 /** Light to heavy: green-blue through deep blue, then purple and magenta for extremes. */
 const RAINFALL_COLOURS = [

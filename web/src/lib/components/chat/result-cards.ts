@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import { resultKind, type ResultKind } from '$lib/chat/tools';
+import { resultKind, type ResultKind } from '#lib/chat/tools.js';
 import InterfaceActionCard from './InterfaceActionCard.svelte';
 import ResultTableCard from './ResultTableCard.svelte';
 import SubmittedJobsCard from './SubmittedJobsCard.svelte';

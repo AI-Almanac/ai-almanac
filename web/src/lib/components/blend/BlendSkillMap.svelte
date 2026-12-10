@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	/**
 	 * Where the blend beats climatology, per grid point or administrative area.
 	 *
@@ -11,30 +11,30 @@
 	import { untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
+	import '#lib/maplibre-worker.js';
 	import {
 		BASEMAP_STYLES,
 		COMMON_BASEMAPS,
 		isDarkBasemap,
 		mapCredit,
 		type BasemapStyleId
-	} from '$lib/basemaps';
-	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
-	import { LIGHT_TILE_BOUNDARY_STYLES } from '$lib/components/metric-map/constants';
-	import type { MapImageText } from '$lib/components/metric-map/exportImage';
-	import MapExportButton from '$lib/components/metric-map/MapExportButton.svelte';
-	import { titledMap, type AreaExportContext } from '$lib/components/metric-map/exportTitle';
-	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	} from '#lib/basemaps.js';
+	import { BoundaryLayers } from '#lib/components/metric-map/boundaries.svelte.js';
+	import { LIGHT_TILE_BOUNDARY_STYLES } from '#lib/components/metric-map/constants.js';
+	import type { MapImageText } from '#lib/components/metric-map/exportImage.js';
+	import MapExportButton from '#lib/components/metric-map/MapExportButton.svelte';
+	import { titledMap, type AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
+	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import {
 		getBlendCellMetrics,
 		type BlendCellMetrics,
 		type BlendModel,
 		type SkillLayer
-	} from '$lib/api';
-	import { getRegionBoundary } from '$lib/api/regions';
-	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
-	import { interpolateStops } from '$lib/components/metric-map/gridData';
-	import { formatSkillValue } from '$lib/skill-series';
+	} from '#lib/api/index.js';
+	import { getRegionBoundary } from '#lib/api/regions.js';
+	import SegmentedTabs, { type SegmentedTabOption } from '#lib/components/SegmentedTabs.svelte';
+	import { interpolateStops } from '#lib/components/metric-map/gridData.js';
+	import { formatSkillValue } from '#lib/skill-series.js';
 	import {
 		SKILL_STOPS,
 		buildAreaSkillCells,

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { getBlendSummary } from '$lib/api';
+	import { getBlendSummary } from '#lib/api/index.js';
 	import BlendSkillPanel from './BlendSkillPanel.svelte';
-	import type { AreaExportContext } from '$lib/components/metric-map/exportTitle';
-	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	import type { AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
+	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import { parsePooledSummary, type SkillRow } from './blend-summary';
 
 	interface Props {

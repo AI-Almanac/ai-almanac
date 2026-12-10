@@ -6,7 +6,7 @@
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import BulletList from '$lib/almanac/BulletList.svelte';
+	import BulletList from '#lib/almanac/BulletList.svelte';
 
 	interface Props {
 		backHref: string;

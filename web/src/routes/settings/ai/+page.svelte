@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 	import {
 		getLlmStatus,
 		listLlmProfiles,
@@ -17,7 +17,7 @@
 		type LlmProfile,
 		type LlmStatus,
 		type LlmProviderType
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 
 	let status = $state<LlmStatus | null>(null);
 	let profiles = $state<LlmProfile[]>([]);
@@ -230,14 +230,15 @@
 									<strong>{profile.provider_display_name}</strong>
 									<span class="muted">{profile.model_name}</span>
 									{#if profile.is_default}<span class="badge">default</span>{/if}
-									{#if testResult[profile.id]}<span class="muted">· {testResult[profile.id]}</span
-										>{/if}
+									{#if testResult[profile.id]}<span class="muted">
+											· {testResult[profile.id]}
+										</span>{/if}
 								</div>
 								<div class="row-actions">
 									{#if !profile.is_default}
-										<button disabled={busy} onclick={() => makeDefault(profile.id)}
-											>Set default</button
-										>
+										<button disabled={busy} onclick={() => makeDefault(profile.id)}>
+											Set default
+										</button>
 									{/if}
 									<button disabled={busy} onclick={() => test(profile.id)}>Test</button>
 									<button class="danger" disabled={busy} onclick={() => removeProfile(profile.id)}>
@@ -304,9 +305,9 @@
 								<input bind:value={draft.shared_model_name} placeholder="model id" />
 							</label>
 							<label>
-								Shared key {#if provider.has_shared_key}<span class="muted"
-										>(set — leave blank to keep)</span
-									>{/if}
+								Shared key {#if provider.has_shared_key}<span class="muted">
+										(set — leave blank to keep)
+									</span>{/if}
 								<input type="password" bind:value={draft.api_key} placeholder="API key" />
 							</label>
 							<div class="row-actions">

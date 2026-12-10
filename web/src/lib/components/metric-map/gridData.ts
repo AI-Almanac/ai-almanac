@@ -1,5 +1,5 @@
 import type * as maplibregl from 'maplibre-gl';
-import type { JobGridResponse } from '$lib/api';
+import type { JobGridResponse } from '#lib/api/index.js';
 import { robustRange } from './colourRange';
 import { DIVERGING_STOPS } from './constants';
 import { isHigherBetterMetric } from './mapUi';

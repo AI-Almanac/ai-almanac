@@ -2,10 +2,15 @@
  * The words on the workspace summary strip: each fact as a headline the eye lands
  * on and a quieter detail beneath it, from the server's typed summary.
  */
-import type { ForecastSummary, SeasonSummary, SetupSummary, WorkspaceSkill } from '$lib/api';
-import { formatDay } from '$lib/format/dates';
-import { plural } from '$lib/format/plural';
-import { modelDisplayName } from '$lib/model-names';
+import type {
+	ForecastSummary,
+	SeasonSummary,
+	SetupSummary,
+	WorkspaceSkill
+} from '#lib/api/index.js';
+import { formatDay } from '#lib/format/dates.js';
+import { plural } from '#lib/format/plural.js';
+import { modelDisplayName } from '#lib/model-names.js';
 
 export type Fact = { headline: string; detail: string | null };
 

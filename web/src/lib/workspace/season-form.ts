@@ -1,6 +1,6 @@
 /** A workspace's season: its dates as month and day, and the server's refusals in plain words. */
-import type { SeasonWindow, WorkspaceSettings } from '$lib/api/workspace-settings';
-import { dayMonth, MONTH_NAMES } from '$lib/format/dates';
+import type { SeasonWindow, WorkspaceSettings } from '#lib/api/workspace-settings.js';
+import { dayMonth, MONTH_NAMES } from '#lib/format/dates.js';
 
 /** The season a workspace works in, from its start to its end. */
 export function seasonLabel(season: SeasonWindow): string {

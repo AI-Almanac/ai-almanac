@@ -7,14 +7,14 @@
 		type Forecast,
 		type ForecastModel,
 		type InitSource
-	} from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
-	import { failureOf, settled } from '$lib/api/core';
-	import type { WorkspaceJob } from '$lib/api/workspaces';
-	import ForecastForm from '$lib/components/forecast-setup/ForecastForm.svelte';
-	import type { ForecastDraft } from '$lib/interface-actions/actions';
-	import { attachFailure, latestBlendId } from '$lib/workspace/setup-start';
+	} from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+	import { failureOf, settled } from '#lib/api/core.js';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
+	import ForecastForm from '#lib/components/forecast-setup/ForecastForm.svelte';
+	import type { ForecastDraft } from '#lib/interface-actions/actions.js';
+	import { attachFailure, latestBlendId } from '#lib/workspace/setup-start.js';
 	import SetupPanel from './SetupPanel.svelte';
 
 	interface Props {

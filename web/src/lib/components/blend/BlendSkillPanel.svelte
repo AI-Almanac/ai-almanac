@@ -7,16 +7,16 @@
 	 * Curve — the one metric on which the blend and climatology are nearly
 	 * indistinguishable — and clamped its y axis to [0, 1] so a model worse than
 	 * climatology could not be drawn as worse. Both come from
-	 * $lib/components/SkillCurveChart now, shared with the benchmarks page.
+	 * #lib/components/SkillCurveChart now, shared with the benchmarks page.
 	 */
-	import type { BlendModel } from '$lib/api';
-	import { BLEND_COLOR, DAY_BLEND_COLOR, modelColor } from '$lib/chart-colors';
-	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
-	import SkillCurveChart from '$lib/components/SkillCurveChart.svelte';
-	import { skillAgainstReference } from '$lib/metric-portrait';
-	import { formatSkillValue, type LeadBin, type SkillCurveSeries } from '$lib/skill-series';
-	import type { AreaExportContext } from '$lib/components/metric-map/exportTitle';
-	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	import type { BlendModel } from '#lib/api/index.js';
+	import { BLEND_COLOR, DAY_BLEND_COLOR, modelColor } from '#lib/chart-colors.js';
+	import SegmentedTabs, { type SegmentedTabOption } from '#lib/components/SegmentedTabs.svelte';
+	import SkillCurveChart from '#lib/components/SkillCurveChart.svelte';
+	import { skillAgainstReference } from '#lib/metric-portrait.js';
+	import { formatSkillValue, type LeadBin, type SkillCurveSeries } from '#lib/skill-series.js';
+	import type { AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
+	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import BlendSkillMap from './BlendSkillMap.svelte';
 	import {
 		LEAD_METRICS,
@@ -262,9 +262,9 @@
 					A stronger version of climatology, which conditions the traditional climatological
 					distribution on the fact that onset has not yet occurred by the time of forecast. It was
 					introduced in
-					<a href="https://arxiv.org/abs/2603.07893" target="_blank" rel="noopener noreferrer"
-						>Aitken et al. 2026</a
-					>, which argues it is the more appropriate reference for decision-relevant onset
+					<a href="https://arxiv.org/abs/2603.07893" target="_blank" rel="noopener noreferrer">
+						Aitken et al. 2026
+					</a>, which argues it is the more appropriate reference for decision-relevant onset
 					forecasts.
 				</dd>
 			</div>

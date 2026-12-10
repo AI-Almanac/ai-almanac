@@ -1,5 +1,5 @@
 // The API client, split by feature domain. Everything re-exports through here
-// so consumers keep importing from `$lib/api`. The shared fetch wrapper and
+// so consumers keep importing from `#lib/api/index.js`. The shared fetch wrapper and
 // runtime base-URL logic live in `core.ts`; types bound to the generated
 // OpenAPI schema (`../api-types.gen.ts`) are the pattern to follow — see
 // `data-sources.ts`.

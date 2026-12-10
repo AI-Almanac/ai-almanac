@@ -7,7 +7,7 @@ import type {
 	ChatEvent,
 	ChatMessage,
 	ChatToolCall
-} from '$lib/api';
+} from '#lib/api/index.js';
 import { approvalCopy, type ApprovalCopy } from './tools';
 import { resultError } from './tool-results';
 

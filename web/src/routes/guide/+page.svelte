@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { guideGroups } from '$lib/guide/sections';
+	import { guideGroups } from '#lib/guide/sections.js';
 </script>
 
 <svelte:head>

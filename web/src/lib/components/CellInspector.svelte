@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { BlendForecastPoint } from '$lib/api';
+	import type { BlendForecastPoint } from '#lib/api/index.js';
 	import {
 		rampColor,
 		argmax,
@@ -15,14 +15,14 @@
 		monthLabel,
 		probScaleMax,
 		type OnsetBins
-	} from '$lib/onset';
+	} from '#lib/onset.js';
 	import {
 		ONSET_ESTIMATE_EXPLANATION,
 		consensusBand,
 		forecastOutlook,
 		splitAtOnset
-	} from '$lib/onset-outlook';
-	import { formatCoord } from '$lib/geo/coordinates';
+	} from '#lib/onset-outlook.js';
+	import { formatCoord } from '#lib/geo/coordinates.js';
 
 	type Props = {
 		point: BlendForecastPoint;
@@ -130,9 +130,10 @@
 	<header class="ins-header">
 		<div>
 			<span class="ins-title">Onset outlook</span>
-			<span class="ins-coords"
-				>{formatCoord(point.lat, 'N', 'S')} {formatCoord(point.lon, 'E', 'W')}</span
-			>
+			<span class="ins-coords">
+				{formatCoord(point.lat, 'N', 'S')}
+				{formatCoord(point.lon, 'E', 'W')}
+			</span>
 		</div>
 		<button class="ins-close" aria-label="Close" onclick={onClose}>×</button>
 	</header>
@@ -150,23 +151,23 @@
 			{:else if outlook.kind === 'forecast'}
 				<p class="summary-headline">
 					{onsetName} most likely
-					<strong
-						>{outlook.mostLikely === bins.laterIndex
+					<strong>
+						{outlook.mostLikely === bins.laterIndex
 							? `more than 4 weeks away (${outlook.when})`
-							: outlook.when}</strong
-					>
+							: outlook.when}
+					</strong>
 					· {fmtProb(outlook.probability)}
 				</p>
 				{#if peakShift && prevDate}
 					<p class="summary-shift">
 						{#if peakShift.delta !== null && peakShift.previous !== null}
 							Shift vs {fmtDate(prevDate)}:
-							<span class="shift-delta {deltaDirection(peakShift.delta)}"
-								>{fmtDelta(peakShift.delta)}</span
-							>
-							<span class="shift-range"
-								>({fmtProb(peakShift.previous)} → {fmtProb(peakShift.current)})</span
-							>
+							<span class="shift-delta {deltaDirection(peakShift.delta)}">
+								{fmtDelta(peakShift.delta)}
+							</span>
+							<span class="shift-range">
+								({fmtProb(peakShift.previous)} → {fmtProb(peakShift.current)})
+							</span>
 						{:else}
 							New to 4-week horizon since {fmtDate(prevDate)}
 						{/if}

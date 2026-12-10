@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { eventTypeName } from '$lib/data/event-types';
+	import { eventTypeName } from '#lib/data/event-types.js';
 	import RunSidebar, {
 		type RunListItem,
 		type RunSection,
 		type RunStatus
-	} from '$lib/components/RunSidebar.svelte';
-	import type { BenchmarkStore } from '$lib/benchmarks.svelte';
-	import { isActiveStatus } from '$lib/run-status';
+	} from '#lib/components/RunSidebar.svelte';
+	import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import { isActiveStatus } from '#lib/run-status.js';
 
 	interface Props {
 		store: BenchmarkStore;

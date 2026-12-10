@@ -6,7 +6,7 @@ import {
 	rampColor,
 	windowColor,
 	type OnsetBins
-} from '$lib/onset';
+} from '#lib/onset.js';
 import type { LegendSpec } from './exportImage';
 import { titledMap, type MapTitle } from './exportTitle';
 

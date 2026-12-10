@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { overlay } from '$lib/workspace/overlay';
+	import { overlay } from '#lib/workspace/overlay.js';
 	import { fsList, fsQuickPaths, type FsEntry, type QuickPath } from './api';
 
 	interface Props {

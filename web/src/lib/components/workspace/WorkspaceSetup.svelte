@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { failureMessage, type WorkspaceSummary } from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonInForce, SeasonSave } from '$lib/workspace/season-form';
-	import { seasonFact } from '$lib/workspace/summary';
+	import { failureMessage, type WorkspaceSummary } from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonInForce, SeasonSave } from '#lib/workspace/season-form.js';
+	import { seasonFact } from '#lib/workspace/summary.js';
 	import AreaControl from './AreaControl.svelte';
 	import SeasonControl from './SeasonControl.svelte';
 

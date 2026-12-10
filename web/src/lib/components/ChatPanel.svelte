@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import FigureLightbox from '$lib/components/FigureLightbox.svelte';
-	import ChatHeader from '$lib/components/ChatHeader.svelte';
-	import ChatMessages from '$lib/components/ChatMessages.svelte';
-	import ChatArtifactGallery from '$lib/components/ChatArtifactGallery.svelte';
-	import ChatCompare from '$lib/components/ChatCompare.svelte';
-	import QueuedFollowUps from '$lib/components/QueuedFollowUps.svelte';
-	import { isQueued, sessionGainedTurn, settledIds } from '$lib/chat/follow-ups';
-	import { BETA_NOTICE, betaNoticeDue, betaNoticeKey, foldsToolbar } from '$lib/chat/column';
-	import { ChatSessionState } from '$lib/chat/session.svelte';
-	import { ComparisonState, compareBlocker } from '$lib/chat/compare.svelte';
-	import { sessionFigures } from '$lib/chat/format';
-	import { blindCompare, getRulesetOptions } from '$lib/api';
-	import { pollWhileActive } from '$lib/poll';
+	import FigureLightbox from '#lib/components/FigureLightbox.svelte';
+	import ChatHeader from '#lib/components/ChatHeader.svelte';
+	import ChatMessages from '#lib/components/ChatMessages.svelte';
+	import ChatArtifactGallery from '#lib/components/ChatArtifactGallery.svelte';
+	import ChatCompare from '#lib/components/ChatCompare.svelte';
+	import QueuedFollowUps from '#lib/components/QueuedFollowUps.svelte';
+	import { isQueued, sessionGainedTurn, settledIds } from '#lib/chat/follow-ups.js';
+	import { BETA_NOTICE, betaNoticeDue, betaNoticeKey, foldsToolbar } from '#lib/chat/column.js';
+	import { ChatSessionState } from '#lib/chat/session.svelte.js';
+	import { ComparisonState, compareBlocker } from '#lib/chat/compare.svelte.js';
+	import { sessionFigures } from '#lib/chat/format.js';
+	import { blindCompare, getRulesetOptions } from '#lib/api/index.js';
+	import { pollWhileActive } from '#lib/poll.js';
 	import type {
 		BenchmarkRunSpec,
 		BenchmarkValidation,
@@ -25,12 +25,12 @@
 		ChatArtifact,
 		ChatMessage,
 		FollowUp
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 	import type {
 		ActionSource,
 		InterfaceAction,
 		WorkspaceTarget
-	} from '$lib/interface-actions/actions';
+	} from '#lib/interface-actions/actions.js';
 
 	interface Props {
 		jobs?: Job[];

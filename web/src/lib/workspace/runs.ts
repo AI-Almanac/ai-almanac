@@ -1,6 +1,6 @@
-import type { ForecastSummary, WorkspaceArtifact, WorkspaceJob } from '$lib/api/workspaces';
-import { modelDisplayName } from '$lib/model-names';
-import { runTime } from '$lib/run-status';
+import type { ForecastSummary, WorkspaceArtifact, WorkspaceJob } from '#lib/api/workspaces.js';
+import { modelDisplayName } from '#lib/model-names.js';
+import { runTime } from '#lib/run-status.js';
 import { groupByTurn, type Analysis } from './analyses';
 import {
 	FULL_NAME,

@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { getModelFamily } from '$lib/almanac/catalog';
+import { getModelFamily } from '#lib/almanac/catalog.js';
 
 export function load({ params }) {
 	const model = getModelFamily(params.slug);

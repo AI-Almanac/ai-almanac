@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { account } from '$lib/account.svelte';
-import type { Account } from '$lib/api';
+import { account } from '#lib/account.svelte.js';
+import type { Account } from '#lib/api/index.js';
 
 function asAdmin(canAdmin: boolean): Account {
 	return {

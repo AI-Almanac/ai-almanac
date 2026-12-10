@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import FocusAreaMap from '$lib/components/FocusAreaMap.svelte';
-	import { studyAreaWords } from '$lib/workspace/study-area';
+	import { failureMessage } from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
 	import SettingPopover from './SettingPopover.svelte';
 
 	interface Props {

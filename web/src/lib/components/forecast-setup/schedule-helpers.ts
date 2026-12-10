@@ -7,10 +7,10 @@ import type {
 	ForecastScheduleOut,
 	ForecastSchedulePreviewRequest,
 	ForecastScheduleUpdate
-} from '$lib/api/forecast-schedules';
-import type { SeasonWindow } from '$lib/api/workspace-settings';
-import { formatDay } from '$lib/format/dates';
-import { crossesNewYear } from '$lib/workspace/season-form';
+} from '#lib/api/forecast-schedules.js';
+import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+import { formatDay } from '#lib/format/dates.js';
+import { crossesNewYear } from '#lib/workspace/season-form.js';
 import type { ForecastExtent } from './forecast-form';
 
 export type WeekdayOption = {

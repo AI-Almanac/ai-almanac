@@ -1,10 +1,15 @@
 <script lang="ts">
-	import { getForecastModels, type DataSource, type ForecastModel, type Region } from '$lib/api';
-	import { account } from '$lib/account.svelte';
-	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
-	import SourceForm from '$lib/components/data-sources/SourceForm.svelte';
-	import { installCommands } from '$lib/guide/install-commands';
-	import { overlay } from '$lib/workspace/overlay';
+	import {
+		getForecastModels,
+		type DataSource,
+		type ForecastModel,
+		type Region
+	} from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
+	import CodeBlock from '#lib/components/workspace/CodeBlock.svelte';
+	import SourceForm from '#lib/components/data-sources/SourceForm.svelte';
+	import { installCommands } from '#lib/guide/install-commands.js';
+	import { overlay } from '#lib/workspace/overlay.js';
 
 	type Step = 'choose' | 'register' | 'run-locally';
 
@@ -57,10 +62,10 @@
 		<div class="choices">
 			<button type="button" class="choice" onclick={() => (step = 'register')}>
 				<strong>In cloud storage the Almanac can read</strong>
-				<span
-					>A public gs:// or s3:// folder, or a gs:// folder shared with the Almanac. It reads your
-					files where they are.</span
-				>
+				<span>
+					A public gs:// or s3:// folder, or a gs:// folder shared with the Almanac. It reads your
+					files where they are.
+				</span>
 			</button>
 			<button type="button" class="choice" onclick={() => (step = 'run-locally')}>
 				<strong>Somewhere else, or private</strong>
@@ -70,9 +75,9 @@
 	{:else if step === 'register'}
 		<p class="lede">
 			Files need to follow the
-			<a href="/guide/forecast-files" target="_blank" rel="noopener noreferrer"
-				>forecast file layout</a
-			>. The Almanac checks them before adding the model.
+			<a href="/guide/forecast-files" target="_blank" rel="noopener noreferrer">
+				forecast file layout
+			</a>. The Almanac checks them before adding the model.
 		</p>
 		<SourceForm
 			kind="model"

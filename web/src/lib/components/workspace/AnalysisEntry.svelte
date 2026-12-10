@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api';
-	import type { AnalysisProduct } from '$lib/workspace/products';
+	import { failureMessage } from '#lib/api/index.js';
+	import type { AnalysisProduct } from '#lib/workspace/products.js';
 	import RenamableName from './RenamableName.svelte';
 
 	interface Props {

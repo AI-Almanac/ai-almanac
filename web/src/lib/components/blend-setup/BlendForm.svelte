@@ -7,17 +7,17 @@
 		type BlendRunSpec,
 		type DataSource,
 		type Region
-	} from '$lib/api';
-	import { failureMessage } from '$lib/api/core';
-	import FocusAreaMap from '$lib/components/FocusAreaMap.svelte';
-	import InfoTip from '$lib/components/InfoTip.svelte';
-	import { regionCountry } from '$lib/places';
+	} from '#lib/api/index.js';
+	import { failureMessage } from '#lib/api/core.js';
+	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
+	import InfoTip from '#lib/components/InfoTip.svelte';
+	import { regionCountry } from '#lib/places.js';
 	import {
 		describeSourceCoverage,
 		gridStep,
 		gridsMatch,
 		scoredTogether
-	} from '$lib/source-coverage';
+	} from '#lib/source-coverage.js';
 	import {
 		blankBlendFields,
 		blendRequest,
@@ -266,19 +266,19 @@
 						<span class="model-label">
 							<span>{source.name}{source.region ? ` (${source.region})` : ''}</span>
 							{#if describeSourceCoverage(source)}
-								<small class="model-coverage" class:limits={limitingIds.has(source.id)}
-									>{describeSourceCoverage(source)}</small
-								>
+								<small class="model-coverage" class:limits={limitingIds.has(source.id)}>
+									{describeSourceCoverage(source)}
+								</small>
 							{/if}
 						</span>
 						{#if source.live_forecast?.status === 'ready'}
-							<span class="forecast-badge" title="This model can also generate live forecasts."
-								>Live forecast</span
-							>
+							<span class="forecast-badge" title="This model can also generate live forecasts.">
+								Live forecast
+							</span>
 						{:else if source.live_forecast?.status === 'grid_mismatch'}
-							<span class="forecast-badge blocked" title={source.live_forecast.detail}
-								>Past seasons only</span
-							>
+							<span class="forecast-badge blocked" title={source.live_forecast.detail}>
+								Past seasons only
+							</span>
 						{/if}
 					</label>
 				{/each}

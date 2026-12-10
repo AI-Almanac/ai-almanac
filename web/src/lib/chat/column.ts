@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatScope } from '$lib/api';
+import type { ChatMessage, ChatScope } from '#lib/api/index.js';
 
 export const BETA_NOTICE =
 	'The assistant is in development and can be wrong. It reads real benchmark and blend data through tools, but check any number that matters against the results pages before relying on it.';

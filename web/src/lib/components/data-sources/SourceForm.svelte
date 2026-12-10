@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import {
 		validateDataSource,
 		createDataSource,
@@ -10,12 +10,12 @@
 		type DataSourceValidation,
 		type ForecastModel,
 		type Region
-	} from '$lib/api';
-	import FilePicker from '$lib/FilePicker.svelte';
-	import ValidationProblems from '$lib/components/ValidationProblems.svelte';
-	import { describeDataExtent, missingYears } from '$lib/source-coverage';
-	import { account } from '$lib/account.svelte';
-	import { WEEKDAY_OPTIONS } from '$lib/components/forecast-setup/schedule-helpers';
+	} from '#lib/api/index.js';
+	import FilePicker from '#lib/FilePicker.svelte';
+	import ValidationProblems from '#lib/components/ValidationProblems.svelte';
+	import { describeDataExtent, missingYears } from '#lib/source-coverage.js';
+	import { account } from '#lib/account.svelte.js';
+	import { WEEKDAY_OPTIONS } from '#lib/components/forecast-setup/schedule-helpers.js';
 
 	type Kind = 'obs' | 'model';
 
@@ -294,9 +294,9 @@
 							<option value={model.id}>{model.display_name} · {model.resolution_deg}°</option>
 						{/each}
 					</select>
-					<small
-						>The model that produced this data. Blends trained on it can then run live forecasts.</small
-					>
+					<small>
+						The model that produced this data. Blends trained on it can then run live forecasts.
+					</small>
 				</label>
 				{#if editingId}
 					<label class="grow">

@@ -1,6 +1,6 @@
 /** Where a run stands, in the words and colours the run lists and cards show. */
-import type { JobStatus } from '$lib/api';
-import type { RunStatus } from '$lib/components/RunSidebar.svelte';
+import type { JobStatus } from '#lib/api/index.js';
+import type { RunStatus } from '#lib/components/RunSidebar.svelte';
 
 type StatusFacts = { name: string; active: boolean };
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { SetupWizardState } from '$lib/setup/wizard.svelte';
+	import type { SetupWizardState } from '#lib/setup/wizard.svelte.js';
 
 	interface Props {
 		wizard: SetupWizardState;

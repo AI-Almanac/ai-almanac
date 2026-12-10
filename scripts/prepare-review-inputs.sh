@@ -21,9 +21,10 @@ pr="${1:?usage: $0 <pr-number> <marker> [pathspec...]}"
 marker="${2:?usage: $0 <pr-number> <marker> [pathspec...]}"
 shift 2
 
-# The REST login carries the [bot] suffix, which only the GitHub App can hold;
-# anyone can comment on this public repo, so a bare "claude" could be forged.
-review_bot="claude[bot]"
+# Reviews post with the job token (see github_token in the review workflows).
+# The REST login carries the [bot] suffix, which only a GitHub App can hold;
+# anyone can comment on this public repo, so a bare login could be forged.
+review_bot="github-actions[bot]"
 out=.pr-review
 head=$(git rev-parse HEAD^2)
 

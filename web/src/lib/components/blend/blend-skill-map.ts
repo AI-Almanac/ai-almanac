@@ -4,10 +4,10 @@
  * Kept out of the Svelte component so it can be unit tested — maplibre needs a
  * real WebGL context and doesn't run under jsdom.
  */
-import type { BlendAreaMetric, BlendCellGrid, SkillLayer } from '$lib/api';
-import { adminFeatureName, normalizeAreaName } from '$lib/components/blend-map/adm3';
-import { DIVERGING_STOPS } from '$lib/components/metric-map/constants';
-import { interpolateStops } from '$lib/components/metric-map/gridData';
+import type { BlendAreaMetric, BlendCellGrid, SkillLayer } from '#lib/api/index.js';
+import { adminFeatureName, normalizeAreaName } from '#lib/components/blend-map/adm3.js';
+import { DIVERGING_STOPS } from '#lib/components/metric-map/constants.js';
+import { interpolateStops } from '#lib/components/metric-map/gridData.js';
 
 /**
  * The benchmark map's diverging scale, reversed.

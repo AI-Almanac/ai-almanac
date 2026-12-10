@@ -1,5 +1,5 @@
 /** A workspace kept current from its event stream. */
-import type { WorkspaceArtifact, WorkspaceDetail, WorkspaceEvent } from '$lib/api/workspaces';
+import type { WorkspaceArtifact, WorkspaceDetail, WorkspaceEvent } from '#lib/api/workspaces.js';
 
 /**
  * The workspace after one live update: jobs, analysis names and hidden analyses

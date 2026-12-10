@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { ChatSession, RulesetOption } from '$lib/api';
-	import { account } from '$lib/account.svelte';
-	import type { ChatSessionState } from '$lib/chat/session.svelte';
-	import { BETA_NOTICE, transcriptText } from '$lib/chat/column';
-	import { sessionLabel } from '$lib/chat/format';
+	import type { ChatSession, RulesetOption } from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
+	import type { ChatSessionState } from '#lib/chat/session.svelte.js';
+	import { BETA_NOTICE, transcriptText } from '#lib/chat/column.js';
+	import { sessionLabel } from '#lib/chat/format.js';
 
 	interface Props {
 		chat: ChatSessionState;
@@ -186,16 +186,16 @@
 			<div class="session-item" class:active={s.id === chat.sessionId}>
 				<button class="session-item-btn" onclick={() => selectSession(s.id)}>
 					<span class="session-item-title">{sessionLabel(s)}</span>
-					<span class="session-item-meta"
-						>{s.message_count} msg · {new Date(s.updated_at).toLocaleDateString()}</span
-					>
+					<span class="session-item-meta">
+						{s.message_count} msg · {new Date(s.updated_at).toLocaleDateString()}
+					</span>
 				</button>
-				<button class="session-item-rename" title="Rename" onclick={(e) => beginRename(s, e)}
-					>Rename</button
-				>
-				<button class="session-item-delete" title="Delete" onclick={(e) => handleDelete(s.id, e)}
-					>&times;</button
-				>
+				<button class="session-item-rename" title="Rename" onclick={(e) => beginRename(s, e)}>
+					Rename
+				</button>
+				<button class="session-item-delete" title="Delete" onclick={(e) => handleDelete(s.id, e)}>
+					&times;
+				</button>
 			</div>
 		{/each}
 	{/if}

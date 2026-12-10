@@ -1,10 +1,10 @@
 <script lang="ts">
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
-	import type { WorkspaceJob } from '$lib/api/workspaces';
-	import { overlay } from '$lib/workspace/overlay';
-	import { panelTitle, type OpenPanel } from '$lib/workspace/panels';
-	import type { Run } from '$lib/workspace/runs';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
+	import { overlay } from '#lib/workspace/overlay.js';
+	import { panelTitle, type OpenPanel } from '#lib/workspace/panels.js';
+	import type { Run } from '#lib/workspace/runs.js';
 	import NewBenchmarkPanel from './NewBenchmarkPanel.svelte';
 	import NewBlendPanel from './NewBlendPanel.svelte';
 	import NewForecastPanel from './NewForecastPanel.svelte';

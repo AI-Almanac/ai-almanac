@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resultTable } from '$lib/chat/tools';
+	import { resultTable } from '#lib/chat/tools.js';
 	import type { ResultCardProps } from './step-context';
 
 	const { call }: ResultCardProps = $props();

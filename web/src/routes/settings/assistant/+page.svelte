@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
 	import {
 		listRulesets,
 		getRuleset,
@@ -18,7 +18,7 @@
 		type RulesetDetail,
 		type GuardrailThresholds,
 		type PromptPreview
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 
 	let rulesets = $state<RulesetSummary[]>([]);
 	let selected = $state<RulesetDetail | null>(null);
@@ -184,9 +184,9 @@
 								<span class="tag">{ruleset.source}</span>
 								{#if ruleset.is_active}<span class="tag active">active</span>{/if}
 								{#if ruleset.comparison_enabled}<span class="tag exposed">shown to users</span>{/if}
-								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview"
-										>admins only</span
-									>{/if}
+								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview">
+										admins only
+									</span>{/if}
 							</span>
 						</button>
 					</li>

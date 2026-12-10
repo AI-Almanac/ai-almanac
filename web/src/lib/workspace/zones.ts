@@ -2,7 +2,7 @@
  * The workspace's three zones: the products list, the stage, and the
  * assistant. The list and the assistant each collapse to a strip, on their own.
  */
-import { COMPARE_MIN_PX, type PaneLimits } from '$lib/components/split-width';
+import { COMPARE_MIN_PX, type PaneLimits } from '#lib/components/split-width.js';
 
 export type Zones = { productsOpen: boolean; assistantOpen: boolean };
 

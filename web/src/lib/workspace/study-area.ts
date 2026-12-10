@@ -1,4 +1,4 @@
-import { isFocusUnits, type FocusAreaValue } from '$lib/api/jobs';
+import { isFocusUnits, type FocusAreaValue } from '#lib/api/jobs.js';
 
 /** Past this many places, the rest are counted rather than named. */
 const NAMED_PLACES = 3;

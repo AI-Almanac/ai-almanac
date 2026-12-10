@@ -3,8 +3,8 @@
  * cells rarely follow a coastline. Fetched once per region; until it arrives, or
  * if it cannot be read, the field stops at its own cells.
  */
-import { getRegionBoundary } from '$lib/api/regions';
-import { positionsBounds, type Bounds } from '$lib/geo/bbox';
+import { getRegionBoundary } from '#lib/api/regions.js';
+import { positionsBounds, type Bounds } from '#lib/geo/bbox.js';
 import {
 	fieldExtent,
 	outlineRings,

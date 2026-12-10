@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
-	import { parseFileSummary } from '$lib/workspace/file-summary';
-	import { isAreaSummary } from '$lib/workspace/area-table';
-	import { griddedFile } from '$lib/workspace/gridded-file';
-	import { PREVIEW_MAX_BYTES, formatBytes, previewKind } from '$lib/workspace/file-preview';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
+	import { parseFileSummary } from '#lib/workspace/file-summary.js';
+	import { isAreaSummary } from '#lib/workspace/area-table.js';
+	import { griddedFile } from '#lib/workspace/gridded-file.js';
+	import { PREVIEW_MAX_BYTES, formatBytes, previewKind } from '#lib/workspace/file-preview.js';
 	import AreaTable from './AreaTable.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import CsvTable from './CsvTable.svelte';

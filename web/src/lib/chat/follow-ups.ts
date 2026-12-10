@@ -1,4 +1,4 @@
-import type { ChatMessage, FollowUp } from '$lib/api';
+import type { ChatMessage, FollowUp } from '#lib/api/index.js';
 
 const SETTLED: FollowUp['status'][] = ['done', 'failed'];
 

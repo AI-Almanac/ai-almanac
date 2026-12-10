@@ -7,7 +7,7 @@
  * these types, and a handler acts only on what its page has already loaded.
  * See docs/assistant-interface-actions-design.md.
  */
-import type { FocusAreaValue } from '$lib/api/jobs';
+import type { FocusAreaValue } from '#lib/api/jobs.js';
 
 /** What can be shown: a workspace file by its id or label, or the run the jobs belong to. */
 export type WorkspaceTarget = { kind: 'artifact'; ref: string } | { kind: 'run'; jobIds: string[] };

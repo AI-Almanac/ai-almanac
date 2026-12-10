@@ -2,7 +2,7 @@
 	// Rendered above the nav for the whole app: an admin previewing the user
 	// view will land on "Administrators only" pages, so the way out cannot live
 	// inside anything admin-gated.
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 </script>
 
 <!-- Gated on the preview flag alone, never on the loaded account: only an admin

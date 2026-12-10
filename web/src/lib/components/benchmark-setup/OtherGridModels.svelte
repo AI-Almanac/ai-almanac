@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ModelConfig } from '$lib/api/jobs';
-	import { formatDegrees } from '$lib/source-coverage';
+	import type { ModelConfig } from '#lib/api/jobs.js';
+	import { formatDegrees } from '#lib/source-coverage.js';
 
 	type GriddedModel = Pick<ModelConfig, 'display_name' | 'grid_step_deg'>;
 
@@ -22,8 +22,9 @@
 			These observations are on a {formatDegrees(observationStep)} grid.
 		{/if}
 		To compare a model, regrid it to the observations' grid first.
-		<a href="/guide/forecast-files#grids" target="_blank" rel="noopener noreferrer">How to regrid</a
-		>
+		<a href="/guide/forecast-files#grids" target="_blank" rel="noopener noreferrer">
+			How to regrid
+		</a>
 	</p>
 {/if}
 

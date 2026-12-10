@@ -1,4 +1,4 @@
-import type { BlendForecastData, BlendForecastPoint } from '$lib/api';
+import type { BlendForecastData, BlendForecastPoint } from '#lib/api/index.js';
 
 export type ForecastFeatureProperties = {
 	color: string;

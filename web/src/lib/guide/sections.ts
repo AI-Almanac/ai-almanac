@@ -1,4 +1,4 @@
-import { almanacSections } from '$lib/almanac/catalog';
+import { almanacSections } from '#lib/almanac/catalog.js';
 
 export type GuidePage = {
 	title: string;
