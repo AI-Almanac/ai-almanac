@@ -254,6 +254,8 @@ so the label ships one release **before** the publish route is switched on.
 
 ## Phase 4: "Add your model" in the workspace
 
+*Done.* The registration form is shared by the Data page and the dialog; models refresh, and the new one is selected when it fits the observations' grid. Naming the service account is still open: the readers are the backend's account and Modal's GCP secret, which may differ.
+
 A panel opened from benchmark setup ("Add your model") asks one question:
 *where are your forecasts?*
 
