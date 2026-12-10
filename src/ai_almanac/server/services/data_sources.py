@@ -267,11 +267,11 @@ def _inspect_gcs_source(
     try:
         identifiers = _gcs_files(path, _file_glob(pattern), admin_registered=admin_registered)
     except UnreadableFiles as exc:
-        return "invalid", str(exc), metadata
+        return "invalid", _one_line(exc), metadata
     except Exception as exc:
         return (
             "invalid",
-            f"Cannot read {path.uri}: {type(exc).__name__}: {exc}. "
+            f"Cannot read {path.uri}: {type(exc).__name__}: {_one_line(exc)}. "
             "Check that the path exists and is readable by the service account.",
             metadata,
         )
@@ -415,6 +415,11 @@ _MILLIMETRES_PER_UNIT = {
 }
 
 
+def _one_line(text: object) -> str:
+    """Exception text, which may span lines, as one line: each stored problem is one line."""
+    return " ".join(str(text).split())
+
+
 def validation_problems(validation_error: str | None) -> list[str]:
     """The separate problems a stored validation error holds."""
     return validation_error.split(VALIDATION_PROBLEM_SEPARATOR) if validation_error else []
@@ -453,7 +458,7 @@ def _finalize_inspection(
                 try:
                     forecast_dims = _forecast_dims(dataset, variable)
                 except ValueError as exc:
-                    layout_error = str(exc)
+                    layout_error = _one_line(exc)
             forecast_steps = (
                 _scored_lead_days(dataset, forecast_dims["step"]) if forecast_dims else None
             )
@@ -467,7 +472,7 @@ def _finalize_inspection(
     except Exception as exc:
         return (
             "invalid",
-            f"Could not open {files[0].name} as NetCDF: {type(exc).__name__}: {exc}",
+            f"Could not open {files[0].name} as NetCDF: {type(exc).__name__}: {_one_line(exc)}",
             normalized,
         )
     normalized["spatial_bounds"] = spatial_bounds
@@ -497,7 +502,7 @@ def _finalize_inspection(
             try:
                 normalized["init_days"] = _normalized_initialization_days(configured_init_days)
             except ValueError as exc:
-                problems.append(str(exc))
+                problems.append(_one_line(exc))
             normalized["init_days_source"] = "configured"
             normalized.pop("init_time_coordinate", None)
             normalized.pop("init_time_sample_count", None)
@@ -538,7 +543,7 @@ def _finalize_inspection(
         try:
             normalized["unit_cvt"] = _precipitation_unit_cvt(units)
         except ValueError as exc:
-            problems.append(f"{variable!r} in {files[0].name}: {exc}")
+            problems.append(f"{variable!r} in {files[0].name}: {_one_line(exc)}")
     if kind == "model" and normalized.get("start_year") is None:
         problems.append("Could not infer model coverage years from matching filenames.")
     if kind == "model" and (link_error := _forecast_model_link_error(normalized)):
@@ -569,7 +574,7 @@ async def validate_source(
         location = parse_data_path(path)
         parse_pattern_metadata(metadata or {})
     except ValueError as exc:
-        return "invalid", str(exc), metadata
+        return "invalid", _one_line(exc), metadata
     if error := location_error(location, admin_registered=admin_registered):
         return "invalid", error, metadata
     # Remote-provider sources (e.g. era5_arco) have no file tree to inspect;
