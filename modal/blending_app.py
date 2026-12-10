@@ -336,10 +336,8 @@ def _folder_files(client, uri: str) -> list[str]:
 def _observation_files(client, config: dict) -> list[str]:
     """The blend's observation files: those in its folder that match its file pattern."""
     obs_dir = str(config["obs_dir"]).rstrip("/")
-    pattern = config.get("obs_file_pattern")
-    if not pattern:
-        # Blends saved before the pattern was recorded trained on every file in the folder.
-        return _folder_files(client, obs_dir)
+    # Blends saved before the pattern was recorded trained on every file in the folder.
+    pattern = config.get("obs_file_pattern") or "*"
     folder, _, name_glob = pattern.replace("{}", "*").rpartition("/")
     files = [
         uri

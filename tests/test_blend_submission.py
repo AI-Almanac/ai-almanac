@@ -1201,6 +1201,50 @@ async def test_a_forecast_will_not_reread_a_blends_saved_training_files_in_a_pla
     assert "train the blend again" in exc.value.detail
 
 
+@pytest.mark.asyncio
+async def test_a_forecast_on_the_cloud_will_not_reuse_a_blends_s3_training_files(
+    client, user_id: str, _stub_runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import HTTPException
+
+    from ai_almanac.server.db import get_db
+
+    monkeypatch.setattr(job_submission, "utc_today", lambda: JUNE_15)
+    obs_id = await seed_source("obs", "IMD India", "gs://data/obs/india", grid_step=0.25)
+    aifs_id = await seed_source("model", "FuXi", "gs://data/models/fuxi", grid_step=0.25)
+    await link_forecast_model(aifs_id, "fuxi")
+    await _owned_by(user_id, obs_id, aifs_id)
+    blend = await create_blend_for_user(
+        BlendCreate(
+            name="india",
+            obs_dataset_id=obs_id,
+            model_ids=[aifs_id],
+            params=BlendParams(training_years="2019:2024", cv_holdout_years="2024"),
+        ),
+        user_id,
+        attribution=Attribution.by_user(user_id),
+    )
+    # As saved by a blend trained on this computer from an s3:// folder.
+    async with get_db() as conn:
+        row = (await conn.execute(sa.select(jobs).where(jobs.c.id == blend.id))).mappings().one()
+        config = {**json.loads(row["config_json"]), "obs_dir": "s3://open-data/obs/india"}
+        await conn.execute(
+            sa.update(jobs)
+            .where(jobs.c.id == blend.id)
+            .values(status="complete", config_json=json.dumps(config))
+        )
+
+    with pytest.raises(HTTPException) as exc:
+        await job_submission.create_forecast_for_user(
+            job_submission.ForecastCreate(blend_id=blend.id),
+            user_id,
+            attribution=Attribution.by_user(user_id),
+        )
+
+    assert exc.value.status_code == 422
+    assert "s3://" in exc.value.detail
+
+
 def test_a_benchmark_setting_naming_a_file_in_a_platform_bucket_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

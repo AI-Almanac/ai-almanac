@@ -122,14 +122,6 @@ def test_preflight_requires_outputs_bucket() -> None:
             id="remote-obs-provider-needs-no-obs-dir",
         ),
         pytest.param(_BLEND_CONFIG, id="blend-model-files"),
-        pytest.param(
-            {
-                **_BLEND_CONFIG,
-                "obs_dir": "s3://open-data/obs",
-                "model_files": {"aifs": ["s3://open-data/aifs/2019.nc"]},
-            },
-            id="blend-s3-inputs",
-        ),
         # An absolute path is a mounted Modal volume, which is stageable.
         pytest.param(
             {**_BLEND_CONFIG, "model_files": {"aifs": ["/vol/forecasts/aifs/2019.nc"]}},
@@ -170,6 +162,20 @@ def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
             {**_FORECAST_CONFIG, "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "/local"}},
             "obs_dir",
             id="forecast-snapshot-with-local-obs-dir",
+        ),
+        # Until the blending app that fetches s3:// has been live for a release.
+        pytest.param(
+            {**_BLEND_CONFIG, "model_files": {"aifs": ["s3://open-data/aifs/2019.nc"]}},
+            "s3://open-data/aifs/2019.nc",
+            id="blend-s3-model-file",
+        ),
+        pytest.param(
+            {
+                **_FORECAST_CONFIG,
+                "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "s3://open-data/obs"},
+            },
+            "obs_dir",
+            id="forecast-snapshot-with-s3-obs",
         ),
     ],
 )

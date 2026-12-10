@@ -172,6 +172,11 @@ def model_file_pattern(config: dict) -> str:
     return str(params.get("file_pattern") or model.get("file_pattern") or "{}.nc")
 
 
+def year_file_name(pattern: str, year: int) -> str:
+    """The file a one-file-per-year pattern such as 'chirps_{}.nc' names for `year`."""
+    return pattern.replace("{}", str(year))
+
+
 def _scored_dates(config: dict) -> tuple[object, object]:
     params = config.get("romp_params") or {}
     model = config.get("model_config") or {}
@@ -188,7 +193,7 @@ def model_file_names(config: dict) -> frozenset[str] | None:
         return None
     pattern = model_file_pattern(config)
     years = range(_date_tuple(start)[0], _date_tuple(end)[0] + 1)
-    return frozenset(pattern.replace("{}", str(year)) for year in years)
+    return frozenset(year_file_name(pattern, year) for year in years)
 
 
 def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
