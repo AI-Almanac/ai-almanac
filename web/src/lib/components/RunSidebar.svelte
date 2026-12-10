@@ -68,32 +68,38 @@
 			class="rail-btn"
 			title="Show the run list"
 			aria-label="Show the run list"
-			onclick={() => setCollapsed(false)}>»</button
+			onclick={() => setCollapsed(false)}
 		>
+			»
+		</button>
 		{#if canMutate}
 			<button
 				class="rail-btn"
 				title={newLabel}
 				aria-label={newLabel}
 				data-tour="new-run"
-				onclick={onNew}>+</button
+				onclick={onNew}
 			>
+				+
+			</button>
 		{/if}
 	</aside>
 {:else}
 	<aside class="sidebar">
 		<div class="sidebar-head">
 			{#if canMutate}
-				<button class="new-run-btn" class:active={newActive} data-tour="new-run" onclick={onNew}
-					>{newLabel}</button
-				>
+				<button class="new-run-btn" class:active={newActive} data-tour="new-run" onclick={onNew}>
+					{newLabel}
+				</button>
 			{/if}
 			<button
 				class="rail-btn"
 				title="Hide the run list"
 				aria-label="Hide the run list"
-				onclick={() => setCollapsed(true)}>«</button
+				onclick={() => setCollapsed(true)}
 			>
+				«
+			</button>
 		</div>
 
 		{#each sections as section}
@@ -127,8 +133,10 @@
 										onclick={(e) => {
 											e.stopPropagation();
 											onDelete(item.id);
-										}}>&times;</button
+										}}
 									>
+										&times;
+									</button>
 								{/if}
 							</li>
 						{/each}

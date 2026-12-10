@@ -36,18 +36,18 @@
 							<span class="artifact-source">
 								{item.toolName ? toolLabel({ name: item.toolName }, 'done') : 'Generated figure'}
 							</span>
-							<span class="artifact-time"
-								>{new Date(item.createdAt).toLocaleTimeString([], {
+							<span class="artifact-time">
+								{new Date(item.createdAt).toLocaleTimeString([], {
 									hour: 'numeric',
 									minute: '2-digit'
-								})}</span
-							>
+								})}
+							</span>
 						</div>
 						{#if item.code}
 							<div class="artifact-actions">
-								<button class="code-action-btn" onclick={() => copyCode(item.code!)}
-									>Copy code</button
-								>
+								<button class="code-action-btn" onclick={() => copyCode(item.code!)}>
+									Copy code
+								</button>
 								<button class="code-action-btn" onclick={() => toggleCode(codeKey)}>
 									{shownCode.has(codeKey) ? 'Hide code' : 'Show code'}
 								</button>

@@ -174,8 +174,10 @@
 					class="workflow-close"
 					type="button"
 					aria-label="Close workflow chooser"
-					onclick={() => (workflowLauncherOpen = false)}>×</button
+					onclick={() => (workflowLauncherOpen = false)}
 				>
+					×
+				</button>
 			</header>
 
 			<div class="workflow-list">

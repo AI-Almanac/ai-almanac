@@ -188,8 +188,9 @@
 												<span
 													class="rowflag"
 													title="In this window, {row.label} ranks the models differently from the other metrics"
-													>◆</span
 												>
+													◆
+												</span>
 											{/if}
 										</td>
 									{/each}

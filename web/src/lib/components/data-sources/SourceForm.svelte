@@ -294,9 +294,9 @@
 							<option value={model.id}>{model.display_name} · {model.resolution_deg}°</option>
 						{/each}
 					</select>
-					<small
-						>The model that produced this data. Blends trained on it can then run live forecasts.</small
-					>
+					<small>
+						The model that produced this data. Blends trained on it can then run live forecasts.
+					</small>
 				</label>
 				{#if editingId}
 					<label class="grow">

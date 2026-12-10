@@ -65,9 +65,9 @@
 	<button class="backdrop" onclick={onclose} aria-label="Close figure lightbox"></button>
 	<div class="box">
 		<button class="close" onclick={onclose} aria-label="Close">&times;</button>
-		<button class="download" onclick={download} aria-label="Download" title="Download figure"
-			>&#x2B07;</button
-		>
+		<button class="download" onclick={download} aria-label="Download" title="Download figure">
+			&#x2B07;
+		</button>
 
 		{#if figures[index]}
 			{@const fig = figures[index]}

@@ -49,9 +49,9 @@
 				<a href="/benchmarks" class:active={page.url.pathname === '/benchmarks'}>Benchmarks</a>
 				<a href="/blends" class:active={page.url.pathname === '/blends'}>Blends</a>
 				{#if account.canUseWorkspaces}
-					<a href="/workspaces" class:active={page.url.pathname.startsWith('/workspace')}
-						>Workspaces</a
-					>
+					<a href="/workspaces" class:active={page.url.pathname.startsWith('/workspace')}>
+						Workspaces
+					</a>
 				{/if}
 				{#if account.canUseForecasting}
 					<a href="/forecasts" class:active={page.url.pathname === '/forecasts'}>Forecasts</a>
@@ -81,8 +81,10 @@
 						data-tour="help"
 						title="Show a tour of this page"
 						aria-label="Show a tour of this page"
-						onclick={() => activeTour.restart?.()}>?</button
+						onclick={() => activeTour.restart?.()}
 					>
+						?
+					</button>
 				{/if}
 				<FeedbackWidget />
 				{#if account.isAnonymous}

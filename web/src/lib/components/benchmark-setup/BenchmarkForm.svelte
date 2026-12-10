@@ -159,13 +159,13 @@
 					text="Limits scoring to part of the data: draw a box, or pick a country or the states and districts inside one on the map. Leave it as the whole region to score everything."
 				/>
 			</span>
-			<small
-				>{focusArea
+			<small>
+				{focusArea
 					? isFocusUnits(focusArea)
 						? `Scoring limited to ${focusArea.units.length} ${focusArea.units.length === 1 ? 'area' : 'areas'}`
 						: 'Scoring limited to the box'
-					: 'Optional: score part of the region'}</small
-			>
+					: 'Optional: score part of the region'}
+			</small>
 		</div>
 		{#if form.selectedDatasetId}
 			<FocusAreaMap

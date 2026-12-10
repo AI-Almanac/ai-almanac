@@ -66,8 +66,10 @@
 					class="icon-button"
 					type="button"
 					aria-label="Close benchmark settings"
-					onclick={onClose}>×</button
+					onclick={onClose}
 				>
+					×
+				</button>
 			</header>
 
 			<div class="panel-body" bind:this={panelBody}>
@@ -103,11 +105,11 @@
 											onchange={(e) => handleDatasetChange((e.target as HTMLSelectElement).value)}
 										>
 											{#if form.datasets.length === 0}
-												<option value=""
-													>{form.dataLoaded
+												<option value="">
+													{form.dataLoaded
 														? 'No observation datasets available'
-														: 'Loading datasets...'}</option
-												>
+														: 'Loading datasets...'}
+												</option>
 											{:else}
 												<option value="">Choose an observation dataset</option>
 												{#each form.datasets as dataset}
@@ -215,8 +217,9 @@
 														<span
 															class="forecast-badge"
 															title="This model can also generate live forecasts."
-															>Live forecast</span
 														>
+															Live forecast
+														</span>
 													{/if}
 													{#if model.probabilistic}
 														<small>Ensemble forecast</small>
@@ -255,9 +258,9 @@
 									<div class="section-heading">
 										<div>
 											<h3>
-												Which years count <span class="section-badge"
-													>{form.yearsCustomised ? 'Customised' : 'Defaults applied'}</span
-												>
+												Which years count <span class="section-badge">
+													{form.yearsCustomised ? 'Customised' : 'Defaults applied'}
+												</span>
 											</h3>
 											<p>
 												More evaluation years give more trustworthy scores — but years that overlap
@@ -309,9 +312,9 @@
 									<div class="section-heading">
 										<div>
 											<h3>
-												How onset is detected <span class="section-badge"
-													>{form.onsetCustomised ? 'Customised' : 'Defaults applied'}</span
-												>
+												How onset is detected <span class="section-badge">
+													{form.onsetCustomised ? 'Customised' : 'Defaults applied'}
+												</span>
 											</h3>
 											<p>
 												These define what counts as a monsoon onset and the baseline skill is
@@ -344,9 +347,9 @@
 														(e.target as HTMLInputElement).value
 													)}
 											/>
-											<small
-												>Default: {defaultValue(form.parameterDefaults?.wet_threshold)} mm</small
-											>
+											<small>
+												Default: {defaultValue(form.parameterDefaults?.wet_threshold)} mm
+											</small>
 										</label>
 										<label>
 											<span class="label-with-help">
@@ -411,8 +414,9 @@
 												oninput={(e) =>
 													form.setSharedParam('dry_extent', (e.target as HTMLInputElement).value)}
 											/>
-											<small>Default: {defaultValue(form.parameterDefaults?.dry_extent)} days</small
-											>
+											<small>
+												Default: {defaultValue(form.parameterDefaults?.dry_extent)} days
+											</small>
 										</label>
 									</fieldset>
 
@@ -431,9 +435,9 @@
 												oninput={(e) =>
 													form.setSharedParam('nc_mask', (e.target as HTMLInputElement).value)}
 											/>
-											<small
-												>Default: {defaultValue(form.parameterDefaults?.nc_mask, 'No mask')}</small
-											>
+											<small>
+												Default: {defaultValue(form.parameterDefaults?.nc_mask, 'No mask')}
+											</small>
 										</label>
 										<label>
 											<span class="label-with-help">
@@ -451,12 +455,12 @@
 												oninput={(e) =>
 													form.setSharedParam('thresh_file', (e.target as HTMLInputElement).value)}
 											/>
-											<small
-												>Default: {defaultValue(
+											<small>
+												Default: {defaultValue(
 													form.parameterDefaults?.thresh_file,
 													'Dataset default'
-												)}</small
-											>
+												)}
+											</small>
 										</label>
 										<label>
 											<span class="label-with-help">
@@ -471,12 +475,9 @@
 												oninput={(e) =>
 													form.setSharedParam('ref_model', (e.target as HTMLInputElement).value)}
 											/>
-											<small
-												>Default: {defaultValue(
-													form.parameterDefaults?.ref_model,
-													'climatology'
-												)}</small
-											>
+											<small>
+												Default: {defaultValue(form.parameterDefaults?.ref_model, 'climatology')}
+											</small>
 										</label>
 										<label>
 											<span class="label-with-help">
@@ -497,12 +498,12 @@
 														(e.target as HTMLInputElement).value
 													)}
 											/>
-											<small
-												>Default: {defaultValue(
+											<small>
+												Default: {defaultValue(
 													form.parameterDefaults?.ref_model_dir,
 													'Ground truth path'
-												)}</small
-											>
+												)}
+											</small>
 										</label>
 									</fieldset>
 								</div>

@@ -22,8 +22,9 @@
 			These observations are on a {formatDegrees(observationStep)} grid.
 		{/if}
 		To compare a model, regrid it to the observations' grid first.
-		<a href="/guide/forecast-files#grids" target="_blank" rel="noopener noreferrer">How to regrid</a
-		>
+		<a href="/guide/forecast-files#grids" target="_blank" rel="noopener noreferrer">
+			How to regrid
+		</a>
 	</p>
 {/if}
 
