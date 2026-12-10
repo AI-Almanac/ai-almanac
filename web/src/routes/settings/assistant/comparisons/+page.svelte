@@ -61,9 +61,9 @@
 		<h2>Compare rulesets</h2>
 		{#if disabled}
 			<p class="hint">
-				Comparisons are switched off for this deployment. Turn on <strong
-					>Assistant comparisons</strong
-				>
+				Comparisons are switched off for this deployment. Turn on <strong>
+					Assistant comparisons
+				</strong>
 				under <a href="/settings/features">Features</a> to use them.
 			</p>
 		{/if}

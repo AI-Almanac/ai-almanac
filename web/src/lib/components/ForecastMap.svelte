@@ -1690,12 +1690,16 @@
 		<div class="segmented">
 			<button
 				aria-pressed={!layerDisplay[id].smooth}
-				onclick={() => (layerDisplay[id].smooth = false)}>Cells</button
+				onclick={() => (layerDisplay[id].smooth = false)}
 			>
+				Cells
+			</button>
 			<button
 				aria-pressed={layerDisplay[id].smooth}
-				onclick={() => (layerDisplay[id].smooth = true)}>Smooth</button
+				onclick={() => (layerDisplay[id].smooth = true)}
 			>
+				Smooth
+			</button>
 		</div>
 	</div>
 {/snippet}
@@ -1908,9 +1912,9 @@
 		{:else if windowInUse}
 			<div class="day-picker">
 				<span class="day-readout">{dayBinLabel(selectedBin)}</span>
-				<span class="day-end"
-					>{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}</span
-				>
+				<span class="day-end">
+					{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}
+				</span>
 				<input
 					class="rail-range"
 					type="range"
@@ -1946,17 +1950,21 @@
 				class="dock-btn"
 				aria-label="Previous forecast"
 				disabled={dateIndex <= 0}
-				onclick={() => stepDate(-1)}>‹</button
+				onclick={() => stepDate(-1)}
 			>
-			<button class="dock-btn play" aria-label={playing ? 'Pause' : 'Play'} onclick={togglePlay}
-				>{playing ? '❙❙' : '▶'}</button
-			>
+				‹
+			</button>
+			<button class="dock-btn play" aria-label={playing ? 'Pause' : 'Play'} onclick={togglePlay}>
+				{playing ? '❙❙' : '▶'}
+			</button>
 			<button
 				class="dock-btn"
 				aria-label="Next forecast"
 				disabled={dateIndex >= dateCount - 1}
-				onclick={() => stepDate(1)}>›</button
+				onclick={() => stepDate(1)}
 			>
+				›
+			</button>
 		</div>
 		<div class="issue-date">
 			<span class="dock-label">Issued</span>
@@ -2239,9 +2247,9 @@
 								</div>
 							{/each}
 						</div>
-						<span class="tt-summary"
-							>Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}</span
-						>
+						<span class="tt-summary">
+							Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}
+						</span>
 						{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
 							<span class="tt-summary">
 								{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}

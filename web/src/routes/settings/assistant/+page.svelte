@@ -184,9 +184,9 @@
 								<span class="tag">{ruleset.source}</span>
 								{#if ruleset.is_active}<span class="tag active">active</span>{/if}
 								{#if ruleset.comparison_enabled}<span class="tag exposed">shown to users</span>{/if}
-								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview"
-										>admins only</span
-									>{/if}
+								{#if ruleset.admin_enabled && !ruleset.comparison_enabled}<span class="tag preview">
+										admins only
+									</span>{/if}
 							</span>
 						</button>
 					</li>

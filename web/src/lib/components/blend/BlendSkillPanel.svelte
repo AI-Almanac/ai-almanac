@@ -262,9 +262,9 @@
 					A stronger version of climatology, which conditions the traditional climatological
 					distribution on the fact that onset has not yet occurred by the time of forecast. It was
 					introduced in
-					<a href="https://arxiv.org/abs/2603.07893" target="_blank" rel="noopener noreferrer"
-						>Aitken et al. 2026</a
-					>, which argues it is the more appropriate reference for decision-relevant onset
+					<a href="https://arxiv.org/abs/2603.07893" target="_blank" rel="noopener noreferrer">
+						Aitken et al. 2026
+					</a>, which argues it is the more appropriate reference for decision-relevant onset
 					forecasts.
 				</dd>
 			</div>
