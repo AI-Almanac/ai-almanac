@@ -70,6 +70,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
 
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         if: steps.inputs.outputs.skip != 'true'
@@ -147,5 +148,5 @@ jobs:
           jq -r '.[] | select(.type == "assistant" or .type == "user") | .message.content[]? |
             if .type == "tool_use" then "CALL " + (.input.command // (.input | tostring))[0:200]
             elif .type == "tool_result" then "RESULT is_error=\(.is_error // false) " + ((.content | if type == "array" then map(.text? // "") | join(" ") else tostring end)[0:300] | gsub("\n"; " | "))
-            elif .type == "text" then "TEXT " + (.text[0:400] | gsub("\n"; " | "))
+            elif .type == "text" then "TEXT " + (.text[0:6000] | gsub("\n"; " | "))
             else empty end' "$RUNNER_TEMP/claude-execution-output.json"
