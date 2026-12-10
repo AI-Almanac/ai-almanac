@@ -5,8 +5,8 @@ export type NewRunEntry = {
 	key: string;
 	/** The entry in the "New" menu. */
 	label: string;
-	/** The same entry as a starting point for an empty workspace; null when it is not one. */
-	startLabel: string | null;
+	/** The same entry as a starting point for an empty workspace. */
+	startLabel: string;
 	/** The panel the entry opens. */
 	panel: PanelName;
 };
@@ -28,7 +28,7 @@ export function newRunEntries(canForecast: boolean): NewRunEntry[] {
 		{
 			key: 'forecast',
 			label: 'Forecast',
-			startLabel: null,
+			startLabel: 'Run a forecast',
 			panel: 'forecast_setup'
 		},
 		{
@@ -52,9 +52,4 @@ export function menuMove(key: string, index: number, count: number): number | nu
 	if (key === 'Home') return 0;
 	if (key === 'End') return count - 1;
 	return null;
-}
-
-/** The entries an empty workspace leads with. */
-export function startingPoints(entries: NewRunEntry[]): NewRunEntry[] {
-	return entries.filter((entry) => entry.startLabel !== null);
 }
