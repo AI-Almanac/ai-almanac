@@ -9,16 +9,16 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ai_almanac.paths import cache_dir
 from ai_almanac.server.services import object_store
-from ai_almanac.server.services.data_paths import CLOUD_PREFIXES, CloudPath
-from ai_almanac.server.services.romp import model_file_pattern, obs_file_pattern
+from ai_almanac.server.services.data_paths import CloudPath, file_glob, is_cloud_uri
+from ai_almanac.server.services.romp import model_file_names, model_file_pattern, obs_file_pattern
 
-
-def is_cloud_uri(value: object) -> bool:
-    return isinstance(value, str) and value.startswith(CLOUD_PREFIXES)
+# A few downloads at once fill a laptop's link without swamping it.
+_CONCURRENT_COPIES = 4
 
 
 def local_copy_dir(path: CloudPath) -> Path:
@@ -32,17 +32,23 @@ def _inside(folder: Path, name: str) -> Path:
     return target
 
 
+def _relative_name(folder: CloudPath, obj: CloudPath) -> str:
+    return obj.key.removeprefix(f"{folder.key}/") if folder.key else obj.key
+
+
 def _is_current(copy: Path, version: tuple[int, float]) -> bool:
-    size, modified = version
-    return copy.is_file() and (copy.stat().st_size, copy.stat().st_mtime) == (size, modified)
+    if not copy.is_file():
+        return False
+    stat = copy.stat()
+    return (stat.st_size, stat.st_mtime) == version
 
 
-def _copy_if_changed(uri: str, destination: Path) -> None:
-    version = object_store.object_version(uri)
+def _copy_if_changed(obj: CloudPath, destination: Path) -> None:
+    version = object_store.object_version(obj)
     if _is_current(destination, version):
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    object_store.download(uri, destination)
+    object_store.download(obj, destination)
     # The copy carries the object's modified time, so a replaced object is copied again.
     os.utime(destination, (version[1], version[1]))
 
@@ -52,47 +58,31 @@ def copy_cloud_folder(uri: str, glob: str, keep: Callable[[str], bool] = lambda 
     path = CloudPath.parse(uri)
     folder = local_copy_dir(path)
     folder.mkdir(parents=True, exist_ok=True)
-    names = [file.removeprefix(f"{path.uri}/") for file in object_store.list_files(path, glob)]
-    for name in filter(keep, names):
-        _copy_if_changed(f"{path.uri}/{name}", _inside(folder, name))
+    copies = [
+        (obj, _inside(folder, name))
+        for obj in object_store.list_files(path, glob)
+        if keep(name := _relative_name(path, obj))
+    ]
+    with ThreadPoolExecutor(_CONCURRENT_COPIES) as pool:
+        # Consuming the results re-raises the first failed copy.
+        list(pool.map(lambda copy: _copy_if_changed(*copy), copies))
     return folder
 
 
-def _file_glob(pattern: str) -> str:
-    return pattern.replace("{}", "*")
-
-
-def _scored_years(config: dict) -> range | None:
-    params = config.get("romp_params") or {}
-    model = config.get("model_config") or {}
-    start = params.get("start_date") or model.get("start_date")
-    end = params.get("end_date") or model.get("end_date")
-    if not (start and end):
-        return None
-    return range(int(str(start)[:4]), int(str(end)[:4]) + 1)
-
-
-def _model_file_filter(config: dict) -> Callable[[str], bool]:
-    years = _scored_years(config)
-    if years is None:
-        return lambda _: True
-    pattern = model_file_pattern(config)
-    wanted = {pattern.replace("{}", str(year)) for year in years}
-    return wanted.__contains__
+def _scored_model_files(config: dict) -> Callable[[str], bool]:
+    names = model_file_names(config)
+    return (lambda _: True) if names is None else names.__contains__
 
 
 def with_local_copies(config: dict) -> dict:
     """The benchmark config, with cloud observation and model folders replaced by local copies."""
+    folders = [
+        ("obs_dir", "observations", obs_file_pattern(config), lambda _: True),
+        ("model_dir", "model forecasts", model_file_pattern(config), _scored_model_files(config)),
+    ]
     local = dict(config)
-    if is_cloud_uri(config.get("obs_dir")):
-        print(f"==> Copying observations from {config['obs_dir']}", flush=True)
-        local["obs_dir"] = str(
-            copy_cloud_folder(config["obs_dir"], _file_glob(obs_file_pattern(config)))
-        )
-    if is_cloud_uri(config.get("model_dir")):
-        print(f"==> Copying model forecasts from {config['model_dir']}", flush=True)
-        pattern = model_file_pattern(config)
-        local["model_dir"] = str(
-            copy_cloud_folder(config["model_dir"], _file_glob(pattern), _model_file_filter(config))
-        )
+    for key, label, pattern, keep in folders:
+        if is_cloud_uri(config.get(key)):
+            print(f"==> Copying {label} from {config[key]}", flush=True)
+            local[key] = str(copy_cloud_folder(config[key], file_glob(pattern), keep))
     return local

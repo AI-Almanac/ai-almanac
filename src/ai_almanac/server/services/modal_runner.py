@@ -19,6 +19,7 @@ import json
 import sqlalchemy as sa
 
 from ai_almanac.server.db import get_db
+from ai_almanac.server.services.data_paths import CLOUD_PREFIXES
 from ai_almanac.server.services.execution import (
     ExecutionRequest,
     ExecutionSnapshot,
@@ -37,17 +38,17 @@ class ModalPreflightError(Exception):
     """The job config cannot run on Modal (e.g. local input paths)."""
 
 
-_BENCHMARK_SCHEMES = ("gs://", "s3://")
+# Benchmarks stage any cloud store; blend staging reads gs:// only so far.
+BLEND_INPUT_PREFIXES = ("gs://",)
 
 
 def _is_stageable(uri: object) -> bool:
-    """Whether a Modal run can fetch this input URI.
+    """Whether a Modal blend can fetch this input URI.
 
-    gs:// is the cloud-storage backend; an absolute path covers a mounted Modal
-    volume (the local-mode backend). A relative or empty ref is unstageable.
+    A blend's cloud store, or an absolute path on a mounted Modal volume (the
+    local-mode backend). A relative or empty ref is unstageable.
     """
-    text = str(uri)
-    return text.startswith("gs://") or text.startswith("/")
+    return str(uri).startswith((*BLEND_INPUT_PREFIXES, "/"))
 
 
 def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
@@ -70,9 +71,8 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
         if not staging_config:
             return None
 
-    # Benchmarks stage from gs:// or s3://; blends stage from gs:// only.
     is_blend = "model_files" in staging_config
-    obs_schemes = ("gs://",) if is_blend else _BENCHMARK_SCHEMES
+    obs_schemes = BLEND_INPUT_PREFIXES if is_blend else CLOUD_PREFIXES
     dataset_config = staging_config.get("dataset_config") or {}
     if dataset_config.get("provider") not in _REMOTE_OBS_PROVIDERS:
         obs_dir = staging_config.get("obs_dir", "")
@@ -101,7 +101,7 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
         return None
 
     model_dir = staging_config.get("model_dir", "")
-    if not str(model_dir).startswith(_BENCHMARK_SCHEMES):
+    if not str(model_dir).startswith(CLOUD_PREFIXES):
         return f"job_runner=modal requires model_dir to be a gs:// or s3:// URI; got {model_dir!r}."
 
     return None

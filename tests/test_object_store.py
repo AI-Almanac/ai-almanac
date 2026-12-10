@@ -32,7 +32,8 @@ def archive(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_pattern_matches_files_in_its_own_folder_only(
     archive: None, glob: str, expected: list[str]
 ) -> None:
-    assert object_store.list_files(CloudPath.parse("s3://open-data/obs"), glob) == expected
+    listed = object_store.list_files(CloudPath.parse("s3://open-data/obs"), glob)
+    assert [obj.uri for obj in listed] == expected
 
 
 class _SlowObjects:
@@ -62,7 +63,7 @@ def test_concurrent_copies_of_one_object_each_publish_a_whole_file(
 
     def copy() -> None:
         try:
-            object_store.download("s3://open-data/obs/1998.nc", destination)
+            object_store.download(CloudPath.parse("s3://open-data/obs/1998.nc"), destination)
         except Exception as exc:
             errors.append(exc)
 
@@ -88,7 +89,7 @@ def test_a_failed_copy_leaves_no_partial_file(
     monkeypatch.setattr(object_store, "filesystem", lambda scheme: _Unreachable())
 
     with pytest.raises(ConnectionError):
-        object_store.download("s3://open-data/obs/1998.nc", tmp_path / "1998.nc")
+        object_store.download(CloudPath.parse("s3://open-data/obs/1998.nc"), tmp_path / "1998.nc")
 
     assert list(tmp_path.iterdir()) == []
 

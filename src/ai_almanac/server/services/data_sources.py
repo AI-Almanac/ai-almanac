@@ -24,10 +24,11 @@ from sqlalchemy import bindparam, text
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import object_store
 from ai_almanac.server.services.data_paths import (
-    CLOUD_PREFIXES,
     CloudPath,
     DataPath,
     LocalPath,
+    file_glob,
+    is_cloud_uri,
     parse_data_path,
     parse_file_pattern,
     parse_pattern_metadata,
@@ -68,10 +69,6 @@ def _row_dict(row) -> dict:
     if isinstance(d.get("region"), str):
         d["region"] = d["region"].strip().lower() or None
     return d
-
-
-def _file_glob(pattern: str) -> str:
-    return pattern.replace("{}", "*")
 
 
 def _coverage_years(files: list[Path]) -> list[int]:
@@ -250,7 +247,7 @@ def _inspect_local_source(kind: Kind, path: LocalPath, metadata: dict) -> Inspec
         return "invalid", ["Directory is not readable."], metadata
 
     pattern = _source_file_pattern(kind, metadata)
-    files = sorted(file for file in directory.glob(_file_glob(pattern)) if file.is_file())
+    files = sorted(file for file in directory.glob(file_glob(pattern)) if file.is_file())
     if not files:
         return "invalid", [f"No files match {pattern!r}."], metadata
 
@@ -264,7 +261,7 @@ def _inspect_cloud_source(
 ) -> Inspection:
     pattern = _source_file_pattern(kind, metadata)
     try:
-        identifiers = _cloud_files(path, _file_glob(pattern), admin_registered=admin_registered)
+        objects = _cloud_files(path, file_glob(pattern), admin_registered=admin_registered)
     except UnreadableFiles as exc:
         return "invalid", [str(exc)], metadata
     except Exception as exc:
@@ -277,12 +274,12 @@ def _inspect_cloud_source(
             ],
             metadata,
         )
-    if not identifiers:
+    if not objects:
         return "invalid", [f"No files match {pattern!r} under {path.uri}."], metadata
 
-    files = [Path(identifier) for identifier in identifiers]
+    files = [Path(obj.key) for obj in objects]
     return _finalize_inspection(
-        kind, metadata, files, lambda: object_store.open_nc_metadata(identifiers[0])
+        kind, metadata, files, lambda: object_store.open_nc_metadata(objects[0])
     )
 
 
@@ -440,8 +437,8 @@ def _finalize_inspection(kind: Kind, metadata: dict, files: list[Path], open_fir
     """Infer and validate metadata from the matched source files.
 
     `files` supplies basenames for coverage-year inference; `open_first()` opens
-    the first file (a local path or a cloud URI) as an xarray Dataset. Shared by
-    the local and GCS inspectors so both backends validate sources identically.
+    the first file as an xarray Dataset. Shared by the local and cloud inspectors
+    so every store validates sources identically.
     """
     normalized = _normalized_metadata(kind, metadata, files)
     variable_key = "obs_var" if kind == "obs" else "model_var"
@@ -883,27 +880,28 @@ def file_location_error(uri: str, *, admin_registered: bool) -> str | None:
     return location_error(path, admin_registered=admin_registered)
 
 
-def _cloud_files(path: CloudPath, glob: str, *, admin_registered: bool) -> list[str]:
+def _cloud_files(path: CloudPath, glob: str, *, admin_registered: bool) -> list[CloudPath]:
     """The objects under `path` matching `glob`, refused if any lie outside `path`'s bucket
     or, for a user's source, in a platform bucket."""
-    files = [CloudPath.parse(uri) for uri in object_store.list_files(path, glob)]
+    files = object_store.list_files(path, glob)
     if any((file.scheme, file.bucket) != (path.scheme, path.bucket) for file in files):
         raise UnreadableFiles(f"Listing {path.uri} returned files from another bucket")
     if not admin_registered:
         for file in files:
             if error := platform_bucket_error(file):
                 raise UnreadableFiles(error)
-    return [file.uri for file in files]
+    return files
 
 
 LocationType = Literal["local_directory", "gcs", "s3"]
+_CLOUD_LOCATION_TYPES: dict[str, LocationType] = {"gs": "gcs", "s3": "s3"}
 
 
 def location_type(path: str) -> LocationType:
     """Where a source's files are kept, read from its path."""
-    if path.startswith("s3://"):
-        return "s3"
-    return "gcs" if path.startswith("gs://") else "local_directory"
+    if not is_cloud_uri(path):
+        return "local_directory"
+    return _CLOUD_LOCATION_TYPES[path.partition("://")[0]]
 
 
 def stored_location_type(path: str) -> Literal["gcs", "local_directory"]:
@@ -926,18 +924,19 @@ def list_source_files(source: Mapping) -> list[str]:
     Raises UnreadableFiles when the saved path or pattern no longer parses, or when the files
     lie somewhere the source's owner may not read from."""
     path = readable_location(source)
-    glob = _file_glob(_source_file_pattern(source["kind"], source.get("metadata") or {}))
+    glob = file_glob(_source_file_pattern(source["kind"], source.get("metadata") or {}))
     if isinstance(path, LocalPath):
         return [str(file) for file in sorted(path.directory.glob(glob)) if file.is_file()]
-    return _cloud_files(path, glob, admin_registered=registered_by_admin(source))
+    objects = _cloud_files(path, glob, admin_registered=registered_by_admin(source))
+    return [obj.uri for obj in objects]
 
 
 @contextmanager
 def open_source_file(identifier: str) -> Iterator:
     """Open one source file lazily; a cloud object is read in ranged blocks, not whole."""
 
-    if identifier.startswith(CLOUD_PREFIXES):
-        with object_store.open_nc_metadata(identifier) as dataset:
+    if is_cloud_uri(identifier):
+        with object_store.open_nc_metadata(CloudPath.parse(identifier)) as dataset:
             yield dataset
         return
     from ai_almanac.server.services import netcdf

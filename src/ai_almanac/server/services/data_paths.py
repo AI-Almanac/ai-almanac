@@ -21,7 +21,7 @@ CloudScheme = Literal["gs", "s3"]
 _CLOUD_SCHEMES: tuple[CloudScheme, ...] = ("gs", "s3")
 CLOUD_PREFIXES = tuple(f"{scheme}://" for scheme in _CLOUD_SCHEMES)
 _BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
-_GLOB_CHARACTERS = frozenset("*?[]")
+GLOB_CHARACTERS = frozenset("*?[]")
 _PATTERN_KEYS = ("file_pattern", "obs_file_pattern")
 _FILE_PATTERN = TypeAdapter(FilePattern)
 
@@ -69,9 +69,18 @@ def _parse_key(raw: str, key: str) -> str:
     segments = key.split("/") if key else []
     if any(segment in ("", ".", "..") for segment in segments):
         raise ValueError(f"{raw!r} has an empty, '.' or '..' folder")
-    if _GLOB_CHARACTERS & set(key):
+    if GLOB_CHARACTERS & set(key):
         raise ValueError(f"{raw!r} has wildcard characters; put them in the file pattern")
     return key
+
+
+def is_cloud_uri(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(CLOUD_PREFIXES)
+
+
+def file_glob(pattern: str) -> str:
+    """The glob matching every year of a file pattern such as 'chirps_{}.nc'."""
+    return pattern.replace("{}", "*")
 
 
 def parse_data_path(raw: str) -> DataPath:

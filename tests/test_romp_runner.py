@@ -8,6 +8,7 @@ import pytest
 
 from ai_almanac.server.services import job_workload
 from ai_almanac.server.services.romp import (
+    model_file_names,
     model_file_pattern,
     render_romp_config,
     romp_safe_model_name,
@@ -266,3 +267,24 @@ def test_model_files_are_opened_by_the_runs_pattern_then_the_registered_one(
     config: dict, pattern: str
 ) -> None:
     assert model_file_pattern(config) == pattern
+
+
+@pytest.mark.parametrize(
+    ("config", "names"),
+    [
+        (
+            {"romp_params": {"start_date": "2005-05-01", "end_date": "2006-07-31"}},
+            {"2005.nc", "2006.nc"},
+        ),
+        (
+            {"model_config": {"start_date": "2005-05-01", "end_date": "2005-07-31"}},
+            {"2005.nc"},
+        ),
+        ({}, None),
+    ],
+    ids=["run-dates", "registered-dates", "no-dates"],
+)
+def test_a_run_scores_one_model_file_per_year_of_its_dates(
+    config: dict, names: set[str] | None
+) -> None:
+    assert model_file_names(config) == names

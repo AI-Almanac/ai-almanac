@@ -7,6 +7,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from ai_almanac.server.services.data_paths import CloudPath
+
 
 @pytest.mark.asyncio
 async def test_source_validation_does_not_persist_and_returns_inferred_metadata(
@@ -697,37 +699,21 @@ def test_cloud_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> 
 
 
 @pytest.mark.asyncio
-async def test_gs_path_survives_registration_unmangled(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("path", "store"),
+    [("gs://bucket/ethiopia/obs", "gcs"), ("s3://open-data/ethiopia/obs", "s3")],
+)
+async def test_a_cloud_path_registers_unmangled_and_reports_its_store(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, path: str, store: str
 ) -> None:
     from tests.range_read_fs import serve_cloud_objects
 
-    gs_path = "gs://bucket/ethiopia/obs"
-    serve_cloud_objects(monkeypatch, _OBS_ROOT, gs_path)
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, path)
 
-    created = await client.post("/data-sources", json=_obs_body("GCS obs", path=gs_path))
+    created = await client.post("/data-sources", json=_obs_body("Cloud obs", path=path))
     assert created.status_code == 201
     row = created.json()
-    assert row["path"] == gs_path
-    assert row["location_type"] == "gcs"
-    assert row["status"] == "ready"
-
-    await client.delete(f"/data-sources/{row['id']}")
-
-
-@pytest.mark.asyncio
-async def test_s3_path_registers_and_reports_its_store(
-    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.range_read_fs import serve_cloud_objects
-
-    s3_path = "s3://open-data/ethiopia/obs"
-    serve_cloud_objects(monkeypatch, _OBS_ROOT, s3_path)
-
-    created = await client.post("/data-sources", json=_obs_body("S3 obs", path=s3_path))
-    assert created.status_code == 201
-    row = created.json()
-    assert (row["path"], row["location_type"], row["status"]) == (s3_path, "s3", "ready")
+    assert (row["path"], row["location_type"], row["status"]) == (path, store, "ready")
 
     await client.delete(f"/data-sources/{row['id']}")
 
@@ -960,9 +946,9 @@ async def test_revalidating_a_users_saved_source_in_a_platform_bucket_marks_it_i
     _platform_buckets(monkeypatch)
     listed: list[str] = []
 
-    def listing(path, glob: str) -> list[str]:
+    def listing(path, glob: str) -> list[CloudPath]:
         listed.append(path.uri)
-        return [f"{path.uri}/2020.nc"]
+        return [CloudPath.parse(f"{path.uri}/2020.nc")]
 
     monkeypatch.setattr(object_store, "list_files", listing)
     async with get_db() as conn:
@@ -991,7 +977,9 @@ async def test_a_listing_with_files_from_another_bucket_is_refused(
     from ai_almanac.server.services import object_store
 
     monkeypatch.setattr(
-        object_store, "list_files", lambda path, glob: ["gs://other-bucket/obs/2020.nc"]
+        object_store,
+        "list_files",
+        lambda path, glob: [CloudPath.parse("gs://other-bucket/obs/2020.nc")],
     )
 
     status, error, _ = await svc.validate_source(
@@ -1052,7 +1040,9 @@ async def test_a_users_listing_that_reaches_the_run_cache_is_refused(
     monkeypatch.setattr(
         object_store,
         "list_files",
-        lambda path, glob: ["gs://almanac-data-test/blend-intermediates/run-1/2020.nc"],
+        lambda path, glob: [
+            CloudPath.parse("gs://almanac-data-test/blend-intermediates/run-1/2020.nc")
+        ],
     )
 
     status, error, _ = await svc.validate_source(

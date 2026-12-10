@@ -135,7 +135,7 @@ def test_a_model_year_that_fails_to_download_stops_the_run_before_romp(
     client = _FakeGcsClient(["2005.nc", "2006.nc", "2007.nc"])
 
     with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2006\.nc: Broken pipe"):
-        module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
+        module._stage_gcs_prefix(client, "gs://bucket/models/", tmp_path, "model")
 
 
 @pytest.fixture
@@ -153,13 +153,14 @@ def requested_downloads(monkeypatch) -> list[str]:
     return requested
 
 
-def test_model_years_outside_the_benchmark_range_are_not_staged(
+def test_only_the_files_a_run_keeps_are_staged(
     tmp_path: Path, requested_downloads: list[str]
 ) -> None:
     module = _load_modal_app()
     client = _FakeGcsClient(["1999.nc", "2005.nc", "2006.nc", "notes.txt"])
+    keep = {"2005.nc", "2006.nc", "2007.nc"}.__contains__
 
-    staged = module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
+    staged = module._stage_gcs_prefix(client, "gs://bucket/models/", tmp_path, "model", keep)
 
     assert (staged, requested_downloads) == (2, ["2005.nc", "2006.nc"])
 

@@ -277,47 +277,26 @@ def _download_blobs(bucket, prefix: str, names: list[str], local_dir: Path, labe
         raise RuntimeError(_staging_failure_message(label, failures))
 
 
-def _stage_gcs_prefix(client, uri: str, local_dir: Path) -> int:
-    """Download all direct children of a GCS prefix into local_dir."""
-    bucket_name, prefix = _split_gcs_uri(uri, "obs_dir")
+def _keep_all(_name: str) -> bool:
+    return True
+
+
+def _stage_gcs_prefix(client, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
+    """Download the direct children of a GCS prefix that `keep` accepts into local_dir.
+
+    Only names the prefix actually lists are fetched, so a file pattern never reaches
+    outside the source's own folder.
+    """
+    bucket_name, prefix = _split_gcs_uri(uri, f"{label}_dir")
     prefix = prefix.rstrip("/") + "/"
     names = [
         blob.name[len(prefix) :]
         for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
         if blob.name[len(prefix) :] and not blob.name[len(prefix) :].endswith("/")
     ]
+    names = [name for name in names if keep(name)]
     if names:
-        _download_blobs(client.bucket(bucket_name), prefix, names, local_dir, "obs")
-    return len(names)
-
-
-def _model_year_names(file_pattern: str, start_year: int, end_year: int) -> set[str]:
-    return {file_pattern.replace("{}", str(y)) for y in range(start_year, end_year + 1)}
-
-
-def _stage_gcs_years(
-    client,
-    uri: str,
-    local_dir: Path,
-    start_year: int,
-    end_year: int,
-    file_pattern: str,
-) -> int:
-    """Download the model files a GCS prefix holds for the given years, named by `file_pattern`.
-
-    Only names the prefix actually lists are fetched, so the pattern never reaches
-    outside the source's own folder.
-    """
-    bucket_name, prefix = _split_gcs_uri(uri, "model_dir")
-    prefix = prefix.rstrip("/") + "/"
-    year_names = _model_year_names(file_pattern, start_year, end_year)
-    names = [
-        blob.name[len(prefix) :]
-        for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
-        if blob.name[len(prefix) :] in year_names
-    ]
-    if names:
-        _download_blobs(client.bucket(bucket_name), prefix, names, local_dir, "model")
+        _download_blobs(client.bucket(bucket_name), prefix, names, local_dir, label)
     return len(names)
 
 
@@ -328,20 +307,37 @@ def _s3_filesystem():
     return s3fs.S3FileSystem(anon=True)
 
 
-def _stage_s3_prefix(fs, uri: str, local_dir: Path, label: str, keep=lambda _: True) -> int:
+def _download_or_error(fs, remote: str, local: Path) -> Exception | None:
+    try:
+        fs.get_file(remote, str(local))
+    except Exception as exc:
+        return exc
+    return None
+
+
+def _stage_s3_prefix(fs, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
     """Download the direct children of an s3:// prefix that `keep` accepts into local_dir."""
+    from concurrent.futures import ThreadPoolExecutor
+
     prefix = uri.removeprefix("s3://").rstrip("/")
     names = [key[len(prefix) + 1 :] for key in fs.find(prefix, maxdepth=1)]
     names = [name for name in names if name and keep(name)]
-    failures = {}
-    for name in names:
-        try:
-            fs.get_file(f"{prefix}/{name}", str(local_dir / name))
-        except Exception as exc:
-            failures[name] = exc
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda name: _download_or_error(fs, f"{prefix}/{name}", local_dir / name), names
+            )
+        )
+    failures = _failed_downloads(names, results)
     if failures:
         raise RuntimeError(_staging_failure_message(label, failures))
     return len(names)
+
+
+def _stage_prefix(client, uri: str, local_dir: Path, label: str, keep=_keep_all) -> int:
+    if uri.startswith("s3://"):
+        return _stage_s3_prefix(_s3_filesystem(), uri, local_dir, label, keep)
+    return _stage_gcs_prefix(client, uri, local_dir, label, keep)
 
 
 def _extract_local_bundle(bundle: bytes, stage_root: Path) -> tuple[Path, Path]:
@@ -759,30 +755,26 @@ def _stage_benchmark_inputs(
 ) -> None:
     romp_params = config.get("romp_params", {})
     dataset_config = config.get("dataset_config", {})
-    start_year = int((romp_params.get("start_date") or "1990-01-01")[:4])
-    end_year = int((romp_params.get("end_date") or "2024-01-01")[:4])
-    file_pattern = _almanac_module("almanac_romp").model_file_pattern(config)
 
     if _uses_remote_obs(dataset_config):
         _fetch_remote_obs(dataset_config, romp_params, local_obs)
     else:
         obs_uri = config["obs_dir"]
         print(f"==> Staging obs from {obs_uri}")
-        if obs_uri.startswith("s3://"):
-            count = _stage_s3_prefix(_s3_filesystem(), obs_uri, local_obs, "obs")
-        else:
-            count = _stage_gcs_prefix(client, obs_uri, local_obs)
+        count = _stage_prefix(client, obs_uri, local_obs, "obs")
         print(f"    obs staged: {count} files")
 
     model_uri = config["model_dir"]
-    print(f"==> Staging model ({start_year}-{end_year}) from {model_uri}")
-    if model_uri.startswith("s3://"):
-        year_names = _model_year_names(file_pattern, start_year, end_year)
-        count = _stage_s3_prefix(
-            _s3_filesystem(), model_uri, local_model, "model", year_names.__contains__
-        )
-    else:
-        count = _stage_gcs_years(client, model_uri, local_model, start_year, end_year, file_pattern)
+    # The files the run scores, by the same rule the scoring settings use.
+    scored = _almanac_module("almanac_romp").model_file_names(config)
+    print(f"==> Staging model from {model_uri}")
+    count = _stage_prefix(
+        client,
+        model_uri,
+        local_model,
+        "model",
+        _keep_all if scored is None else scored.__contains__,
+    )
     print(f"    model staged: {count} files")
 
 

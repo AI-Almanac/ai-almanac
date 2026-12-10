@@ -43,6 +43,7 @@ from ai_almanac.server.services import (
 )
 from ai_almanac.server.services import coverage as data_coverage
 from ai_almanac.server.services import data_sources as data_source_service
+from ai_almanac.server.services.data_paths import is_cloud_uri
 from ai_almanac.server.services.events import audit, usage
 from ai_almanac.server.services.execution import (
     ExecutionRequest,
@@ -79,6 +80,7 @@ from ai_almanac.server.services.forecast_pipeline import (
     refuse_unsupported_init_source,
 )
 from ai_almanac.server.services.job_manager import ACTIVE_STATUSES
+from ai_almanac.server.services.modal_runner import BLEND_INPUT_PREFIXES
 from ai_almanac.server.services.onset_rules import (
     DEFAULT_ONSET_RULE,
     onset_fit_errors,
@@ -1035,11 +1037,12 @@ async def _record_submission(job_id: str, handle: RunnerHandle) -> None:
 def blend_input_error(source: Mapping, *, on_modal: bool) -> str | None:
     """Why a blend can't read `source` where it runs; None when it can.
 
-    Blends stage gs:// inputs on Modal and read folders on this computer locally;
-    only benchmarks copy s3:// and other cloud sources before running.
+    Blends stage some cloud stores on Modal and read only folders on this computer
+    locally; benchmarks copy any cloud source before running.
     """
-    store = data_source_service.location_type(str(source.get("path") or ""))
-    if store == "local_directory" or (store == "gcs" and on_modal):
+    path = str(source.get("path") or "")
+    readable_stores = BLEND_INPUT_PREFIXES if on_modal else ()
+    if not is_cloud_uri(path) or path.startswith(readable_stores):
         return None
     if on_modal:
         return (
