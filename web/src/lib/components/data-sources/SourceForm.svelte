@@ -28,21 +28,11 @@
 		forecastModels: ForecastModel[];
 		onSaved: (source: DataSource) => void;
 		onCancel?: () => void;
-		/** Shown above the form; leave out where the surrounding page already names it. */
-		heading?: string;
 	}
 
-	let {
-		editing = null,
-		kind,
-		regions,
-		forecastModels,
-		onSaved,
-		onCancel,
-		heading
-	}: Props = $props();
+	let { editing = null, kind, regions, forecastModels, onSaved, onCancel }: Props = $props();
 
-	// The page remounts the form for each source it edits, so the props are read once.
+	// Callers remount the form for each source it edits or adds, so the props are read once.
 	const start = untrack(() => ({ editing, kind }));
 	const editingId = start.editing?.id ?? null;
 	const initialKind: Kind = start.editing?.kind ?? start.kind ?? 'obs';
@@ -64,7 +54,7 @@
 	let formInitDaysSource = $state(String(start.editing?.metadata.init_days_source ?? ''));
 	let formForecastModelId = $state(String(start.editing?.metadata.forecast_model_id ?? ''));
 	let submitting = $state(false);
-	let pickerOpen = $state(false);
+	let picking = $state(false);
 	let validationDraft = $state<DataSourceValidation | null>(null);
 	let validatedSignature = $state('');
 
@@ -154,7 +144,6 @@
 				else delete metadata.forecast_model_id;
 			}
 			const created = await createDataSource({ ...formBody(), metadata });
-			resetForm();
 			onSaved(created);
 		} catch (e) {
 			error = failureMessage(e);
@@ -175,21 +164,6 @@
 		} finally {
 			submitting = false;
 		}
-	}
-
-	function resetForm() {
-		formKind = kind ?? 'obs';
-		formName = '';
-		formPath = '';
-		formRegion = '';
-		formFilePattern = '{}.nc';
-		formVar = defaultVariable(formKind);
-		formModelType = 'AIWP';
-		formInitDays = '';
-		formInitDaysSource = '';
-		formForecastModelId = '';
-		validationDraft = null;
-		validatedSignature = '';
 	}
 
 	function onKindChange() {
@@ -220,8 +194,8 @@
 	// The archive's grid, once known, narrows the choices to models that run on
 	// it; the server rejects any other link. A saved link always stays listed.
 	const archiveGridStep = $derived(
-		(editing
-			? editing.metadata.grid_step_deg
+		(start.editing
+			? start.editing.metadata.grid_step_deg
 			: validationIsCurrent
 				? validationDraft?.metadata.grid_step_deg
 				: undefined) as number | undefined
@@ -234,8 +208,6 @@
 				Math.abs(model.resolution_deg - archiveGridStep) < 1e-6
 		)
 	);
-	const weekdayNames = WEEKDAY_OPTIONS.map((option) => option.label);
-	const dataExtent = describeDataExtent;
 </script>
 
 {#if error}
@@ -243,9 +215,6 @@
 {/if}
 
 <section class="add">
-	{#if heading}
-		<h2>{heading}</h2>
-	{/if}
 	<form onsubmit={onSubmit}>
 		<div class="row">
 			{#if !kind}
@@ -278,7 +247,7 @@
 				/>
 			</label>
 			{#if account.canBrowseFs}
-				<button type="button" class="browse" onclick={() => (pickerOpen = true)}>Browse</button>
+				<button type="button" class="browse" onclick={() => (picking = true)}>Browse</button>
 			{/if}
 		</div>
 		<div class="row">
@@ -391,10 +360,10 @@
 								</strong>
 							</div>
 						{/if}
-						{#if dataExtent(validationDraft.metadata)}
+						{#if describeDataExtent(validationDraft.metadata)}
 							<div class="wide">
 								<span>Detected coverage</span>
-								<strong>{dataExtent(validationDraft.metadata)}</strong>
+								<strong>{describeDataExtent(validationDraft.metadata)}</strong>
 							</div>
 						{/if}
 					</div>
@@ -407,15 +376,18 @@
 								default.
 							</p>
 							<div class="weekday-options">
-								{#each weekdayNames as weekday, day}
+								{#each WEEKDAY_OPTIONS as weekday (weekday.value)}
 									<label class="weekday-option">
 										<input
 											type="checkbox"
-											checked={initializationDaySelected(day)}
+											checked={initializationDaySelected(weekday.value)}
 											onchange={(event) =>
-												toggleInitializationDay(day, (event.target as HTMLInputElement).checked)}
+												toggleInitializationDay(
+													weekday.value,
+													(event.target as HTMLInputElement).checked
+												)}
 										/>
-										<span>{weekday.slice(0, 3)}</span>
+										<span>{weekday.short}</span>
 									</label>
 								{/each}
 							</div>
@@ -465,11 +437,11 @@
 </section>
 
 <FilePicker
-	bind:open={pickerOpen}
+	bind:open={picking}
 	mode="directory"
 	initialPath={formPath}
 	title="Choose data source directory"
-	onclose={() => (pickerOpen = false)}
+	onclose={() => (picking = false)}
 	onselect={(p) => (formPath = p)}
 />
 
@@ -485,10 +457,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-	}
-	section h2 {
-		margin: 0;
-		font-size: 1.15rem;
 	}
 	.add form {
 		display: flex;

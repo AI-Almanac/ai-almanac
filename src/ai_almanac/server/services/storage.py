@@ -322,9 +322,9 @@ class GCSStorage:
 
     @staticmethod
     def _fs():
-        import gcsfs
+        from ai_almanac.server.services import object_store
 
-        return gcsfs.GCSFileSystem()
+        return object_store.filesystem("gs")
 
     def job_dir(self, job_id: str) -> Path:
         raise NotImplementedError(

@@ -1,114 +1,103 @@
 <script lang="ts">
-	import {
-		getForecastModels,
-		getRegions,
-		type DataSource,
-		type ForecastModel,
-		type Region
-	} from '$lib/api';
+	import { getForecastModels, type DataSource, type ForecastModel, type Region } from '$lib/api';
 	import { account } from '$lib/account.svelte';
 	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
 	import SourceForm from '$lib/components/data-sources/SourceForm.svelte';
+	import { installCommands } from '$lib/guide/install-commands';
+	import { overlay } from '$lib/workspace/overlay';
 
 	type Step = 'choose' | 'register' | 'run-locally';
 
 	interface Props {
-		open: boolean;
+		regions: Region[];
 		onClose: () => void;
 		onAdded: (source: DataSource) => void;
 	}
 
-	let { open, onClose, onAdded }: Props = $props();
-
-	const installCommands = `uv tool install ai-almanac   # or: pipx install ai-almanac
-ai-almanac init
-ai-almanac serve`;
+	let { regions, onClose, onAdded }: Props = $props();
 
 	// An install that can browse its own disk reads any folder, so there is nothing to choose.
-	const firstStep = (): Step => (account.canBrowseFs ? 'register' : 'choose');
-
-	let step = $state<Step>(firstStep());
-	let regions = $state<Region[]>([]);
+	let step = $state<Step>(account.canBrowseFs ? 'register' : 'choose');
 	let forecastModels = $state<ForecastModel[]>([]);
+	let dialog = $state<HTMLElement | null>(null);
 
+	getForecastModels()
+		.then((list) => (forecastModels = list))
+		.catch(() => {});
+
+	// The button that changed the step is gone, so focus stays in the dialog and Escape still reaches it.
 	$effect(() => {
-		if (!open) return;
-		step = firstStep();
-		getRegions()
-			.then((list) => (regions = list))
-			.catch(() => {});
-		getForecastModels()
-			.then((list) => (forecastModels = list))
-			.catch(() => {});
+		void step;
+		dialog?.focus();
 	});
 
 	function added(source: DataSource) {
 		onAdded(source);
 		onClose();
 	}
-
-	function closeOnEscape(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') onClose();
-	}
 </script>
 
-<svelte:window onkeydown={closeOnEscape} />
+<button class="backdrop" type="button" onclick={onClose} aria-label="Close"></button>
+<div
+	class="dialog"
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="add-model-title"
+	tabindex="-1"
+	bind:this={dialog}
+	use:overlay={{ onClose }}
+>
+	<header>
+		<h2 id="add-model-title">Add your model</h2>
+		<button class="close" type="button" onclick={onClose} aria-label="Close">×</button>
+	</header>
 
-{#if open}
-	<button class="backdrop" type="button" onclick={onClose} aria-label="Close"></button>
-	<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="add-model-title">
-		<header>
-			<h2 id="add-model-title">Add your model</h2>
-			<button class="close" type="button" onclick={onClose} aria-label="Close">×</button>
-		</header>
-
-		{#if step === 'choose'}
-			<p class="lede">Where are your forecasts?</p>
-			<div class="choices">
-				<button type="button" class="choice" onclick={() => (step = 'register')}>
-					<strong>In cloud storage the Almanac can read</strong>
-					<span
-						>A public gs:// or s3:// folder, or a gs:// folder shared with the Almanac. It reads
-						your files where they are.</span
-					>
-				</button>
-				<button type="button" class="choice" onclick={() => (step = 'run-locally')}>
-					<strong>Somewhere else, or private</strong>
-					<span>In a private bucket, on a university cluster, or on your own computer.</span>
-				</button>
-			</div>
-		{:else if step === 'register'}
-			<p class="lede">
-				Files need to follow the
-				<a href="/guide/forecast-files" target="_blank" rel="noopener noreferrer"
-					>forecast file layout</a
-				>. The Almanac checks them before adding the model.
-			</p>
-			<SourceForm
-				kind="model"
-				{regions}
-				{forecastModels}
-				onSaved={added}
-				onCancel={account.canBrowseFs ? onClose : () => (step = 'choose')}
-			/>
-		{:else}
-			<p class="lede">
-				Run the Almanac on your own computer. Your forecasts never leave it, and it reads them from
-				any folder it can reach, including cluster and network drives and cloud buckets your own
-				login can read.
-			</p>
-			<CodeBlock code={installCommands} />
-			<p>
-				Then add your model from the Data page there. The
-				<a href="/guide/add-data" target="_blank" rel="noopener noreferrer">user guide</a> walks through
-				it.
-			</p>
-			<div class="actions">
-				<button type="button" class="secondary" onclick={() => (step = 'choose')}>Back</button>
-			</div>
-		{/if}
-	</div>
-{/if}
+	{#if step === 'choose'}
+		<p class="lede">Where are your forecasts?</p>
+		<div class="choices">
+			<button type="button" class="choice" onclick={() => (step = 'register')}>
+				<strong>In cloud storage the Almanac can read</strong>
+				<span
+					>A public gs:// or s3:// folder, or a gs:// folder shared with the Almanac. It reads your
+					files where they are.</span
+				>
+			</button>
+			<button type="button" class="choice" onclick={() => (step = 'run-locally')}>
+				<strong>Somewhere else, or private</strong>
+				<span>In a private bucket, on a university cluster, or on your own computer.</span>
+			</button>
+		</div>
+	{:else if step === 'register'}
+		<p class="lede">
+			Files need to follow the
+			<a href="/guide/forecast-files" target="_blank" rel="noopener noreferrer"
+				>forecast file layout</a
+			>. The Almanac checks them before adding the model.
+		</p>
+		<SourceForm
+			kind="model"
+			{regions}
+			{forecastModels}
+			onSaved={added}
+			onCancel={account.canBrowseFs ? onClose : () => (step = 'choose')}
+		/>
+	{:else}
+		<p class="lede">
+			Run the Almanac on your own computer. Your forecasts never leave it, and it reads them from
+			any folder it can reach, including cluster and network drives and cloud buckets your own login
+			can read.
+		</p>
+		<CodeBlock code={installCommands} />
+		<p>
+			Then add your model from the Data page there. The
+			<a href="/guide/add-data" target="_blank" rel="noopener noreferrer">user guide</a> walks through
+			it.
+		</p>
+		<div class="actions">
+			<button type="button" class="secondary" onclick={() => (step = 'choose')}>Back</button>
+		</div>
+	{/if}
+</div>
 
 <style>
 	.backdrop {

@@ -19,6 +19,7 @@ import json
 import sqlalchemy as sa
 
 from ai_almanac.server.db import get_db
+from ai_almanac.server.services.data_paths import CLOUD_PREFIXES
 from ai_almanac.server.services.execution import (
     ExecutionRequest,
     ExecutionSnapshot,
@@ -37,17 +38,13 @@ class ModalPreflightError(Exception):
     """The job config cannot run on Modal (e.g. local input paths)."""
 
 
-_CLOUD_SCHEMES = ("gs://", "s3://")
-
-
 def _is_stageable(uri: object) -> bool:
-    """Whether a Modal run can fetch this input URI.
+    """Whether a Modal blend can fetch this input URI.
 
     gs:// and s3:// are cloud storage; an absolute path covers a mounted Modal
     volume (the local-mode backend). A relative or empty ref is unstageable.
     """
-    text = str(uri)
-    return text.startswith(_CLOUD_SCHEMES) or text.startswith("/")
+    return str(uri).startswith((*CLOUD_PREFIXES, "/"))
 
 
 def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
@@ -74,7 +71,7 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
     dataset_config = staging_config.get("dataset_config") or {}
     if dataset_config.get("provider") not in _REMOTE_OBS_PROVIDERS:
         obs_dir = staging_config.get("obs_dir", "")
-        if not str(obs_dir).startswith(_CLOUD_SCHEMES):
+        if not str(obs_dir).startswith(CLOUD_PREFIXES):
             return f"job_runner=modal requires obs_dir to be a gs:// or s3:// URI; got {obs_dir!r}."
 
     # Blend jobs (and forecast jobs' blend snapshot) carry per-model yearly
@@ -96,7 +93,7 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
         return None
 
     model_dir = staging_config.get("model_dir", "")
-    if not str(model_dir).startswith(_CLOUD_SCHEMES):
+    if not str(model_dir).startswith(CLOUD_PREFIXES):
         return f"job_runner=modal requires model_dir to be a gs:// or s3:// URI; got {model_dir!r}."
 
     return None

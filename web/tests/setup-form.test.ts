@@ -242,6 +242,20 @@ describe('adding a model from benchmark setup', () => {
 		expect(form.selectedModelIds).toEqual(['fuxi']);
 	});
 
+	it('says so when the model list cannot be refreshed after adding', async () => {
+		api.getModelsScoredWith
+			.mockResolvedValueOnce([])
+			.mockRejectedValueOnce(new Error('Service unavailable'));
+		const form = setupForm();
+		form.setDatasetId('obs-india');
+		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+
+		await form.modelAdded('fuxi');
+
+		expect(form.error).toContain('Your model was added');
+		expect(form.selectedModelIds).toEqual([]);
+	});
+
 	it('leaves a new model on another grid unselected, and names it', async () => {
 		api.getModelsScoredWith
 			.mockResolvedValueOnce([])

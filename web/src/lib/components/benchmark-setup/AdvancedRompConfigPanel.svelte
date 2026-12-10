@@ -519,11 +519,13 @@
 	</div>
 {/if}
 
-<AddModelDialog
-	open={addingModel}
-	onClose={() => (addingModel = false)}
-	onAdded={(source) => void form.modelAdded(source.id)}
-/>
+{#if addingModel}
+	<AddModelDialog
+		regions={form.regions}
+		onClose={() => (addingModel = false)}
+		onAdded={(source) => void form.modelAdded(source.id)}
+	/>
+{/if}
 
 <style>
 	.panel-layer {
