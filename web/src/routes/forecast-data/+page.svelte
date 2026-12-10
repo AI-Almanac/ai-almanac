@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import { getTrajectorySets, type TrajectorySet } from '$lib/api';
-	import { latestIssueDate, formatIssueDate } from '$lib/forecast-freshness';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import { getTrajectorySets, type TrajectorySet } from '#lib/api/index.js';
+	import { latestIssueDate, formatIssueDate } from '#lib/forecast-freshness.js';
 
 	let rows = $state<TrajectorySet[]>([]);
 	let loading = $state(true);

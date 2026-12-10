@@ -2,9 +2,9 @@
  * A run while it is under way and after it stops: what each model is doing, how long
  * it should take, and which of its jobs can still be cancelled or deleted.
  */
-import type { JobStatus, WorkspaceJob } from '$lib/api';
-import { plural } from '$lib/format/plural';
-import { modelDisplayName } from '$lib/model-names';
+import type { JobStatus, WorkspaceJob } from '#lib/api/index.js';
+import { plural } from '#lib/format/plural.js';
+import { modelDisplayName } from '#lib/model-names.js';
 import { RUN_KIND_LABEL, runKind, type Run } from './runs';
 
 export type ModelState = 'waiting' | 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled';

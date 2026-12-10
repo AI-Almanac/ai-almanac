@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import {
 		getCapabilities,
 		getJob,
@@ -11,39 +11,39 @@
 		type ChatMessage,
 		type RunOrigin,
 		type WorkspaceArtifact
-	} from '$lib/api';
-	import { account } from '$lib/account.svelte';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import AnalysisFiles from '$lib/components/workspace/AnalysisFiles.svelte';
-	import AssistantStrip from '$lib/components/workspace/AssistantStrip.svelte';
-	import NewRunMenu from '$lib/components/workspace/NewRunMenu.svelte';
-	import PaneResizer from '$lib/components/workspace/PaneResizer.svelte';
-	import ProductsList from '$lib/components/workspace/ProductsList.svelte';
-	import ProductsQuickSwitcher from '$lib/components/workspace/ProductsQuickSwitcher.svelte';
-	import ProductsStrip from '$lib/components/workspace/ProductsStrip.svelte';
-	import WorkspacePanel from '$lib/components/workspace/WorkspacePanel.svelte';
-	import WorkspaceCanvas from '$lib/components/workspace/WorkspaceCanvas.svelte';
-	import WorkspaceSetup from '$lib/components/workspace/WorkspaceSetup.svelte';
-	import WorkspaceStart from '$lib/components/workspace/WorkspaceStart.svelte';
-	import WorkspaceSwitcher from '$lib/components/workspace/WorkspaceSwitcher.svelte';
-	import WorkspaceSummaryStrip from '$lib/components/workspace/WorkspaceSummaryStrip.svelte';
-	import ZoneToggle from '$lib/components/workspace/ZoneToggle.svelte';
+	} from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import AnalysisFiles from '#lib/components/workspace/AnalysisFiles.svelte';
+	import AssistantStrip from '#lib/components/workspace/AssistantStrip.svelte';
+	import NewRunMenu from '#lib/components/workspace/NewRunMenu.svelte';
+	import PaneResizer from '#lib/components/workspace/PaneResizer.svelte';
+	import ProductsList from '#lib/components/workspace/ProductsList.svelte';
+	import ProductsQuickSwitcher from '#lib/components/workspace/ProductsQuickSwitcher.svelte';
+	import ProductsStrip from '#lib/components/workspace/ProductsStrip.svelte';
+	import WorkspacePanel from '#lib/components/workspace/WorkspacePanel.svelte';
+	import WorkspaceCanvas from '#lib/components/workspace/WorkspaceCanvas.svelte';
+	import WorkspaceSetup from '#lib/components/workspace/WorkspaceSetup.svelte';
+	import WorkspaceStart from '#lib/components/workspace/WorkspaceStart.svelte';
+	import WorkspaceSwitcher from '#lib/components/workspace/WorkspaceSwitcher.svelte';
+	import WorkspaceSummaryStrip from '#lib/components/workspace/WorkspaceSummaryStrip.svelte';
+	import ZoneToggle from '#lib/components/workspace/ZoneToggle.svelte';
 	import {
 		dispatchAction,
 		type ActionHandlers,
 		type ActionSource,
 		type InterfaceAction,
 		type WorkspaceTarget
-	} from '$lib/interface-actions/actions';
-	import { analysisHeading, type Analysis } from '$lib/workspace/analyses';
+	} from '#lib/interface-actions/actions.js';
+	import { analysisHeading, type Analysis } from '#lib/workspace/analyses.js';
 	import {
 		canvasQuery,
 		OVERVIEW,
 		parseCanvasView,
 		type CanvasView
-	} from '$lib/workspace/canvas-view';
-	import { newRunEntries } from '$lib/workspace/new-run-menu';
-	import { opened, type OpenPanel, type PanelRequest } from '$lib/workspace/panels';
+	} from '#lib/workspace/canvas-view.js';
+	import { newRunEntries } from '#lib/workspace/new-run-menu.js';
+	import { opened, type OpenPanel, type PanelRequest } from '#lib/workspace/panels.js';
 	import {
 		allProducts,
 		analysisOnStage,
@@ -54,20 +54,20 @@
 		stageView,
 		type Product,
 		type ProductKind
-	} from '$lib/workspace/products';
-	import { rememberOpenedWorkspace } from '$lib/workspace/last-opened';
-	import { jobStatusMap, type Run } from '$lib/workspace/runs';
-	import { seasonLabel } from '$lib/workspace/season-form';
-	import { retryPanelForJobs } from '$lib/workspace/setup-start';
-	import { checkArrivals, fileView, jobsView, targetView } from '$lib/workspace/stage-follow';
-	import { starterQuestions } from '$lib/workspace/starter-prompts';
-	import { canUpdateForecast, updateForecastPrompt } from '$lib/workspace/summary';
-	import { WorkspaceLayout } from '$lib/workspace/workspace-layout.svelte';
-	import { WorkspaceSession } from '$lib/workspace/workspace-session.svelte';
-	import { provideScheduling } from '$lib/components/forecast-setup/scheduling-context';
-	import { assistantLimits, PRODUCTS_LIMITS } from '$lib/workspace/zones';
+	} from '#lib/workspace/products.js';
+	import { rememberOpenedWorkspace } from '#lib/workspace/last-opened.js';
+	import { jobStatusMap, type Run } from '#lib/workspace/runs.js';
+	import { seasonLabel } from '#lib/workspace/season-form.js';
+	import { retryPanelForJobs } from '#lib/workspace/setup-start.js';
+	import { checkArrivals, fileView, jobsView, targetView } from '#lib/workspace/stage-follow.js';
+	import { starterQuestions } from '#lib/workspace/starter-prompts.js';
+	import { canUpdateForecast, updateForecastPrompt } from '#lib/workspace/summary.js';
+	import { WorkspaceLayout } from '#lib/workspace/workspace-layout.svelte.js';
+	import { WorkspaceSession } from '#lib/workspace/workspace-session.svelte.js';
+	import { provideScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
+	import { assistantLimits, PRODUCTS_LIMITS } from '#lib/workspace/zones.js';
 
-	const id = $derived($page.params.id ?? '');
+	const id = $derived(page.params.id ?? '');
 	const session = $derived(new WorkspaceSession(id));
 	const workspace = $derived(session.workspace);
 	const summary = $derived(session.summary);
@@ -82,7 +82,7 @@
 	let shellEl = $state<HTMLElement | null>(null);
 	let pageEl = $state<HTMLElement | null>(null);
 	// What was opened by hand, mirrored in the URL; the overview means nothing was.
-	let view = $state<CanvasView>(untrack(() => parseCanvasView($page.url.searchParams)));
+	let view = $state<CanvasView>(untrack(() => parseCanvasView(page.url.searchParams)));
 	// The newest product to arrive while nothing was opened by hand.
 	let followed = $state<CanvasView | null>(null);
 	let focusTurnId = $state<string | null>(null);
@@ -153,7 +153,7 @@
 	}
 
 	function forgetLastWorkspace() {
-		view = parseCanvasView($page.url.searchParams);
+		view = parseCanvasView(page.url.searchParams);
 		followed = null;
 		transcript = [];
 		stagePanel = null;
@@ -249,10 +249,9 @@
 		view = next;
 		followed = null;
 		// With the path: an empty query on its own would leave the URL as it was.
-		goto(`${$page.url.pathname}${canvasQuery(next, $page.url.searchParams)}`, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+		goto(`${page.url.pathname}${canvasQuery(next, page.url.searchParams)}`, {
+			replace: true,
+			reset: false
 		});
 	}
 
@@ -299,7 +298,7 @@
 	/** Deletes this workspace container and returns to the Workspaces switcher route. */
 	async function deleteCurrentWorkspace() {
 		await session.remove();
-		await goto('/workspaces', { replaceState: true });
+		await goto('/workspaces', { replace: true });
 	}
 
 	function showJob(jobId: string) {

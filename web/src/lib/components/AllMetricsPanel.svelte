@@ -13,24 +13,24 @@
 	 * drive the map directly and this tab split can go away.
 	 */
 	import { untrack } from 'svelte';
-	import type { Job, JobMetrics, JobSkillScores, MetricDefinition } from '$lib/api';
-	import { getCachedJobMetrics, getCachedJobSkillScores } from '$lib/benchmarks.svelte';
+	import type { Job, JobMetrics, JobSkillScores, MetricDefinition } from '#lib/api/index.js';
+	import { getCachedJobMetrics, getCachedJobSkillScores } from '#lib/benchmarks.svelte.js';
 	import {
 		loadMetricDefinitions,
 		METRIC_DOMAIN_LABEL,
 		metricDomain,
 		metricMap
-	} from '$lib/metric-metadata';
-	import { modelColor } from '$lib/chart-colors';
-	import { modelDisplayName } from '$lib/model-names';
-	import { buildPortrait, portraitWindows } from '$lib/metric-portrait';
+	} from '#lib/metric-metadata.js';
+	import { modelColor } from '#lib/chart-colors.js';
+	import { modelDisplayName } from '#lib/model-names.js';
+	import { buildPortrait, portraitWindows } from '#lib/metric-portrait.js';
 	import {
 		collectLeadBins,
 		hasMetric,
 		seriesValues,
 		type SkillCurveSeries,
 		type SkillMetricKey
-	} from '$lib/skill-series';
+	} from '#lib/skill-series.js';
 	import MetricPortrait from './MetricPortrait.svelte';
 	import SkillCurveChart from './SkillCurveChart.svelte';
 

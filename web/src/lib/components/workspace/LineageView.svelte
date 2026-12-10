@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ArtifactProvenance } from '$lib/api';
-	import { lineageRows } from '$lib/workspace/lineage';
+	import type { ArtifactProvenance } from '#lib/api/index.js';
+	import { lineageRows } from '#lib/workspace/lineage.js';
 	import LineageStep from './LineageStep.svelte';
 	import ProducerList from './ProducerList.svelte';
 

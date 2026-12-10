@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
-	import { getSkillByArea, type AreaLevel, type SkillByArea } from '$lib/api/skill-by-area';
-	import { windowLabel } from '$lib/metric-metadata';
+	import { failureMessage } from '#lib/api/core.js';
+	import { getSkillByArea, type AreaLevel, type SkillByArea } from '#lib/api/skill-by-area.js';
+	import { windowLabel } from '#lib/metric-metadata.js';
 	import {
 		AREA_CHOICES,
 		ZONE_MEASURES,
@@ -13,8 +13,8 @@
 		type MeasureKey,
 		type ZoneModelJob,
 		type ZoneSort
-	} from '$lib/workspace/skill-by-area';
-	import { nextSort, sortState } from '$lib/workspace/table-sort';
+	} from '#lib/workspace/skill-by-area.js';
+	import { nextSort, sortState } from '#lib/workspace/table-sort.js';
 	import SortButton from './SortButton.svelte';
 
 	interface Props {

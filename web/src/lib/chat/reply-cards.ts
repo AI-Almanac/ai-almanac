@@ -1,5 +1,5 @@
-import type { ChatArtifact, ChatSourceArtifact } from '$lib/api';
-import type { ActivityGroup } from '$lib/chat/timeline';
+import type { ChatArtifact, ChatSourceArtifact } from '#lib/api/index.js';
+import type { ActivityGroup } from '#lib/chat/timeline.js';
 
 /** A one-line stand-in for something too wide to read inside the conversation. */
 export type ReplyCard = { name: string; kind: 'Figure' | 'File' };

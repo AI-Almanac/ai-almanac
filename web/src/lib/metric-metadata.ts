@@ -1,4 +1,4 @@
-import { getMetricDefinitions, type MetricDefinition } from '$lib/api';
+import { getMetricDefinitions, type MetricDefinition } from '#lib/api/index.js';
 
 export type MetricOption = {
 	value: string;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getJobLogs } from '$lib/api';
+	import { getJobLogs } from '#lib/api/index.js';
 
 	type Props = { jobId: string };
 	let { jobId }: Props = $props();

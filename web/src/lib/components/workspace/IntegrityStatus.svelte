@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { IntegrityStatus } from '$lib/workspace/lineage';
+	import type { IntegrityStatus } from '#lib/workspace/lineage.js';
 
 	interface Props {
 		status: IntegrityStatus | null;

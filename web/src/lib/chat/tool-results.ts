@@ -1,6 +1,6 @@
-import { formatMetricValue, windowLabel } from '$lib/metric-metadata';
-import { modelDisplayName } from '$lib/model-names';
-import { modelLabel as blendMemberName } from '$lib/components/blend/blend-summary';
+import { formatMetricValue, windowLabel } from '#lib/metric-metadata.js';
+import { modelDisplayName } from '#lib/model-names.js';
+import { modelLabel as blendMemberName } from '#lib/components/blend/blend-summary.js';
 
 export type SubmittedJob = { id: string; label: string; status: string };
 

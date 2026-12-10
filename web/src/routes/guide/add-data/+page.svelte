@@ -1,7 +1,7 @@
 <script lang="ts">
-	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
-	import GuideArticle from '$lib/guide/GuideArticle.svelte';
-	import { installCommands } from '$lib/guide/install-commands';
+	import CodeBlock from '#lib/components/workspace/CodeBlock.svelte';
+	import GuideArticle from '#lib/guide/GuideArticle.svelte';
+	import { installCommands } from '#lib/guide/install-commands.js';
 
 	const validationFixes = [
 		{

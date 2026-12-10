@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { ApiError } from '$lib/api/core';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
+	import { ApiError } from '#lib/api/core.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import {
 		draftProblems,
 		hasProblems,
@@ -12,7 +12,7 @@
 		seasonYearProblem,
 		type SeasonProblems,
 		type SeasonSave
-	} from '$lib/workspace/season-form';
+	} from '#lib/workspace/season-form.js';
 	import SeasonFields from './SeasonFields.svelte';
 	import SeasonYearField from './SeasonYearField.svelte';
 

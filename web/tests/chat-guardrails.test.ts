@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, GuardrailNotice } from '$lib/api';
-import { currentGuardrails } from '$lib/chat/guardrails';
+import type { ChatMessage, GuardrailNotice } from '#lib/api/index.js';
+import { currentGuardrails } from '#lib/chat/guardrails.js';
 
 function turn(id: string, guardrails: GuardrailNotice[]): ChatMessage {
 	return { id, role: 'assistant', content: '', guardrails } as unknown as ChatMessage;

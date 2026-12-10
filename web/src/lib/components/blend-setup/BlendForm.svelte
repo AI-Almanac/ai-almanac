@@ -7,17 +7,17 @@
 		type BlendRunSpec,
 		type DataSource,
 		type Region
-	} from '$lib/api';
-	import { failureMessage } from '$lib/api/core';
-	import FocusAreaMap from '$lib/components/FocusAreaMap.svelte';
-	import InfoTip from '$lib/components/InfoTip.svelte';
-	import { regionCountry } from '$lib/places';
+	} from '#lib/api/index.js';
+	import { failureMessage } from '#lib/api/core.js';
+	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
+	import InfoTip from '#lib/components/InfoTip.svelte';
+	import { regionCountry } from '#lib/places.js';
 	import {
 		describeSourceCoverage,
 		gridStep,
 		gridsMatch,
 		scoredTogether
-	} from '$lib/source-coverage';
+	} from '#lib/source-coverage.js';
 	import {
 		blankBlendFields,
 		blendRequest,

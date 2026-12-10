@@ -122,7 +122,7 @@ export const DEFAULT_BLEND_FORECAST_VIEW: BlendForecastView = {
 };
 
 // probs[date_idx] holds one probability per onset bin: Week 1..4 + Later for the
-// weekly resolution, Day 1..28 + Later for daily (see OnsetBins in $lib/onset).
+// weekly resolution, Day 1..28 + Later for daily (see OnsetBins in #lib/onset).
 export type BlendForecastPoint = { id?: string; lat: number; lon: number; probs: number[][] };
 
 export type BlendForecastData = {

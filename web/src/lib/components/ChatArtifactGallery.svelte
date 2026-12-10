@@ -1,7 +1,7 @@
 <script lang="ts">
-	import FigureCard from '$lib/components/FigureCard.svelte';
-	import { copyCode, type GalleryFigure } from '$lib/chat/format';
-	import { toolLabel } from '$lib/chat/tools';
+	import FigureCard from '#lib/components/FigureCard.svelte';
+	import { copyCode, type GalleryFigure } from '#lib/chat/format.js';
+	import { toolLabel } from '#lib/chat/tools.js';
 
 	interface Props {
 		figures: GalleryFigure[];

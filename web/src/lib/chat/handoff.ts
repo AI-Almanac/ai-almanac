@@ -1,4 +1,4 @@
-import type { ChatMessage } from '$lib/api';
+import type { ChatMessage } from '#lib/api/index.js';
 
 export type SetupHandoff = {
 	workflow: 'benchmark' | 'blend';

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { failureMessage, listWorkspaces, type Workspace } from '$lib/api';
-	import type { WorkspaceDescription, WorkspaceListItem } from '$lib/api/workspaces';
-	import { overlay } from '$lib/workspace/overlay';
-	import { FILTER_FROM, matchingWorkspaces } from '$lib/workspace/workspace-switcher';
+	import { failureMessage, listWorkspaces, type Workspace } from '#lib/api/index.js';
+	import type { WorkspaceDescription, WorkspaceListItem } from '#lib/api/workspaces.js';
+	import { overlay } from '#lib/workspace/overlay.js';
+	import { FILTER_FROM, matchingWorkspaces } from '#lib/workspace/workspace-switcher.js';
 
 	interface Props {
 		/** The workspace open now, named on the trigger. */

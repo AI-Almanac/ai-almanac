@@ -1,5 +1,5 @@
-import type { ParsedFigure } from '$lib/result-parser';
-import type { ChatArtifact, ChatMessage, ChatSession, ChatToolCall } from '$lib/api';
+import type { ParsedFigure } from '#lib/result-parser.js';
+import type { ChatArtifact, ChatMessage, ChatSession, ChatToolCall } from '#lib/api/index.js';
 import { codeForToolCall } from './tools';
 
 export async function copyCode(code: string) {

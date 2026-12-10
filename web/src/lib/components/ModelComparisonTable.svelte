@@ -1,18 +1,18 @@
 <script lang="ts">
-	import type { JobMetrics, MetricDefinition } from '$lib/api';
+	import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
 	import {
 		compareModels,
 		comparisonWindows,
 		type ComparisonColumn,
 		type ModelNamed
-	} from '$lib/metric-comparison';
+	} from '#lib/metric-comparison.js';
 	import {
 		METRIC_DOMAIN_LABEL,
 		metricDomain,
 		metricMap,
 		windowLabel,
 		type MetricDomain
-	} from '$lib/metric-metadata';
+	} from '#lib/metric-metadata.js';
 
 	interface Props {
 		jobs: ModelNamed[];

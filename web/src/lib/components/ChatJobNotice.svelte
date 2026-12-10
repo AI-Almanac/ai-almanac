@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { ChatJobEvent } from '$lib/api';
-	import ChatNotice from '$lib/components/ChatNotice.svelte';
-	import { jobEventText, type JobFollowUp } from '$lib/chat/conversation';
+	import type { ChatJobEvent } from '#lib/api/index.js';
+	import ChatNotice from '#lib/components/ChatNotice.svelte';
+	import { jobEventText, type JobFollowUp } from '#lib/chat/conversation.js';
 
 	interface Props {
 		event: ChatJobEvent;

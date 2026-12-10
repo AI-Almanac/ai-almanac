@@ -5,18 +5,18 @@
 		getArtifactProvenance,
 		type ArtifactProvenance,
 		type WorkspaceArtifact
-	} from '$lib/api';
-	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
+	} from '#lib/api/index.js';
+	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
 	import DownloadButton from './DownloadButton.svelte';
 	import FileContents from './FileContents.svelte';
-	import { valuesAreShares } from '$lib/workspace/area-table';
+	import { valuesAreShares } from '#lib/workspace/area-table.js';
 	import IntegrityStatus from './IntegrityStatus.svelte';
 	import LineageView from './LineageView.svelte';
 	import RenamableName from './RenamableName.svelte';
-	import { integrityStatus } from '$lib/workspace/lineage';
-	import { formatBytes, formatName } from '$lib/workspace/file-preview';
-	import { parseFileSummary } from '$lib/workspace/file-summary';
-	import { griddedFile } from '$lib/workspace/gridded-file';
+	import { integrityStatus } from '#lib/workspace/lineage.js';
+	import { formatBytes, formatName } from '#lib/workspace/file-preview.js';
+	import { parseFileSummary } from '#lib/workspace/file-summary.js';
+	import { griddedFile } from '#lib/workspace/gridded-file.js';
 
 	interface Props {
 		workspaceId: string;

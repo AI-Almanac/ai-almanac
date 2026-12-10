@@ -4,9 +4,9 @@
  * the day-level blend is still training; its files and skill rows join them
  * once it finishes.
  */
-import type { Blend } from '$lib/api/blends';
-import type { JobArtifact } from '$lib/api/jobs';
-import { isActiveStatus } from '$lib/run-status';
+import type { Blend } from '#lib/api/blends.js';
+import type { JobArtifact } from '#lib/api/jobs.js';
+import { isActiveStatus } from '#lib/run-status.js';
 
 // The day-level run's own files, published next to the week-level ones.
 const DAY_LEVEL_PREFIX = 'day_level_';

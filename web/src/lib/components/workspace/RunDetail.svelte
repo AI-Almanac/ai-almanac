@@ -1,22 +1,22 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { failureMessage, getJob, type Job, type WorkspaceArtifact } from '$lib/api';
-	import AllMetricsPanel from '$lib/components/AllMetricsPanel.svelte';
-	import EnableAutoUpdates from '$lib/components/forecast-setup/EnableAutoUpdates.svelte';
-	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
-	import { scheduleForJobs } from '$lib/components/forecast-setup/schedule-helpers';
-	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
-	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
-	import BlendResults from '$lib/components/blend/BlendResults.svelte';
-	import ForecastMap from '$lib/components/ForecastMap.svelte';
-	import SegmentedTabs, { type SegmentedTabOption } from '$lib/components/SegmentedTabs.svelte';
+	import { failureMessage, getJob, type Job, type WorkspaceArtifact } from '#lib/api/index.js';
+	import AllMetricsPanel from '#lib/components/AllMetricsPanel.svelte';
+	import EnableAutoUpdates from '#lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import { scheduleForJobs } from '#lib/components/forecast-setup/schedule-helpers.js';
+	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
+	import ResultsViewer from '#lib/components/ResultsViewer.svelte';
+	import BlendResults from '#lib/components/blend/BlendResults.svelte';
+	import ForecastMap from '#lib/components/ForecastMap.svelte';
+	import SegmentedTabs, { type SegmentedTabOption } from '#lib/components/SegmentedTabs.svelte';
 	import {
 		areaExport,
 		BLEND_STAGE_VIEW,
 		headlineModelJobId
-	} from '$lib/components/metric-map/stage-map';
-	import { modelProgress, needsProgress, noFilesWords } from '$lib/workspace/run-lifecycle';
-	import { finishedJobs, jobKind, type Run } from '$lib/workspace/runs';
+	} from '#lib/components/metric-map/stage-map.js';
+	import { modelProgress, needsProgress, noFilesWords } from '#lib/workspace/run-lifecycle.js';
+	import { finishedJobs, jobKind, type Run } from '#lib/workspace/runs.js';
 	import FileFamilies from './FileFamilies.svelte';
 	import RunProgress from './RunProgress.svelte';
 	import SkillByArea from './SkillByArea.svelte';

@@ -3,7 +3,7 @@
  * components that show or change schedules instead of being passed down to each.
  */
 import { getContext, setContext } from 'svelte';
-import type { ForecastScheduleOut } from '$lib/api/forecast-schedules';
+import type { ForecastScheduleOut } from '#lib/api/forecast-schedules.js';
 
 export interface ForecastScheduling {
 	/** Whether the current user can create and manage schedules. */

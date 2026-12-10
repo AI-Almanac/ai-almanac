@@ -1,13 +1,17 @@
 <script lang="ts">
-	import { failureMessage, updateForecastSchedule, type ForecastScheduleOut } from '$lib/api';
-	import ScheduleCadenceFields from '$lib/components/forecast-setup/ScheduleCadenceFields.svelte';
-	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
+	import {
+		failureMessage,
+		updateForecastSchedule,
+		type ForecastScheduleOut
+	} from '#lib/api/index.js';
+	import ScheduleCadenceFields from '#lib/components/forecast-setup/ScheduleCadenceFields.svelte';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
 	import {
 		buildScheduleUpdate,
 		cadenceValid,
 		scheduleSettingsOf
-	} from '$lib/components/forecast-setup/schedule-helpers';
-	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
+	} from '#lib/components/forecast-setup/schedule-helpers.js';
+	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 
 	interface Props {
 		/** The host keys this view by schedule, so the form starts from it once and keeps edits. */

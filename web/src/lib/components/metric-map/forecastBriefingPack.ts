@@ -7,10 +7,10 @@ import type {
 	BlendForecastModel,
 	BlendForecastPoint,
 	BlendForecastResolution
-} from '$lib/api';
-import { usesNamedAreas } from '$lib/components/blend-map/adm3';
-import { buildForecastBriefingCsv } from '$lib/components/metric-map/forecastBriefingCsv';
-import { buildZip } from '$lib/export/zip';
+} from '#lib/api/index.js';
+import { usesNamedAreas } from '#lib/components/blend-map/adm3.js';
+import { buildForecastBriefingCsv } from '#lib/components/metric-map/forecastBriefingCsv.js';
+import { buildZip } from '#lib/export/zip.js';
 import {
 	argmax,
 	binDateLabel,
@@ -20,7 +20,7 @@ import {
 	onsetHasPassed,
 	windowDelta,
 	type OnsetBins
-} from '$lib/onset';
+} from '#lib/onset.js';
 
 export type BriefingPackArgs = {
 	data: BlendForecastData;

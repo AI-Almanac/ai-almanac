@@ -4,8 +4,8 @@
  * region opens flat, where its area reads largest.
  */
 import type { LngLatBoundsLike, ProjectionSpecification } from 'maplibre-gl';
-import { fieldExtent } from '$lib/map-fields/areaMask';
-import { wrapsLongitude, type RegularGrid } from '$lib/map-fields/fieldStore';
+import { fieldExtent } from '#lib/map-fields/areaMask.js';
+import { wrapsLongitude, type RegularGrid } from '#lib/map-fields/fieldStore.js';
 
 export type MapShape = 'flat' | 'globe';
 

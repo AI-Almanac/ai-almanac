@@ -2,10 +2,10 @@
  * How the skill map opens on a workspace's benchmark stage, and what an exported
  * map says about the run: decided here so the map itself stays a general viewer.
  */
-import { isFocusUnits, type Job, type JobMetrics, type WorkspaceJob } from '$lib/api';
+import { isFocusUnits, type Job, type JobMetrics, type WorkspaceJob } from '#lib/api/index.js';
 import type { AreaExportContext } from './exportTitle';
 import type { MapInitialView } from './initialView';
-import { comparisonWindows, headlineWindow } from '$lib/metric-comparison';
+import { comparisonWindows, headlineWindow } from '#lib/metric-comparison.js';
 
 /** Mean absolute error of the onset date, in days: the measure a forecaster asks for first. */
 const ONSET_ERROR_METRIC = 'mean_mae';

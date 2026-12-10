@@ -71,9 +71,7 @@ describe('the Workspaces tab', () => {
 
 		render(WorkspacesTab);
 
-		await waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/workspace/older', { replaceState: true })
-		);
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/workspace/older', { replace: true }));
 		expect(api.startBlankWorkspace).not.toHaveBeenCalled();
 	});
 
@@ -83,8 +81,6 @@ describe('the Workspaces tab', () => {
 
 		render(WorkspacesTab);
 
-		await waitFor(() =>
-			expect(goto).toHaveBeenCalledWith('/workspace/blank', { replaceState: true })
-		);
+		await waitFor(() => expect(goto).toHaveBeenCalledWith('/workspace/blank', { replace: true }));
 	});
 });

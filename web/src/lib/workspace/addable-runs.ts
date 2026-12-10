@@ -1,5 +1,5 @@
 /** Runs made elsewhere that can be added to a workspace, named as its products list would name them. */
-import type { WorkspaceJob } from '$lib/api/workspaces';
+import type { WorkspaceJob } from '#lib/api/workspaces.js';
 import { runStatusWords, utcMillis, type RunStatus } from './run-lifecycle';
 import { groupByRun, RUN_KIND_LABEL, runKind, runTitle, type Run } from './runs';
 

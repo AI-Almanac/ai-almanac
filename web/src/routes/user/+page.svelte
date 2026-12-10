@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { getManager } from '$lib/auth';
-	import { isAuthenticated } from '$lib/auth-store';
-	import { account } from '$lib/account.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
+	import { getManager } from '#lib/auth.js';
+	import { isAuthenticated } from '#lib/auth-store.js';
+	import { account } from '#lib/account.svelte.js';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
 
 	async function logout() {
 		await getManager()?.revoke();

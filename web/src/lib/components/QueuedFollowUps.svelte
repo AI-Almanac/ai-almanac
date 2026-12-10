@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { FollowUp } from '$lib/api';
+	import type { FollowUp } from '#lib/api/index.js';
 
 	interface Props {
 		followUps: FollowUp[];

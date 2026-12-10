@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { continueComparison } from '$lib/api';
-	import { renderMarkdown } from '$lib/chat/markdown';
-	import type { ComparisonState } from '$lib/chat/compare.svelte';
+	import { continueComparison } from '#lib/api/index.js';
+	import { renderMarkdown } from '#lib/chat/markdown.js';
+	import type { ComparisonState } from '#lib/chat/compare.svelte.js';
 
 	interface Props {
 		comparison: ComparisonState;

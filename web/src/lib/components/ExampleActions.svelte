@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { account } from '$lib/account.svelte';
-	import { promoteJobToExample, unshareJob } from '$lib/api';
+	import { account } from '#lib/account.svelte.js';
+	import { promoteJobToExample, unshareJob } from '#lib/api/index.js';
 
 	interface Props {
 		/** A completed job to promote, or null while nothing is promotable.

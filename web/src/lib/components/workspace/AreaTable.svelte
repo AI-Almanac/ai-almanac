@@ -8,10 +8,10 @@
 		valuesNote,
 		windowLabel,
 		AREA_KEY
-	} from '$lib/workspace/area-table';
-	import { nextSort, sortState, type TableSort } from '$lib/workspace/table-sort';
+	} from '#lib/workspace/area-table.js';
+	import { nextSort, sortState, type TableSort } from '#lib/workspace/table-sort.js';
 	import SortButton from './SortButton.svelte';
-	import { formatDay } from '$lib/format/dates';
+	import { formatDay } from '#lib/format/dates.js';
 	import CsvTable from './CsvTable.svelte';
 
 	interface Props {

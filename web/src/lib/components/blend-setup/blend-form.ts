@@ -2,10 +2,10 @@
  * What the blend setup form holds, where it comes from (blank or a handed-in
  * setup), and the request it sends.
  */
-import type { BlendCreate, BlendRunSpec, DataSource, DayLevelSettings } from '$lib/api';
-import { isFocusUnits, type FocusAreaValue } from '$lib/api/jobs';
-import { overlaps } from '$lib/geo/bbox';
-import { spatialBounds } from '$lib/source-coverage';
+import type { BlendCreate, BlendRunSpec, DataSource, DayLevelSettings } from '#lib/api/index.js';
+import { isFocusUnits, type FocusAreaValue } from '#lib/api/jobs.js';
+import { overlaps } from '#lib/geo/bbox.js';
+import { spatialBounds } from '#lib/source-coverage.js';
 import { dayLevelParamsBody, type DayLevelInput } from './day-level-params';
 import { onsetParamsBody, type OnsetParamsInput } from './onset-params';
 

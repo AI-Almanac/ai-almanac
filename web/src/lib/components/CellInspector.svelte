@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { BlendForecastPoint } from '$lib/api';
+	import type { BlendForecastPoint } from '#lib/api/index.js';
 	import {
 		rampColor,
 		argmax,
@@ -15,14 +15,14 @@
 		monthLabel,
 		probScaleMax,
 		type OnsetBins
-	} from '$lib/onset';
+	} from '#lib/onset.js';
 	import {
 		ONSET_ESTIMATE_EXPLANATION,
 		consensusBand,
 		forecastOutlook,
 		splitAtOnset
-	} from '$lib/onset-outlook';
-	import { formatCoord } from '$lib/geo/coordinates';
+	} from '#lib/onset-outlook.js';
+	import { formatCoord } from '#lib/geo/coordinates.js';
 
 	type Props = {
 		point: BlendForecastPoint;

@@ -1,6 +1,6 @@
-import { failureMessage } from '$lib/api/core';
-import type { Job, JobCellResponse } from '$lib/api';
-import { getCachedJobCell } from '$lib/benchmarks.svelte';
+import { failureMessage } from '#lib/api/core.js';
+import type { Job, JobCellResponse } from '#lib/api/index.js';
+import { getCachedJobCell } from '#lib/benchmarks.svelte.js';
 
 /** Owns the selected grid cell and the per-job metrics loaded for it. */
 export class CellInspector {

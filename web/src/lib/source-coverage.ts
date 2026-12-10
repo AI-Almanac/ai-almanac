@@ -1,5 +1,5 @@
-import type { DataSource } from '$lib/api';
-import { overlaps, parseBounds, type Bounds } from '$lib/geo/bbox';
+import type { DataSource } from '#lib/api/index.js';
+import { overlaps, parseBounds, type Bounds } from '#lib/geo/bbox.js';
 
 // Years and grid a registered source covers, read from its detected metadata.
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { SortDirection } from '$lib/workspace/table-sort';
+	import type { SortDirection } from '#lib/workspace/table-sort.js';
 
 	interface Props {
 		/** The column's heading. */

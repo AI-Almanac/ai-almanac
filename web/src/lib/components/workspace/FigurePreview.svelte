@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { failureMessage, fetchWorkspaceArtifact, type WorkspaceArtifact } from '$lib/api';
+	import {
+		failureMessage,
+		fetchWorkspaceArtifact,
+		type WorkspaceArtifact
+	} from '#lib/api/index.js';
 
 	let { workspaceId, file }: { workspaceId: string; file: WorkspaceArtifact } = $props();
 

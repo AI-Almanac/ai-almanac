@@ -2,15 +2,15 @@
  * What a live forecast is set up from: which of a blend's models can run, and
  * the request the setup form sends.
  */
-import type { Blend } from '$lib/api/blends';
-import type { FocusAreaValue } from '$lib/api/jobs';
+import type { Blend } from '#lib/api/blends.js';
+import type { FocusAreaValue } from '#lib/api/jobs.js';
 import type {
 	ForecastCheck,
 	ForecastCreate,
 	ForecastModel,
 	ForecastParams
-} from '$lib/api/forecasts';
-import type { SeasonWindow } from '$lib/api/workspace-settings';
+} from '#lib/api/forecasts.js';
+import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 
 export type RunnableModel = {
 	/** The blend's name for the model: what is submitted, since it keys the blend's formula. */

@@ -4,7 +4,7 @@
  * Kept out of the Svelte component so it can be unit tested — uPlot needs real
  * canvas measurement and doesn't run under jsdom.
  */
-import type { JobSkillScores, SkillBin } from '$lib/api';
+import type { JobSkillScores, SkillBin } from '#lib/api/index.js';
 
 export type LeadBin = {
 	/** Bin midpoint in forecast days — the x position on a shared lead axis. */

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { SetupWizardState } from '$lib/setup/wizard.svelte';
-	import { testLlm, saveLlm } from '$lib/api/setup';
-	import type { LlmTestOut, SetupState } from '$lib/api/setup';
+	import type { SetupWizardState } from '#lib/setup/wizard.svelte.js';
+	import { testLlm, saveLlm } from '#lib/api/setup.js';
+	import type { LlmTestOut, SetupState } from '#lib/api/setup.js';
 
 	interface Props {
 		wizard: SetupWizardState;

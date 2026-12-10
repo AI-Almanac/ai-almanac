@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { getArchitecture } from '$lib/almanac/catalog';
+import { getArchitecture } from '#lib/almanac/catalog.js';
 
 export function load({ params }) {
 	const architecture = getArchitecture(params.slug);

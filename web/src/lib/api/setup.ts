@@ -7,7 +7,7 @@
  */
 import { BASE_URL } from './core';
 import { sseEvents } from './sse';
-import type { components } from '$lib/api-types.gen';
+import type { components } from '#lib/api-types.gen.js';
 
 export type SetupState = components['schemas']['SetupState'];
 export type LlmInput = components['schemas']['LlmInput'];

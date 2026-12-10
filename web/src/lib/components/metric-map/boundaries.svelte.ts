@@ -1,6 +1,6 @@
-import { failureMessage } from '$lib/api/core';
+import { failureMessage } from '#lib/api/core.js';
 import type * as maplibregl from 'maplibre-gl';
-import { getRegionBoundary } from '$lib/api';
+import { getRegionBoundary } from '#lib/api/index.js';
 import { BOUNDARY_LEVELS } from './constants';
 import { boundaryLayerId, boundarySourceId } from './layerKeys';
 import type {

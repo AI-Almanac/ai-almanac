@@ -1,9 +1,9 @@
-import type { ChatToolCall } from '$lib/api';
+import type { ChatToolCall } from '#lib/api/index.js';
 import type {
 	ActionSource,
 	InterfaceAction,
 	WorkspaceTarget
-} from '$lib/interface-actions/actions';
+} from '#lib/interface-actions/actions.js';
 
 /** What a result card needs from the conversation around it. */
 export type StepContext = {

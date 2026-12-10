@@ -1,12 +1,12 @@
 <script lang="ts">
-	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '$lib/api';
-	import type { BenchmarkStore } from '$lib/benchmarks.svelte';
-	import { goToBlend } from '$lib/blend-nav';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import BenchmarkForm from '$lib/components/benchmark-setup/BenchmarkForm.svelte';
-	import { BenchmarkSetupForm } from '$lib/components/benchmark-setup/setup-form.svelte';
-	import { benchmarkSetupSteps } from '$lib/components/benchmark-setup/tours';
-	import { installTour } from '$lib/tour.svelte';
+	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '#lib/api/index.js';
+	import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import { goToBlend } from '#lib/blend-nav.js';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import BenchmarkForm from '#lib/components/benchmark-setup/BenchmarkForm.svelte';
+	import { BenchmarkSetupForm } from '#lib/components/benchmark-setup/setup-form.svelte.js';
+	import { benchmarkSetupSteps } from '#lib/components/benchmark-setup/tours.js';
+	import { installTour } from '#lib/tour.svelte.js';
 
 	interface Props {
 		store: BenchmarkStore;

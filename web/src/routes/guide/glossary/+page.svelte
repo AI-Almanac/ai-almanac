@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { glossaryTerms } from '$lib/almanac/glossary';
+	import { glossaryTerms } from '#lib/almanac/glossary.js';
 
 	const termsByCategory = Object.groupBy(glossaryTerms, (term) => term.category);
 </script>

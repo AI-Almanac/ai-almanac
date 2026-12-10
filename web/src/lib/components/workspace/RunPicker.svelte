@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { WorkspaceJob } from '$lib/api/workspaces';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
 	import {
 		addableRunDetail,
 		addableRuns,
@@ -7,8 +7,8 @@
 		isDifferentPlace,
 		runPlace,
 		type AddableRun
-	} from '$lib/workspace/addable-runs';
-	import type { Run } from '$lib/workspace/runs';
+	} from '#lib/workspace/addable-runs.js';
+	import type { Run } from '#lib/workspace/runs.js';
 
 	interface Props {
 		/** The user's runs that are not in the workspace yet. */

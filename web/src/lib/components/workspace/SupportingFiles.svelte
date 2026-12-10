@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
 	import FileRow from './FileRow.svelte';
 
 	interface Props {

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import InfoTip from '$lib/components/InfoTip.svelte';
+	import InfoTip from '#lib/components/InfoTip.svelte';
 	import PerModelConfig from './PerModelConfig.svelte';
 	import OtherGridModels from './OtherGridModels.svelte';
 	import AddModelDialog from './AddModelDialog.svelte';
-	import { account } from '$lib/account.svelte';
-	import { regionName } from '$lib/places';
+	import { account } from '#lib/account.svelte.js';
+	import { regionName } from '#lib/places.js';
 	import type { BenchmarkSetupForm } from './setup-form.svelte';
 
 	interface Props {

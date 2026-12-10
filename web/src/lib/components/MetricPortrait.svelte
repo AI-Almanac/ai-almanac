@@ -16,14 +16,14 @@
 	 * Clicking a row promotes that metric to the stage above, which is why this
 	 * doubles as the metric picker.
 	 */
-	import type { Portrait, PortraitRow } from '$lib/metric-portrait';
+	import type { Portrait, PortraitRow } from '#lib/metric-portrait.js';
 	import {
 		displayMetricUnit,
 		isPercentageMetric,
 		metricDomain,
 		windowLabel
-	} from '$lib/metric-metadata';
-	import { formatSkillValue } from '$lib/skill-series';
+	} from '#lib/metric-metadata.js';
+	import { formatSkillValue } from '#lib/skill-series.js';
 
 	type Props = {
 		portrait: Portrait;

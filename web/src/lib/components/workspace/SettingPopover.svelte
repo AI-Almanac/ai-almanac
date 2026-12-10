@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { overlay } from '$lib/workspace/overlay';
+	import { overlay } from '#lib/workspace/overlay.js';
 
 	interface Props {
 		/** What the setting is, e.g. "Season"; it names the popover. */

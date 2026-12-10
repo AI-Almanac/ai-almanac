@@ -3,7 +3,11 @@
  * button in the conversation and the assistant all open a panel the same way, so
  * bringing another part of the platform into the workspace means adding it here.
  */
-import { SETUP_SUBJECTS, type SetupDrafts, type SetupPanel } from '$lib/interface-actions/actions';
+import {
+	SETUP_SUBJECTS,
+	type SetupDrafts,
+	type SetupPanel
+} from '#lib/interface-actions/actions.js';
 
 export type PanelName = SetupPanel | 'add_existing_run';
 

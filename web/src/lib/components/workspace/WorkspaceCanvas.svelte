@@ -1,19 +1,19 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { exposeHeight } from '$lib/attachments/expose-height';
+	import { exposeHeight } from '#lib/attachments/expose-height.js';
 	import {
 		downloadWorkspaceArtifact,
 		failureMessage,
 		type WorkspaceArtifact,
 		type WorkspaceDetail
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 	import {
 		backLink,
 		keepView,
 		KEPT_VIEWS,
 		type CanvasView,
 		type KeptView
-	} from '$lib/workspace/canvas-view';
+	} from '#lib/workspace/canvas-view.js';
 	import {
 		defaultRun,
 		metricsWindow,
@@ -24,15 +24,15 @@
 		RUN_KIND_LABEL,
 		type Run,
 		type WorkspaceResults
-	} from '$lib/workspace/runs';
-	import type { Analysis } from '$lib/workspace/analyses';
-	import { analysisFileName } from '$lib/workspace/supporting';
+	} from '#lib/workspace/runs.js';
+	import type { Analysis } from '#lib/workspace/analyses.js';
+	import { analysisFileName } from '#lib/workspace/supporting.js';
 	import ArtifactDetail from './ArtifactDetail.svelte';
 	import DeleteRun from './DeleteRun.svelte';
 	import RunDetail from './RunDetail.svelte';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
 	import ScheduleDetail from './ScheduleDetail.svelte';
-	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
+	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 
 	interface Props {
 		workspace: WorkspaceDetail;

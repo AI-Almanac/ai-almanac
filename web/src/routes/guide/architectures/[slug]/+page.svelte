@@ -1,6 +1,6 @@
 <script lang="ts">
-	import AlmanacDetail from '$lib/almanac/AlmanacDetail.svelte';
-	import TagList from '$lib/almanac/TagList.svelte';
+	import AlmanacDetail from '#lib/almanac/AlmanacDetail.svelte';
+	import TagList from '#lib/almanac/TagList.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

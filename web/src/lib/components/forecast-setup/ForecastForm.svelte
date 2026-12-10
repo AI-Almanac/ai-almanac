@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import {
 		checkForecast,
 		createForecast,
@@ -13,12 +13,12 @@
 		type ForecastSchedulePreviewOut,
 		type InitSource,
 		type SeasonState
-	} from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
-	import SegmentedTabs from '$lib/components/SegmentedTabs.svelte';
-	import { SEASON_YEARS } from '$lib/workspace/season-form';
-	import { studyAreaWords } from '$lib/workspace/study-area';
+	} from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
+	import { SEASON_YEARS } from '#lib/workspace/season-form.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
 		canSubmit,

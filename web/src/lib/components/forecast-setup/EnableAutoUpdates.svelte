@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createForecastSchedule, failureMessage } from '$lib/api';
+	import { createForecastSchedule, failureMessage } from '#lib/api/index.js';
 	import { useScheduling } from './scheduling-context';
 
 	interface Props {

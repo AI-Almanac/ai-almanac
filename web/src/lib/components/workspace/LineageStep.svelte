@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { hasEntries, type LineageRow } from '$lib/workspace/lineage';
+	import { hasEntries, type LineageRow } from '#lib/workspace/lineage.js';
 	import CodeBlock from './CodeBlock.svelte';
 	import FileText from './FileText.svelte';
 

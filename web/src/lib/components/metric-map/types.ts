@@ -1,5 +1,5 @@
 import type * as maplibregl from 'maplibre-gl';
-import type { JobGridResponse } from '$lib/api';
+import type { JobGridResponse } from '#lib/api/index.js';
 
 export type MetricDef = { value: string; label: string };
 export type WindowDef = { value: string; label: string };

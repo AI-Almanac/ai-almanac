@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { login } from '$lib/auth';
-	import FeedbackWidget from '$lib/feedback/FeedbackWidget.svelte';
-	import { activeTour } from '$lib/tour.svelte';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { login } from '#lib/auth.js';
+	import FeedbackWidget from '#lib/feedback/FeedbackWidget.svelte';
+	import { activeTour } from '#lib/tour.svelte.js';
 
 	let logoFailed = $state(false);
 	let navHeight = $state(0);
 	// Inside a workspace the screen belongs to the stage, so the nav takes one row.
-	const compact = $derived($page.url.pathname.startsWith('/workspace/'));
+	const compact = $derived(page.url.pathname.startsWith('/workspace/'));
 
 	// The nav wraps at narrow widths, so pages that fill the screen below it
 	// read its real height instead of guessing.
@@ -44,34 +44,34 @@
 		</div>
 		<div class="nav-row">
 			<div class="links" aria-label="Primary navigation" data-tour="nav-links">
-				<a href="/" class:active={$page.url.pathname === '/'}>Home</a>
-				<a href="/guide" class:active={$page.url.pathname.startsWith('/guide')}>User guide</a>
-				<a href="/benchmarks" class:active={$page.url.pathname === '/benchmarks'}>Benchmarks</a>
-				<a href="/blends" class:active={$page.url.pathname === '/blends'}>Blends</a>
+				<a href="/" class:active={page.url.pathname === '/'}>Home</a>
+				<a href="/guide" class:active={page.url.pathname.startsWith('/guide')}>User guide</a>
+				<a href="/benchmarks" class:active={page.url.pathname === '/benchmarks'}>Benchmarks</a>
+				<a href="/blends" class:active={page.url.pathname === '/blends'}>Blends</a>
 				{#if account.canUseWorkspaces}
-					<a href="/workspaces" class:active={$page.url.pathname.startsWith('/workspace')}
+					<a href="/workspaces" class:active={page.url.pathname.startsWith('/workspace')}
 						>Workspaces</a
 					>
 				{/if}
 				{#if account.canUseForecasting}
-					<a href="/forecasts" class:active={$page.url.pathname === '/forecasts'}>Forecasts</a>
+					<a href="/forecasts" class:active={page.url.pathname === '/forecasts'}>Forecasts</a>
 				{/if}
 				{#if account.canUseForecasting && account.isAdmin}
-					<a href="/forecast-data" class:active={$page.url.pathname.startsWith('/forecast-data')}>
+					<a href="/forecast-data" class:active={page.url.pathname.startsWith('/forecast-data')}>
 						Forecast data
 					</a>
 				{/if}
 				{#if account.canManageData}
-					<a href="/data-sources" class:active={$page.url.pathname.startsWith('/data-sources')}>
+					<a href="/data-sources" class:active={page.url.pathname.startsWith('/data-sources')}>
 						Data
 					</a>
 				{/if}
 				{#if account.isAdmin}
-					<a href="/settings" class:active={$page.url.pathname.startsWith('/settings')}>
+					<a href="/settings" class:active={page.url.pathname.startsWith('/settings')}>
 						Settings
 					</a>
 				{/if}
-				<a href="/user" class:active={$page.url.pathname.startsWith('/user')}>Account</a>
+				<a href="/user" class:active={page.url.pathname.startsWith('/user')}>Account</a>
 			</div>
 			<div class="nav-right">
 				{#if activeTour.restart}

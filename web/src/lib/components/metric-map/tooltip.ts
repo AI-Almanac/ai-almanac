@@ -1,4 +1,4 @@
-import type { JobGridResponse } from '$lib/api';
+import type { JobGridResponse } from '#lib/api/index.js';
 import { parseKey } from './layerKeys';
 import type { LayerState } from './types';
 

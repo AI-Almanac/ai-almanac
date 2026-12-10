@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import type { ConfigSettingsState } from '$lib/settings/config.svelte';
-	import { sectionSlug } from '$lib/settings/sections';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import type { ConfigSettingsState } from '#lib/settings/config.svelte.js';
+	import { sectionSlug } from '#lib/settings/sections.js';
 
 	const settings = getContext<ConfigSettingsState>('settings');
 </script>

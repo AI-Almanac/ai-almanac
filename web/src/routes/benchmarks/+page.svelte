@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { BenchmarkStore } from '$lib/benchmarks.svelte';
-	import { isActiveStatus } from '$lib/run-status';
-	import ResultsViewer from '$lib/components/ResultsViewer.svelte';
-	import ExampleActions from '$lib/components/ExampleActions.svelte';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import OpenInWorkspace from '$lib/components/OpenInWorkspace.svelte';
-	import SplitResizer from '$lib/components/SplitResizer.svelte';
-	import JobLogs from '$lib/components/JobLogs.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
-	import { goToBlend } from '$lib/blend-nav';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import { isActiveStatus } from '#lib/run-status.js';
+	import ResultsViewer from '#lib/components/ResultsViewer.svelte';
+	import ExampleActions from '#lib/components/ExampleActions.svelte';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import OpenInWorkspace from '#lib/components/OpenInWorkspace.svelte';
+	import SplitResizer from '#lib/components/SplitResizer.svelte';
+	import JobLogs from '#lib/components/JobLogs.svelte';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
+	import { goToBlend } from '#lib/blend-nav.js';
 	import {
 		getDatasets,
 		getCapabilities,
@@ -23,14 +23,14 @@
 		type Job,
 		type Region,
 		type RompDefaults
-	} from '$lib/api';
-	import { eventTypeName } from '$lib/data/event-types';
-	import { modelDisplayName } from '$lib/model-names';
-	import { takeSetupRequest } from '$lib/setup-request';
+	} from '#lib/api/index.js';
+	import { eventTypeName } from '#lib/data/event-types.js';
+	import { modelDisplayName } from '#lib/model-names.js';
+	import { takeSetupRequest } from '#lib/setup-request.js';
 	import BenchmarkSetup from './BenchmarkSetup.svelte';
 	import BenchmarkSidebar from './BenchmarkSidebar.svelte';
-	import { installTour } from '$lib/tour.svelte';
-	import { benchmarkResultsSteps } from '$lib/components/benchmark-setup/tours';
+	import { installTour } from '#lib/tour.svelte.js';
+	import { benchmarkResultsSteps } from '#lib/components/benchmark-setup/tours.js';
 
 	const store = new BenchmarkStore();
 
@@ -49,11 +49,11 @@
 	let activeChatSessionId = $state<string | null>(null);
 	let initialized = $state(false);
 	const manualSetupRequested = takeSetupRequest('manual');
-	const initialPrompt = $derived($page.url.searchParams.get('q')?.trim() ?? '');
+	const initialPrompt = $derived(page.url.searchParams.get('q')?.trim() ?? '');
 	// The manual flag is dropped from the URL on load, so sign-in is sent back with it.
 	const setupReturnTo = manualSetupRequested
 		? '/benchmarks?manual=1'
-		: $page.url.pathname + $page.url.search;
+		: page.url.pathname + page.url.search;
 	const promptSetupActive = $derived(Boolean(initialPrompt) && !promptSetupFinished);
 	const inSetupMode = $derived(store.showForm || promptSetupActive);
 	const resultsTourActive = $derived(
@@ -66,8 +66,8 @@
 	);
 
 	async function initializePage() {
-		const groupKey = $page.url.searchParams.get('group');
-		preferredChatSessionId = $page.url.searchParams.get('chat');
+		const groupKey = page.url.searchParams.get('group');
+		preferredChatSessionId = page.url.searchParams.get('chat');
 		if (initialPrompt || manualSetupRequested) {
 			store.showForm = true;
 			store.selectedGroupKey = null;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { architectures, modelFamilies } from '$lib/almanac/content';
+	import { architectures, modelFamilies } from '#lib/almanac/content.js';
 
 	function modelsForArchitecture(names: string[]) {
 		return names

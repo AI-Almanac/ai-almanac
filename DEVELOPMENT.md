@@ -114,7 +114,7 @@ src/ai_almanac/
 
 ```
 web/
-├── svelte.config.js       adapter-static, fallback: index.html
+├── vite.config.ts         SvelteKit config: adapter-static, fallback: index.html
 ├── src/
 │   ├── app.html           includes <script src="/config.js">
 │   ├── lib/

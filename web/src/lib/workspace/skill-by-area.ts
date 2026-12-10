@@ -2,9 +2,9 @@
  * A benchmark's skill by named area, shaped into the table a forecaster reads:
  * one row per area, and for each measure every model beside the climatology baseline.
  */
-import type { AreaLevel, AreaSkill, AreaSkillRow, SkillByArea } from '$lib/api/skill-by-area';
-import { modelDisplayName } from '$lib/model-names';
-import { isActiveStatus } from '$lib/run-status';
+import type { AreaLevel, AreaSkill, AreaSkillRow, SkillByArea } from '#lib/api/skill-by-area.js';
+import { modelDisplayName } from '#lib/model-names.js';
+import { isActiveStatus } from '#lib/run-status.js';
 import { percent } from './area-table';
 import { sortRows, type TableSort } from './table-sort';
 

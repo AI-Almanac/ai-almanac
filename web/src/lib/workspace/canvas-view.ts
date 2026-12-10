@@ -10,7 +10,10 @@ export type CanvasView =
 
 export const OVERVIEW: CanvasView = { kind: 'overview' };
 
-export function parseCanvasView(params: URLSearchParams): CanvasView {
+/** The read-only part of a query string, which the router's `page.url` exposes. */
+type QueryParams = Pick<URLSearchParams, 'get' | 'toString'>;
+
+export function parseCanvasView(params: QueryParams): CanvasView {
 	const artifactId = params.get('artifact');
 	const runKey = params.get('run');
 	if (artifactId) return { kind: 'file', artifactId, runKey };
@@ -22,8 +25,8 @@ export function parseCanvasView(params: URLSearchParams): CanvasView {
 }
 
 /** Rewrites only the canvas keys, leaving any other query params in place. */
-export function canvasQuery(view: CanvasView, current: URLSearchParams): string {
-	const params = new URLSearchParams(current);
+export function canvasQuery(view: CanvasView, current: QueryParams): string {
+	const params = new URLSearchParams(current.toString());
 	params.delete('run');
 	params.delete('artifact');
 	params.delete('window');

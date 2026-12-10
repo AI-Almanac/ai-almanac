@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { setContext, type Snippet } from 'svelte';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { ConfigSettingsState } from '$lib/settings/config.svelte';
-	import { settingsNav } from '$lib/settings/sections';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { ConfigSettingsState } from '#lib/settings/config.svelte.js';
+	import { settingsNav } from '#lib/settings/sections.js';
 
 	const { children }: { children: Snippet } = $props();
 
@@ -30,7 +30,7 @@
 			comparisonsEnabled: settings.value('assistant_comparisons_audience') !== 'off'
 		})
 	);
-	const currentPath = $derived($page.url.pathname);
+	const currentPath = $derived(page.url.pathname);
 
 	function isCurrent(href: string): boolean {
 		return href === '/settings' ? currentPath === '/settings' : currentPath === href;

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { JobCellResponse } from '$lib/api';
-	import GridCellModelCard from '$lib/components/GridCellModelCard.svelte';
-	import MaeSeriesChart from '$lib/components/MaeSeriesChart.svelte';
-	import { windowLabel } from '$lib/metric-metadata';
-	import { formatCoord } from '$lib/geo/coordinates';
+	import type { JobCellResponse } from '#lib/api/index.js';
+	import GridCellModelCard from '#lib/components/GridCellModelCard.svelte';
+	import MaeSeriesChart from '#lib/components/MaeSeriesChart.svelte';
+	import { windowLabel } from '#lib/metric-metadata.js';
+	import { formatCoord } from '#lib/geo/coordinates.js';
 
 	type MetricDef = { value: string; label: string };
 

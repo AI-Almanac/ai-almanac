@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ModelConfig } from '$lib/api/jobs';
-	import { formatDegrees } from '$lib/source-coverage';
+	import type { ModelConfig } from '#lib/api/jobs.js';
+	import { formatDegrees } from '#lib/source-coverage.js';
 
 	type GriddedModel = Pick<ModelConfig, 'display_name' | 'grid_step_deg'>;
 

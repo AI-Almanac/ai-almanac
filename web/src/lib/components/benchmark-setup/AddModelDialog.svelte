@@ -1,10 +1,15 @@
 <script lang="ts">
-	import { getForecastModels, type DataSource, type ForecastModel, type Region } from '$lib/api';
-	import { account } from '$lib/account.svelte';
-	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
-	import SourceForm from '$lib/components/data-sources/SourceForm.svelte';
-	import { installCommands } from '$lib/guide/install-commands';
-	import { overlay } from '$lib/workspace/overlay';
+	import {
+		getForecastModels,
+		type DataSource,
+		type ForecastModel,
+		type Region
+	} from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
+	import CodeBlock from '#lib/components/workspace/CodeBlock.svelte';
+	import SourceForm from '#lib/components/data-sources/SourceForm.svelte';
+	import { installCommands } from '#lib/guide/install-commands.js';
+	import { overlay } from '#lib/workspace/overlay.js';
 
 	type Step = 'choose' | 'register' | 'run-locally';
 

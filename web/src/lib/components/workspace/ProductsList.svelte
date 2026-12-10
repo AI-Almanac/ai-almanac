@@ -1,15 +1,15 @@
 <script lang="ts">
-	import type { ForecastScheduleOut } from '$lib/api';
-	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
-	import { scheduleForJobs } from '$lib/components/forecast-setup/schedule-helpers';
-	import { useScheduling } from '$lib/components/forecast-setup/scheduling-context';
+	import type { ForecastScheduleOut } from '#lib/api/index.js';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import { scheduleForJobs } from '#lib/components/forecast-setup/schedule-helpers.js';
+	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 	import {
 		findProducts,
 		type AnalysisProduct,
 		type Product,
 		type ProductGroup,
 		type ProductKind
-	} from '$lib/workspace/products';
+	} from '#lib/workspace/products.js';
 	import type { Snippet } from 'svelte';
 	import AnalysisEntry from './AnalysisEntry.svelte';
 	import HiddenAnalyses from './HiddenAnalyses.svelte';

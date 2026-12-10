@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { SeasonInForce, SeasonSave } from '$lib/workspace/season-form';
+	import type { SeasonInForce, SeasonSave } from '#lib/workspace/season-form.js';
 	import SeasonForm from './SeasonForm.svelte';
 	import SettingPopover from './SettingPopover.svelte';
 

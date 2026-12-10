@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { modelFamilies } from '$lib/almanac/content';
+	import { modelFamilies } from '#lib/almanac/content.js';
 </script>
 
 <svelte:head>

@@ -1,10 +1,15 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import ChatCompare from '$lib/components/ChatCompare.svelte';
-	import { ComparisonState } from '$lib/chat/compare.svelte';
-	import { listRulesets, compareRulesets, getRulesetOptions, type RulesetSummary } from '$lib/api';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import ChatCompare from '#lib/components/ChatCompare.svelte';
+	import { ComparisonState } from '#lib/chat/compare.svelte.js';
+	import {
+		listRulesets,
+		compareRulesets,
+		getRulesetOptions,
+		type RulesetSummary
+	} from '#lib/api/index.js';
 
 	let rulesets = $state<RulesetSummary[]>([]);
 	let error = $state<string | null>(null);
