@@ -37,6 +37,9 @@ class ModalPreflightError(Exception):
     """The job config cannot run on Modal (e.g. local input paths)."""
 
 
+_BENCHMARK_SCHEMES = ("gs://", "s3://")
+
+
 def _is_stageable(uri: object) -> bool:
     """Whether a Modal run can fetch this input URI.
 
@@ -67,16 +70,22 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
         if not staging_config:
             return None
 
+    # Benchmarks stage from gs:// or s3://; blends stage from gs:// only.
+    is_blend = "model_files" in staging_config
+    obs_schemes = ("gs://",) if is_blend else _BENCHMARK_SCHEMES
     dataset_config = staging_config.get("dataset_config") or {}
     if dataset_config.get("provider") not in _REMOTE_OBS_PROVIDERS:
         obs_dir = staging_config.get("obs_dir", "")
-        if not str(obs_dir).startswith("gs://"):
-            return f"job_runner=modal requires obs_dir to be a gs:// URI; got {obs_dir!r}."
+        if not str(obs_dir).startswith(obs_schemes):
+            return (
+                f"job_runner=modal requires obs_dir to be a {' or '.join(obs_schemes)} URI; "
+                f"got {obs_dir!r}."
+            )
 
     # Blend jobs (and forecast jobs' blend snapshot) carry per-model {year}.nc
     # staging URIs the server pre-resolved on the active backend; benchmark
     # jobs stage a single model dir.
-    if "model_files" in staging_config:
+    if is_blend:
         model_files = staging_config.get("model_files") or {}
         if not model_files:
             return "job_runner=modal blend requires at least one model."
@@ -92,8 +101,8 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
         return None
 
     model_dir = staging_config.get("model_dir", "")
-    if not str(model_dir).startswith("gs://"):
-        return f"job_runner=modal requires model_dir to be a gs:// URI; got {model_dir!r}."
+    if not str(model_dir).startswith(_BENCHMARK_SCHEMES):
+        return f"job_runner=modal requires model_dir to be a gs:// or s3:// URI; got {model_dir!r}."
 
     return None
 

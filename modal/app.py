@@ -215,7 +215,7 @@ ROMP_SETTINGS_MODULE = _SERVICES_DIR / "romp.py"
 # Extends the ROMP image with the ERA5 ARCO reader's stack, dask for the
 # rainfall metrics' open_mfdataset, and the bundled scripts.
 benchmark_image = (
-    romp_image.pip_install("dask", "gcsfs", "zarr", "pydantic")
+    romp_image.pip_install("dask", "gcsfs", "s3fs", "zarr", "pydantic")
     .add_local_file(EXTENDED_METRICS_RUNNER, "/almanac/extended_metrics.py")
     .add_local_file(FOCUS_AREA_MODULE, "/almanac/focus_area.py")
     .add_local_file(ROMP_SETTINGS_MODULE, "/almanac/almanac_romp.py")
@@ -305,6 +305,10 @@ def _model_file_pattern(config: dict) -> str:
     return str(params.get("file_pattern") or model.get("file_pattern") or DEFAULT_FILE_PATTERN)
 
 
+def _model_year_names(file_pattern: str, start_year: int, end_year: int) -> set[str]:
+    return {file_pattern.replace("{}", str(y)) for y in range(start_year, end_year + 1)}
+
+
 def _stage_gcs_years(
     client,
     uri: str,
@@ -320,7 +324,7 @@ def _stage_gcs_years(
     """
     bucket_name, prefix = _split_gcs_uri(uri, "model_dir")
     prefix = prefix.rstrip("/") + "/"
-    year_names = {file_pattern.replace("{}", str(y)) for y in range(start_year, end_year + 1)}
+    year_names = _model_year_names(file_pattern, start_year, end_year)
     names = [
         blob.name[len(prefix) :]
         for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
@@ -328,6 +332,29 @@ def _stage_gcs_years(
     ]
     if names:
         _download_blobs(client.bucket(bucket_name), prefix, names, local_dir, "model")
+    return len(names)
+
+
+def _s3_filesystem():
+    import s3fs
+
+    # Modal holds no AWS credentials, so only public buckets are readable.
+    return s3fs.S3FileSystem(anon=True)
+
+
+def _stage_s3_prefix(fs, uri: str, local_dir: Path, label: str, keep=lambda _: True) -> int:
+    """Download the direct children of an s3:// prefix that `keep` accepts into local_dir."""
+    prefix = uri.removeprefix("s3://").rstrip("/")
+    names = [key[len(prefix) + 1 :] for key in fs.find(prefix, maxdepth=1)]
+    names = [name for name in names if name and keep(name)]
+    failures = {}
+    for name in names:
+        try:
+            fs.get_file(f"{prefix}/{name}", str(local_dir / name))
+        except Exception as exc:
+            failures[name] = exc
+    if failures:
+        raise RuntimeError(_staging_failure_message(label, failures))
     return len(names)
 
 
@@ -738,7 +765,7 @@ def _write_gcp_credentials_from_secret() -> None:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = sa_key_path
 
 
-def _stage_gcs_benchmark_inputs(
+def _stage_benchmark_inputs(
     client,
     config: dict,
     local_obs: Path,
@@ -748,20 +775,28 @@ def _stage_gcs_benchmark_inputs(
     dataset_config = config.get("dataset_config", {})
     start_year = int((romp_params.get("start_date") or "1990-01-01")[:4])
     end_year = int((romp_params.get("end_date") or "2024-01-01")[:4])
+    file_pattern = _model_file_pattern(config)
 
     if _uses_remote_obs(dataset_config):
         _fetch_remote_obs(dataset_config, romp_params, local_obs)
     else:
         obs_uri = config["obs_dir"]
         print(f"==> Staging obs from {obs_uri}")
-        count = _stage_gcs_prefix(client, obs_uri, local_obs)
+        if obs_uri.startswith("s3://"):
+            count = _stage_s3_prefix(_s3_filesystem(), obs_uri, local_obs, "obs")
+        else:
+            count = _stage_gcs_prefix(client, obs_uri, local_obs)
         print(f"    obs staged: {count} files")
 
     model_uri = config["model_dir"]
     print(f"==> Staging model ({start_year}-{end_year}) from {model_uri}")
-    count = _stage_gcs_years(
-        client, model_uri, local_model, start_year, end_year, _model_file_pattern(config)
-    )
+    if model_uri.startswith("s3://"):
+        year_names = _model_year_names(file_pattern, start_year, end_year)
+        count = _stage_s3_prefix(
+            _s3_filesystem(), model_uri, local_model, "model", year_names.__contains__
+        )
+    else:
+        count = _stage_gcs_years(client, model_uri, local_model, start_year, end_year, file_pattern)
     print(f"    model staged: {count} files")
 
 
@@ -867,7 +902,7 @@ if ENABLE_GCS_FUNCTIONS:
                 client = gcs.Client()
                 local_obs, local_model, local_out, local_fig = _stage_paths(Path("/tmp/romp_stage"))
 
-                _stage_gcs_benchmark_inputs(client, config, local_obs, local_model)
+                _stage_benchmark_inputs(client, config, local_obs, local_model)
                 _run_staged_benchmark(job_id, config, local_obs, local_model, local_out, local_fig)
                 _upload_outputs_to_gcs(client, outputs_bucket, job_id, local_out, local_fig)
                 print("==> Done.")

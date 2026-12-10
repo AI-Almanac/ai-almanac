@@ -46,6 +46,9 @@ dependencies = [
     # Floor for a transitive dep: anyio < 4.14.2 is vulnerable.
     "anyio>=4.14.2",
     "zarr>=3.4.2,<4",
+    # Data sources may point at gs:// or s3:// folders, including public archives.
+    "gcsfs>=2026.5.0,<2027",
+    "s3fs>=2026.9.0,<2027",
 ]
 
 [project.optional-dependencies]
@@ -56,7 +59,6 @@ dependencies = [
 cloud = [
     "modal>=1.5.0,<2",
     "google-cloud-storage>=3.12.0,<4",
-    "gcsfs>=2026.5.0,<2027",
     "psycopg[binary]>=3.3.4,<4",
     "globus-sdk>=4.8.0,<5",
     # Floor for a transitive dep (via globus-sdk): PyJWT <= 2.13.0 is vulnerable.

@@ -199,3 +199,53 @@ def test_a_failing_benchmark_step_leaves_its_error_in_the_run_log() -> None:
 
     assert exit_code == 1
     assert "Not enough forecast time steps" in run_log.getvalue()
+
+
+class _FakeS3:
+    def __init__(self, keys: list[str], broken: frozenset[str] = frozenset()) -> None:
+        self.keys = keys
+        self.broken = broken
+
+    def find(self, prefix: str, maxdepth: int):
+        return [key for key in self.keys if key.rpartition("/")[0] == prefix]
+
+    def get_file(self, key: str, destination: str) -> None:
+        if key.rpartition("/")[2] in self.broken:
+            raise ConnectionError("Broken pipe")
+        Path(destination).write_text(key)
+
+
+def test_a_benchmark_stages_s3_observations_and_its_years_of_model_files(tmp_path: Path) -> None:
+    module = _load_modal_app()
+    fs = _FakeS3(
+        [
+            "open-data/obs/1999.nc",
+            "open-data/obs/2005.nc",
+            "open-data/model/m_1999.nc",
+            "open-data/model/m_2005.nc",
+            "open-data/model/sub/m_2006.nc",
+        ]
+    )
+    module._s3_filesystem = lambda: fs
+    local_obs, local_model = tmp_path / "obs", tmp_path / "model"
+    local_obs.mkdir()
+    local_model.mkdir()
+    config = {
+        "obs_dir": "s3://open-data/obs",
+        "model_dir": "s3://open-data/model/",
+        "romp_params": {"start_date": "2005-05-01", "end_date": "2006-07-31"},
+        "model_config": {"file_pattern": "m_{}.nc"},
+    }
+
+    module._stage_benchmark_inputs(None, config, local_obs, local_model)
+
+    assert sorted(p.name for p in local_obs.iterdir()) == ["1999.nc", "2005.nc"]
+    assert [p.name for p in local_model.iterdir()] == ["m_2005.nc"]
+
+
+def test_an_s3_file_that_fails_to_download_stops_the_run(tmp_path: Path) -> None:
+    module = _load_modal_app()
+    fs = _FakeS3(["open-data/model/2005.nc"], broken=frozenset({"2005.nc"}))
+
+    with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2005\.nc: Broken pipe"):
+        module._stage_s3_prefix(fs, "s3://open-data/model", tmp_path, "model")

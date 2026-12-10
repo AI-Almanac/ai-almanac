@@ -177,6 +177,7 @@ def test_two_runs_files_of_the_same_name_are_staged_side_by_side(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("blends_run_on_modal")
 async def test_a_run_submitted_by_hand_gets_its_step_at_submission(client, as_new_user) -> None:
     obs = await seed_source("obs", f"obs-{uuid.uuid4().hex[:8]}", years=(1980, 2024))
     models = [

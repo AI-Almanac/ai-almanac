@@ -15,7 +15,6 @@ from __future__ import annotations
 import logging
 import shutil
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -32,7 +31,6 @@ _CHAT_FIGURE_EXTS = (".webp", ".png", ".jpg", ".jpeg", ".gif", ".bin")
 # `open_nc_dataset` holds a whole file in memory, which suits job-output grids
 # (a few MB) but would take the server down on a forecast archive.
 MAX_EAGER_NC_BYTES = 256 * 2**20
-_METADATA_BLOCK_BYTES = 2 * 2**20
 
 
 def _ensure_small_enough_to_load(path, size: int) -> None:
@@ -467,34 +465,6 @@ class GCSStorage:
             if matches := fs.glob(f"{base}/{name}"):
                 return f"gs://{matches[0]}"
         return None
-
-    def list_dataset_files(self, path: str, glob: str) -> list[str]:
-        """List object URIs under a `gs://` source path whose name matches `glob`.
-
-        Used to validate a registered GCS data source the same way the local
-        backend globs a directory.
-        """
-        fs = self._fs()
-        base = str(path).removeprefix("gs://").rstrip("/")
-        return [f"gs://{match}" for match in sorted(fs.glob(f"{base}/{glob}"))]
-
-    @contextmanager
-    def open_nc_metadata(self, path: str) -> Iterator:
-        """Open a `gs://` NetCDF lazily, fetching only what is read from it.
-
-        Inspecting a forecast archive needs its header and coordinates, not
-        its data, so the object is read in ranged blocks rather than whole:
-        memory stays a few blocks however large the archive is.
-        """
-
-        handle = self._fs().open(
-            str(path).removeprefix("gs://"),
-            "rb",
-            block_size=_METADATA_BLOCK_BYTES,
-            cache_type="blockcache",
-        )
-        with handle, netcdf.open_dataset(handle, engine="h5netcdf") as dataset:
-            yield dataset
 
     def open_nc_dataset(self, path):
         import io

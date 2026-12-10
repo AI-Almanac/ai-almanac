@@ -269,11 +269,11 @@
 		</div>
 		<div class="path-row">
 			<label class="grow">
-				<span>Directory or gs:// URL</span>
+				<span>Folder, gs:// or s3:// URL</span>
 				<input
 					type="text"
 					bind:value={formPath}
-					placeholder="gs://my-bucket/forecasts/fuxi or /data/era5/ethiopia"
+					placeholder="s3://my-bucket/forecasts/fuxi or /data/era5/ethiopia"
 					required
 				/>
 			</label>

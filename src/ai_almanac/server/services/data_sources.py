@@ -1,6 +1,6 @@
 """Data sources catalog service.
 
-A data source is a pointer to a directory on disk, a gs:// prefix, or a
+A data source is a pointer to a directory on disk, a gs:// or s3:// prefix, or a
 remote provider URL (e.g. ARCO ERA5) that the app can use as ground-truth
 observations or model forecasts in a benchmark. Rows are registered through
 the data-sources API/UI and validated at registration; there is no seeding.
@@ -22,9 +22,11 @@ from typing import Literal
 from sqlalchemy import bindparam, text
 
 from ai_almanac.server.db import get_db
+from ai_almanac.server.services import object_store
 from ai_almanac.server.services.data_paths import (
+    CLOUD_PREFIXES,
+    CloudPath,
     DataPath,
-    GcsPath,
     LocalPath,
     parse_data_path,
     parse_file_pattern,
@@ -257,22 +259,20 @@ def _inspect_local_source(
     return _finalize_inspection(kind, metadata, files, lambda: netcdf.open_dataset(files[0]))
 
 
-def _inspect_gcs_source(
-    kind: Kind, path: GcsPath, metadata: dict, *, admin_registered: bool
+def _inspect_cloud_source(
+    kind: Kind, path: CloudPath, metadata: dict, *, admin_registered: bool
 ) -> tuple[Status, str | None, dict]:
-    from ai_almanac.server.services.storage import get_storage
-
-    storage = get_storage()
     pattern = _source_file_pattern(kind, metadata)
     try:
-        identifiers = _gcs_files(path, _file_glob(pattern), admin_registered=admin_registered)
+        identifiers = _cloud_files(path, _file_glob(pattern), admin_registered=admin_registered)
     except UnreadableFiles as exc:
         return "invalid", str(exc), metadata
     except Exception as exc:
         return (
             "invalid",
             f"Cannot read {path.uri}: {type(exc).__name__}: {exc}. "
-            "Check that the path exists and is readable by the service account.",
+            "Check that the path exists and that the bucket is public or readable with "
+            "this install's cloud credentials.",
             metadata,
         )
     if not identifiers:
@@ -280,7 +280,7 @@ def _inspect_gcs_source(
 
     files = [Path(identifier) for identifier in identifiers]
     return _finalize_inspection(
-        kind, metadata, files, lambda: storage.open_nc_metadata(identifiers[0])
+        kind, metadata, files, lambda: object_store.open_nc_metadata(identifiers[0])
     )
 
 
@@ -436,7 +436,7 @@ def _finalize_inspection(
     """Infer and validate metadata from the matched source files.
 
     `files` supplies basenames for coverage-year inference; `open_first()` opens
-    the first file (a local path or a gs:// URI) as an xarray Dataset. Shared by
+    the first file (a local path or a cloud URI) as an xarray Dataset. Shared by
     the local and GCS inspectors so both backends validate sources identically.
     """
     normalized = _normalized_metadata(kind, metadata, files)
@@ -576,9 +576,9 @@ async def validate_source(
     # their metadata (arco_url, variable, bounds) is the contract.
     if (metadata or {}).get("provider") not in (None, "local"):
         return "ready", None, dict(metadata)
-    if isinstance(location, GcsPath):
+    if isinstance(location, CloudPath):
         return await asyncio.to_thread(
-            _inspect_gcs_source, kind, location, metadata, admin_registered=admin_registered
+            _inspect_cloud_source, kind, location, metadata, admin_registered=admin_registered
         )
     return await asyncio.to_thread(_inspect_local_source, kind, location, metadata)
 
@@ -640,7 +640,7 @@ async def create_source(
                 "region": normalized_region,
                 # SQLite's JSON column doesn't auto-serialize Python dicts; emit a string.
                 "metadata": json.dumps(normalized_metadata),
-                "location_type": "gcs" if path.startswith("gs://") else "local_directory",
+                "location_type": stored_location_type(path),
                 "status": status,
                 "validation_error": validation_error,
                 "owner_id": owner_id,
@@ -809,7 +809,7 @@ def _is_platform_bucket(bucket: str) -> bool:
     return bucket in _platform_buckets() or bucket.startswith(_PLATFORM_BUCKET_PREFIXES)
 
 
-def _is_run_cache(path: GcsPath) -> bool:
+def _is_run_cache(path: CloudPath) -> bool:
     data_bucket = settings.gcs_data_bucket.strip()
     return (
         bool(data_bucket)
@@ -822,7 +822,7 @@ def platform_bucket_error(path: DataPath) -> str | None:
     """Why a user's source may not point at `path`: the platform's buckets and run caches
     hold every user's uploads, job outputs and derived files, which the server can read but
     no user may."""
-    if not isinstance(path, GcsPath):
+    if not isinstance(path, CloudPath) or path.scheme != "gs":
         return None
     if _is_platform_bucket(path.bucket):
         return (
@@ -837,8 +837,8 @@ def location_error(path: DataPath, *, admin_registered: bool) -> str | None:
     """Why a source may not read from `path`; None when it may."""
     if admin_registered:
         return None
-    if settings.deployment_mode == "shared" and not isinstance(path, GcsPath):
-        return "user datasets must be gs:// URLs"
+    if settings.deployment_mode == "shared" and not isinstance(path, CloudPath):
+        return "user datasets must be gs:// or s3:// URLs"
     return platform_bucket_error(path)
 
 
@@ -867,25 +867,36 @@ def file_location_error(uri: str, *, admin_registered: bool) -> str | None:
     return location_error(path, admin_registered=admin_registered)
 
 
-def _gcs_files(path: GcsPath, glob: str, *, admin_registered: bool) -> list[str]:
+def _cloud_files(path: CloudPath, glob: str, *, admin_registered: bool) -> list[str]:
     """The objects under `path` matching `glob`, refused if any lie outside `path`'s bucket
     or, for a user's source, in a platform bucket."""
-    from ai_almanac.server.services.storage import get_storage
-
-    files = get_storage().list_dataset_files(path.uri, glob)
-    buckets = {_listed_bucket(file) for file in files}
-    if buckets - {path.bucket}:
+    files = [CloudPath.parse(uri) for uri in object_store.list_files(path, glob)]
+    if any((file.scheme, file.bucket) != (path.scheme, path.bucket) for file in files):
         raise UnreadableFiles(f"Listing {path.uri} returned files from another bucket")
     if not admin_registered:
         for file in files:
-            bucket, _, key = file.removeprefix("gs://").partition("/")
-            if error := platform_bucket_error(GcsPath(bucket=bucket, key=key)):
+            if error := platform_bucket_error(file):
                 raise UnreadableFiles(error)
-    return files
+    return [file.uri for file in files]
 
 
-def _listed_bucket(uri: str) -> str:
-    return uri.removeprefix("gs://").partition("/")[0]
+LocationType = Literal["local_directory", "gcs", "s3"]
+
+
+def location_type(path: str) -> LocationType:
+    """Where a source's files are kept, read from its path."""
+    if path.startswith("s3://"):
+        return "s3"
+    return "gcs" if path.startswith("gs://") else "local_directory"
+
+
+def stored_location_type(path: str) -> Literal["gcs", "local_directory"]:
+    """The `location_type` column value for a source path.
+
+    Every cloud store is saved as "gcs" because the previous release accepts only
+    "gcs" and "local_directory" there; `location_type` reads the store from the path.
+    """
+    return "local_directory" if location_type(path) == "local_directory" else "gcs"
 
 
 def visible_to(source: Mapping, user_id: str) -> bool:
@@ -902,17 +913,15 @@ def list_source_files(source: Mapping) -> list[str]:
     glob = _file_glob(_source_file_pattern(source["kind"], source.get("metadata") or {}))
     if isinstance(path, LocalPath):
         return [str(file) for file in sorted(path.directory.glob(glob)) if file.is_file()]
-    return _gcs_files(path, glob, admin_registered=registered_by_admin(source))
+    return _cloud_files(path, glob, admin_registered=registered_by_admin(source))
 
 
 @contextmanager
 def open_source_file(identifier: str) -> Iterator:
-    """Open one source file lazily; a gs:// object is read in ranged blocks, not whole."""
+    """Open one source file lazily; a cloud object is read in ranged blocks, not whole."""
 
-    if identifier.startswith("gs://"):
-        from ai_almanac.server.services.storage import get_storage
-
-        with get_storage().open_nc_metadata(identifier) as dataset:
+    if identifier.startswith(CLOUD_PREFIXES):
+        with object_store.open_nc_metadata(identifier) as dataset:
             yield dataset
         return
     from ai_almanac.server.services import netcdf

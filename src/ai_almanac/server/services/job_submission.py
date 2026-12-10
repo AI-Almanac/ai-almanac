@@ -1032,6 +1032,26 @@ async def _record_submission(job_id: str, handle: RunnerHandle) -> None:
         await conn.execute(sa.update(jobs).where(jobs.c.id == job_id).values(**values))
 
 
+def blend_input_error(source: Mapping, *, on_modal: bool) -> str | None:
+    """Why a blend can't read `source` where it runs; None when it can.
+
+    Blends stage gs:// inputs on Modal and read folders on this computer locally;
+    only benchmarks copy s3:// and other cloud sources before running.
+    """
+    store = data_source_service.location_type(str(source.get("path") or ""))
+    if store == "local_directory" or (store == "gcs" and on_modal):
+        return None
+    if on_modal:
+        return (
+            f"Blends can't read data kept in s3:// buckets yet, so {source['name']!r} "
+            "can be benchmarked but not blended."
+        )
+    return (
+        f"Blends on this computer can't read cloud storage yet, so {source['name']!r} "
+        "can be benchmarked but not blended. Register a copy of its files in a local folder."
+    )
+
+
 async def create_blend_for_user(
     body: BlendCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> BlendOut:
@@ -1078,6 +1098,11 @@ async def create_blend_for_user(
         model_files[key] = year_uris(source["path"], forecast_years)
         model_layouts[key] = blend_model_layout(source.get("metadata") or {})
         model_years.append(source_year_range(source))
+
+    on_modal = get_job_runner().name == "modal"
+    for source in [obs_source, *model_sources]:
+        if blocked := blend_input_error(source, on_modal=on_modal):
+            raise HTTPException(status_code=422, detail=blocked)
 
     missing = set().union(
         *(source_missing_years(s.get("metadata")) for s in [obs_source, *model_sources])

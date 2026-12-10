@@ -646,9 +646,10 @@ async def test_shared_deployment_rejects_non_admin_local_paths(
         ("gs://bucket/ethiopia/obs", "gs://bucket/ethiopia/obs"),
         (" gs://bucket/ethiopia/obs/ ", "gs://bucket/ethiopia/obs"),
         ("gs://bucket", "gs://bucket"),
+        (" s3://noaa-gefs-pds/gefs.20260101/ ", "s3://noaa-gefs-pds/gefs.20260101"),
     ],
 )
-def test_gcs_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
+def test_cloud_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
     from ai_almanac.server.services.data_paths import parse_data_path
 
     assert parse_data_path(raw).uri == stored
@@ -664,10 +665,13 @@ def test_gcs_paths_are_stored_in_one_form(raw: str, stored: str) -> None:
         "gs://bucket/./obs",
         "gs://bucket/a//b",
         "gs://bucket/obs/*",
+        "s3://",
+        "s3://Bucket/obs",
+        "s3://bucket/gs://other/obs",
         "https://example.com/obs",
     ],
 )
-def test_gcs_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> None:
+def test_cloud_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> None:
     from ai_almanac.server.services.data_paths import parse_data_path
 
     with pytest.raises(ValueError):
@@ -678,12 +682,10 @@ def test_gcs_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> No
 async def test_gs_path_survives_registration_unmangled(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ai_almanac.server.services import storage as storage_mod
-    from tests.range_read_fs import gcs_storage_over
+    from tests.range_read_fs import serve_cloud_objects
 
     gs_path = "gs://bucket/ethiopia/obs"
-    storage, _ = gcs_storage_over(_OBS_ROOT, gs_path)
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: storage)
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, gs_path)
 
     created = await client.post("/data-sources", json=_obs_body("GCS obs", path=gs_path))
     assert created.status_code == 201
@@ -696,23 +698,59 @@ async def test_gs_path_survives_registration_unmangled(
 
 
 @pytest.mark.asyncio
+async def test_s3_path_registers_and_reports_its_store(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.range_read_fs import serve_cloud_objects
+
+    s3_path = "s3://open-data/ethiopia/obs"
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, s3_path)
+
+    created = await client.post("/data-sources", json=_obs_body("S3 obs", path=s3_path))
+    assert created.status_code == 201
+    row = created.json()
+    assert (row["path"], row["location_type"], row["status"]) == (s3_path, "s3", "ready")
+
+    await client.delete(f"/data-sources/{row['id']}")
+
+
+@pytest.mark.asyncio
+async def test_shared_deployment_accepts_a_users_s3_source(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.settings import settings
+    from tests.range_read_fs import serve_cloud_objects
+
+    _proxy_users(monkeypatch)
+    monkeypatch.setattr(settings, "deployment_mode", "shared")
+    s3_path = "s3://open-data/ethiopia/obs"
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, s3_path)
+
+    response = await client.post(
+        "/data-sources", json=_obs_body("Public obs", path=s3_path), headers=_ALICE
+    )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "ready"
+
+
+@pytest.mark.asyncio
 async def test_unreadable_gcs_path_reports_clear_validation_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from ai_almanac.server.services import data_sources as svc
-    from ai_almanac.server.services import storage as storage_mod
+    from ai_almanac.server.services import object_store
 
-    class _DeniedStorage:
-        def list_dataset_files(self, path: str, glob: str) -> list[str]:
-            raise PermissionError("403 forbidden")
+    def denied(path, glob: str) -> list[str]:
+        raise PermissionError("403 forbidden")
 
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: _DeniedStorage())
+    monkeypatch.setattr(object_store, "list_files", denied)
 
     status, error, _ = await svc.validate_source(
         "obs", "gs://locked-bucket/obs", {"obs_file_pattern": "{}.nc"}
     )
     assert status == "invalid"
-    assert "readable by the service account" in error
+    assert "readable with this install's cloud credentials" in error
 
 
 @pytest.mark.asyncio
@@ -899,17 +937,16 @@ async def test_revalidating_a_users_saved_source_in_a_platform_bucket_marks_it_i
 ) -> None:
     from ai_almanac.server.db import get_db
     from ai_almanac.server.services import data_sources as svc
-    from ai_almanac.server.services import storage as storage_mod
+    from ai_almanac.server.services import object_store
 
     _platform_buckets(monkeypatch)
     listed: list[str] = []
 
-    class _ListingStorage:
-        def list_dataset_files(self, path: str, glob: str) -> list[str]:
-            listed.append(path)
-            return [f"{path}/2020.nc"]
+    def listing(path, glob: str) -> list[str]:
+        listed.append(path.uri)
+        return [f"{path.uri}/2020.nc"]
 
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: _ListingStorage())
+    monkeypatch.setattr(object_store, "list_files", listing)
     async with get_db() as conn:
         await conn.execute(
             text(
@@ -933,13 +970,11 @@ async def test_a_listing_with_files_from_another_bucket_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from ai_almanac.server.services import data_sources as svc
-    from ai_almanac.server.services import storage as storage_mod
+    from ai_almanac.server.services import object_store
 
-    class _OtherBucketStorage:
-        def list_dataset_files(self, path: str, glob: str) -> list[str]:
-            return ["gs://other-bucket/obs/2020.nc"]
-
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: _OtherBucketStorage())
+    monkeypatch.setattr(
+        object_store, "list_files", lambda path, glob: ["gs://other-bucket/obs/2020.nc"]
+    )
 
     status, error, _ = await svc.validate_source(
         "obs", "gs://user-bucket/obs", {"obs_file_pattern": "{}.nc"}
@@ -992,16 +1027,15 @@ async def test_a_users_listing_that_reaches_the_run_cache_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from ai_almanac.server.services import data_sources as svc
-    from ai_almanac.server.services import storage as storage_mod
+    from ai_almanac.server.services import object_store
     from ai_almanac.settings import settings
 
     monkeypatch.setattr(settings, "gcs_data_bucket", "almanac-data-test")
-
-    class _CacheStorage:
-        def list_dataset_files(self, path: str, glob: str) -> list[str]:
-            return ["gs://almanac-data-test/blend-intermediates/run-1/2020.nc"]
-
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: _CacheStorage())
+    monkeypatch.setattr(
+        object_store,
+        "list_files",
+        lambda path, glob: ["gs://almanac-data-test/blend-intermediates/run-1/2020.nc"],
+    )
 
     status, error, _ = await svc.validate_source(
         "obs", "gs://almanac-data-test", {"obs_file_pattern": "**/{}.nc"}

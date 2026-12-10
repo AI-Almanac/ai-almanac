@@ -147,3 +147,12 @@ async def user_id(as_new_user: dict[str, str], client: httpx.AsyncClient) -> str
         )
     assert row is not None, "user was not created"
     return row["id"]
+
+
+@pytest.fixture
+def blends_run_on_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Submit to a stand-in Modal runner, where blends can read the gs:// sources tests seed."""
+    from ai_almanac.server.services import job_submission
+    from tests.helpers.forecasts import FakeRunner
+
+    monkeypatch.setattr(job_submission, "get_job_runner", FakeRunner)
