@@ -67,6 +67,7 @@ class DataSourceOut(BaseModel):
     location_type: Literal["local_directory", "gcs"]
     status: Literal["ready", "invalid"]
     validation_error: str | None
+    validation_problems: list[str]
     visibility: Literal["private", "shared"]
     live_forecast: LiveForecastOut | None
     is_owner: bool
@@ -81,6 +82,7 @@ class DataSourceValidationOut(BaseModel):
     metadata: dict
     status: Literal["ready", "invalid"]
     validation_error: str | None
+    validation_problems: list[str]
 
 
 def _live_forecast_out(kind: str, metadata: dict) -> LiveForecastOut | None:
@@ -111,6 +113,7 @@ def _to_out(row: dict, user) -> DataSourceOut:
         location_type=row.get("location_type") or "local_directory",
         status=row.get("status") or "invalid",
         validation_error=row.get("validation_error"),
+        validation_problems=svc.validation_problems(row.get("validation_error")),
         visibility=row.get("visibility") or "shared",
         live_forecast=_live_forecast_out(row["kind"], raw),
         is_owner=row.get("owner_id") == user.id,
@@ -160,6 +163,7 @@ async def validate_data_source(body: DataSourceIn, user: CurrentUser):
         metadata=metadata,
         status=status,
         validation_error=validation_error,
+        validation_problems=svc.validation_problems(validation_error),
     )
 
 

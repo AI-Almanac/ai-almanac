@@ -382,8 +382,14 @@ def _romp_safe_dims(roles: dict[str, str]) -> dict[str, str]:
         ) from None
 
 
-# Multipliers from a precipitation total's CF `units` to the millimetres ROMP
-# thresholds assume.
+# Problems in one stored `validation_error`, one per line; the UI lists them.
+VALIDATION_PROBLEM_SEPARATOR = "\n"
+
+_SECONDS_PER_DAY = 86400.0
+
+# Multipliers from a precipitation variable's CF `units` to the millimetres per
+# lead day ROMP thresholds assume. A rate is the mean over its lead day, so it
+# scales by the length of a day in its time unit.
 _MILLIMETRES_PER_UNIT = {
     "m": 1000.0,
     "metres": 1000.0,
@@ -396,7 +402,22 @@ _MILLIMETRES_PER_UNIT = {
     "kg m-2": 1.0,
     "kg m**-2": 1.0,
     "kg/m2": 1.0,
+    "kg m-2 s-1": _SECONDS_PER_DAY,
+    "kg m**-2 s**-1": _SECONDS_PER_DAY,
+    "kg/m2/s": _SECONDS_PER_DAY,
+    "mm/s": _SECONDS_PER_DAY,
+    "mm s-1": _SECONDS_PER_DAY,
+    "mm/h": 24.0,
+    "mm/hr": 24.0,
+    "mm h-1": 24.0,
+    "m/s": 1000.0 * _SECONDS_PER_DAY,
+    "m s-1": 1000.0 * _SECONDS_PER_DAY,
 }
+
+
+def validation_problems(validation_error: str | None) -> list[str]:
+    """The separate problems a stored validation error holds."""
+    return validation_error.split(VALIDATION_PROBLEM_SEPARATOR) if validation_error else []
 
 
 def _precipitation_unit_cvt(units: object) -> float:
@@ -451,6 +472,8 @@ def _finalize_inspection(
         )
     normalized["spatial_bounds"] = spatial_bounds
     normalized["grid_step_deg"] = grid_step_deg
+    # Every problem is reported at once, so a registrant fixes their files in one pass.
+    problems: list[str] = []
     if kind == "model":
         # An ensemble member dim can only be evaluated by ROMP's probabilistic
         # path; the deterministic path crashes on the extra dim. The file's
@@ -474,7 +497,7 @@ def _finalize_inspection(
             try:
                 normalized["init_days"] = _normalized_initialization_days(configured_init_days)
             except ValueError as exc:
-                return "invalid", str(exc), normalized
+                problems.append(str(exc))
             normalized["init_days_source"] = "configured"
             normalized.pop("init_time_coordinate", None)
             normalized.pop("init_time_sample_count", None)
@@ -504,28 +527,24 @@ def _finalize_inspection(
                 normalized.setdefault("end_date", f"{end_year}-12-31")
     if variable not in available:
         names = ", ".join(available[:8]) or "none"
-        return (
-            "invalid",
-            f"Variable {variable!r} was not found in {files[0].name}. Available variables: {names}.",
-            normalized,
+        problems.append(
+            f"Variable {variable!r} was not found in {files[0].name}. Available variables: {names}."
         )
     if kind == "model" and layout_error:
-        return "invalid", f"{files[0].name}: {layout_error}", normalized
+        problems.append(f"{files[0].name}: {layout_error}")
     if kind == "model" and units is not None:
         # Declared units decide the conversion, like the ensemble dim decides
         # probabilistic; files without a units attribute keep the stored value.
         try:
             normalized["unit_cvt"] = _precipitation_unit_cvt(units)
         except ValueError as exc:
-            return "invalid", f"{variable!r} in {files[0].name}: {exc}", normalized
+            problems.append(f"{variable!r} in {files[0].name}: {exc}")
     if kind == "model" and normalized.get("start_year") is None:
-        return (
-            "invalid",
-            "Could not infer model coverage years from matching filenames.",
-            normalized,
-        )
+        problems.append("Could not infer model coverage years from matching filenames.")
     if kind == "model" and (link_error := _forecast_model_link_error(normalized)):
-        return "invalid", link_error, normalized
+        problems.append(link_error)
+    if problems:
+        return "invalid", VALIDATION_PROBLEM_SEPARATOR.join(problems), normalized
     return "ready", None, normalized
 
 

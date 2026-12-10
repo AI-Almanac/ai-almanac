@@ -38,7 +38,13 @@ ds = ds.rename({"y": "lat", "x": "lon"})
 	const supportedUnits = [
 		{ units: 'mm, mm/day, mm day-1, mm d-1', meaning: 'Millimetres' },
 		{ units: 'kg m-2, kg m**-2, kg/m2', meaning: 'Millimetres (1 kg m-2 of water is 1 mm)' },
-		{ units: 'm, metres, meters, m/day', meaning: 'Metres, converted to millimetres' }
+		{ units: 'm, metres, meters, m/day', meaning: 'Metres, converted to millimetres' },
+		{
+			units: 'kg m-2 s-1, kg m**-2 s**-1, kg/m2/s, mm/s, mm s-1',
+			meaning: 'Average rate per second over the lead day, converted to a daily total'
+		},
+		{ units: 'mm/h, mm/hr, mm h-1', meaning: 'Average rate per hour over the lead day' },
+		{ units: 'm/s, m s-1', meaning: 'Average rate in metres per second over the lead day' }
 	];
 </script>
 
@@ -180,7 +186,8 @@ ds = ds.rename({"y": "lat", "x": "lon"})
 			</table>
 		</div>
 		<p>
-			Rates such as <code>kg m-2 s-1</code> are not accepted yet. Convert them to daily totals first.
+			A rate must be the average over its lead day. Other units, such as <code>mm/6h</code>, need
+			converting to one of these first.
 		</p>
 	</section>
 
@@ -192,7 +199,7 @@ ds = ds.rename({"y": "lat", "x": "lon"})
 		<CodeBlock code={commonFixes} />
 	</section>
 
-	<section>
+	<section id="grids">
 		<h2>Grids</h2>
 		<p>
 			A model is offered for a benchmark only when it has data where the observations do, on the

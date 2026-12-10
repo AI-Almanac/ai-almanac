@@ -3054,6 +3054,8 @@ export interface components {
             status: "ready" | "invalid";
             /** Validation Error */
             validation_error: string | null;
+            /** Validation Problems */
+            validation_problems: string[];
             /**
              * Visibility
              * @enum {string}
@@ -3102,6 +3104,8 @@ export interface components {
             status: "ready" | "invalid";
             /** Validation Error */
             validation_error: string | null;
+            /** Validation Problems */
+            validation_problems: string[];
         };
         /** DatasetOut */
         DatasetOut: {

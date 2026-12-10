@@ -122,6 +122,12 @@ export class BenchmarkSetupForm {
 			gridsMatch(this.selectedDataset?.grid_step_deg, model.grid_step_deg)
 		)
 	);
+	/** Models with data where the observations are, but on another grid, so not offered. */
+	readonly otherGridModels = $derived(
+		this.models.filter(
+			(model) => !gridsMatch(this.selectedDataset?.grid_step_deg, model.grid_step_deg)
+		)
+	);
 	readonly selectedModels = $derived(
 		this.models.filter((model) => this.selectedModelIds.includes(model.id))
 	);

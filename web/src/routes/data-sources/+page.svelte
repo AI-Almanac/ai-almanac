@@ -19,6 +19,7 @@
 	import { goto } from '$app/navigation';
 	import DataCatalogPageHeader from '$lib/DataCatalogPageHeader.svelte';
 	import FilePicker from '$lib/FilePicker.svelte';
+	import ValidationProblems from '$lib/components/ValidationProblems.svelte';
 	import { parseBounds } from '$lib/geo/bbox';
 	import { regionName } from '$lib/places';
 	import { describeSourceCoverage, formatDegrees, missingYears } from '$lib/source-coverage';
@@ -537,7 +538,7 @@
 							</fieldset>
 						{/if}
 					{:else}
-						<p class="validation-error">{validationDraft.validation_error}</p>
+						<ValidationProblems problems={validationDraft.validation_problems} />
 					{/if}
 				</div>
 			{/if}
@@ -657,9 +658,7 @@
 			{#if liveForecastSummary(src)}
 				<p class="coverage">{liveForecastSummary(src)}</p>
 			{/if}
-			{#if src.validation_error}
-				<p class="validation-error">{src.validation_error}</p>
-			{/if}
+			<ValidationProblems problems={src.validation_problems} />
 		</div>
 		{#if account.isAdmin || src.is_owner}
 			<div class="source-actions">
@@ -883,11 +882,6 @@
 		gap: 0.4rem;
 		flex-wrap: wrap;
 		justify-content: flex-end;
-	}
-	.validation-error {
-		margin: 0;
-		color: var(--color-danger, #c33);
-		font-size: 0.82rem;
 	}
 	.validation-review {
 		display: flex;

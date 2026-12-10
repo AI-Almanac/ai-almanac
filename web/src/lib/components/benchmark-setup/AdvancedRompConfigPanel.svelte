@@ -1,6 +1,7 @@
 <script lang="ts">
 	import InfoTip from '$lib/components/InfoTip.svelte';
 	import PerModelConfig from './PerModelConfig.svelte';
+	import OtherGridModels from './OtherGridModels.svelte';
 	import { regionName } from '$lib/places';
 	import type { BenchmarkSetupForm } from './setup-form.svelte';
 
@@ -182,6 +183,10 @@
 								<p class="empty">
 									No models have data where the selected ground truth does, on the same grid.
 								</p>
+								<OtherGridModels
+									models={form.otherGridModels}
+									observationStep={form.selectedDataset?.grid_step_deg}
+								/>
 							{:else}
 								<div class="model-table">
 									<div class="model-row header" aria-hidden="true">
@@ -216,6 +221,10 @@
 										</label>
 									{/each}
 								</div>
+								<OtherGridModels
+									models={form.otherGridModels}
+									observationStep={form.selectedDataset?.grid_step_deg}
+								/>
 								<p class="forecast-legend">
 									<span class="forecast-badge">Live forecast</span> models can be extended into the current
 									season. Any model can be blended and benchmarked — those without the badge cover past

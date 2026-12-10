@@ -59,17 +59,35 @@ short list the form renders as bullets. The `status` contract (`ready` /
 `invalid`) is unchanged, and `validation_error` stays a string column (lines
 joined), so previous code still reads new rows.
 
+The API also returns them as `validation_problems: list[str]`, so the web app
+doesn't need to know how they are joined.
+
 ### Accept more layouts
 
-| Today | Change |
-|---|---|
-| A single-valued extra dim (e.g. `height`) is rejected | Squeeze size-1 dims before assigning roles; record the squeezed names in metadata so runners squeeze them too. |
-| Coverage years come from a 4-digit year in each filename | Take years from the init-time coordinate across files when filenames have none; keep the filename rule as the fast path. |
-| Precipitation units: 11 fixed strings | Add rates (`kg m-2 s-1`, `mm/h`, `m s-1`) converted to daily totals, and an explicit "units" override on the form for files without a usable `units` attribute. |
-| NetCDF only | Accept a Zarr store per year (`{}.zarr`). The GCS reader already ships `zarr` and `gcsfs` in the Modal image. |
+ROMP opens the registered files itself, by formatting the file pattern with
+each year, and reads the variable with `forecast_dims`. So the validator can only
+accept what ROMP can open as-is; anything else needs a conversion step that
+writes new files first.
 
-ROMP still sees the same thing it does today: one variable in millimetres per
-day, with `forecast_dims` naming the roles.
+| Today | Change | Status |
+|---|---|---|
+| Precipitation units: 11 fixed strings | Add rates (`kg m-2 s-1`, `mm/s`, `mm/h`, `m s-1`), each read as the mean over its lead day and scaled to a daily total through `unit_cvt`. | Done |
+| A single-valued extra dim (e.g. `height`) is rejected | Squeeze it during a conversion step before ROMP. | Needs the conversion step |
+| NetCDF only | Convert a Zarr store per year to NetCDF in the same step. | Needs the conversion step |
+| Coverage years come from a 4-digit year in each filename | Not possible without the conversion step: ROMP finds each year's file by name. | Dropped for now |
+| No units override for files with a missing or odd `units` attribute | A form field that sets the units when the file's attribute can't be used. | Later |
+
+A conversion step (stage, normalize, write NetCDF that ROMP accepts) would make
+the last three possible, but it copies every model's data on every run. Design
+it once there is a real archive that needs it.
+
+### Stage the files the pattern names
+
+Found while scoping: Modal staged model files named exactly `{year}.nc`,
+whatever the registered file pattern, so a `gs://` model registered as
+`my_model_{}.nc` staged no files. Staging now uses the same pattern ROMP opens
+files by (`romp_params.file_pattern`, then `model_config.file_pattern`), and
+still fetches only names the source's folder lists. *Done.*
 
 ### Score models on a different grid
 
@@ -81,9 +99,8 @@ observations' grid, and stop filtering by grid in `availableModels`.
 
 This changes what a score means, so it needs a decision (open question 4):
 rainfall totals should use conservative regridding, not bilinear
-interpolation. Until it is decided, show the mismatch next to the model list
-instead of hiding the model: "Runs on a 0.25° grid; these observations are
-1°."
+interpolation. Until it is decided, the model list names the models it leaves
+out for being on another grid, and the observations' grid. *Done.*
 
 ---
 
@@ -282,15 +299,15 @@ The Data page stays for managing sources but stops being the only way in.
 
 What `_finalize_inspection` accepts today, and what Phase 1 changes.
 
-| Rule | Today | After Phase 1 |
+| Rule | Today | After Phase 1 (done / later) |
 |---|---|---|
-| Files | NetCDF matching the file pattern (default `{}.nc`) | NetCDF or Zarr |
-| Coverage years | A `19xx`/`20xx` year in each filename | Filename, else the init-time coordinate |
+| Files | NetCDF matching the file pattern (default `{}.nc`) | Zarr after a conversion step (later) |
+| Coverage years | A `19xx`/`20xx` year in each filename | Same: ROMP finds files by year |
 | Variable | One precipitation variable (default `tp`) | Same |
-| Units | `units` attribute from a fixed list of totals, or none | Rates too, plus a form override |
+| Units | `units` attribute from a fixed list of totals, or none | Rates too (done); a form override (later) |
 | Start date | Exactly one datetime dim | Same |
 | Lead time | One timedelta dim, or an integer dim named with `day`/`step`/`lead` | Same |
 | Lat/lon | 1-D, named `lat`/`latitude` and `lon`/`longitude` | Same |
-| Other dims | At most one, with ≥ 2 values (ensemble member) | Size-1 dims squeezed |
-| Grid | Must match the observations' grid to be offered | Regridded to the observations' grid |
+| Other dims | At most one, with ≥ 2 values (ensemble member) | Size-1 dims squeezed after a conversion step (later) |
+| Grid | Must match the observations' grid to be offered | Mismatches named in the model list (done); regridding (open question 4) |
 | Season | Within one calendar year | Same (year-wrapping seasons are separate work) |

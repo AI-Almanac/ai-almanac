@@ -158,6 +158,33 @@ def test_model_years_outside_the_benchmark_range_are_not_staged(
     assert (staged, requested) == (2, ["2005.nc", "2006.nc"])
 
 
+def test_model_files_are_staged_by_the_pattern_romp_opens_them_by(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from google.cloud.storage import transfer_manager
+
+    requested: list[str] = []
+
+    def download_many_to_path(bucket, names, destination_directory, **kwargs):
+        requested.extend(names)
+        return [None for _ in names]
+
+    monkeypatch.setattr(transfer_manager, "download_many_to_path", download_many_to_path)
+    module = _load_modal_app()
+    client = _FakeGcsClient(["2005.nc", "my_model_2005.nc", "my_model_1999.nc"])
+    pattern = module._model_file_pattern({"model_config": {"file_pattern": "my_model_{}.nc"}})
+
+    staged = module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, pattern)
+
+    assert (staged, requested) == (1, ["my_model_2005.nc"])
+
+
+def test_a_run_config_without_a_model_pattern_stages_the_default_names() -> None:
+    module = _load_modal_app()
+
+    assert module._model_file_pattern({"romp_params": {}}) == "{}.nc"
+
+
 def test_a_failing_benchmark_step_leaves_its_error_in_the_run_log() -> None:
     import io
     import sys
