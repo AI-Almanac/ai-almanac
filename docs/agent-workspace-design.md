@@ -557,7 +557,7 @@ reply as a compact card that opens on the stage.
 - **Collapse state is remembered per person.** The assistant starts open; the products
   list starts open at 1280 px and wider and collapsed below that.
 - **An empty workspace** shows its starting points on the stage (run a benchmark,
-  train a blend, add a run, and a prompt box with starter questions where an
+  train a blend, run a forecast, add a run, and a prompt box with starter questions where an
   assistant is configured).
 - **Below 1050 px** the zones stack and the assistant becomes a sheet that opens from
   the bottom of the screen.

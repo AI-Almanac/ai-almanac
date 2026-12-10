@@ -1,10 +1,10 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { startingPoints, type NewRunEntry } from '#lib/workspace/new-run-menu.js';
+	import type { NewRunEntry } from '#lib/workspace/new-run-menu.js';
 	import type { PanelName } from '#lib/workspace/panels.js';
 
 	interface Props {
-		/** What can be started or added here; the ones with a starting label are offered. */
+		/** What can be started or added here. */
 		entries: NewRunEntry[];
 		onNew: (panel: PanelName) => void;
 		assistantAvailable: boolean;
@@ -14,8 +14,6 @@
 	}
 
 	let { entries, onNew, assistantAvailable, onOpenAssistant, setup }: Props = $props();
-
-	const points = $derived(startingPoints(entries));
 </script>
 
 <div class="start">
@@ -27,7 +25,7 @@
 			they are made.
 		</p>
 		<ul class="points">
-			{#each points as entry (entry.key)}
+			{#each entries as entry (entry.key)}
 				<li>
 					<button type="button" class="point" onclick={() => onNew(entry.panel)}>
 						<span>{entry.startLabel}</span>
