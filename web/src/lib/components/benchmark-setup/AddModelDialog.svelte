@@ -49,8 +49,10 @@ ai-almanac serve`;
 
 	let picking = $state(false);
 
+	// Escape belongs to the folder picker while it is open, whichever listener runs first:
+	// `picking` covers this one running first, `defaultPrevented` the picker running first.
 	function closeOnEscape(event: KeyboardEvent) {
-		if (open && !picking && event.key === 'Escape') onClose();
+		if (open && !picking && !event.defaultPrevented && event.key === 'Escape') onClose();
 	}
 </script>
 
