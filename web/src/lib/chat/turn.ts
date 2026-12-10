@@ -1,5 +1,5 @@
-import type { ChatEvent, ChatMessage, ChatToolCall, ChatTurnBlock } from '$lib/api';
-import { wasDeclined } from '$lib/chat/approval';
+import type { ChatEvent, ChatMessage, ChatToolCall, ChatTurnBlock } from '#lib/api/index.js';
+import { wasDeclined } from '#lib/chat/approval.js';
 
 /**
  * Fold stream events into the assistant turn being streamed. Mirrors the

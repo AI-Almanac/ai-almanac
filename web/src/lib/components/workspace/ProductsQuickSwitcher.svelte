@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { Product, ProductGroup } from '$lib/workspace/products';
+	import type { Product, ProductGroup } from '#lib/workspace/products.js';
 
 	interface Props {
 		groups: ProductGroup[];

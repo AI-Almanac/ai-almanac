@@ -21,7 +21,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 
 	// Anonymous visitors browse examples read-only; mutations would just 401.
 	const canMutate = $derived(!account.isAnonymous);

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { NewRunEntry } from '$lib/workspace/new-run-menu';
-	import type { PanelName } from '$lib/workspace/panels';
+	import type { NewRunEntry } from '#lib/workspace/new-run-menu.js';
+	import type { PanelName } from '#lib/workspace/panels.js';
 
 	interface Props {
 		/** What can be started or added here. */

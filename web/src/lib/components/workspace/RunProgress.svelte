@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { cancelJob, failureMessage, getJobLogs } from '$lib/api';
+	import { cancelJob, failureMessage, getJobLogs } from '#lib/api/index.js';
 	import {
 		cancellableJobIds,
 		isUnfinished,
 		modelProgress,
 		type ModelState
-	} from '$lib/workspace/run-lifecycle';
-	import type { Run } from '$lib/workspace/runs';
+	} from '#lib/workspace/run-lifecycle.js';
+	import type { Run } from '#lib/workspace/runs.js';
 
 	interface Props {
 		run: Run;

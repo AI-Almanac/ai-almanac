@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { fetchResultBlob } from '$lib/benchmarks.svelte';
-	import type { ParsedFigure } from '$lib/result-parser';
+	import { fetchResultBlob } from '#lib/benchmarks.svelte.js';
+	import type { ParsedFigure } from '#lib/result-parser.js';
 
 	type Props = {
 		figure: ParsedFigure;

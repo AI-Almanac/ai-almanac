@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { ProductGroup, ProductKind } from '$lib/workspace/products';
+	import type { ProductGroup, ProductKind } from '#lib/workspace/products.js';
 	import ProductKindIcon from './ProductKindIcon.svelte';
 
 	interface Props {

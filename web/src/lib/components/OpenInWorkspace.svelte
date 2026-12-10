@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { goto } from '$app/navigation';
-	import { promoteSessionToWorkspace } from '$lib/api';
-	import { account } from '$lib/account.svelte';
+	import { promoteSessionToWorkspace } from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
 
 	interface Props {
 		sessionId: string | null;

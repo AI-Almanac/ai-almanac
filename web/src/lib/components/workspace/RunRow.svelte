@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { ForecastScheduleOut } from '$lib/api';
-	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
-	import type { RunProduct } from '$lib/workspace/products';
-	import { runHeadline, runView } from '$lib/workspace/runs';
+	import type { ForecastScheduleOut } from '#lib/api/index.js';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import type { RunProduct } from '#lib/workspace/products.js';
+	import { runHeadline, runView } from '#lib/workspace/runs.js';
 	import RunStatusIndicator from './RunStatusIndicator.svelte';
 
 	interface Props {

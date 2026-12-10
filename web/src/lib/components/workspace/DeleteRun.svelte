@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api';
-	import { cancellableJobIds, deletableJobIds } from '$lib/workspace/run-lifecycle';
-	import { RUN_KIND_LABEL, runKind, type Run } from '$lib/workspace/runs';
+	import { failureMessage } from '#lib/api/index.js';
+	import { cancellableJobIds, deletableJobIds } from '#lib/workspace/run-lifecycle.js';
+	import { RUN_KIND_LABEL, runKind, type Run } from '#lib/workspace/runs.js';
 
 	interface Props {
 		run: Run;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { feedbackEnabled } from '$lib/api';
+	import { feedbackEnabled } from '#lib/api/index.js';
 
 	interface Props {
 		/** A workspace fills the screen with its zones, so the footer only follows them once they stack. */

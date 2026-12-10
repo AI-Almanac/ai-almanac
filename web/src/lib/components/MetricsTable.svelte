@@ -1,7 +1,12 @@
 <script lang="ts">
-	import { type JobMetrics, type WindowMetrics, type BboxFilter, type GridInfo } from '$lib/api';
-	import type { MetricDefinition } from '$lib/api';
-	import { getCachedJobMetrics } from '$lib/benchmarks.svelte';
+	import {
+		type JobMetrics,
+		type WindowMetrics,
+		type BboxFilter,
+		type GridInfo
+	} from '#lib/api/index.js';
+	import type { MetricDefinition } from '#lib/api/index.js';
+	import { getCachedJobMetrics } from '#lib/benchmarks.svelte.js';
 	import {
 		formatMetricValue,
 		isAnnualMaeMetric,
@@ -11,7 +16,7 @@
 		metricUnit,
 		orderMetricKeys,
 		windowLabel
-	} from '$lib/metric-metadata';
+	} from '#lib/metric-metadata.js';
 
 	type Props = { jobId: string };
 	let { jobId }: Props = $props();

@@ -2,25 +2,25 @@
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
-	import { type Job } from '$lib/api';
-	import { getCachedJobGrid } from '$lib/benchmarks.svelte';
-	import GridCellInspector from '$lib/components/GridCellInspector.svelte';
-	import MetricMapControls from '$lib/components/metric-map/MetricMapControls.svelte';
-	import MetricMapLegend from '$lib/components/metric-map/MetricMapLegend.svelte';
-	import SwipeComparisonOverlay from '$lib/components/metric-map/SwipeComparisonOverlay.svelte';
-	import { BASEMAP_STYLES, type BasemapStyleId } from '$lib/components/metric-map/constants';
-	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
-	import { CellInspector } from '$lib/components/metric-map/cellInspector.svelte';
-	import { COMMON_BASEMAPS, mapCredit } from '$lib/basemaps';
-	import { legendSpec, type MapImageText } from '$lib/components/metric-map/exportImage';
-	import MapExportButton from '$lib/components/metric-map/MapExportButton.svelte';
-	import { scoredBounds, type MapInitialView } from '$lib/components/metric-map/initialView';
+	import '#lib/maplibre-worker.js';
+	import { type Job } from '#lib/api/index.js';
+	import { getCachedJobGrid } from '#lib/benchmarks.svelte.js';
+	import GridCellInspector from '#lib/components/GridCellInspector.svelte';
+	import MetricMapControls from '#lib/components/metric-map/MetricMapControls.svelte';
+	import MetricMapLegend from '#lib/components/metric-map/MetricMapLegend.svelte';
+	import SwipeComparisonOverlay from '#lib/components/metric-map/SwipeComparisonOverlay.svelte';
+	import { BASEMAP_STYLES, type BasemapStyleId } from '#lib/components/metric-map/constants.js';
+	import { BoundaryLayers } from '#lib/components/metric-map/boundaries.svelte.js';
+	import { CellInspector } from '#lib/components/metric-map/cellInspector.svelte.js';
+	import { COMMON_BASEMAPS, mapCredit } from '#lib/basemaps.js';
+	import { legendSpec, type MapImageText } from '#lib/components/metric-map/exportImage.js';
+	import MapExportButton from '#lib/components/metric-map/MapExportButton.svelte';
+	import { scoredBounds, type MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import {
 		mapTitle,
 		type MapExportContext,
 		type MapTitle
-	} from '$lib/components/metric-map/exportTitle';
+	} from '#lib/components/metric-map/exportTitle.js';
 	import {
 		availableModelRuns as getAvailableModelRuns,
 		currentLensKey as getCurrentLensKey,
@@ -31,7 +31,7 @@
 		selectedReferenceRun,
 		swipeRuns as getSwipeRuns,
 		type LensSelection
-	} from '$lib/components/metric-map/lensSelection';
+	} from '#lib/components/metric-map/lensSelection.js';
 	import {
 		allRawLayerKeys,
 		buildClimatologyRun,
@@ -42,9 +42,9 @@
 		computeSharedRanges,
 		fetchGridResults,
 		indexGridResults
-	} from '$lib/components/metric-map/layerPipeline';
-	import { modelRunLabel } from '$lib/components/metric-map/mapUi';
-	import { buildTooltipContent as formatTooltipContent } from '$lib/components/metric-map/tooltip';
+	} from '#lib/components/metric-map/layerPipeline.js';
+	import { modelRunLabel } from '#lib/components/metric-map/mapUi.js';
+	import { buildTooltipContent as formatTooltipContent } from '#lib/components/metric-map/tooltip.js';
 	import type {
 		LayerState,
 		MetricDef,
@@ -52,7 +52,7 @@
 		MetricWindowAvailabilityByJob,
 		RunDef,
 		WindowDef
-	} from '$lib/components/metric-map/types';
+	} from '#lib/components/metric-map/types.js';
 
 	type Props = {
 		jobs: Job[]; // complete jobs in the selected run group

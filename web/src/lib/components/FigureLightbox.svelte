@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { fetchResultBlob } from '$lib/benchmarks.svelte';
-	import type { ParsedFigure } from '$lib/result-parser';
+	import { fetchResultBlob } from '#lib/benchmarks.svelte.js';
+	import type { ParsedFigure } from '#lib/result-parser.js';
 
 	type Props = {
 		figures: ParsedFigure[];
@@ -22,7 +22,7 @@
 	async function download() {
 		const fig = figures[index];
 		if (!fig) return;
-		const { fetchResultBlob } = await import('$lib/benchmarks.svelte');
+		const { fetchResultBlob } = await import('#lib/benchmarks.svelte.js');
 		const src = await fetchResultBlob(fig.raw.url);
 		const a = document.createElement('a');
 		a.href = src;

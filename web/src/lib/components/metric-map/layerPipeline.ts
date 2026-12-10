@@ -1,5 +1,5 @@
-import { failureMessage } from '$lib/api/core';
-import type { Job, JobGridResponse } from '$lib/api';
+import { failureMessage } from '#lib/api/core.js';
+import type { Job, JobGridResponse } from '#lib/api/index.js';
 import { robustRange, scoredValues, type ColourRange } from './colourRange';
 import { DIVERGING_STOPS, sharedStops } from './constants';
 import {

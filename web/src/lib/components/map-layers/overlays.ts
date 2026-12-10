@@ -6,12 +6,12 @@
  * store. A new way of drawing (isolines, wind particles) is a new `style` kind
  * with its renderer in `overlayOnMap.ts`.
  */
-import type { RainfallMapSource } from '$lib/api';
-import type { FieldView } from '$lib/map-fields/FieldLayer';
-import { stepHasData, type FieldFrames } from '$lib/map-fields/fieldStore';
-import type { OnsetBins } from '$lib/onset';
-import { bandsTop, type ColourBands } from '$lib/map-fields/colourBands';
-import { RAINFALL_BANDS, rainfallReading } from '$lib/components/rainfall-map/season-rainfall';
+import type { RainfallMapSource } from '#lib/api/index.js';
+import type { FieldView } from '#lib/map-fields/FieldLayer.js';
+import { stepHasData, type FieldFrames } from '#lib/map-fields/fieldStore.js';
+import type { OnsetBins } from '#lib/onset.js';
+import { bandsTop, type ColourBands } from '#lib/map-fields/colourBands.js';
+import { RAINFALL_BANDS, rainfallReading } from '#lib/components/rainfall-map/season-rainfall.js';
 
 export type StepUnit = 'day' | 'week';
 

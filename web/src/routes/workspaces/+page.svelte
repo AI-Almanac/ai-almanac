@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { account } from '$lib/account.svelte';
-	import { failureMessage, listWorkspaces, startBlankWorkspace } from '$lib/api';
-	import { lastOpenedWorkspace, workspaceToOpen } from '$lib/workspace/last-opened';
+	import { account } from '#lib/account.svelte.js';
+	import { failureMessage, listWorkspaces, startBlankWorkspace } from '#lib/api/index.js';
+	import { lastOpenedWorkspace, workspaceToOpen } from '#lib/workspace/last-opened.js';
 
 	let error = $state<string | null>(null);
 	let started = false;
@@ -20,7 +20,7 @@
 			const listed = await listWorkspaces();
 			const remembered = lastOpenedWorkspace(localStorage, account.account?.id ?? null);
 			const id = workspaceToOpen(remembered, listed) ?? (await startBlankWorkspace()).id;
-			await goto(`/workspace/${id}`, { replaceState: true });
+			await goto(`/workspace/${id}`, { replace: true });
 		} catch (e) {
 			error = failureMessage(e);
 		}

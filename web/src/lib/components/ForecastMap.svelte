@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
+	import '#lib/maplibre-worker.js';
 	import {
 		DEFAULT_BLEND_FORECAST_VIEW,
 		getBlendForecast,
@@ -18,7 +18,7 @@
 		type BlendForecastView,
 		type OnsetMapSource,
 		type RainfallMapSource
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 	import {
 		openFieldStore,
 		valueAt,
@@ -26,10 +26,10 @@
 		type FieldFrames,
 		type FieldStore,
 		type RegularGrid
-	} from '$lib/map-fields/fieldStore';
-	import { insideArea } from '$lib/map-fields/areaMask';
-	import { FieldLayer, firstLabelLayerId, type FieldView } from '$lib/map-fields/FieldLayer';
-	import { RegionArea } from '$lib/map-fields/regionArea.svelte';
+	} from '#lib/map-fields/fieldStore.js';
+	import { insideArea } from '#lib/map-fields/areaMask.js';
+	import { FieldLayer, firstLabelLayerId, type FieldView } from '#lib/map-fields/FieldLayer.js';
+	import { RegionArea } from '#lib/map-fields/regionArea.svelte.js';
 	import { ForecastOverlay, type OverlayWanted } from './map-layers/forecastOverlay.svelte';
 	import MapLayerList, { type LayerRow } from './map-layers/MapLayerList.svelte';
 	import BandLegend from './map-layers/BandLegend.svelte';
@@ -42,15 +42,15 @@
 		type LayerDisplay,
 		type MapOverlay
 	} from './map-layers/overlays';
-	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
+	import { modelDisplayName } from '#lib/components/metric-map/mapUi.js';
 	import {
 		binAcrossIssues,
 		muteCells,
 		storeIssueOrder,
 		type FrameCell
-	} from '$lib/map-fields/onsetFrames';
-	import { Playback } from '$lib/map-fields/playback.svelte';
-	import { getRegionBoundary } from '$lib/api/regions';
+	} from '#lib/map-fields/onsetFrames.js';
+	import { Playback } from '#lib/map-fields/playback.svelte.js';
+	import { getRegionBoundary } from '#lib/api/regions.js';
 	import {
 		probGradient,
 		windowColor,
@@ -73,8 +73,8 @@
 		monthLabel,
 		onsetEventName,
 		windowDelta
-	} from '$lib/onset';
-	import { ONSET_ESTIMATE_CAVEAT } from '$lib/onset-outlook';
+	} from '#lib/onset.js';
+	import { ONSET_ESTIMATE_CAVEAT } from '#lib/onset-outlook.js';
 	import CellInspector from './CellInspector.svelte';
 	import MapTooltip from './MapTooltip.svelte';
 	import {
@@ -83,35 +83,35 @@
 		isDarkBasemap,
 		mapCredit,
 		type BasemapStyleId
-	} from '$lib/basemaps';
-	import { formatLatLon } from '$lib/geo/coordinates';
-	import { latestIssueDate, formatIssueDate } from '$lib/forecast-freshness';
+	} from '#lib/basemaps.js';
+	import { formatLatLon } from '#lib/geo/coordinates.js';
+	import { latestIssueDate, formatIssueDate } from '#lib/forecast-freshness.js';
 	import {
 		buildAdm3ForecastGeoJson,
 		usesNamedAreas,
 		type ForecastFeatureCollection
 	} from './blend-map/adm3';
-	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
+	import { BoundaryLayers } from '#lib/components/metric-map/boundaries.svelte.js';
 	import {
 		BOUNDARY_LEVELS,
 		LIGHT_TILE_BOUNDARY_STYLES
-	} from '$lib/components/metric-map/constants';
-	import type { BoundaryLevel, BoundaryStyleDef } from '$lib/components/metric-map/types';
-	import { renderMapImageBlob, type MapImageText } from '$lib/components/metric-map/exportImage';
-	import MapExportButton from '$lib/components/metric-map/MapExportButton.svelte';
-	import type { AreaExportContext } from '$lib/components/metric-map/exportTitle';
-	import { forecastLegend, forecastMapTitle } from '$lib/components/metric-map/forecastExport';
+	} from '#lib/components/metric-map/constants.js';
+	import type { BoundaryLevel, BoundaryStyleDef } from '#lib/components/metric-map/types.js';
+	import { renderMapImageBlob, type MapImageText } from '#lib/components/metric-map/exportImage.js';
+	import MapExportButton from '#lib/components/metric-map/MapExportButton.svelte';
+	import type { AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
+	import { forecastLegend, forecastMapTitle } from '#lib/components/metric-map/forecastExport.js';
 	import {
 		buildForecastBriefingCsv,
 		downloadForecastCsv,
 		forecastBriefingFilename
-	} from '$lib/components/metric-map/forecastBriefingCsv';
+	} from '#lib/components/metric-map/forecastBriefingCsv.js';
 	import {
 		buildBriefingPackZip,
 		downloadBriefingPackZip,
 		forecastBriefingPackFilename
-	} from '$lib/components/metric-map/forecastBriefingPack';
-	import type { MapInitialView } from '$lib/components/metric-map/initialView';
+	} from '#lib/components/metric-map/forecastBriefingPack.js';
+	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import {
 		MAP_SHAPE_LABELS,
 		cameraFor,

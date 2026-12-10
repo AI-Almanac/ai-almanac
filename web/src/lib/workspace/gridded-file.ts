@@ -2,7 +2,7 @@
  * A gridded result file in a forecaster's words: what it is, and what it holds
  * under names they would use, with each per-year series folded into one entry.
  */
-import { modelDisplayName } from '$lib/model-names';
+import { modelDisplayName } from '#lib/model-names.js';
 import { parseFileSummary, type FileVariable } from './file-summary';
 
 export type GriddedEntry = {

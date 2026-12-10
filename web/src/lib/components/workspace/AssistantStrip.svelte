@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { assistantStripLabel } from '$lib/workspace/zones';
+	import { assistantStripLabel } from '#lib/workspace/zones.js';
 
 	interface Props {
 		/** The assistant is in the middle of a turn. */

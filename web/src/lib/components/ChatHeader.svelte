@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { ChatSession, RulesetOption } from '$lib/api';
-	import { account } from '$lib/account.svelte';
-	import type { ChatSessionState } from '$lib/chat/session.svelte';
-	import { BETA_NOTICE, transcriptText } from '$lib/chat/column';
-	import { sessionLabel } from '$lib/chat/format';
+	import type { ChatSession, RulesetOption } from '#lib/api/index.js';
+	import { account } from '#lib/account.svelte.js';
+	import type { ChatSessionState } from '#lib/chat/session.svelte.js';
+	import { BETA_NOTICE, transcriptText } from '#lib/chat/column.js';
+	import { sessionLabel } from '#lib/chat/format.js';
 
 	interface Props {
 		chat: ChatSessionState;

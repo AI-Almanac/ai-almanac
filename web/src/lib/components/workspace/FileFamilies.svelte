@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
-	import { groupByFamily } from '$lib/workspace/runs';
-	import { foldSupporting } from '$lib/workspace/supporting';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
+	import { groupByFamily } from '#lib/workspace/runs.js';
+	import { foldSupporting } from '#lib/workspace/supporting.js';
 	import FileRow from './FileRow.svelte';
 	import SupportingFiles from './SupportingFiles.svelte';
 

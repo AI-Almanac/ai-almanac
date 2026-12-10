@@ -2,7 +2,7 @@
  * Everything the conversation says about each assistant tool, in one place: what a
  * step reads as, what its approval card asks, and how its result is shown.
  */
-import type { ChatToolCall } from '$lib/api';
+import type { ChatToolCall } from '#lib/api/index.js';
 import type { StepState } from './timeline';
 import {
 	blendSkillTable,

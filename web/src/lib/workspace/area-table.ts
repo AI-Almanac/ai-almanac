@@ -2,7 +2,7 @@
  * A forecast summarized by named areas (zones, states, woredas): one row per area
  * and issue date, read into the view a forecaster scans before a bulletin.
  */
-import type { ArtifactProvenance, WorkspaceArtifact } from '$lib/api';
+import type { ArtifactProvenance, WorkspaceArtifact } from '#lib/api/index.js';
 import { csvRecords } from './file-preview';
 import { sortRows, type TableSort } from './table-sort';
 

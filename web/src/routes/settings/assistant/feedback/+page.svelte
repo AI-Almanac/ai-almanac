@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import { getRulesetFeedback, type RulesetFeedback } from '$lib/api';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import { getRulesetFeedback, type RulesetFeedback } from '#lib/api/index.js';
 
 	let feedback = $state<RulesetFeedback[]>([]);
 	let loading = $state(true);

@@ -7,11 +7,11 @@
  * dates swaps what is drawn without the layer ever leaving the map.
  */
 import type * as maplibregl from 'maplibre-gl';
-import type { AreaMask } from '$lib/map-fields/areaMask';
-import { bandRamp, type ColourBands } from '$lib/map-fields/colourBands';
-import { FieldLayer } from '$lib/map-fields/FieldLayer';
-import type { FieldFrames } from '$lib/map-fields/fieldStore';
-import { binAcrossIssues } from '$lib/map-fields/onsetFrames';
+import type { AreaMask } from '#lib/map-fields/areaMask.js';
+import { bandRamp, type ColourBands } from '#lib/map-fields/colourBands.js';
+import { FieldLayer } from '#lib/map-fields/FieldLayer.js';
+import type { FieldFrames } from '#lib/map-fields/fieldStore.js';
+import { binAcrossIssues } from '#lib/map-fields/onsetFrames.js';
 import { fillBands, fillView, type LayerDisplay, type MapOverlay } from './overlays';
 
 /** What to draw: one window of an overlay's field, as the forecaster has it shown. */

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { account } from '$lib/account.svelte';
-	import { installTour, queueTour } from '$lib/tour.svelte';
+	import { account } from '#lib/account.svelte.js';
+	import { installTour, queueTour } from '#lib/tour.svelte.js';
 
 	const features = [
 		{

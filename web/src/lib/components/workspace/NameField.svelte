@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { failureMessage } from '$lib/api';
-	import { nameEdit } from '$lib/workspace/rename';
+	import { failureMessage } from '#lib/api/index.js';
+	import { nameEdit } from '#lib/workspace/rename.js';
 
 	interface Props {
 		/** The name shown now, which editing starts from. */

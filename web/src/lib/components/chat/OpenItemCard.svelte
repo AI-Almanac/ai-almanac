@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ReplyCard } from '$lib/chat/reply-cards';
+	import type { ReplyCard } from '#lib/chat/reply-cards.js';
 
 	interface Props {
 		card: ReplyCard;

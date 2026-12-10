@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 	import {
 		getLlmStatus,
 		listLlmProfiles,
@@ -17,7 +17,7 @@
 		type LlmProfile,
 		type LlmStatus,
 		type LlmProviderType
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 
 	let status = $state<LlmStatus | null>(null);
 	let profiles = $state<LlmProfile[]>([]);

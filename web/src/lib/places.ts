@@ -1,11 +1,11 @@
-import type { Country } from '$lib/api/places';
-import type { Region } from '$lib/api/regions';
+import type { Country } from '#lib/api/places.js';
+import type { Region } from '#lib/api/regions.js';
 import {
 	isFocusUnits,
 	type FocusAreaValue,
 	type FocusUnitLevel,
 	type FocusUnits
-} from '$lib/api/jobs';
+} from '#lib/api/jobs.js';
 
 /** The country a run's region is, when the region is one. */
 export function regionCountry(regions: Region[], regionId: string | null): string | null {

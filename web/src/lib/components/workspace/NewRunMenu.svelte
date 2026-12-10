@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 
-	import { menuMove, type NewRunEntry } from '$lib/workspace/new-run-menu';
-	import type { PanelName } from '$lib/workspace/panels';
+	import { menuMove, type NewRunEntry } from '#lib/workspace/new-run-menu.js';
+	import type { PanelName } from '#lib/workspace/panels.js';
 
 	interface Props {
 		entries: NewRunEntry[];

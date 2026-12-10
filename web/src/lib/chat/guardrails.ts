@@ -1,4 +1,4 @@
-import type { ChatMessage, GuardrailNotice } from '$lib/api';
+import type { ChatMessage, GuardrailNotice } from '#lib/api/index.js';
 
 /**
  * The guardrail notices still worth showing, by turn id. Each validation

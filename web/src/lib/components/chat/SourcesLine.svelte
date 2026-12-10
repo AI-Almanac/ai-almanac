@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { ChatSourceArtifact } from '$lib/api';
-	import OpenItemCard from '$lib/components/chat/OpenItemCard.svelte';
-	import { sourceCard, sourcesSummary } from '$lib/chat/reply-cards';
+	import type { ChatSourceArtifact } from '#lib/api/index.js';
+	import OpenItemCard from '#lib/components/chat/OpenItemCard.svelte';
+	import { sourceCard, sourcesSummary } from '#lib/chat/reply-cards.js';
 
 	interface Props {
 		sources: ChatSourceArtifact[];

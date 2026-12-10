@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { ForecastScheduleOut } from '$lib/api';
-	import { runTime } from '$lib/run-status';
+	import type { ForecastScheduleOut } from '#lib/api/index.js';
+	import { runTime } from '#lib/run-status.js';
 	import { ScheduleActions } from './schedule-actions.svelte';
 	import {
 		formatScheduleDay,

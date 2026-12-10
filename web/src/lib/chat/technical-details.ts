@@ -2,7 +2,7 @@
  * What sits behind a step of the assistant's work for whoever wants to check it:
  * the tool it called and what it passed. The step itself is shown in plain words.
  */
-import type { ChatToolCall } from '$lib/api';
+import type { ChatToolCall } from '#lib/api/index.js';
 import { codeForToolCall } from './tools';
 
 export type TechnicalDetails = {

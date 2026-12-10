@@ -2,7 +2,7 @@
 // `DayLevelSettings` in server/services/job_submission.py so the form can
 // refuse before the server does; the server remains the authority.
 
-import type { DayLevelSettings } from '$lib/api/blends';
+import type { DayLevelSettings } from '#lib/api/blends.js';
 
 // Placeholders only, never sent: a blank field leaves the setting to the run,
 // which keeps one CV year out per fold and onset_forest.ForestParams' own

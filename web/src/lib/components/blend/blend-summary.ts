@@ -6,7 +6,7 @@
 // Mirrored server-side by blend_domain._parse_pooled_summary, which feeds the
 // same fields to the chat tool. Keep the two in sync.
 
-import type { BlendModel } from '$lib/api';
+import type { BlendModel } from '#lib/api/index.js';
 
 export const SKILL_AXES = ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Later'];
 const AUC_COLUMNS = ['auc_week1', 'auc_week2', 'auc_week3', 'auc_week4', 'auc_later'];

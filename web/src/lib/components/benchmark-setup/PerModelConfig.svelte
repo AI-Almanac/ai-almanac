@@ -1,6 +1,6 @@
 <script lang="ts">
-	import InfoTip from '$lib/components/InfoTip.svelte';
-	import type { GuardrailThresholds, ModelConfig } from '$lib/api';
+	import InfoTip from '#lib/components/InfoTip.svelte';
+	import type { GuardrailThresholds, ModelConfig } from '#lib/api/index.js';
 
 	interface Props {
 		modelId: string;

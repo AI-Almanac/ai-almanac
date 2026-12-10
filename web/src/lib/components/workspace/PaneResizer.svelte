@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	import { clampPane, type PaneLimits } from '$lib/components/split-width';
+	import { clampPane, type PaneLimits } from '#lib/components/split-width.js';
 
 	interface Props {
 		/** The chosen width in pixels, or null for the layout's default. */

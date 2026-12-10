@@ -1,1 +1,1 @@
-// place files you want to import through the `$lib` alias in this folder.
+// Files in this folder are imported through the `#lib/*` subpath import declared in package.json.

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ProductKind } from '$lib/workspace/products';
+	import type { ProductKind } from '#lib/workspace/products.js';
 
 	interface Props {
 		kind: ProductKind;

@@ -1,7 +1,11 @@
 /** Pure RFC 4180 CSV briefing table generator for onset forecasts. */
-import type { BlendForecastData, BlendForecastPoint, BlendForecastResolution } from '$lib/api';
-import { usesNamedAreas } from '$lib/components/blend-map/adm3';
-import { argmax, binDateLabel, onsetHasPassed, windowDelta, type OnsetBins } from '$lib/onset';
+import type {
+	BlendForecastData,
+	BlendForecastPoint,
+	BlendForecastResolution
+} from '#lib/api/index.js';
+import { usesNamedAreas } from '#lib/components/blend-map/adm3.js';
+import { argmax, binDateLabel, onsetHasPassed, windowDelta, type OnsetBins } from '#lib/onset.js';
 
 export type ForecastBriefingCsvArgs = {
 	data: BlendForecastData;

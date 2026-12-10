@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { GUIDE_ROOT, guideGroups, isCurrentGuidePage } from '$lib/guide/sections';
+	import { page } from '$app/state';
+	import { GUIDE_ROOT, guideGroups, isCurrentGuidePage } from '#lib/guide/sections.js';
 
 	let { children } = $props();
 </script>
 
 <div class="guide">
 	<nav class="guide-nav" aria-label="User guide">
-		<a class="guide-home" class:active={$page.url.pathname === GUIDE_ROOT} href={GUIDE_ROOT}>
+		<a class="guide-home" class:active={page.url.pathname === GUIDE_ROOT} href={GUIDE_ROOT}>
 			User guide
 		</a>
 		{#each guideGroups as group (group.title)}
@@ -18,8 +18,8 @@
 						<li>
 							<a
 								href={guidePage.href}
-								class:active={isCurrentGuidePage($page.url.pathname, guidePage.href)}
-								aria-current={isCurrentGuidePage($page.url.pathname, guidePage.href)
+								class:active={isCurrentGuidePage(page.url.pathname, guidePage.href)}
+								aria-current={isCurrentGuidePage(page.url.pathname, guidePage.href)
 									? 'page'
 									: undefined}
 							>

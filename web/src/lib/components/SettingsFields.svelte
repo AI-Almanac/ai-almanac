@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { SettingsGroup } from '$lib/api';
-	import { inputType, type ConfigSettingsState } from '$lib/settings/config.svelte';
+	import type { SettingsGroup } from '#lib/api/index.js';
+	import { inputType, type ConfigSettingsState } from '#lib/settings/config.svelte.js';
 
 	interface Props {
 		settings: ConfigSettingsState;

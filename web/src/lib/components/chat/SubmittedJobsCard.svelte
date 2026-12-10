@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { allJobsComplete, liveJobStatus, submittedJobs } from '$lib/chat/tool-results';
-	import { statusName } from '$lib/run-status';
+	import { allJobsComplete, liveJobStatus, submittedJobs } from '#lib/chat/tool-results.js';
+	import { statusName } from '#lib/run-status.js';
 	import type { ResultCardProps } from './step-context';
 
 	const { call, context }: ResultCardProps = $props();

@@ -3,7 +3,7 @@
  * order a forecaster compares runs by. The same parts make the stage's full
  * title and the shorter label the products list has room for.
  */
-import type { WorkspaceJob } from '$lib/api/workspaces';
+import type { WorkspaceJob } from '#lib/api/workspaces.js';
 
 type OnsetDefinition = NonNullable<WorkspaceJob['onset_definition']>;
 type OnsetChange = OnsetDefinition['changes'][number];

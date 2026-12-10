@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { failureMessage } from '$lib/api/core';
+	import { failureMessage } from '#lib/api/core.js';
 	import { onMount } from 'svelte';
 	import {
 		listDataSources,
@@ -10,16 +10,20 @@
 		type DataSource,
 		type ForecastModel,
 		type Region
-	} from '$lib/api';
+	} from '#lib/api/index.js';
 	import { goto } from '$app/navigation';
-	import DataCatalogPageHeader from '$lib/DataCatalogPageHeader.svelte';
-	import SourceForm from '$lib/components/data-sources/SourceForm.svelte';
-	import ValidationProblems from '$lib/components/ValidationProblems.svelte';
-	import { WEEKDAY_OPTIONS } from '$lib/components/forecast-setup/schedule-helpers';
-	import { regionName } from '$lib/places';
-	import { describeDataExtent, describeSourceCoverage, formatDegrees } from '$lib/source-coverage';
+	import DataCatalogPageHeader from '#lib/DataCatalogPageHeader.svelte';
+	import SourceForm from '#lib/components/data-sources/SourceForm.svelte';
+	import ValidationProblems from '#lib/components/ValidationProblems.svelte';
+	import { WEEKDAY_OPTIONS } from '#lib/components/forecast-setup/schedule-helpers.js';
+	import { regionName } from '#lib/places.js';
+	import {
+		describeDataExtent,
+		describeSourceCoverage,
+		formatDegrees
+	} from '#lib/source-coverage.js';
 	import { groupSources } from './source-groups';
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 
 	$effect(() => {
 		if (account.loaded && !account.canManageData) goto('/');

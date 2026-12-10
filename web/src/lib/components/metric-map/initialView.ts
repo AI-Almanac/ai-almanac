@@ -1,6 +1,6 @@
 import type * as maplibregl from 'maplibre-gl';
-import type { JobGridResponse } from '$lib/api';
-import type { BasemapStyleId } from '$lib/basemaps';
+import type { JobGridResponse } from '#lib/api/index.js';
+import type { BasemapStyleId } from '#lib/basemaps.js';
 import { gridCellBounds } from './gridData';
 import type { BoundaryLevel, MapViewMode } from './types';
 

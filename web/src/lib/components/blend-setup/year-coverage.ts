@@ -1,5 +1,5 @@
-import type { DataSource } from '$lib/api';
-import { missingYears, sourceYears, type YearSpan } from '$lib/source-coverage';
+import type { DataSource } from '#lib/api/index.js';
+import { missingYears, sourceYears, type YearSpan } from '#lib/source-coverage.js';
 
 // Climatology needs this many observation years before the first forecast year.
 // Mirrors `min_onset_years` in modal/blending_app.py.

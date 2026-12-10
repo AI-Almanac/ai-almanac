@@ -1,6 +1,6 @@
 import type { BoundaryLevel, BoundaryStyleDef } from './types';
 
-export { BASEMAP_STYLES, isDarkBasemap, type BasemapStyleId } from '$lib/basemaps';
+export { BASEMAP_STYLES, isDarkBasemap, type BasemapStyleId } from '#lib/basemaps.js';
 
 export const BOUNDARY_LEVELS: Record<BoundaryLevel, BoundaryStyleDef> = {
 	adm1: {

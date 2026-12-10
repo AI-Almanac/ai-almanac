@@ -1,6 +1,6 @@
 <script lang="ts">
-	import CodeBlock from '$lib/components/workspace/CodeBlock.svelte';
-	import GuideArticle from '$lib/guide/GuideArticle.svelte';
+	import CodeBlock from '#lib/components/workspace/CodeBlock.svelte';
+	import GuideArticle from '#lib/guide/GuideArticle.svelte';
 
 	const exampleFile = `import numpy as np
 import pandas as pd

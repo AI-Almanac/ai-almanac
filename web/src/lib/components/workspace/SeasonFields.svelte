@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { MONTH_NAMES } from '$lib/format/dates';
+	import { MONTH_NAMES } from '#lib/format/dates.js';
 	import {
 		daysIn,
 		inMonth,
 		SEASON_DATE_FIELDS,
 		type SeasonDraft,
 		type SeasonProblems
-	} from '$lib/workspace/season-form';
+	} from '#lib/workspace/season-form.js';
 
 	interface Props {
 		/** The season being edited; changed in place as the fields change. */

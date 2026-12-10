@@ -1,6 +1,6 @@
 <!-- A colour-class legend: one swatch per class, each labelled by the amount it starts at. -->
 <script lang="ts">
-	import type { ColourBands } from '$lib/map-fields/colourBands';
+	import type { ColourBands } from '#lib/map-fields/colourBands.js';
 
 	type Props = { bands: ColourBands; units: string };
 	let { bands, units }: Props = $props();

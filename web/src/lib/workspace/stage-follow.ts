@@ -2,8 +2,8 @@
  * Where the stage goes when it is not opened by hand: onto new work as it
  * arrives, and onto what the conversation or a headline fact points at.
  */
-import type { WorkspaceArtifact } from '$lib/api/workspaces';
-import type { WorkspaceTarget } from '$lib/interface-actions/actions';
+import type { WorkspaceArtifact } from '#lib/api/workspaces.js';
+import type { WorkspaceTarget } from '#lib/interface-actions/actions.js';
 import type { CanvasView } from './canvas-view';
 import { newestArrival, productView, seenProducts, type Product } from './products';
 import { findRunByJobs, resolveArtifact, type Run } from './runs';

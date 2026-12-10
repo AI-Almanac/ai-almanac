@@ -1,9 +1,9 @@
 <script lang="ts">
-	import InfoTip from '$lib/components/InfoTip.svelte';
-	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '$lib/api';
-	import { isFocusUnits, type BboxExtent, type FocusAreaValue } from '$lib/api/jobs';
-	import FocusAreaMap from '$lib/components/FocusAreaMap.svelte';
-	import { regionCountry } from '$lib/places';
+	import InfoTip from '#lib/components/InfoTip.svelte';
+	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '#lib/api/index.js';
+	import { isFocusUnits, type BboxExtent, type FocusAreaValue } from '#lib/api/jobs.js';
+	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
+	import { regionCountry } from '#lib/places.js';
 	import AdvancedRompConfigPanel from './AdvancedRompConfigPanel.svelte';
 	import type { BenchmarkSetupForm, BenchmarkStart } from './setup-form.svelte';
 

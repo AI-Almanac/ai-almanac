@@ -1,5 +1,5 @@
-import type { AnalysisName, ChatMessage, WorkspaceArtifact } from '$lib/api';
-import { isFollowUpTurn } from '$lib/chat/follow-ups';
+import type { AnalysisName, ChatMessage, WorkspaceArtifact } from '#lib/api/index.js';
+import { isFollowUpTurn } from '#lib/chat/follow-ups.js';
 
 /** The files one chat turn made; `turnId` is null for files added outside the chat. */
 export type Analysis = {

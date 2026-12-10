@@ -10,17 +10,17 @@
 		type GuardrailThresholds,
 		type Region,
 		type RompDefaults
-	} from '$lib/api';
-	import { failureOf, settled } from '$lib/api/core';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { WorkspaceJob } from '$lib/api/workspaces';
-	import { BenchmarkStore } from '$lib/benchmarks.svelte';
-	import BenchmarkForm from '$lib/components/benchmark-setup/BenchmarkForm.svelte';
+	} from '#lib/api/index.js';
+	import { failureOf, settled } from '#lib/api/core.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
+	import { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import BenchmarkForm from '#lib/components/benchmark-setup/BenchmarkForm.svelte';
 	import {
 		BenchmarkSetupForm,
 		type BenchmarkStart
-	} from '$lib/components/benchmark-setup/setup-form.svelte';
-	import type { BenchmarkDraft } from '$lib/interface-actions/actions';
+	} from '#lib/components/benchmark-setup/setup-form.svelte.js';
+	import type { BenchmarkDraft } from '#lib/interface-actions/actions.js';
 	import {
 		attachFailure,
 		benchmarkStart,
@@ -28,7 +28,7 @@
 		latestBenchmarkJobIds,
 		resolveBenchmarkStart,
 		type BenchmarkStartSource
-	} from '$lib/workspace/setup-start';
+	} from '#lib/workspace/setup-start.js';
 	import SetupPanel from './SetupPanel.svelte';
 
 	interface Props {

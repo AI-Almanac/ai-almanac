@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
-	import { storeSetupToken, getSetupToken } from '$lib/api/setup';
-	import { SetupWizardState } from '$lib/setup/wizard.svelte';
+	import { browser } from '$app/env';
+	import { storeSetupToken, getSetupToken } from '#lib/api/setup.js';
+	import { SetupWizardState } from '#lib/setup/wizard.svelte.js';
 	import SystemStep from './SystemStep.svelte';
 	import StorageStep from './StorageStep.svelte';
 	import LlmStep from './LlmStep.svelte';

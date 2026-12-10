@@ -1,4 +1,4 @@
-import { failureMessage } from '$lib/api/core';
+import { failureMessage } from '#lib/api/core.js';
 
 /** A load's outcome: its value, or why it failed in plain words. */
 export type Settled<T> = { value: T; error: null } | { value: null; error: string };

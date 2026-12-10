@@ -2,7 +2,7 @@
  * One table that answers "which model did best here?": models down the side,
  * metrics across, for one lead-time window, with climatology as the yardstick.
  */
-import type { JobMetrics, MetricDefinition } from '$lib/api';
+import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
 import {
 	formatMetricValue,
 	isAnnualMaeMetric,

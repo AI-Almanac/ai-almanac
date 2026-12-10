@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SEASON_YEARS } from '$lib/workspace/season-form';
+	import { SEASON_YEARS } from '#lib/workspace/season-form.js';
 
 	interface Props {
 		/** The year of the season the workspace works on; null while the field is empty. */

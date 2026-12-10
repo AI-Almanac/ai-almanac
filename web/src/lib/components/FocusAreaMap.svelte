@@ -2,16 +2,16 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
+	import '#lib/maplibre-worker.js';
 	import type { FeatureCollection } from 'geojson';
-	import { BASEMAP_STYLES } from '$lib/basemaps';
+	import { BASEMAP_STYLES } from '#lib/basemaps.js';
 	import {
 		isFocusUnits,
 		type BboxExtent,
 		type FocusAreaValue,
 		type FocusUnitLevel
-	} from '$lib/api/jobs';
-	import { getCountries, getPlaceBoundary, type Country } from '$lib/api/places';
+	} from '#lib/api/jobs.js';
+	import { getCountries, getPlaceBoundary, type Country } from '#lib/api/places.js';
 	import {
 		boxBetween,
 		boxOutline,
@@ -20,7 +20,7 @@
 		parseBoxFields,
 		shapeBounds,
 		type BoxFields
-	} from '$lib/geo/bbox';
+	} from '#lib/geo/bbox.js';
 	import {
 		afterToggling,
 		countryNamed,
@@ -28,8 +28,8 @@
 		matchingNames,
 		pickedAt,
 		wholeCountry
-	} from '$lib/places';
-	import { studyAreaWords } from '$lib/workspace/study-area';
+	} from '#lib/places.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
 
 	interface Props {
 		value: FocusAreaValue | null;

@@ -1,11 +1,17 @@
 <script lang="ts">
-	import { badgeLabel, badgeTone, isActiveStatus, runTime, sidebarStatus } from '$lib/run-status';
-	import { downloadJobArtifact } from '$lib/api/jobs';
-	import { failureMessage } from '$lib/api/core';
-	import { pollWhileActive } from '$lib/poll';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
+	import {
+		badgeLabel,
+		badgeTone,
+		isActiveStatus,
+		runTime,
+		sidebarStatus
+	} from '#lib/run-status.js';
+	import { downloadJobArtifact } from '#lib/api/jobs.js';
+	import { failureMessage } from '#lib/api/core.js';
+	import { pollWhileActive } from '#lib/poll.js';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
 	import {
 		listBlends,
 		listDataSources,
@@ -21,19 +27,19 @@
 		type Job,
 		type JobArtifact,
 		type JobStatus
-	} from '$lib/api';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import OpenInWorkspace from '$lib/components/OpenInWorkspace.svelte';
-	import ExampleActions from '$lib/components/ExampleActions.svelte';
-	import SplitResizer from '$lib/components/SplitResizer.svelte';
-	import RunSidebar, { type RunSection } from '$lib/components/RunSidebar.svelte';
-	import BlendForm from '$lib/components/blend-setup/BlendForm.svelte';
-	import { DEFAULT_MIN_TRAINING_YEARS } from '$lib/components/blend-setup/year-coverage';
-	import BlendResults from '$lib/components/blend/BlendResults.svelte';
+	} from '#lib/api/index.js';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import OpenInWorkspace from '#lib/components/OpenInWorkspace.svelte';
+	import ExampleActions from '#lib/components/ExampleActions.svelte';
+	import SplitResizer from '#lib/components/SplitResizer.svelte';
+	import RunSidebar, { type RunSection } from '#lib/components/RunSidebar.svelte';
+	import BlendForm from '#lib/components/blend-setup/BlendForm.svelte';
+	import { DEFAULT_MIN_TRAINING_YEARS } from '#lib/components/blend-setup/year-coverage.js';
+	import BlendResults from '#lib/components/blend/BlendResults.svelte';
 	import BlendOutputs from './BlendOutputs.svelte';
 	import { awaitingArtifacts, blendInProgress, blendStateChanged, dayLevelNote } from './day-level';
-	import { installTour } from '$lib/tour.svelte';
-	import { takeSetupRequest } from '$lib/setup-request';
+	import { installTour } from '#lib/tour.svelte.js';
+	import { takeSetupRequest } from '#lib/setup-request.js';
 	import { blendResultsSteps, blendSetupSteps } from './tours';
 
 	let blends = $state<Blend[]>([]);
@@ -52,9 +58,9 @@
 	let chatComparing = $state(false);
 	let splitEl = $state<HTMLElement | null>(null);
 	const blendSetupKey = crypto.randomUUID();
-	const initialPrompt = $page.url.searchParams.get('q')?.trim() ?? '';
+	const initialPrompt = page.url.searchParams.get('q')?.trim() ?? '';
 	// The new flag is dropped from the URL on load, so sign-in is sent back with it.
-	const setupReturnTo = initialPrompt ? $page.url.pathname + $page.url.search : '/blends?new=1';
+	const setupReturnTo = initialPrompt ? page.url.pathname + page.url.search : '/blends?new=1';
 
 	// A chat session that follows the user into a blend: either started here in
 	// setup, or carried over from the benchmark flow that launched the blend.
@@ -79,7 +85,7 @@
 	$effect(() => {
 		if (initialized) return;
 		initialized = true;
-		const params = $page.url.searchParams;
+		const params = page.url.searchParams;
 		const blendId = params.get('blend');
 		const chatId = params.get('chat');
 		const scopeKind = asScopeKind(params.get('scopeKind'));

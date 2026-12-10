@@ -8,7 +8,7 @@ import {
 	runForecastScheduleNow,
 	updateForecastSchedule,
 	type ForecastScheduleOut
-} from '$lib/api';
+} from '#lib/api/index.js';
 
 export type ScheduleFeedback = { tone: 'info' | 'warn' | 'error'; message: string };
 

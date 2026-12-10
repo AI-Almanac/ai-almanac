@@ -1,27 +1,32 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import type { ChatSessionState } from '$lib/chat/session.svelte';
-	import ChatActivity from '$lib/components/ChatActivity.svelte';
-	import ChatJobNotice from '$lib/components/ChatJobNotice.svelte';
-	import ChatRunConfirmation from '$lib/components/ChatRunConfirmation.svelte';
-	import ChatSetupHandoff from '$lib/components/ChatSetupHandoff.svelte';
-	import OpenItemCard from '$lib/components/chat/OpenItemCard.svelte';
-	import SourcesLine from '$lib/components/chat/SourcesLine.svelte';
-	import { resultCardFor } from '$lib/components/chat/result-cards';
-	import type { StepContext } from '$lib/components/chat/step-context';
-	import { setupHandoffs } from '$lib/chat/handoff';
-	import { conversationItems } from '$lib/chat/conversation';
-	import { followUpReplyIds, isFollowUpTurn } from '$lib/chat/follow-ups';
-	import { currentGuardrails } from '$lib/chat/guardrails';
-	import { linkTarget, opensLink, renderMarkdown } from '$lib/chat/markdown';
-	import { turnTimeline, type ActivityGroup } from '$lib/chat/timeline';
-	import { figureCard } from '$lib/chat/reply-cards';
-	import { rateChatTurn, type ChatArtifact, type ChatMessage, type ChatToolCall } from '$lib/api';
+	import type { ChatSessionState } from '#lib/chat/session.svelte.js';
+	import ChatActivity from '#lib/components/ChatActivity.svelte';
+	import ChatJobNotice from '#lib/components/ChatJobNotice.svelte';
+	import ChatRunConfirmation from '#lib/components/ChatRunConfirmation.svelte';
+	import ChatSetupHandoff from '#lib/components/ChatSetupHandoff.svelte';
+	import OpenItemCard from '#lib/components/chat/OpenItemCard.svelte';
+	import SourcesLine from '#lib/components/chat/SourcesLine.svelte';
+	import { resultCardFor } from '#lib/components/chat/result-cards.js';
+	import type { StepContext } from '#lib/components/chat/step-context.js';
+	import { setupHandoffs } from '#lib/chat/handoff.js';
+	import { conversationItems } from '#lib/chat/conversation.js';
+	import { followUpReplyIds, isFollowUpTurn } from '#lib/chat/follow-ups.js';
+	import { currentGuardrails } from '#lib/chat/guardrails.js';
+	import { linkTarget, opensLink, renderMarkdown } from '#lib/chat/markdown.js';
+	import { turnTimeline, type ActivityGroup } from '#lib/chat/timeline.js';
+	import { figureCard } from '#lib/chat/reply-cards.js';
+	import {
+		rateChatTurn,
+		type ChatArtifact,
+		type ChatMessage,
+		type ChatToolCall
+	} from '#lib/api/index.js';
 	import type {
 		ActionSource,
 		InterfaceAction,
 		WorkspaceTarget
-	} from '$lib/interface-actions/actions';
+	} from '#lib/interface-actions/actions.js';
 
 	interface Props {
 		chat: ChatSessionState;

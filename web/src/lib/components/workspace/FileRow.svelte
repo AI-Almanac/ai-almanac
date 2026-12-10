@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
 	import DownloadButton from './DownloadButton.svelte';
 	import RenamableName from './RenamableName.svelte';
 

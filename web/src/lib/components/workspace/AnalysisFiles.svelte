@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { WorkspaceArtifact } from '$lib/api';
-	import type { Analysis } from '$lib/workspace/analyses';
+	import type { WorkspaceArtifact } from '#lib/api/index.js';
+	import type { Analysis } from '#lib/workspace/analyses.js';
 	import {
 		analysisFileName,
 		offersResultChoice,
 		sortAnalysisFiles
-	} from '$lib/workspace/supporting';
+	} from '#lib/workspace/supporting.js';
 
 	interface Props {
 		analysis: Analysis;

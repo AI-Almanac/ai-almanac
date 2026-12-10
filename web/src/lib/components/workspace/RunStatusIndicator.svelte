@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { runStatusWords } from '$lib/workspace/run-lifecycle';
-	import type { Run } from '$lib/workspace/runs';
+	import { runStatusWords } from '#lib/workspace/run-lifecycle.js';
+	import type { Run } from '#lib/workspace/runs.js';
 
 	interface Props {
 		run: Run;

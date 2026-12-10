@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ArtifactProvenance } from '$lib/api';
-	import { producerSteps, stepAttribution } from '$lib/workspace/lineage';
+	import type { ArtifactProvenance } from '#lib/api/index.js';
+	import { producerSteps, stepAttribution } from '#lib/workspace/lineage.js';
 
 	interface Props {
 		provenance: ArtifactProvenance;

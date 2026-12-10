@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { attributionSections } from '$lib/legal/attribution';
+	import { attributionSections } from '#lib/legal/attribution.js';
 </script>
 
 <svelte:head>

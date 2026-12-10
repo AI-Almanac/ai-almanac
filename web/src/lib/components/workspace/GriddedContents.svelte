@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { GriddedEntry } from '$lib/workspace/gridded-file';
+	import type { GriddedEntry } from '#lib/workspace/gridded-file.js';
 
 	let { entries }: { entries: GriddedEntry[] } = $props();
 </script>

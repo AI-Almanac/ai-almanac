@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { WorkspaceSummary } from '$lib/api';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonInForce, SeasonSave } from '$lib/workspace/season-form';
-	import { studyAreaWords } from '$lib/workspace/study-area';
-	import { seasonFact, setupChips } from '$lib/workspace/summary';
+	import type { WorkspaceSummary } from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonInForce, SeasonSave } from '#lib/workspace/season-form.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
+	import { seasonFact, setupChips } from '#lib/workspace/summary.js';
 	import AreaControl from './AreaControl.svelte';
 	import SeasonControl from './SeasonControl.svelte';
 

@@ -8,20 +8,20 @@
 		type BlendRunSpec,
 		type DataSource,
 		type Job
-	} from '$lib/api';
-	import { failureOf, settled } from '$lib/api/core';
-	import type { FocusAreaValue } from '$lib/api/jobs';
-	import type { SeasonWindow } from '$lib/api/workspace-settings';
-	import type { WorkspaceJob } from '$lib/api/workspaces';
-	import BlendForm from '$lib/components/blend-setup/BlendForm.svelte';
-	import type { BlendDraft } from '$lib/interface-actions/actions';
+	} from '#lib/api/index.js';
+	import { failureOf, settled } from '#lib/api/core.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
+	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
+	import BlendForm from '#lib/components/blend-setup/BlendForm.svelte';
+	import type { BlendDraft } from '#lib/interface-actions/actions.js';
 	import {
 		attachFailure,
 		blendStartNote,
 		latestBenchmarkJobIds,
 		latestBlendJobId,
 		resolveBlendStart
-	} from '$lib/workspace/setup-start';
+	} from '#lib/workspace/setup-start.js';
 	import SetupPanel from './SetupPanel.svelte';
 
 	interface Props {

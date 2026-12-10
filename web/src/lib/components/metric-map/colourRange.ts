@@ -2,7 +2,7 @@
  * A colour scale that one extreme cell cannot stretch: its ends sit where the bulk
  * of the values do, and whatever lies beyond takes the end colour.
  */
-import type { JobGridResponse } from '$lib/api';
+import type { JobGridResponse } from '#lib/api/index.js';
 
 export type ColourRange = {
 	min: number;

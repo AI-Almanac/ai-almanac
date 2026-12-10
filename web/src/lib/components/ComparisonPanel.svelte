@@ -7,8 +7,8 @@
 		type JobMetrics,
 		type WindowMetrics,
 		type MetricDefinition
-	} from '$lib/api';
-	import { fetchResultBlob } from '$lib/benchmarks.svelte';
+	} from '#lib/api/index.js';
+	import { fetchResultBlob } from '#lib/benchmarks.svelte.js';
 	import {
 		formatMetricDelta,
 		formatMetricValue,
@@ -20,8 +20,8 @@
 		metricUnit,
 		orderMetricKeys,
 		windowLabel
-	} from '$lib/metric-metadata';
-	import { parseResult, type ParsedFigure } from '$lib/result-parser';
+	} from '#lib/metric-metadata.js';
+	import { parseResult, type ParsedFigure } from '#lib/result-parser.js';
 	import FigureLightbox from './FigureLightbox.svelte';
 
 	type Props = { jobs: Job[] };

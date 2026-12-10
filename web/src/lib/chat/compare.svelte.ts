@@ -1,5 +1,10 @@
-import { failureMessage } from '$lib/api/core';
-import { discardComparison, voteOnComparison, type CompareEvent, type RevealedArm } from '$lib/api';
+import { failureMessage } from '#lib/api/core.js';
+import {
+	discardComparison,
+	voteOnComparison,
+	type CompareEvent,
+	type RevealedArm
+} from '#lib/api/index.js';
 
 /**
  * Why the A/B button is unavailable, or null when it will run.

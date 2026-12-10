@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { getBlendSummary, type JobArtifact } from '$lib/api';
+	import { getBlendSummary, type JobArtifact } from '#lib/api/index.js';
 	import { groupBlendOutputs, parseYearlyScores, type YearlyScore } from './blend-outputs';
-	import { modelLabel } from '$lib/components/blend/blend-summary';
+	import { modelLabel } from '#lib/components/blend/blend-summary.js';
 
 	let {
 		jobId,

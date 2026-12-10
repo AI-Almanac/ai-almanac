@@ -1,7 +1,13 @@
 <script lang="ts">
-	import { badgeLabel, badgeTone, isActiveStatus, runTime, sidebarStatus } from '$lib/run-status';
-	import { downloadJobArtifact } from '$lib/api/jobs';
-	import { failureMessage } from '$lib/api/core';
+	import {
+		badgeLabel,
+		badgeTone,
+		isActiveStatus,
+		runTime,
+		sidebarStatus
+	} from '#lib/run-status.js';
+	import { downloadJobArtifact } from '#lib/api/jobs.js';
+	import { failureMessage } from '#lib/api/core.js';
 	import {
 		getCapabilities,
 		listForecasts,
@@ -20,19 +26,19 @@
 		type InitSource,
 		type JobArtifact,
 		type JobStatus
-	} from '$lib/api';
-	import { pollWhileActive } from '$lib/poll';
-	import ExampleActions from '$lib/components/ExampleActions.svelte';
-	import RunSidebar, { type RunSection } from '$lib/components/RunSidebar.svelte';
-	import ForecastMap from '$lib/components/ForecastMap.svelte';
+	} from '#lib/api/index.js';
+	import { pollWhileActive } from '#lib/poll.js';
+	import ExampleActions from '#lib/components/ExampleActions.svelte';
+	import RunSidebar, { type RunSection } from '#lib/components/RunSidebar.svelte';
+	import ForecastMap from '#lib/components/ForecastMap.svelte';
 	import { goto } from '$app/navigation';
-	import { account } from '$lib/account.svelte';
-	import { installTour } from '$lib/tour.svelte';
-	import { takeSetupRequest } from '$lib/setup-request';
-	import ForecastForm from '$lib/components/forecast-setup/ForecastForm.svelte';
-	import EnableAutoUpdates from '$lib/components/forecast-setup/EnableAutoUpdates.svelte';
-	import ScheduleCard from '$lib/components/forecast-setup/ScheduleCard.svelte';
-	import { provideScheduling } from '$lib/components/forecast-setup/scheduling-context';
+	import { account } from '#lib/account.svelte.js';
+	import { installTour } from '#lib/tour.svelte.js';
+	import { takeSetupRequest } from '#lib/setup-request.js';
+	import ForecastForm from '#lib/components/forecast-setup/ForecastForm.svelte';
+	import EnableAutoUpdates from '#lib/components/forecast-setup/EnableAutoUpdates.svelte';
+	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import { provideScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 	import { forecastResultsSteps, forecastSetupSteps } from './tours';
 
 	$effect(() => {

@@ -1,4 +1,4 @@
-import { failureMessage } from '$lib/api/core';
+import { failureMessage } from '#lib/api/core.js';
 import {
 	createChatSession,
 	getChatSessions,
@@ -20,16 +20,16 @@ import {
 	type ChatScope,
 	type ChatSession,
 	type Job
-} from '$lib/api';
+} from '#lib/api/index.js';
 import {
 	NOT_APPROVED,
 	approvalFromRequest,
 	isApprovalRequest,
 	withAwaitingApproval,
 	type PendingApproval
-} from '$lib/chat/approval';
-import { actionFromToolCall, type InterfaceAction } from '$lib/interface-actions/actions';
-import { emptyAssistantTurn, foldTurnEvent, startsTurn, withToolResult } from '$lib/chat/turn';
+} from '#lib/chat/approval.js';
+import { actionFromToolCall, type InterfaceAction } from '#lib/interface-actions/actions.js';
+import { emptyAssistantTurn, foldTurnEvent, startsTurn, withToolResult } from '#lib/chat/turn.js';
 
 export interface ChatSessionCallbacks {
 	onSessionReady?: (sessionId: string) => void;

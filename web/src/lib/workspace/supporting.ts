@@ -1,4 +1,4 @@
-import type { WorkspaceArtifact } from '$lib/api';
+import type { WorkspaceArtifact } from '#lib/api/index.js';
 
 export type FoldedFiles = {
 	results: WorkspaceArtifact[];

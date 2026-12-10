@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { datasets } from '$lib/almanac/content';
+	import { datasets } from '#lib/almanac/content.js';
 </script>
 
 <svelte:head>

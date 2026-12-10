@@ -5,10 +5,10 @@
  * moving towards and the dates either side, so stepping through dates never waits
  * on the network.
  */
-import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '$lib/api';
-import { openFieldStore, type FieldFrames, type FieldStore } from '$lib/map-fields/fieldStore';
-import { storeIssueOrder } from '$lib/map-fields/onsetFrames';
-import { dayToIso } from '$lib/onset';
+import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '#lib/api/index.js';
+import { openFieldStore, type FieldFrames, type FieldStore } from '#lib/map-fields/fieldStore.js';
+import { storeIssueOrder } from '#lib/map-fields/onsetFrames.js';
+import { dayToIso } from '#lib/onset.js';
 import { leadFrame, sourcesWith, type MapOverlay, type OverlayLead } from './overlays';
 
 // Dates either side of the shown one read ahead, enough to stay ahead of playback.
