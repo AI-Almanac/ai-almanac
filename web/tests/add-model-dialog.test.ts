@@ -41,10 +41,10 @@ describe('adding a model on the shared site', () => {
 		expect(screen.getByText(/uv tool install ai-almanac/)).toBeTruthy();
 	});
 
-	it('registers forecasts kept in Google Cloud Storage as model forecasts', async () => {
+	it('registers forecasts kept in cloud storage as model forecasts', async () => {
 		openDialog();
 
-		await fireEvent.click(screen.getByText('In Google Cloud Storage'));
+		await fireEvent.click(screen.getByText('In cloud storage the Almanac can read'));
 
 		expect(screen.getByLabelText('Name')).toBeTruthy();
 		expect(screen.queryByLabelText('Kind')).toBeNull();
