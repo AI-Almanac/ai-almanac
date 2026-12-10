@@ -30,6 +30,7 @@
 	let error = $state<string | null>(null);
 	let focusedIndex = $state(-1);
 	let listEl = $state<HTMLUListElement | null>(null);
+	let modal = $state<HTMLElement | null>(null);
 
 	$effect(() => {
 		if (open) {
@@ -63,6 +64,12 @@
 			loading = false;
 		}
 	}
+
+	// Navigating replaces the clicked entry, so focus would fall to the page and the keys stop working.
+	$effect(() => {
+		void loading;
+		if (modal && !modal.contains(document.activeElement)) modal.focus();
+	});
 
 	function pathSegments(p: string): { label: string; path: string }[] {
 		const parts = p.split('/').filter(Boolean);
@@ -128,6 +135,7 @@
 		aria-modal="true"
 		aria-label={title}
 		tabindex="-1"
+		bind:this={modal}
 		onkeydown={onKey}
 		use:overlay={{ onClose: onclose }}
 	>
