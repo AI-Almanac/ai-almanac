@@ -26,11 +26,12 @@ web:
   - pixi.lock
 
 # web/src/lib/api-types.gen.ts is generated from the FastAPI schema by
-# openapi-typescript, so it goes stale when either side changes.
+# openapi-typescript (pinned in scripts/api-types), so it goes stale when
+# either side changes.
 api:
   - *ci
   - "src/**"
   - scripts/generate-api-types.sh
+  - "scripts/api-types/**"
   - web/src/lib/api-types.gen.ts
-  - web/package-lock.json
   - pixi.lock

@@ -32,6 +32,22 @@ updates:
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
 
+  # The API type generator, installed apart from web/ (see
+  # scripts/generate-api-types.sh). openapi-typescript only runs on
+  # TypeScript 5, so TypeScript majors stay out here too.
+  - package-ecosystem: npm
+    directory: "/scripts/api-types"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      api-types-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
