@@ -135,12 +135,12 @@ def test_a_model_year_that_fails_to_download_stops_the_run_before_romp(
     client = _FakeGcsClient(["2005.nc", "2006.nc", "2007.nc"])
 
     with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2006\.nc: Broken pipe"):
-        module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007)
+        module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
 
 
-def test_model_years_outside_the_benchmark_range_are_not_staged(
-    tmp_path: Path, monkeypatch
-) -> None:
+@pytest.fixture
+def requested_downloads(monkeypatch) -> list[str]:
+    """The object names each staging call asks the GCS transfer manager for."""
     from google.cloud.storage import transfer_manager
 
     requested: list[str] = []
@@ -150,12 +150,37 @@ def test_model_years_outside_the_benchmark_range_are_not_staged(
         return [None for _ in names]
 
     monkeypatch.setattr(transfer_manager, "download_many_to_path", download_many_to_path)
+    return requested
+
+
+def test_model_years_outside_the_benchmark_range_are_not_staged(
+    tmp_path: Path, requested_downloads: list[str]
+) -> None:
     module = _load_modal_app()
     client = _FakeGcsClient(["1999.nc", "2005.nc", "2006.nc", "notes.txt"])
 
-    staged = module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007)
+    staged = module._stage_gcs_years(client, "gs://bucket/models/", tmp_path, 2005, 2007, "{}.nc")
 
-    assert (staged, requested) == (2, ["2005.nc", "2006.nc"])
+    assert (staged, requested_downloads) == (2, ["2005.nc", "2006.nc"])
+
+
+def test_model_files_are_staged_by_the_pattern_romp_opens_them_by(
+    tmp_path: Path, requested_downloads: list[str], almanac_modules
+) -> None:
+    module = _load_modal_app()
+    client = _FakeGcsClient(["2005.nc", "my_model_2005.nc", "my_model_1999.nc"])
+    config = {
+        "obs_dir": "gs://bucket/obs",
+        "model_dir": "gs://bucket/models",
+        "romp_params": {"start_date": "2005-05-01", "end_date": "2007-07-31"},
+        "model_config": {"file_pattern": "my_model_{}.nc"},
+    }
+
+    module._stage_gcs_benchmark_inputs(client, config, tmp_path / "obs", tmp_path / "model")
+
+    # The fake lists the same three objects in both folders; obs staging takes them all.
+    obs_files, model_files = requested_downloads[:3], requested_downloads[3:]
+    assert (len(obs_files), model_files) == (3, ["my_model_2005.nc"])
 
 
 def test_a_failing_benchmark_step_leaves_its_error_in_the_run_log() -> None:

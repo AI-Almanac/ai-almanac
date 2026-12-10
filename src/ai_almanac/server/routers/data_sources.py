@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, computed_field
 
 from ai_almanac.server.auth import CurrentUser, require_data_management
 from ai_almanac.server.services import data_sources as svc
@@ -57,7 +57,16 @@ class LiveForecastOut(BaseModel):
     model_id: str | None
 
 
-class DataSourceOut(BaseModel):
+class _ValidationResult(BaseModel):
+    validation_error: str | None
+
+    @computed_field
+    @property
+    def validation_problems(self) -> list[str]:
+        return svc.validation_problems(self.validation_error)
+
+
+class DataSourceOut(_ValidationResult):
     id: str
     kind: Literal["obs", "model"]
     name: str
@@ -66,7 +75,6 @@ class DataSourceOut(BaseModel):
     metadata: dict
     location_type: Literal["local_directory", "gcs"]
     status: Literal["ready", "invalid"]
-    validation_error: str | None
     visibility: Literal["private", "shared"]
     live_forecast: LiveForecastOut | None
     is_owner: bool
@@ -74,13 +82,12 @@ class DataSourceOut(BaseModel):
     updated_at: str | None
 
 
-class DataSourceValidationOut(BaseModel):
+class DataSourceValidationOut(_ValidationResult):
     kind: Literal["obs", "model"]
     path: str
     region: str | None
     metadata: dict
     status: Literal["ready", "invalid"]
-    validation_error: str | None
 
 
 def _live_forecast_out(kind: str, metadata: dict) -> LiveForecastOut | None:

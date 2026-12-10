@@ -300,3 +300,32 @@ async def test_jobs_read_their_registered_observations_whatever_obs_dir_is_sent(
 
     assert response.status_code == 201
     assert response.json()["obs_dir"] == str((FIXTURES / "obs").resolve())
+
+
+@pytest.mark.asyncio
+async def test_a_benchmark_carries_its_models_file_pattern_to_the_scoring_engine(
+    client: httpx.AsyncClient, as_new_user: dict[str, str], launched: list[str], tmp_path: Path
+) -> None:
+    import shutil
+
+    renamed = tmp_path / "renamed"
+    renamed.mkdir()
+    for year_file in (FIXTURES / "fuxi").glob("*.nc"):
+        shutil.copy(year_file, renamed / f"my_model_{year_file.name}")
+    obs_id = await _register(client, "obs", {"obs_file_pattern": "{}.nc", "obs_var": "RAINFALL"})
+    model = await client.post(
+        "/data-sources",
+        json={
+            "kind": "model",
+            "name": "Renamed model",
+            "path": str(renamed),
+            "region": "ethiopia",
+            "metadata": {"file_pattern": "my_model_{}.nc", "model_var": "tp"},
+        },
+    )
+    assert model.json()["status"] == "ready"
+
+    response = await _post_job(client, as_new_user, (obs_id, model.json()["id"]))
+
+    assert response.status_code in (200, 201), response.text
+    assert (await _stored_settings(response.json()["id"]))["file_pattern"] == "my_model_{}.nc"

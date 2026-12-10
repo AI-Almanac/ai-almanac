@@ -37,7 +37,7 @@ ai-almanac serve             # opens http://localhost:8765`;
 		},
 		{
 			message: "Unrecognized precipitation units '…'",
-			fix: 'Convert to daily totals in millimetres or metres and set a supported units attribute.'
+			fix: 'Convert to one of the supported units in Structure your files, and set the units attribute to match.'
 		},
 		{
 			message:
@@ -150,7 +150,7 @@ ai-almanac serve             # opens http://localhost:8765`;
 
 	<section>
 		<h2>If validation fails</h2>
-		<p>The Almanac reports the first problem it finds. Fix it and validate again.</p>
+		<p>The Almanac lists every problem it finds. Fix them and validate again.</p>
 		<div class="table-scroll">
 			<table>
 				<thead>

@@ -369,7 +369,7 @@ def _with_units(units: str):
         (lambda ds: ds.rename({"day": "horizon"}), "lead time"),
         (lambda ds: ds.expand_dims(number=2, height=2), "height"),
         (lambda ds: ds.expand_dims(height=1), "height"),
-        (_with_units("kg m-2 s-1"), "kg m-2 s-1"),
+        (_with_units("mm/6h"), "mm/6h"),
     ],
     ids=[
         "dim-name-romp-cannot-carry",
@@ -389,7 +389,45 @@ async def test_unusable_model_layouts_are_rejected_naming_the_offender(
     assert offender in draft["validation_error"]
 
 
-@pytest.mark.parametrize(("units", "unit_cvt"), [("m", 1000.0), (None, 1.0)])
+@pytest.mark.asyncio
+async def test_every_problem_with_a_model_archive_is_reported_at_once(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    def two_problems(ds):
+        return _with_units("mm/6h")(ds.expand_dims(height=1))
+
+    draft = await _validate_model(client, _write_fuxi_variant(tmp_path / "variant", two_problems))
+
+    problems = draft["validation_problems"]
+    assert draft["status"] == "invalid"
+    assert len(problems) == 2
+    assert any("height" in problem for problem in problems)
+    assert any("mm/6h" in problem for problem in problems)
+
+
+@pytest.mark.asyncio
+async def test_an_error_spanning_lines_is_reported_as_one_problem(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services import netcdf
+
+    def unreadable(*args, **kwargs):
+        raise OSError("HDF5 error\n  in H5Fopen: file signature not found")
+
+    monkeypatch.setattr(netcdf, "open_dataset", unreadable)
+
+    draft = await _validate_model(client, _FUXI_ROOT)
+
+    assert draft["status"] == "invalid"
+    assert len(draft["validation_problems"]) == 1
+    assert "HDF5 error in H5Fopen: file signature not found" in draft["validation_problems"][0]
+
+
+@pytest.mark.parametrize(
+    ("units", "unit_cvt"),
+    [("m", 1000.0), (None, 1.0), ("kg m-2 s-1", 86400.0), ("mm/h", 24.0)],
+    ids=["metres", "no-units", "mass-flux-rate", "hourly-rate"],
+)
 @pytest.mark.asyncio
 async def test_precipitation_units_set_the_conversion_to_millimetres(
     client: httpx.AsyncClient, tmp_path: Path, units: str | None, unit_cvt: float

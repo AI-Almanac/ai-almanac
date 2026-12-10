@@ -291,11 +291,22 @@ def _stage_gcs_prefix(client, uri: str, local_dir: Path) -> int:
     return len(names)
 
 
-def _stage_gcs_years(client, uri: str, local_dir: Path, start_year: int, end_year: int) -> int:
-    """Download {year}.nc files from a GCS prefix filtered to the given year range."""
+def _stage_gcs_years(
+    client,
+    uri: str,
+    local_dir: Path,
+    start_year: int,
+    end_year: int,
+    file_pattern: str,
+) -> int:
+    """Download the model files a GCS prefix holds for the given years, named by `file_pattern`.
+
+    Only names the prefix actually lists are fetched, so the pattern never reaches
+    outside the source's own folder.
+    """
     bucket_name, prefix = _split_gcs_uri(uri, "model_dir")
     prefix = prefix.rstrip("/") + "/"
-    year_names = {f"{y}.nc" for y in range(start_year, end_year + 1)}
+    year_names = {file_pattern.replace("{}", str(y)) for y in range(start_year, end_year + 1)}
     names = [
         blob.name[len(prefix) :]
         for blob in client.list_blobs(bucket_name, prefix=prefix, delimiter="/")
@@ -734,7 +745,9 @@ def _stage_gcs_benchmark_inputs(
 
     model_uri = config["model_dir"]
     print(f"==> Staging model ({start_year}-{end_year}) from {model_uri}")
-    count = _stage_gcs_years(client, model_uri, local_model, start_year, end_year)
+    # The pattern ROMP opens model files by, so staging fetches exactly those.
+    file_pattern = _almanac_module("almanac_romp").model_file_pattern(config)
+    count = _stage_gcs_years(client, model_uri, local_model, start_year, end_year, file_pattern)
     print(f"    model staged: {count} files")
 
 
