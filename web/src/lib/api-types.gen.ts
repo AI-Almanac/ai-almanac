@@ -3025,6 +3025,8 @@ export interface components {
         };
         /** DataSourceOut */
         DataSourceOut: {
+            /** Validation Error */
+            validation_error: string | null;
             /** Id */
             id: string;
             /**
@@ -3052,10 +3054,6 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "invalid";
-            /** Validation Error */
-            validation_error: string | null;
-            /** Validation Problems */
-            validation_problems: string[];
             /**
              * Visibility
              * @enum {string}
@@ -3068,6 +3066,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string | null;
+            /** Validation Problems */
+            readonly validation_problems: string[];
         };
         /** DataSourceUpdate */
         DataSourceUpdate: {
@@ -3084,6 +3084,8 @@ export interface components {
         };
         /** DataSourceValidationOut */
         DataSourceValidationOut: {
+            /** Validation Error */
+            validation_error: string | null;
             /**
              * Kind
              * @enum {string}
@@ -3102,10 +3104,8 @@ export interface components {
              * @enum {string}
              */
             status: "ready" | "invalid";
-            /** Validation Error */
-            validation_error: string | null;
             /** Validation Problems */
-            validation_problems: string[];
+            readonly validation_problems: string[];
         };
         /** DatasetOut */
         DatasetOut: {

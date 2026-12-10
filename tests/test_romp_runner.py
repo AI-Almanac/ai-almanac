@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 from ai_almanac.server.services import job_workload
-from ai_almanac.server.services.romp import render_romp_config, romp_safe_model_name
+from ai_almanac.server.services.romp import (
+    model_file_pattern,
+    render_romp_config,
+    romp_safe_model_name,
+)
 
 
 def _job_config() -> dict:
@@ -241,3 +245,24 @@ def test_render_romp_config_rejects_dim_names_that_are_not_plain_names() -> None
 
     with pytest.raises(ValidationError):
         render_romp_config(config, Path("/tmp/out"), Path("/tmp/fig"))
+
+
+@pytest.mark.parametrize(
+    ("config", "pattern"),
+    [
+        ({}, "{}.nc"),
+        ({"model_config": {"file_pattern": "m_{}.nc"}}, "m_{}.nc"),
+        (
+            {
+                "romp_params": {"file_pattern": "run_{}.nc"},
+                "model_config": {"file_pattern": "m_{}.nc"},
+            },
+            "run_{}.nc",
+        ),
+    ],
+    ids=["default", "registered", "run-setting-first"],
+)
+def test_model_files_are_opened_by_the_runs_pattern_then_the_registered_one(
+    config: dict, pattern: str
+) -> None:
+    assert model_file_pattern(config) == pattern

@@ -158,6 +158,20 @@ def _year_list(value: object) -> tuple[int, ...] | None:
     return tuple(int(year) for year in value)
 
 
+def obs_file_pattern(config: dict) -> str:
+    """The pattern the scoring engine opens observation files by."""
+    params = config.get("romp_params") or {}
+    dataset = config.get("dataset_config") or {}
+    return str(params.get("obs_file_pattern") or dataset.get("obs_file_pattern") or "{}.nc")
+
+
+def model_file_pattern(config: dict) -> str:
+    """The pattern the scoring engine opens model files by, one file per year."""
+    params = config.get("romp_params") or {}
+    model = config.get("model_config") or {}
+    return str(params.get("file_pattern") or model.get("file_pattern") or "{}.nc")
+
+
 def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     params = config.get("romp_params") or {}
     model = config.get("model_config") or {}
@@ -166,9 +180,9 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     obs_dir = str(config["obs_dir"])
     model_dir = str(config["model_dir"])
     model_name = str(config["model_name"])
-    obs_pattern = str(params.get("obs_file_pattern") or dataset.get("obs_file_pattern") or "{}.nc")
+    obs_pattern = obs_file_pattern(config)
     obs_var = str(params.get("obs_var") or dataset.get("obs_var") or "RAINFALL")
-    model_pattern = str(params.get("file_pattern") or model.get("file_pattern") or "{}.nc")
+    model_pattern = model_file_pattern(config)
     model_var = str(params.get("model_var") or model.get("model_var") or "tp")
     start_date = _date_tuple(params.get("start_date") or model.get("start_date"))
     end_date = _date_tuple(params.get("end_date") or model.get("end_date"))

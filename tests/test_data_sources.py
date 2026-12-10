@@ -398,7 +398,7 @@ async def test_every_problem_with_a_model_archive_is_reported_at_once(
 
     draft = await _validate_model(client, _write_fuxi_variant(tmp_path / "variant", two_problems))
 
-    problems = draft["validation_error"].splitlines()
+    problems = draft["validation_problems"]
     assert draft["status"] == "invalid"
     assert len(problems) == 2
     assert any("height" in problem for problem in problems)
