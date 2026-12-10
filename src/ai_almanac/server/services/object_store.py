@@ -3,11 +3,14 @@
 Sources may point at a gs:// or s3:// folder: a user's own bucket, the platform's
 reference data, or a public archive such as AWS Open Data. Public buckets are read
 anonymously; a bucket that needs credentials is read with whatever the install has
-(the service account on Cloud Run, the user's own login on a laptop).
+(the service account for gs:// on Cloud Run, the user's own login on a laptop). A shared
+deployment reads s3:// buckets only anonymously.
 """
 
 from __future__ import annotations
 
+import os
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from fnmatch import fnmatch
@@ -16,6 +19,7 @@ from pathlib import Path
 
 from ai_almanac.server.services import netcdf
 from ai_almanac.server.services.data_paths import CloudPath, parse_data_path
+from ai_almanac.settings import settings
 
 # Inspecting an archive needs its header and coordinates, so objects are read in
 # ranged blocks of this size rather than whole.
@@ -32,8 +36,14 @@ def filesystem(scheme: str):
     if scheme == "s3":
         import s3fs
 
-        return s3fs.S3FileSystem(anon=not _aws_credentials_available())
+        return s3fs.S3FileSystem(anon=_reads_s3_anonymously())
     raise ValueError(f"{scheme}:// is not a supported cloud storage scheme")
+
+
+def _reads_s3_anonymously() -> bool:
+    """A shared deployment reads only public buckets, so no user borrows credentials the server
+    may hold; a personal install uses its own AWS login when there is one."""
+    return settings.deployment_mode == "shared" or not _aws_credentials_available()
 
 
 @cache
@@ -109,6 +119,13 @@ def open_nc_metadata(uri: str) -> Iterator:
 def download(uri: str, destination: Path) -> None:
     """Copy one object to a local file, replacing it only once the copy is complete."""
     path = cloud_path(uri)
-    partial = destination.with_name(f".{destination.name}.partial")
-    filesystem(path.scheme).get_file(_object_key(path), str(partial))
-    partial.replace(destination)
+    # Each download gets its own partial file, so concurrent runs copying the same
+    # object never write into, or publish, one another's half-written copy.
+    handle, partial_name = tempfile.mkstemp(dir=destination.parent, prefix=f".{destination.name}.")
+    os.close(handle)
+    partial = Path(partial_name)
+    try:
+        filesystem(path.scheme).get_file(_object_key(path), str(partial))
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
