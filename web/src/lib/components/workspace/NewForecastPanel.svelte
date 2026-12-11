@@ -6,6 +6,7 @@
 		type Blend,
 		type Forecast,
 		type ForecastModel,
+		type ForecastScheduleOut,
 		type InitSource
 	} from '#lib/api/index.js';
 	import type { FocusAreaValue } from '#lib/api/jobs.js';
@@ -99,12 +100,20 @@
 		void loadChoices();
 	}
 
-	async function submitted(forecast: Forecast) {
+	async function started(jobId: string) {
 		try {
-			await onStarted([forecast.id]);
+			await onStarted([jobId]);
 		} catch {
 			error = attachFailure('forecast');
 		}
+	}
+
+	const submitted = (forecast: Forecast) => started(forecast.id);
+
+	/** A schedule whose first issue date is ready starts on creation; show that run. */
+	async function scheduleCreated(schedule: ForecastScheduleOut) {
+		if (schedule.active_job_id) await started(schedule.active_job_id);
+		else onCancel();
 	}
 </script>
 
@@ -119,7 +128,7 @@
 		startSeasonYear={seasonYear}
 		{area}
 		onSubmitted={submitted}
-		onScheduleCreated={onCancel}
+		onScheduleCreated={scheduleCreated}
 		onRefresh={refreshChoices}
 		{onCancel}
 	/>

@@ -1,44 +1,90 @@
 <script lang="ts">
+	import { failureOf, settled } from '#lib/api/core.js';
+	import { listDataSources, type DataSource } from '#lib/api/data-sources.js';
 	import {
 		failureMessage,
+		getForecastModels,
+		getInitSources,
 		updateForecastSchedule,
-		type ForecastScheduleOut
+		type ForecastModel,
+		type ForecastScheduleOut,
+		type InitSource
 	} from '#lib/api/index.js';
+	import type { FocusAreaValue } from '#lib/api/jobs.js';
 	import ScheduleCadenceFields from '#lib/components/forecast-setup/ScheduleCadenceFields.svelte';
 	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
+	import ScheduleForecastFields from '#lib/components/forecast-setup/ScheduleForecastFields.svelte';
 	import {
 		buildScheduleUpdate,
-		cadenceValid,
-		scheduleSettingsOf
+		registeredModelsOf,
+		scheduleExtent,
+		scheduleSettingsOf,
+		scheduleSettingsValid
 	} from '#lib/components/forecast-setup/schedule-helpers.js';
 	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 
 	interface Props {
 		/** The host keys this view by schedule, so the form starts from it once and keeps edits. */
 		schedule: ForecastScheduleOut;
+		/** The workspace's study area, which a schedule covering the world can switch to. */
+		area?: FocusAreaValue | null;
 		onDeleted?: () => void;
 	}
 
-	let { schedule, onDeleted }: Props = $props();
+	let { schedule, area = null, onDeleted }: Props = $props();
 
 	const scheduling = useScheduling();
 	const isBlend = $derived(Boolean(schedule.blend_id));
+	const coveredArea = $derived.by(() => {
+		const extent = scheduleExtent(schedule);
+		return extent && extent !== 'global' ? extent : area;
+	});
 
 	// svelte-ignore state_referenced_locally
 	let settings = $state(scheduleSettingsOf(schedule));
 	let saving = $state(false);
 	let feedback = $state<{ tone: 'info' | 'error'; text: string } | null>(null);
+	type Choices = { models: ForecastModel[]; sources: InitSource[]; archives: DataSource[] };
+	let choices = $state<Choices | null>(null);
+	let choicesFailure = $state<string | null>(null);
+	let loadingChoices = $state(false);
 
-	const canSave = $derived(
-		settings.name.trim() !== '' && cadenceValid(settings, schedule.start_date, isBlend)
+	const canSave = $derived(scheduleSettingsValid(settings, schedule.start_date, isBlend));
+	const registeredModels = $derived(
+		choices
+			? registeredModelsOf(schedule.model_source_ids ?? [], choices.models, choices.archives)
+			: []
 	);
+
+	/** The model and source lists the fields need; archive names only label older schedules. */
+	async function loadChoices() {
+		loadingChoices = true;
+		const [models, sources, archives] = await Promise.allSettled([
+			getForecastModels(),
+			getInitSources(),
+			listDataSources('model')
+		]);
+		choicesFailure = failureOf(models, sources);
+		choices = choicesFailure
+			? null
+			: {
+					models: settled(models, []),
+					sources: settled(sources, []),
+					archives: settled(archives, [])
+				};
+		loadingChoices = false;
+	}
+	void loadChoices();
 
 	async function save() {
 		if (!canSave || saving) return;
 		saving = true;
 		feedback = null;
 		try {
-			await updateForecastSchedule(schedule.id, buildScheduleUpdate(settings, isBlend));
+			await updateForecastSchedule(
+				schedule.id,
+				buildScheduleUpdate(settings, schedule, coveredArea)
+			);
 			feedback = { tone: 'info', text: 'Schedule updated.' };
 			await scheduling.refresh();
 		} catch (err) {
@@ -68,6 +114,27 @@
 			startDate={schedule.start_date}
 			locked={isBlend}
 		/>
+
+		{#if choices}
+			<ScheduleForecastFields
+				bind:modelIds={settings.modelIds}
+				bind:initSource={settings.initSource}
+				bind:coverage={settings.coverage}
+				forecastModels={choices.models}
+				{registeredModels}
+				initSources={choices.sources}
+				area={coveredArea}
+				{isBlend}
+			/>
+			<p class="note">Changes apply from the next run; finished runs keep their settings.</p>
+		{:else if choicesFailure}
+			<p class="error" role="alert">
+				Couldn’t load the models and data sources: {choicesFailure}
+				<button type="button" class="retry" disabled={loadingChoices} onclick={loadChoices}>
+					{loadingChoices ? 'Retrying…' : 'Retry'}
+				</button>
+			</p>
+		{/if}
 
 		<div class="save">
 			{#if feedback}
@@ -132,6 +199,21 @@
 	}
 	.info {
 		color: var(--color-accent);
+	}
+	.retry {
+		margin-left: var(--space-1);
+		padding: 0 var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 0.35rem;
+		background: var(--color-surface);
+		color: var(--color-text);
+		font: inherit;
+		cursor: pointer;
+	}
+	.note {
+		margin: 0;
+		color: var(--color-text-muted);
+		font-size: var(--text-size-label);
 	}
 	.error {
 		color: var(--color-danger);

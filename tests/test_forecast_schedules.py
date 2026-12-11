@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 
 from ai_almanac.server.db import get_db, get_or_create_user
 from ai_almanac.server.services import forecast_schedules as schedule_service
@@ -121,11 +123,18 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return _stub_forecast_submission(monkeypatch)
 
 
-@pytest.fixture
-def create(client: httpx.AsyncClient, submitted: list[str]) -> CreateSchedule:
-    """Create a daily standalone schedule for May 2026, with field overrides."""
+# Before any May 2026 issue date is due, so creating a fixture schedule starts no run.
+BEFORE_MAY = datetime(2026, 4, 30, tzinfo=UTC)
 
-    async def _create(headers: dict | None = None, **overrides) -> dict:
+
+@pytest.fixture
+def create(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, submitted: list[str]
+) -> CreateSchedule:
+    """Create a daily standalone schedule for May 2026 at ``now``, with field overrides."""
+
+    async def _create(headers: dict | None = None, now: datetime = BEFORE_MAY, **overrides) -> dict:
+        _freeze(monkeypatch, now)
         body = {
             "name": "Daily FuXi",
             "models": ["src-fuxi"],
@@ -152,6 +161,18 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     monkeypatch.setattr(schedule_service, "init_data_available", fake_available)
     return state
+
+
+@pytest.fixture
+def aifs2_only(monkeypatch: pytest.MonkeyPatch, submitted: list[str]) -> None:
+    """Every schedule's one model is AIFS2, which can only start from IFS data."""
+    stubbed = job_submission.resolve_forecast_basis
+    aifs2 = {**_fake_model_source(), "metadata": {"forecast_model_id": "aifs2", "init_days": "0"}}
+
+    async def aifs2_basis(body, user_id):
+        return dataclasses.replace(await stubbed(body, user_id), sources_by_name={"fuxi": aifs2})
+
+    monkeypatch.setattr(job_submission, "resolve_forecast_basis", aifs2_basis)
 
 
 async def _set_job(job_id: str, **values) -> None:
@@ -428,8 +449,9 @@ async def test_invalid_schedule_settings_are_unprocessable(
 
 @pytest.mark.asyncio
 async def test_create_schedule_from_source_forecast_and_blend_lock(
-    client: httpx.AsyncClient, submitted: list[str]
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, submitted: list[str]
 ) -> None:
+    _freeze(monkeypatch, datetime(2026, 5, 5, tzinfo=UTC))
     async with get_db() as conn:
         user = await get_or_create_user(conn, external_id="local")
         await conn.execute(
@@ -466,10 +488,17 @@ async def test_create_schedule_from_source_forecast_and_blend_lock(
     assert sched["next_issue_date"] == "2026-05-07"
 
     url = f"/forecast-schedules/{sched['id']}"
-    for change in ({"cadence_kind": "daily"}, {"lead_day": 15}, {"end_date": None}):
+    for change in (
+        {"cadence_kind": "daily"},
+        {"lead_day": 15},
+        {"end_date": None},
+        {"models": ["src-fuxi"]},
+        {"extent": "global"},
+    ):
         response = await client.patch(url, json=change)
         assert response.status_code == 422
-    response = await client.patch(url, json={"name": "Kiremt"})
+    # A client echoing unset fields as null changes nothing a blend locks.
+    response = await client.patch(url, json={"name": "Kiremt", "models": None, "extent": None})
     assert response.status_code == 200
 
 
@@ -567,7 +596,6 @@ async def test_editing_keeps_a_pending_past_issue_date(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, create: CreateSchedule
 ) -> None:
     """Echoing the unchanged cadence on a rename must not skip a pending past issue date."""
-    _freeze(monkeypatch, datetime(2026, 5, 10, 12, 0, tzinfo=UTC))
     sched = await create(lead_day=30, start_date="2026-05-10")
     assert sched["next_issue_date"] == "2026-05-10"
 
@@ -579,6 +607,143 @@ async def test_editing_keeps_a_pending_past_issue_date(
     assert patched.status_code == 200
     assert patched.json()["next_issue_date"] == "2026-05-10"
     assert patched.json()["next_due_at"] == sched["next_due_at"]
+
+
+@pytest.mark.asyncio
+async def test_a_due_schedule_starts_its_first_run_when_created(
+    create: CreateSchedule, submitted: list[str], upstream: SimpleNamespace
+) -> None:
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+    assert submitted == [created["active_job_id"]]
+    assert created["last_run_issue_date"] == "2026-05-14"
+    assert created["next_issue_date"] == "2026-05-15"
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_created_before_its_init_data_waits_for_it(
+    create: CreateSchedule, submitted: list[str], upstream: SimpleNamespace
+) -> None:
+    upstream.available = False
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+    assert submitted == []
+    assert created["active_job_id"] is None
+    assert "Waiting for GFS 2026-05-14 00Z" in created["waiting_reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_stops_showing_as_running_without_a_tick(
+    client: httpx.AsyncClient, create: CreateSchedule, upstream: SimpleNamespace
+) -> None:
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+    await _set_job(created["active_job_id"], status="complete")
+
+    [listed] = (await client.get("/forecast-schedules")).json()
+    assert listed["active_job_id"] is None
+    assert listed["last_job_id"] == created["active_job_id"]
+
+
+@pytest.mark.asyncio
+async def test_opening_a_schedule_settles_its_finished_run(
+    client: httpx.AsyncClient, create: CreateSchedule, upstream: SimpleNamespace
+) -> None:
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+    await _set_job(created["active_job_id"], status="failed", error="GPU OOM")
+
+    opened = (await client.get(f"/forecast-schedules/{created['id']}")).json()
+
+    assert opened["active_job_id"] is None
+    assert (opened["consecutive_failures"], opened["last_error"]) == (1, "GPU OOM")
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_whose_first_run_cant_be_submitted_is_still_created(
+    create: CreateSchedule, monkeypatch: pytest.MonkeyPatch, upstream: SimpleNamespace
+) -> None:
+    async def refuse(job, user_id, **_):
+        raise HTTPException(status_code=429, detail="You already have 10 runs in progress.")
+
+    monkeypatch.setattr(job_submission, "submit_forecast_job", refuse)
+
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+
+    assert created["active_job_id"] is None
+    assert created["consecutive_failures"] == 1
+    assert created["last_error"] == "You already have 10 runs in progress."
+    assert created["next_issue_date"] == "2026-05-14"
+
+
+@pytest.mark.asyncio
+async def test_editing_the_models_source_and_area_changes_later_runs(
+    client: httpx.AsyncClient, create: CreateSchedule
+) -> None:
+    sched = await create(start_date="2026-05-10")
+    url = f"/forecast-schedules/{sched['id']}"
+
+    response = await client.patch(
+        url, json={"models": ["src-fuxi", "src-pangu"], "init_source": "ifs", "extent": "global"}
+    )
+
+    assert response.status_code == 200, response.text
+    edited = response.json()
+    assert edited["model_source_ids"] == ["src-fuxi", "src-pangu"]
+    assert (edited["init_source"], edited["params"]["extent"]) == ("ifs", "global")
+    assert edited["next_issue_date"] == "2026-05-10"
+    assert edited["next_due_at"] == "2026-05-10T06:00:00+00:00"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("aifs2_only")
+async def test_editing_to_a_source_the_models_cant_start_from_is_refused(
+    client: httpx.AsyncClient, create: CreateSchedule
+) -> None:
+    sched = await create(init_source="ifs")
+    url = f"/forecast-schedules/{sched['id']}"
+
+    response = await client.patch(url, json={"init_source": "gfs"})
+
+    assert response.status_code == 422
+    assert "can't start from GFS" in response.json()["detail"]
+    assert (await client.get(url)).json()["init_source"] == "ifs"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "detail"),
+    [
+        ({"models": ["src-fuxi", "src-fuxi"]}, "same model twice"),
+        ({"extent": None}, "Choose your study area or Global"),
+    ],
+)
+async def test_editing_a_schedule_into_one_that_cant_run_is_unprocessable(
+    client: httpx.AsyncClient, create: CreateSchedule, change: dict, detail: str
+) -> None:
+    sched = await create()
+    url = f"/forecast-schedules/{sched['id']}"
+
+    response = await client.patch(url, json=change)
+
+    assert response.status_code == 422
+    assert detail in json.dumps(response.json()["detail"])
+    unchanged = (await client.get(url)).json()
+    assert (unchanged["model_source_ids"], unchanged["params"]["extent"]) == (
+        ["src-fuxi"],
+        "global",
+    )
+
+
+@pytest.mark.asyncio
+async def test_changing_the_source_drops_the_old_sources_wait(
+    client: httpx.AsyncClient, create: CreateSchedule, upstream: SimpleNamespace
+) -> None:
+    upstream.available = False
+    sched = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+    assert "Waiting for GFS" in sched["waiting_reason"]
+
+    edited = (
+        await client.patch(f"/forecast-schedules/{sched['id']}", json={"init_source": "ifs"})
+    ).json()
+
+    assert (edited["waiting_reason"], edited["waiting_since"]) == (None, None)
 
 
 # ---------------------------------------------------------------------------
@@ -701,18 +866,10 @@ async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncCl
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("aifs2_only")
 async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused(
-    client: httpx.AsyncClient, submitted: list[str], monkeypatch: pytest.MonkeyPatch
+    client: httpx.AsyncClient, submitted: list[str]
 ) -> None:
-    import dataclasses
-
-    stubbed = job_submission.resolve_forecast_basis
-    aifs2 = {**_fake_model_source(), "metadata": {"forecast_model_id": "aifs2", "init_days": "0"}}
-
-    async def aifs2_basis(body, user_id):
-        return dataclasses.replace(await stubbed(body, user_id), sources_by_name={"fuxi": aifs2})
-
-    monkeypatch.setattr(job_submission, "resolve_forecast_basis", aifs2_basis)
 
     body = {
         "models": ["src-fuxi"],

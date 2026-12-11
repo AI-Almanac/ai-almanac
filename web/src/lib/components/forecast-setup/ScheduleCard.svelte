@@ -20,6 +20,8 @@
 		/** Offers a link to the latest run when the heading opens nothing else. */
 		onOpenJob?: (jobId: string) => void;
 		onDeleted?: () => void;
+		/** Opens the schedule's settings, where a heading already opens something else. */
+		onEdit?: () => void;
 		/** Replaces the schedule's name as the heading. */
 		title?: Snippet;
 		/** False where the page already offers "Update forecast" for this schedule's run. */
@@ -33,6 +35,7 @@
 		onSelect,
 		onOpenJob,
 		onDeleted,
+		onEdit,
 		title,
 		showUpdate = true
 	}: Props = $props();
@@ -149,6 +152,11 @@
 				onclick={() => actions.runNow()}
 			>
 				{isRunning ? 'Running…' : actions.busy ? 'Checking…' : 'Update forecast'}
+			</button>
+		{/if}
+		{#if onEdit}
+			<button type="button" class="action" onclick={onEdit}>
+				{compact ? 'Edit' : 'Edit schedule'}
 			</button>
 		{/if}
 		{#if schedule.status === 'active' || schedule.status === 'paused'}

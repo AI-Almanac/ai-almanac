@@ -4662,6 +4662,18 @@ export interface components {
              * @description Last issue date. An explicit null removes it (standalone schedules only).
              */
             end_date?: string | null;
+            /**
+             * Models
+             * @description Models a standalone schedule runs from its next run on.
+             */
+            models?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /**
+             * Extent
+             * @description Area a standalone schedule covers from its next run on.
+             */
+            extent?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | "global" | null;
         };
         /** SchedulerTickOut */
         SchedulerTickOut: {

@@ -18,12 +18,14 @@
 	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
 	import { SEASON_YEARS, seasonYearChoices, seasonYearLabel } from '#lib/workspace/season-form.js';
-	import { studyAreaWords } from '#lib/workspace/study-area.js';
+	import { toggled } from '#lib/places.js';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
 		canSubmit,
 		checkSummary,
 		chosenExtent,
+		coverageNote,
+		coverageOptions,
 		defaultCoverage,
 		forecastRequest,
 		runnableModels,
@@ -147,15 +149,6 @@
 	const schedulingMode = $derived(mode === 'schedule');
 	const usesBlend = $derived(basis === 'blend');
 	const extent = $derived(chosenExtent(coverage, area));
-	const coverageOptions = $derived([
-		...(area ? [{ value: 'study_area', label: 'Study area' }] : []),
-		{ value: 'global', label: 'Global' }
-	]);
-	const coverageNote = $derived(
-		coverage === 'global'
-			? 'Covers the whole world. Its maps are larger and take longer to load.'
-			: `Covers your study area: ${studyAreaWords(area)}.`
-	);
 	const targetNote = $derived(
 		usesBlend
 			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
@@ -277,10 +270,6 @@
 			}
 		);
 	});
-
-	function toggled(picked: string[], value: string): string[] {
-		return picked.includes(value) ? picked.filter((p) => p !== value) : [...picked, value];
-	}
 
 	/** Dates picked for one season mean nothing in another. */
 	function seasonYearChanged() {
@@ -437,12 +426,12 @@
 		<div class="field">
 			<span>Area covered</span>
 			<SegmentedTabs
-				options={coverageOptions}
+				options={coverageOptions(area)}
 				value={coverage}
 				onSelect={(value) => (coverage = value as ForecastCoverage)}
 				ariaLabel="Area the forecast covers"
 			/>
-			<p class="muted">{coverageNote}</p>
+			<p class="muted">{coverageNote(coverage, area)}</p>
 		</div>
 	{/if}
 

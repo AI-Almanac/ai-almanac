@@ -12,9 +12,11 @@
 		onOpen: (product: RunProduct) => void;
 		/** Whether the stage is showing this run. */
 		selected?: boolean;
+		/** Opens the settings of the schedule keeping this forecast up to date. */
+		onEditSchedule?: (schedule: ForecastScheduleOut) => void;
 	}
 
-	let { product, schedule = null, onOpen, selected = false }: Props = $props();
+	let { product, schedule = null, onOpen, selected = false, onEditSchedule }: Props = $props();
 
 	const view = $derived(runView(product.run));
 	const headline = $derived(runHeadline(product.run));
@@ -25,7 +27,13 @@
 
 {#if schedule}
 	<li class="scheduled">
-		<ScheduleCard {schedule} compact {selected} onSelect={() => onOpen(product)}>
+		<ScheduleCard
+			{schedule}
+			compact
+			{selected}
+			onSelect={() => onOpen(product)}
+			onEdit={onEditSchedule ? () => onEditSchedule(schedule) : undefined}
+		>
 			{#snippet title()}{product.label}{/snippet}
 		</ScheduleCard>
 	</li>
