@@ -36,6 +36,7 @@ import {
 } from '#lib/api/workspace-settings.js';
 import { byVisibility, withAnalysisName, withHidden, type Analysis } from './analyses';
 import { applyWorkspaceEvent, newestArtifactAt } from './live-updates';
+import { seasonStartYearOn } from './season-form';
 import { groupByRun, type WorkspaceResults } from './runs';
 
 /** How often a snapshot is fetched again when an update overtakes it. */
@@ -163,10 +164,12 @@ export class WorkspaceSession {
 	}
 
 	/** The year of the season the workspace works on: its own choice, else the year the
-	 * summary is about, which is this calendar year. */
+	 * summary is about, else the start year of the season under way. */
 	yearInForce(): number {
 		return (
-			this.workspace?.settings.season_year ?? this.summary?.season.year ?? new Date().getFullYear()
+			this.workspace?.settings.season_year ??
+			this.summary?.season.year ??
+			seasonStartYearOn(this.workspace?.settings.season)
 		);
 	}
 

@@ -76,7 +76,7 @@ const workspace: WorkspaceDetail = {
 	created_at: '2026-09-22T00:00:00Z',
 	updated_at: '2026-09-22T00:00:00Z',
 	untitled: false,
-	settings: {},
+	settings: { blend_search_start: null },
 	jobs: [
 		workspaceJob({ id: 'job-1', run_id: 'run-1', completed_at: '2026-09-22T00:00:00Z' }),
 		workspaceJob({ id: 'job-2', run_id: 'run-1', model_name: 'fuxi', status: 'running' })

@@ -1252,3 +1252,21 @@ def test_a_benchmark_setting_naming_a_file_in_a_platform_bucket_is_refused(
 
     with pytest.raises(job_submission.InvalidBenchmarkSettings, match="nc_mask"):
         job_submission.parse_romp_params({"nc_mask": f"gs://{_OUTPUTS_BUCKET}/job/mask.nc"})
+
+
+@pytest.mark.asyncio
+async def test_a_blend_forecast_over_a_season_that_runs_into_the_next_year_says_why_it_cannot(
+    client, user_id: str, as_new_user: dict[str, str], _stub_runner, monkeypatch
+) -> None:
+    blend_id, _ = await forecast_a_linked_blend(user_id, monkeypatch, JUNE_15)
+    winter = {"name": "Winter", "starts": "12-01", "ends": "02-28"}
+
+    response = await client.post(
+        "/forecasts", headers=as_new_user, json={"blend_id": blend_id, "season": winter}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"].startswith(
+        "A blend forecasts one calendar year at a time, and the season Winter runs into the "
+        "next year."
+    )

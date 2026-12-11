@@ -728,3 +728,27 @@ async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused
         "Schedule it from IFS (ECMWF) instead."
     )
     assert submitted == []
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_runs_over_a_season_that_runs_into_the_next_year(
+    client: httpx.AsyncClient, create: CreateSchedule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze(monkeypatch, datetime(2027, 1, 15, 6, 0, tzinfo=UTC))
+    winter = {"name": "Winter", "starts": "12-01", "ends": "02-28"}
+    window = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "daily",
+        "lead_day": 30,
+        "season": winter,
+        "start_date": "2027-01-15",
+        "end_date": "2027-02-28",
+    }
+
+    preview = await client.post("/forecast-schedules/preview", json=window)
+    made = await create(**window)
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["first_issue_date"] == "2027-01-15"
+    assert made["season_window"] == winter

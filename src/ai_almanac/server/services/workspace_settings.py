@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field, field_validator
 
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
@@ -22,7 +22,7 @@ from .focus_area import FocusArea, FocusUnits, area_label, country_of
 from .seasons import (
     MonthDay,
     SeasonWindow,
-    StorableSeason,
+    blend_search_start,
     default_season,
     spoken_date,
 )
@@ -54,11 +54,19 @@ class WorkspaceSettings(BaseModel):
         return area
 
 
-class RequestedSettings(WorkspaceSettings):
-    """Settings as a request sends them: a season it saves must be one that can be
-    stored. Stored settings parse as WorkspaceSettings, whatever release saved them."""
+class ShownSettings(WorkspaceSettings):
+    """The settings as the API shows them, with what new runs here take from them."""
 
-    season: StorableSeason | None = None
+    @computed_field
+    @property
+    def blend_search_start(self) -> str | None:
+        """Where a new blend here searches for onset when it names no date; None leaves
+        it to the blend default."""
+        return blend_search_start(self.season) if self.season else None
+
+
+def shown(settings: WorkspaceSettings) -> ShownSettings:
+    return ShownSettings.model_validate(settings.model_dump())
 
 
 class InvalidWorkspaceSettings(ValueError):
@@ -100,7 +108,7 @@ def _plain_problem(error: Mapping) -> str:
 def parse_patch(patch: Mapping[str, object]) -> WorkspaceSettings:
     """A settings change from outside; the fields it names are the ones to change."""
     try:
-        return RequestedSettings.model_validate(patch)
+        return WorkspaceSettings.model_validate(patch)
     except ValidationError as exc:
         problems = "; ".join(_plain_problem(error) for error in exc.errors())
         raise InvalidWorkspaceSettings(f"Invalid workspace settings: {problems}") from exc
@@ -126,8 +134,6 @@ def serialize(settings: WorkspaceSettings) -> str:
     # Written even when null: its presence marks settings whose reference onset is
     # their own, so parse_settings no longer takes one from the stored season.
     stored["reference_onset"] = settings.reference_onset
-    if settings.season is not None:
-        stored["season"] = settings.season.stored(settings.reference_onset)
     return json.dumps(stored)
 
 

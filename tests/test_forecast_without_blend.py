@@ -560,3 +560,27 @@ async def test_a_saved_forecast_whose_model_cant_start_this_season_says_to_leave
         "This forecast can't be updated: AIFS2 can't start from IFS (ECMWF) data before 13 May 2026"
     )
     assert refused.value.detail.endswith("Create a new one without AIFS2.")
+
+
+@pytest.mark.asyncio
+async def test_a_raw_forecast_over_a_winter_plans_issue_dates_across_the_new_year(
+    client, as_new_user, user_id, _stub_runner, monkeypatch
+):
+    monkeypatch.setattr(job_submission, "utc_today", lambda: date(2027, 1, 15))
+    source_id = await live_model_archive()
+    winter = {"name": "Winter", "starts": "12-01", "ends": "02-28"}
+
+    made = await client.post(
+        "/forecasts",
+        headers=as_new_user,
+        json={"models": [source_id], "params": {"extent": "global"}, "season": winter},
+    )
+
+    assert made.status_code == 201, made.text
+    config = await _saved_config(made.json()["id"])
+    assert config["season_window"] == winter
+    plan = SeasonPlan.parse(config["season_plan"])
+    (run,) = plan.runs
+    assert plan.season == 2026
+    assert date(2026, 12, 1) <= run.issue_dates[0] < date(2027, 1, 1)
+    assert date(2027, 1, 1) <= run.issue_dates[-1] <= date(2027, 1, 15)

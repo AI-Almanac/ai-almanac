@@ -2,7 +2,6 @@
 import type { BlendRunSpec } from '#lib/api/chat.js';
 import type { DataSource } from '#lib/api/data-sources.js';
 import type { FocusAreaValue, Job } from '#lib/api/jobs.js';
-import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 import type { WorkspaceJob } from '#lib/api/workspaces.js';
 import type {
 	BenchmarkStart,
@@ -147,7 +146,8 @@ export function resolveBenchmarkStart(options: {
 /** What a workspace starts a new blend from where the blend leaves a field unset. */
 export type BlendDefaults = {
 	area?: FocusAreaValue | null;
-	season?: SeasonWindow | null;
+	/** Where a new blend here searches for onset when it names no date, as the workspace settings give it. */
+	blendSearchStart?: string | null;
 	referenceOnset?: string | null;
 };
 
@@ -166,7 +166,7 @@ export function blendSetupFromDraft(draft: BlendDraft, defaults: BlendDefaults =
 		formula_text: draft.formula_text ?? '',
 		focus_area: draft.focus_area ?? null,
 		threshold_mm: draft.threshold_mm ?? null,
-		cutoff_month_day: draft.cutoff_month_day || defaults.season?.starts || '',
+		cutoff_month_day: draft.cutoff_month_day || defaults.blendSearchStart || '',
 		ref_onset_month_day: draft.ref_onset_month_day || defaults.referenceOnset || '',
 		status: 'collecting',
 		missing_fields: [],
@@ -316,7 +316,7 @@ export type ResolvedBlendStart = {
 
 export function blendStartNote(
 	source: BlendStartSource | null,
-	context: { hasArea?: boolean; hasSeason?: boolean } = {}
+	context: { hasArea?: boolean; searchesFromSeason?: boolean } = {}
 ): string | null {
 	if (!source) return null;
 	if (source === 'draft') {
@@ -326,17 +326,20 @@ export function blendStartNote(
 		return 'Starts from this workspace’s most recent blend: its observations, models, year split, study area and onset definition. Give this blend a name and change anything before you train it.';
 	}
 	if (source === 'previous_benchmark') {
-		return context.hasSeason
+		return context.searchesFromSeason
 			? 'Starts from this workspace’s most recent benchmark: its observations, models and study area, searching for onset from the start of this workspace’s season. Name the blend and check the years before you train it.'
 			: 'Starts from this workspace’s most recent benchmark: its observations, models and study area. Name the blend and check the years before you train it.';
 	}
-	if (context.hasArea && context.hasSeason) {
+	if (context.hasArea && context.searchesFromSeason) {
 		return 'Starts in this workspace’s study area, searching for onset from the start of its season. Choose observations and models to train a blend.';
 	}
-	if (context.hasSeason) {
+	if (context.searchesFromSeason) {
 		return 'Searches for onset from the start of this workspace’s season. Choose observations and models to train a blend.';
 	}
-	return 'Starts in this workspace’s study area. Choose observations and models to train a blend.';
+	if (context.hasArea) {
+		return 'Starts in this workspace’s study area. Choose observations and models to train a blend.';
+	}
+	return 'Scores onset against this workspace’s reference onset date. Choose observations and models to train a blend.';
 }
 
 /** Picks what a new blend starts from across draft, most recent blend, most recent benchmark, and workspace settings. */
@@ -350,7 +353,7 @@ export function resolveBlendStart(
 	}
 ): ResolvedBlendStart | null {
 	const hasArea = Boolean(options.area);
-	const hasSeason = Boolean(options.season);
+	const searchesFromSeason = Boolean(options.blendSearchStart);
 	if (options.draft) {
 		return {
 			spec: blendSetupFromDraft(options.draft, options),
@@ -371,11 +374,11 @@ export function resolveBlendStart(
 			return {
 				spec: fromBenchmark,
 				source: 'previous_benchmark',
-				note: blendStartNote('previous_benchmark', { hasSeason })!
+				note: blendStartNote('previous_benchmark', { searchesFromSeason })!
 			};
 		}
 	}
-	if (hasArea || hasSeason) {
+	if (hasArea || searchesFromSeason || Boolean(options.referenceOnset)) {
 		return {
 			spec: blendSetupFromDraft(
 				{
@@ -385,7 +388,7 @@ export function resolveBlendStart(
 				options
 			),
 			source: 'workspace_defaults',
-			note: blendStartNote('workspace_defaults', { hasArea, hasSeason })!
+			note: blendStartNote('workspace_defaults', { hasArea, searchesFromSeason })!
 		};
 	}
 	return null;

@@ -16,8 +16,10 @@
 		jobs: WorkspaceJob[];
 		/** Where the workspace works; a new run with nothing else to start from starts there. */
 		area?: FocusAreaValue | null;
-		/** The workspace's season; seeds onset dates for a new blend and schedule dates. */
+		/** The workspace's season; seeds a new forecast's season and schedule dates. */
 		season?: SeasonWindow | null;
+		/** Where a new blend here searches for onset when it names no date. */
+		blendSearchStart?: string | null;
 		/** The reference onset new blends here are scored against when they name none. */
 		referenceOnset?: string | null;
 		/** The year of the season the workspace works on; unset, the current year. */
@@ -36,6 +38,7 @@
 		jobs,
 		area = null,
 		season = null,
+		blendSearchStart = null,
 		referenceOnset = null,
 		seasonYear = null,
 		workspacePlace = null,
@@ -57,7 +60,7 @@
 			<NewBlendPanel
 				{jobs}
 				{area}
-				{season}
+				{blendSearchStart}
 				{referenceOnset}
 				draft={request.draft}
 				{onStarted}

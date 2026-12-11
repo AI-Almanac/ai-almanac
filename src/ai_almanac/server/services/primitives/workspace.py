@@ -11,7 +11,7 @@ from ai_almanac.server import tables
 
 from .. import run_summaries, workspace_display, workspace_settings, workspaces
 from ..focus_area import FocusArea
-from ..seasons import StorableSeason
+from ..seasons import SeasonWindow
 from ..workspace_settings import WorkspaceSettings
 from .registry import Refusal, primitive
 
@@ -126,7 +126,7 @@ async def _updated_settings(ctx: RunContext, patch: WorkspaceSettings) -> dict:
 
 
 @primitive("workspace.set_workspace_season", "1.0.0")
-async def set_workspace_season(ctx: RunContext, season: StorableSeason | None) -> dict:
+async def set_workspace_season(ctx: RunContext, season: SeasonWindow | None) -> dict:
     """Set the season this workspace works in, e.g. Ethiopia's Kiremt; null clears it.
 
     Settings are defaults for every later run here: a value the user gives in a request

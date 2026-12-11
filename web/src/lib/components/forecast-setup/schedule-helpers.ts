@@ -10,7 +10,7 @@ import type {
 } from '#lib/api/forecast-schedules.js';
 import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 import { formatDay } from '#lib/format/dates.js';
-import { crossesNewYear } from '#lib/workspace/season-form.js';
+import { crossesNewYear, seasonStartYearOn } from '#lib/workspace/season-form.js';
 import type { ForecastExtent } from './forecast-form';
 
 export type WeekdayOption = {
@@ -94,8 +94,8 @@ export function defaultSeasonDates(
 	seasonWindow: SeasonWindow | null | undefined,
 	now: Date = new Date()
 ): { startDate: string; endDate: string } {
-	const year = now.getUTCFullYear();
 	if (seasonWindow) {
+		const year = seasonStartYearOn(seasonWindow, now);
 		const endYear = crossesNewYear(seasonWindow) ? year + 1 : year;
 		return {
 			startDate: `${year}-${seasonWindow.starts}`,

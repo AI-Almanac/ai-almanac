@@ -27,7 +27,6 @@ from pydantic import (
     FiniteFloat,
     ValidationError,
     ValidationInfo,
-    field_validator,
     model_validator,
 )
 
@@ -106,7 +105,6 @@ from ai_almanac.server.services.runner_registry import get_job_runner
 from ai_almanac.server.services.seasons import (
     SeasonState,
     SeasonWindow,
-    refuse_crossing_new_year,
     resolve_season,
 )
 from ai_almanac.server.services.storage import get_storage
@@ -397,7 +395,7 @@ async def _resolve_obs_dir(dataset_id: str, user_id: str) -> str | None:
 # defaults, which mirror build_intermediates' defaults in modal/blending_app.py.
 DEFAULT_CUTOFF_MONTH_DAY = seasons.DEFAULT_SEASON_START
 DEFAULT_THRESHOLD_MM = 20.0
-DEFAULT_REF_ONSET_MONTH_DAY = seasons.DEFAULT_REFERENCE_ONSET
+DEFAULT_REF_ONSET_MONTH_DAY = "06-01"
 
 
 def _month_day_error(label: str, value: str) -> str | None:
@@ -1529,17 +1527,6 @@ class ForecastCreate(BaseModel):
     )
     run_id: str | None = None
 
-    @field_validator("season")
-    @classmethod
-    def _storable_when_new(
-        cls, season: SeasonWindow | None, info: ValidationInfo
-    ) -> SeasonWindow | None:
-        """A new request's season must be one that can be stored; a stored request
-        replays whatever season the release that saved it accepted."""
-        if season is not None and not replays_stored_request(info):
-            refuse_crossing_new_year(season)
-        return season
-
     @model_validator(mode="after")
     def _one_basis(self, info: ValidationInfo) -> Self:
         if (self.blend_id is None) == (self.models is None):
@@ -1766,6 +1753,15 @@ async def _blend_basis(body: ForecastCreate, blend_id: str, user_id: str) -> For
 
 
 def _blend_window(blend_config: dict, requested: SeasonWindow | None) -> SeasonWindow:
+    if requested is not None and requested.crosses_new_year:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"A blend forecasts one calendar year at a time, and the season {requested.name} "
+                "runs into the next year. Choose a season that ends in the year it starts, or "
+                "forecast from models only."
+            ),
+        )
     try:
         return seasons.blend_season_window(blend_config.get("blend_params") or {}, requested)
     except ValueError as exc:
@@ -1878,9 +1874,9 @@ async def build_forecast_job(
         # What the runners execute and the coverage markers record. The fields
         # beside it are the request as submitted, kept for display and re-runs.
         "season_plan": plan.to_dict(),
-        "season_window": basis.window.stored(),
+        "season_window": basis.window.model_dump(),
         "season_year": body.season_year,
-        "season": body.season.stored() if body.season else None,
+        "season": body.season.model_dump() if body.season else None,
         "init_source": plan.init_source,
         "max_issue_dates": body.params.max_issue_dates,
         **body.params.model_dump(

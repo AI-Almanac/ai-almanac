@@ -17,7 +17,12 @@
 	import type { FocusAreaValue } from '#lib/api/jobs.js';
 	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import SegmentedTabs from '#lib/components/SegmentedTabs.svelte';
-	import { SEASON_YEARS, seasonYearChoices, seasonYearLabel } from '#lib/workspace/season-form.js';
+	import {
+		SEASON_YEARS,
+		seasonStartYearOn,
+		seasonYearChoices,
+		seasonYearLabel
+	} from '#lib/workspace/season-form.js';
 	import { studyAreaWords } from '#lib/workspace/study-area.js';
 	import { debouncedLoad, type Settled } from './debounced-load';
 	import {
@@ -94,7 +99,8 @@
 	// plans this year's season, and an update follows the season under way.
 	// svelte-ignore state_referenced_locally
 	let seasonYear = $state<number | undefined>(startSeasonYear ?? undefined);
-	const currentSeasonYear = new Date().getUTCFullYear();
+	// svelte-ignore state_referenced_locally
+	const currentSeasonYear = seasonStartYearOn(defaultSeasonWindow);
 	// Typing a year the list doesn't offer; once chosen, the list shows it.
 	let typingYear = $state(false);
 	const seasonChoices = $derived(

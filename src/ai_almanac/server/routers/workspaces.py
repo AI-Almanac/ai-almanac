@@ -58,7 +58,7 @@ from ..services.focus_area import FocusArea, FocusUnits, area_label
 from ..services.run_summaries import OnsetDefinition
 from ..services.seasons import SeasonPhase, resolve_season
 from ..services.skill_area_summaries import SkillByArea
-from ..services.workspace_settings import RequestedSettings, WorkspaceSettings
+from ..services.workspace_settings import ShownSettings, WorkspaceSettings, shown
 from ..services.workspace_summary import JobHeadline, WorkspaceSummary
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ router = APIRouter(
 class WorkspaceIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
-    settings: RequestedSettings | None = None
+    settings: WorkspaceSettings | None = None
 
 
 class WorkspaceOut(BaseModel):
@@ -170,7 +170,7 @@ class AnalysisOut(BaseModel):
 
 
 class WorkspaceDetail(WorkspaceOut):
-    settings: WorkspaceSettings
+    settings: ShownSettings
     jobs: list[WorkspaceJobOut]
     artifacts: list[ArtifactOut]
     analyses: list[AnalysisOut]
@@ -388,7 +388,7 @@ async def get_workspace(workspace: OwnedWorkspace):
     workspace_id = workspace["id"]
     return WorkspaceDetail(
         **_out(workspace).model_dump(),
-        settings=workspace_settings.parse_settings(workspace["settings_json"]),
+        settings=shown(workspace_settings.parse_settings(workspace["settings_json"])),
         jobs=await _job_outs(workspace_id),
         artifacts=[ArtifactOut(**item) for item in await workspaces.listing(workspace_id)],
         analyses=[AnalysisOut(**row) for row in await workspaces.list_analyses(workspace_id)],
@@ -493,17 +493,17 @@ async def unhide_analysis(workspace: OwnedWorkspace, turn_id: str) -> None:
     await workspaces.unhide_analysis(workspace["id"], turn_id)
 
 
-@router.get("/{workspace_id}/settings", response_model=WorkspaceSettings)
+@router.get("/{workspace_id}/settings", response_model=ShownSettings)
 async def get_settings(workspace: OwnedWorkspace):
     workspace_id = workspace["id"]
-    return await workspace_settings.get_settings(workspace_id)
+    return shown(await workspace_settings.get_settings(workspace_id))
 
 
-@router.get("/{workspace_id}/settings/effective", response_model=WorkspaceSettings)
+@router.get("/{workspace_id}/settings/effective", response_model=ShownSettings)
 async def get_effective_settings(workspace: OwnedWorkspace):
     """What a run here uses today: the settings with platform defaults for unset ones."""
     workspace_id = workspace["id"]
-    return workspace_settings.effective(await workspace_settings.get_settings(workspace_id))
+    return shown(workspace_settings.effective(await workspace_settings.get_settings(workspace_id)))
 
 
 # The body is taken raw so a bad write is answered in plain words, not FastAPI's
@@ -519,17 +519,17 @@ _SETTINGS_BODY = {
 
 
 @router.patch(
-    "/{workspace_id}/settings", response_model=WorkspaceSettings, openapi_extra=_SETTINGS_BODY
+    "/{workspace_id}/settings", response_model=ShownSettings, openapi_extra=_SETTINGS_BODY
 )
 async def update_settings(
     workspace: OwnedWorkspace, body: Annotated[dict[str, Any], Body()]
-) -> WorkspaceSettings:
+) -> ShownSettings:
     workspace_id = workspace["id"]
     try:
         patch = workspace_settings.parse_patch(body)
     except workspace_settings.InvalidWorkspaceSettings as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await workspace_settings.update_settings(workspace_id, patch)
+    return shown(await workspace_settings.update_settings(workspace_id, patch))
 
 
 EVENTS_POLL_SECONDS = 3.0

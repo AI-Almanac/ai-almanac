@@ -146,11 +146,7 @@ describe('starting a blend from the workspace', () => {
 
 	it('carries over workspace season dates when starting from workspace defaults', async () => {
 		render(NewBlendPanel, {
-			season: {
-				name: 'Kiremt',
-				starts: '05-01',
-				ends: '07-31'
-			},
+			blendSearchStart: '05-01',
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
 		});
@@ -162,9 +158,22 @@ describe('starting a blend from the workspace', () => {
 		expect(screen.queryByDisplayValue('06-01')).toBeNull();
 	});
 
+	it('keeps the workspace reference onset when the settings give no search start', async () => {
+		render(NewBlendPanel, {
+			referenceOnset: '06-15',
+			onStarted: vi.fn(),
+			onCancel: vi.fn()
+		});
+
+		expect(await screen.findByDisplayValue('06-15')).toBeTruthy();
+		expect(
+			screen.getByText(/Scores onset against this workspace’s reference onset date/)
+		).toBeTruthy();
+	});
+
 	it('scores a new blend against the workspace reference onset when it has one', async () => {
 		render(NewBlendPanel, {
-			season: { name: 'Kiremt', starts: '05-01', ends: '07-31' },
+			blendSearchStart: '05-01',
 			referenceOnset: '06-15',
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
@@ -231,11 +240,7 @@ describe('starting a blend from the workspace', () => {
 					created_at: '2026-10-01T00:00:00Z'
 				})
 			],
-			season: {
-				name: 'Kiremt',
-				starts: '05-01',
-				ends: '07-31'
-			},
+			blendSearchStart: '05-01',
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
 		});

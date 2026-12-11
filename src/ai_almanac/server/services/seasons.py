@@ -23,9 +23,6 @@ from ai_almanac.settings import get_packaged_seasons
 # (the blend's DEFAULT_CUTOFF_MONTH_DAY and the blending app's issue_end_month_day).
 DEFAULT_SEASON_START = "05-01"
 DEFAULT_SEASON_END = "07-31"
-# The reference onset a blend that names none is scored against; it matches the
-# blend's DEFAULT_REF_ONSET_MONTH_DAY.
-DEFAULT_REFERENCE_ONSET = "06-01"
 
 # Seasons stored before seasons were general named their dates after onset.
 _STORED_NAMES = {"onset_search_start": "starts", "last_issue_date": "ends"}
@@ -97,42 +94,14 @@ class SeasonWindow(BaseModel):
         return f"{self.name} {year}–{(year + 1) % 100:02d}"
 
     def start_year_on(self, day: date) -> int:
-        """The year the season ``day`` falls in started; between seasons, the year of
-        ``day`` itself, whose season is the next to come or the last to end."""
+        """The year the season ``day`` falls in started; between seasons, the year of the
+        season that ended earlier in ``day``'s year when one did, else of the next to come.
+        One that runs into the next year has always ended in ``day``'s year by then."""
         for year in (day.year - 1, day.year):
             first, last = self.issue_dates_in(year)
             if first <= day <= last:
                 return year
-        return day.year
-
-    def stored(self, reference_onset: str | None = None) -> dict:
-        """The season as stored. One that ends in the year it starts keeps the shape every
-        release that may be rolled back to reads: onset names, with the reference onset
-        that release seeds new blends from (``reference_onset``, else the blend default),
-        held on or after the start as that shape requires. One that runs into the next
-        year was saved by a release that reads ``starts``/``ends``, so it keeps them."""
-        if self.crosses_new_year:
-            return self.model_dump()
-        return {
-            "name": self.name,
-            "onset_search_start": self.starts,
-            "reference_onset": max(self.starts, reference_onset or DEFAULT_REFERENCE_ONSET),
-            "last_issue_date": self.ends,
-        }
-
-
-def refuse_crossing_new_year(season: SeasonWindow) -> SeasonWindow:
-    """A season a request may save: stored seasons keep the shape releases that may be
-    rolled back to read, and that shape ends in the year it starts."""
-    if season.crosses_new_year:
-        raise ValueError(
-            f"the season ends on {season.ends}, before it starts on {season.starts}; a season "
-            "that runs into the next year is not supported yet"
-        )
-    return season
-
-
-StorableSeason = Annotated[SeasonWindow, AfterValidator(refuse_crossing_new_year)]
+        return day.year - 1 if self.crosses_new_year else day.year
 
 
 class SeasonPreset(BaseModel):
@@ -290,3 +259,10 @@ def blend_season_window(blend_params: Mapping, requested: SeasonWindow | None) -
             f"year at a time, so its season can't end on {spoken_date(window.ends)}"
         )
     return window
+
+
+def blend_search_start(season: SeasonWindow) -> str | None:
+    """Where a new blend in ``season`` searches for onset when it names no date: the
+    season's start, or None for a season that runs into the next year, since a blend
+    scores one calendar year at a time."""
+    return None if season.crosses_new_year else season.starts
