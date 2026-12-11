@@ -42,5 +42,9 @@ llm_model               = "anthropic/claude-haiku-4.5"
 enable_run_code         = true
 enable_run_code_sandbox = true
 
+# Forecast schedules fire from Cloud Scheduler; see README "Forecast scheduler tick".
+# staging_scheduler_tick_enabled = true
+# scheduler_tick_enabled         = true
+
 # Monitoring — uptime, 5xx, and Cloud SQL alerts go here (monitoring.tf).
 alert_email = "CHANGE-ME@example.org"

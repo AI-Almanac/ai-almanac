@@ -21,3 +21,7 @@ output "uploads_bucket_name" {
 output "job_outputs_bucket_name" {
   value = google_storage_bucket.job_outputs.name
 }
+
+output "scheduler_tick_job_name" {
+  value = one(google_cloud_scheduler_job.scheduler_tick[*].name)
+}

@@ -55,7 +55,7 @@ from ai_almanac.server.services.schedule_domain import (
 )
 from ai_almanac.server.services.seasons import SeasonWindow, StorableSeason
 from ai_almanac.server.tables import forecast_schedules, jobs
-from ai_almanac.settings import get_packaged_forecast_models
+from ai_almanac.settings import get_packaged_forecast_models, settings
 
 logger = logging.getLogger(__name__)
 
@@ -1186,7 +1186,14 @@ def _tick_summary(checked: int, outcomes: Counter[TickOutcome]) -> SchedulerTick
 
 
 async def run_scheduler_tick(*, now: datetime | None = None) -> SchedulerTickOut:
-    """Settle finished scheduled runs, then fire due schedules whose init data is ready."""
+    """Settle finished scheduled runs, then fire due schedules whose init data is ready.
+
+    Does nothing while forecasting or scheduling is switched off, for every
+    caller (in-process loop, Cloud Scheduler). The tick acts for all users, so
+    it asks for the widest audience: admins.
+    """
+    if not settings.forecast_scheduling_allowed(is_admin=True):
+        return SchedulerTickOut()
     async with _TICK_LOCK:
         clock = now or _now_utc()
         outcomes = Counter([await _settle(row, job, clock) for row, job in await _finished_runs()])
