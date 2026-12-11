@@ -170,6 +170,12 @@ class LocalStorage:
             for path in sorted(output_dir.glob(pattern), key=lambda p: p.name)
         ]
 
+    def list_climatology_onset_files(self, job_id: str) -> list:
+        output_dir = self._outputs_dir / job_id / "output"
+        if not output_dir.exists():
+            return []
+        return sorted(output_dir.glob("climatology_onset_doy_*.nc"), key=lambda p: p.name)
+
     def find_nc_output_file(self, job_id: str, model: str, window: str) -> str | None:
         output_dir = self._outputs_dir / job_id / "output"
         for name in skill_files.candidate_names(model, window):
@@ -457,6 +463,11 @@ class GCSStorage:
             for pattern in skill_files.glob_patterns()
             for f in sorted(fs.glob(f"{base}/{pattern}"))
         ]
+
+    def list_climatology_onset_files(self, job_id: str) -> list:
+        fs = self._fs()
+        base = f"{self._outputs_bucket}/{job_id}/output"
+        return [f"gs://{f}" for f in sorted(fs.glob(f"{base}/climatology_onset_doy_*.nc"))]
 
     def find_nc_output_file(self, job_id: str, model: str, window: str) -> str | None:
         fs = self._fs()

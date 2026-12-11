@@ -9,7 +9,7 @@ back in one canonical form, so no free-form text can reach that source.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -45,13 +45,61 @@ def _joined(values: tuple[int, ...]) -> str:
 
 
 def _all_members_or_indices(value: object) -> object:
-    if value is None or (isinstance(value, str) and value.strip().lower() == "all"):
+    if value is None:
         return "All"
-    return _comma_separated(value)
+    if isinstance(value, bool):
+        raise ValueError("members must be 'All', an integer >= 2, or member indices")
+    if isinstance(value, int):
+        if value < 2:
+            raise ValueError("Fair Brier Score and RPS require at least 2 ensemble members")
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.lower() == "all":
+            return "All"
+        if "," not in stripped:
+            try:
+                count = int(stripped)
+            except ValueError as exc:
+                raise ValueError(
+                    "members must be 'All', an integer >= 2, or comma-separated member indices"
+                ) from exc
+            if count < 2:
+                raise ValueError("Fair Brier Score and RPS require at least 2 ensemble members")
+            return count
+        parts = tuple(part.strip() for part in stripped.split(",") if part.strip())
+        if len(parts) < 2:
+            raise ValueError("Fair Brier Score and RPS require at least 2 ensemble members")
+        try:
+            indices = tuple(int(part) for part in parts)
+        except ValueError as exc:
+            raise ValueError(
+                "members must be 'All', an integer >= 2, or comma-separated member indices"
+            ) from exc
+        if len(set(indices)) != len(indices):
+            raise ValueError("member indices must not contain duplicates")
+        return indices
+    if isinstance(value, list | tuple):
+        if any(isinstance(item, bool | float) for item in value):
+            raise ValueError("member indices must be integers")
+        if len(value) < 2:
+            raise ValueError("Fair Brier Score and RPS require at least 2 ensemble members")
+        try:
+            indices = tuple(int(item) for item in value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("member indices must be integers") from exc
+        if len(set(indices)) != len(indices):
+            raise ValueError("member indices must not contain duplicates")
+        return indices
+    return value
 
 
-def _members_text(value: str | tuple[int, ...]) -> str:
-    return value if isinstance(value, str) else _joined(value)
+def _members_text(value: str | int | tuple[int, ...]) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return str(value)
+    return _joined(value)
 
 
 def _without_parent_segments(value: str) -> str:
@@ -62,6 +110,7 @@ def _without_parent_segments(value: str) -> str:
 
 Weekday = Annotated[int, Field(ge=0, le=6)]
 EnsembleMember = Annotated[int, Field(ge=0, le=9999)]
+MemberCount = Annotated[int, Field(ge=2, le=9999)]
 Year = Annotated[int, Field(ge=1800, le=2300)]
 Latitude = Annotated[float, Field(ge=-90, le=90)]
 Longitude = Annotated[float, Field(ge=-180, le=360)]
@@ -82,18 +131,21 @@ InitDays = Annotated[
 """Forecast initialization weekdays; accepts '0,3' or [0, 3], serializes as '0,3'."""
 
 Members = Annotated[
-    Literal["All"] | Annotated[tuple[EnsembleMember, ...], Field(min_length=1)],
+    Literal["All"] | MemberCount | Annotated[tuple[EnsembleMember, ...], Field(min_length=2)],
     BeforeValidator(_all_members_or_indices),
     PlainSerializer(_members_text),
     WithJsonSchema(
         {
             "type": "string",
             "pattern": r"^\s*(All|all|\d{1,4}(\s*,\s*\d{1,4})*)\s*$",
-            "description": "'All' or comma-separated ensemble member indices (e.g. '0,1,2').",
+            "description": (
+                "'All', an ensemble member count >= 2 (e.g. '11'), or "
+                "comma-separated ensemble member indices (e.g. '0,1,2')."
+            ),
         }
     ),
 ]
-"""Ensemble members to score; accepts 'All', '0,1' or [0, 1], serializes as 'All' or '0,1'."""
+"""Ensemble members to score; accepts 'All', count >= 2 (e.g. 11 / '11'), or indices '0,1' / [0, 1]."""
 
 RompName = Annotated[
     str,
@@ -138,8 +190,62 @@ def _date_tuple(value: object) -> tuple[int, int, int]:
     return parsed.year, parsed.month, parsed.day
 
 
-def _members(value: object) -> str | tuple[int, ...]:
+def _members(value: object) -> str | int | tuple[int, ...]:
     return _MEMBERS.validate_python(value)
+
+
+def default_lead_schedule(
+    max_forecast_day: int,
+) -> tuple[tuple[tuple[int, int], ...], tuple[int, ...], tuple[tuple[int, int], ...]]:
+    """Default verification windows, tolerances, and 5-day bins covering 1..max_forecast_day."""
+    if max_forecast_day < 15:
+        raise ValueError(f"max_forecast_day must be at least 15, got {max_forecast_day}")
+
+    windows: list[tuple[int, int]] = []
+    start = 1
+    while start <= max_forecast_day:
+        end = min(start + 14, max_forecast_day)
+        if start == end and windows:
+            prev_start, _ = windows[-1]
+            windows[-1] = (prev_start, end)
+        else:
+            windows.append((start, end))
+        start += 15
+
+    tolerances = tuple(3 if index == 0 else 5 for index in range(len(windows)))
+
+    bins: list[tuple[int, int]] = []
+    bin_start = 1
+    while bin_start <= max_forecast_day:
+        bin_end = min(bin_start + 4, max_forecast_day)
+        if bin_start == bin_end and bins:
+            prev_start, _ = bins[-1]
+            bins[-1] = (prev_start, bin_end)
+        else:
+            bins.append((bin_start, bin_end))
+        bin_start += 5
+
+    return tuple(windows), tolerances, tuple(bins)
+
+
+def _month_day_tuple(value: object) -> tuple[int, int] | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not re.fullmatch(r"\d{2}-\d{2}", stripped):
+            raise ValueError(f"Expected MM-DD calendar date, got {value!r}")
+        parsed = datetime.strptime(f"2001-{stripped}", "%Y-%m-%d")
+        return parsed.month, parsed.day
+    if isinstance(value, list | tuple) and len(value) == 2:
+        month, day = int(value[0]), int(value[1])
+        parsed = datetime.strptime(f"2001-{month:02d}-{day:02d}", "%Y-%m-%d")
+        return parsed.month, parsed.day
+    raise ValueError(f"Expected MM-DD calendar date or (month, day), got {value!r}")
+
+
+def _int_pairs(value: object) -> tuple[tuple[int, int], ...]:
+    return tuple((int(start), int(end)) for start, end in value)  # type: ignore[union-attr]
 
 
 def parse_model_dims(value: object) -> dict[str, str] | None:
@@ -200,6 +306,7 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     params = config.get("romp_params") or {}
     model = config.get("model_config") or {}
     dataset = config.get("dataset_config") or {}
+    ref_model_config = config.get("ref_model_config") or {}
 
     obs_dir = str(config["obs_dir"])
     model_dir = str(config["model_dir"])
@@ -209,7 +316,41 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
     model_pattern = model_file_pattern(config)
     model_var = str(params.get("model_var") or model.get("model_var") or "tp")
     start_date, end_date = map(_date_tuple, _scored_dates(config))
-    ref_model_dir = str(params.get("ref_model_dir") or obs_dir)
+    ref_model = str(params.get("ref_model") or config.get("ref_model") or "climatology")
+    ref_model_dir = str(params.get("ref_model_dir") or config.get("ref_model_dir") or obs_dir)
+    if ref_model_config:
+        ref_model_pattern = str(ref_model_config.get("file_pattern") or obs_pattern)
+        ref_model_var = str(ref_model_config.get("model_var") or obs_var)
+        ref_model_unit_cvt = ref_model_config.get("unit_cvt")
+        ref_model_dims = parse_model_dims(ref_model_config.get("forecast_dims"))
+    else:
+        ref_model_pattern = obs_pattern
+        ref_model_var = obs_var
+        ref_model_unit_cvt = dataset.get("unit_cvt")
+        ref_model_dims = None
+
+    max_forecast_day = int(params.get("max_forecast_day") or DEFAULT_MAX_FORECAST_DAY)
+    default_windows, default_tolerances, default_bins = default_lead_schedule(max_forecast_day)
+    if params.get("verification_window_list") is not None:
+        verification_window_list = _int_pairs(params["verification_window_list"])
+    else:
+        verification_window_list = default_windows
+    if params.get("tolerance_days_list") is not None:
+        tolerance_days_list = tuple(int(t) for t in params["tolerance_days_list"])
+    elif params.get("verification_window_list") is not None:
+        tolerance_days_list = tuple(
+            3 if index == 0 else 5 for index in range(len(verification_window_list))
+        )
+    else:
+        tolerance_days_list = default_tolerances
+    day_bins = (
+        _int_pairs(params["day_bins"]) if params.get("day_bins") is not None else default_bins
+    )
+    onset_pct = (
+        float(params["onset_percentage_threshold"])
+        if params.get("onset_percentage_threshold") is not None
+        else 0.5
+    )
 
     values = {
         "project_name": f"AI Almanac job {config.get('job_id', '')}".strip(),
@@ -222,11 +363,12 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
         "obs_file_pattern": (obs_pattern,),
         "obs_var": obs_var,
         "obs_unit_cvt": dataset.get("unit_cvt"),
-        "ref_model": str(params.get("ref_model") or "climatology"),
+        "ref_model": ref_model,
         "ref_model_dir": ref_model_dir,
-        "ref_model_file_pattern": obs_pattern,
-        "ref_model_var": obs_var,
-        "ref_model_unit_cvt": dataset.get("unit_cvt"),
+        "ref_model_file_pattern": ref_model_pattern,
+        "ref_model_var": ref_model_var,
+        "ref_model_unit_cvt": ref_model_unit_cvt,
+        "ref_model_dims": ref_model_dims,
         "model_dir_list": (model_dir,),
         "model_var_list": (model_var,),
         "unit_cvt_list": (model.get("unit_cvt"),),
@@ -251,8 +393,10 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
         "thresh_file": params.get("thresh_file"),
         "onset_rule": params.get("onset_rule") or "legacy",
         "onset_rule_params": params.get("onset_rule_params"),
-        "thresh_var": None,
-        "onset_percentage_threshold": 0.5,
+        "thresh_var": params.get("thresh_var") or None,
+        "onset_percentage_threshold": onset_pct,
+        "mok": _month_day_tuple(params.get("mok")),
+        "fallback_date": _month_day_tuple(params.get("fallback_date")),
         "start_date": start_date,
         "end_date": end_date,
         "start_year_clim": int(params.get("start_year_clim") or start_date[0]),
@@ -261,10 +405,10 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
         "years": _year_list(params.get("years")),
         "years_clim": _year_list(params.get("years_clim")),
         "date_filter_year": int(params.get("date_filter_year") or start_date[0]),
-        "verification_window_list": ((1, 15), (16, 30)),
-        "tolerance_days_list": (3, 5),
-        "max_forecast_day": int(params.get("max_forecast_day") or DEFAULT_MAX_FORECAST_DAY),
-        "day_bins": ((1, 5), (6, 10), (11, 15), (16, 20), (21, 25), (26, 30)),
+        "verification_window_list": verification_window_list,
+        "tolerance_days_list": tolerance_days_list,
+        "max_forecast_day": max_forecast_day,
+        "day_bins": day_bins,
         "FAR": True,
         "MAE": True,
         "MR": True,
@@ -277,13 +421,14 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
         "skill_score": True,
         "dir_out": str(output_dir),
         "dir_fig": str(figure_dir),
-        "save_fig": True,
+        "save_fig": False,
         "save_nc_spatial_far_mr_mae": True,
         "save_csv_score": True,
         "save_nc_climatology": True,
         "plot_spatial_far_mr_mae": False,
         "plot_heatmap_bss_auc": False,
         "plot_reliability": False,
+        "plot_portrait": False,
         "plot_climatology_onset": False,
         "plot_panel_heatmap_error": False,
         "plot_panel_heatmap_skill": False,

@@ -43,7 +43,7 @@ seaborn = "*"
 # ROMP, for its onset definitions: workspace onset detection (detect_onset) runs them
 # here, so forecasts and benchmarks read onset by the same rules. Pinned with the
 # benchmark env's ROMP (benchmark.pixi.toml); bump the two together.
-momp = { git = "https://github.com/AI-Almanac/ROMP.git", rev = "7271f277b59077c17f66b5e93bed8841b1e650bc" }
+momp = { git = "https://github.com/AI-Almanac/ROMP.git", rev = "08ab75ba06f45764880fa938bf5f49f44397d729" }
 
 [pypi-options.dependency-overrides]
 # ROMP pins an older fsspec than gcsfs needs; it does not use fsspec for onset rules.

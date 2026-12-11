@@ -261,3 +261,114 @@ async def test_metrics_endpoint_loads_serialized_cache_after_restart(
 
     assert response.status_code == 200
     assert response.json() == cached_metrics
+
+
+def test_metrics_parses_onset_provenance_attrs_and_ignores_climatology_doy_file(
+    tmp_path: Path,
+) -> None:
+    job_id = "job-prov"
+    output = tmp_path / job_id / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    lats = np.array([10.0, 11.0])
+    lons = np.array([40.0, 41.0])
+
+    ds = xr.Dataset(
+        {"false_alarm_rate": (("lat", "lon"), np.array([[0.1, 0.2], [0.3, 0.4]]))},
+        coords={"lat": lats, "lon": lons},
+        attrs={
+            "model": "aifs",
+            "verification_window": "1-15",
+            "tolerance_days": 3,
+            "onset_rule": "moron_robertson",
+            "onset_rule_params": json.dumps({"wet_days": 5}),
+            "onset_rule_fingerprint": "deadbeef01",
+            "momp_version": "0.5.0",
+            "onset_percentage_threshold": 0.6,
+        },
+    )
+    ds.to_netcdf(output / "spatial_metrics_aifs_1-15.nc")
+
+    clim_da = xr.DataArray(
+        np.array([[150.0, 155.0], [160.0, 165.0]]),
+        dims=("lat", "lon"),
+        coords={"lat": lats, "lon": lons},
+        name="onset_doy",
+    )
+    clim_da.to_netcdf(output / "climatology_onset_doy_1998-2024.nc")
+
+    class StorageWithClim(FakeStorage):
+        def list_nc_output_files(self, jid: str) -> list[Path]:
+            # Even if a storage returns climatology_onset_doy here, compute_job_metrics skips it.
+            return super().list_nc_output_files(jid) + sorted(
+                (self.root / jid / "output").glob("climatology_onset_doy_*.nc")
+            )
+
+        def list_climatology_onset_files(self, jid: str) -> list[Path]:
+            return sorted((self.root / jid / "output").glob("climatology_onset_doy_*.nc"))
+
+    storage = StorageWithClim(tmp_path)
+
+    metrics = compute_job_metrics(job_id, storage)
+    assert len(metrics.windows) == 1
+    w = metrics.windows[0]
+    assert w.onset_rule == "moron_robertson"
+    assert w.onset_rule_params == {"wet_days": 5}
+    assert w.onset_rule_fingerprint == "deadbeef01"
+    assert w.momp_version == "0.5.0"
+    assert w.onset_percentage_threshold == 0.6
+
+    grids = build_job_grids(job_id, storage)
+    clim_grids = [g for g in grids.grids if g.metric == "climatology_onset_doy"]
+    assert len(clim_grids) == 1
+    assert clim_grids[0].model == "climatology"
+    assert clim_grids[0].window == "climatology"
+    assert clim_grids[0].unit == "day_of_year"
+    assert clim_grids[0].values == [[150.0, 155.0], [160.0, 165.0]]
+
+    cell = compute_job_cell(job_id, storage, "aifs", "1-15", 10.0, 40.0)
+    assert cell.climatology_onset_doy == 150.0
+
+
+@pytest.mark.parametrize(
+    ("lats", "lons", "values", "expected"),
+    [
+        (np.array([10.0]), np.array([40.0, 41.0, 42.0]), np.array([[150.0, 155.0, 160.0]]), 155.0),
+        (
+            np.array([10.0, 11.0, 12.0]),
+            np.array([41.0]),
+            np.array([[150.0], [155.0], [160.0]]),
+            155.0,
+        ),
+    ],
+)
+def test_compute_job_cell_and_grids_handle_1xn_and_nx1_climatology_grids(
+    tmp_path: Path,
+    lats: np.ndarray,
+    lons: np.ndarray,
+    values: np.ndarray,
+    expected: float,
+) -> None:
+    job_id = "job-strip"
+    output = tmp_path / job_id / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    xr.Dataset(
+        {"false_alarm_rate": (("lat", "lon"), np.full(values.shape, 0.25))},
+        coords={"lat": lats, "lon": lons},
+        attrs={"model": "aifs", "verification_window": "1-15"},
+    ).to_netcdf(output / "spatial_metrics_aifs_1-15.nc")
+    xr.DataArray(
+        values, dims=("lat", "lon"), coords={"lat": lats, "lon": lons}, name="onset_doy"
+    ).to_netcdf(output / "climatology_onset_doy_1998-2024.nc")
+
+    class StorageWithClim(FakeStorage):
+        def list_climatology_onset_files(self, jid: str) -> list[Path]:
+            return sorted((self.root / jid / "output").glob("climatology_onset_doy_*.nc"))
+
+    storage = StorageWithClim(tmp_path)
+    cell = compute_job_cell(job_id, storage, "aifs", "1-15", 11.0, 41.0)
+    assert cell.climatology_onset_doy == expected
+
+    grids = build_job_grids(job_id, storage)
+    clim_grids = [g for g in grids.grids if g.metric == "climatology_onset_doy"]
+    assert len(clim_grids) == 1
+    assert clim_grids[0].values == values.tolist()

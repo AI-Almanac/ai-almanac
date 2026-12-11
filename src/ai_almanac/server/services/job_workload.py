@@ -306,20 +306,30 @@ def _run_stub(job_id: str, config: dict) -> None:
     figure_dir = Path(figure_dir_raw)
     model_name = config.get("model_name", "model")
     lat, lon = stub_outputs.resolve_grid(config)
-    # ROMP's two output paths are mutually exclusive: a probabilistic run emits
-    # skill-score CSVs and no spatial NetCDF, a deterministic run the reverse.
-    probabilistic = bool((config.get("romp_params") or {}).get("probabilistic"))
+    romp_params = config.get("romp_params") or {}
+    probabilistic = bool(romp_params.get("probabilistic"))
+    start_clim = romp_params.get("start_year_clim") or 1998
+    end_clim = romp_params.get("end_year_clim") or 2024
 
     print("==> [STUB RUNNER] producing synthetic ROMP-shaped outputs", flush=True)
     for window in stub_outputs.WINDOWS:
         time.sleep(0.4)
+        model_nc = output_dir / f"spatial_metrics_{model_name}_{window}.nc"
+        stub_outputs.write_metric_nc(model_nc, lat, lon, model_name, window, config=config)
+        print(f"    wrote {model_nc.name}", flush=True)
+        clim_nc = output_dir / f"spatial_metrics_climatology_{window}.nc"
+        stub_outputs.write_metric_nc(clim_nc, lat, lon, "climatology", window, config=config)
+        print(f"    wrote {clim_nc.name}", flush=True)
         if probabilistic:
             for path in stub_outputs.write_skill_score_csvs(output_dir, model_name, window):
                 print(f"    wrote {path.name}", flush=True)
-        else:
-            path = output_dir / f"spatial_metrics_{model_name}_{window}.nc"
-            stub_outputs.write_metric_nc(path, lat, lon, model_name, window)
-            print(f"    wrote {path.name}", flush=True)
+    clim_doy_path = stub_outputs.write_climatology_onset_nc(
+        output_dir, lat, lon, years_label=f"{start_clim}-{end_clim}"
+    )
+    print(f"    wrote {clim_doy_path.name}", flush=True)
+    if probabilistic:
+        meta_path = stub_outputs.write_run_metadata(output_dir, model_name, config=config)
+        print(f"    wrote {meta_path.name}", flush=True)
     for figure_name in ("portrait", "panel_heatmap_skill"):
         path = figure_dir / f"{figure_name}_{model_name}.png"
         stub_outputs.write_placeholder_figure(path, model_name, figure_name)

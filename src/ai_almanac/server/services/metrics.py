@@ -7,8 +7,12 @@ shell at the bottom keeps a job's whole-grid metrics cached on its row.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 from functools import lru_cache
+from pathlib import PurePosixPath
+from typing import Any
 
 import sqlalchemy as sa
 from pydantic import BaseModel
@@ -31,6 +35,7 @@ UNIT_MAP: dict[str, str] = {
     "mae": "mm",
     "acc": "dimensionless",
     "bias": "mm",
+    "climatology_onset_doy": "day_of_year",
 }
 
 
@@ -50,6 +55,11 @@ class WindowMetrics(BaseModel):
     model: str
     tolerance_days: int | None
     metrics: dict[str, MetricStats]
+    onset_rule: str | None = None
+    onset_rule_params: dict[str, Any] | None = None
+    onset_rule_fingerprint: str | None = None
+    momp_version: str | None = None
+    onset_percentage_threshold: float | None = None
 
 
 class GridInfo(BaseModel):
@@ -108,6 +118,7 @@ class JobCellResponse(BaseModel):
     lon: float
     metrics: dict[str, CellMetricComparison]
     mae_series: list[CellMaePoint]
+    climatology_onset_doy: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -115,12 +126,97 @@ class JobCellResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _is_climatology_onset_file(path: object) -> bool:
+    name = PurePosixPath(str(path)).name
+    return name.startswith("climatology_onset_doy_") and name.endswith(".nc")
+
+
 def _get_nc_files(storage: StorageBackend, job_id: str) -> list:
-    return storage.list_nc_output_files(job_id)
+    return [
+        path
+        for path in storage.list_nc_output_files(job_id)
+        if not _is_climatology_onset_file(path)
+    ]
+
+
+def _get_climatology_onset_files(storage: StorageBackend, job_id: str) -> list:
+    if hasattr(storage, "list_climatology_onset_files"):
+        return list(storage.list_climatology_onset_files(job_id))
+    found = [
+        path for path in storage.list_nc_output_files(job_id) if _is_climatology_onset_file(path)
+    ]
+    if found:
+        return found
+    if hasattr(storage, "list_result_files") and hasattr(storage, "result_file_path"):
+        paths = []
+        for kind, filename in storage.list_result_files(job_id):
+            if kind == "output" and _is_climatology_onset_file(filename):
+                resolved = storage.result_file_path(job_id, "output", filename)
+                if resolved is not None:
+                    paths.append(resolved)
+        return paths
+    return []
 
 
 def _open_nc(storage: StorageBackend, path):
     return storage.open_nc_dataset(path)
+
+
+def _parse_provenance_attrs(attrs: dict) -> dict[str, Any]:
+    onset_rule = str(attrs["onset_rule"]) if attrs.get("onset_rule") else None
+    onset_rule_params: dict[str, Any] | None = None
+    raw_params = attrs.get("onset_rule_params")
+    if isinstance(raw_params, dict):
+        onset_rule_params = raw_params
+    elif isinstance(raw_params, str) and raw_params.strip():
+        try:
+            parsed = json.loads(raw_params)
+            if isinstance(parsed, dict):
+                onset_rule_params = parsed
+        except json.JSONDecodeError:
+            logger.warning("Ignoring malformed onset_rule_params NetCDF attribute")
+    onset_rule_fingerprint = (
+        str(attrs["onset_rule_fingerprint"]) if attrs.get("onset_rule_fingerprint") else None
+    )
+    momp_version = str(attrs["momp_version"]) if attrs.get("momp_version") else None
+    onset_pct: float | None = None
+    raw_pct = attrs.get("onset_percentage_threshold")
+    if raw_pct is not None and not isinstance(raw_pct, bool):
+        try:
+            val = float(raw_pct)
+            if math.isfinite(val):
+                onset_pct = val
+        except (TypeError, ValueError):
+            pass
+    return {
+        "onset_rule": onset_rule,
+        "onset_rule_params": onset_rule_params,
+        "onset_rule_fingerprint": onset_rule_fingerprint,
+        "momp_version": momp_version,
+        "onset_percentage_threshold": onset_pct,
+    }
+
+
+def _normalize_lat_lon(ds):
+    rename = {}
+    for name in set(ds.dims) | set(ds.coords):
+        lower = str(name).lower()
+        if lower in {"lat", "latitude"} and name != "lat":
+            rename[name] = "lat"
+        elif lower in {"lon", "longitude"} and name != "lon":
+            rename[name] = "lon"
+    return ds.rename(rename) if rename else ds
+
+
+def _climatology_onset_da(ds):
+    ds = _normalize_lat_lon(ds)
+    for preferred in ("climatology_onset_doy", "onset_doy", "onset_day"):
+        if preferred in ds.data_vars and _is_numeric_grid_var(ds, preferred):
+            return ds[preferred]
+    for var in ds.data_vars:
+        if _is_numeric_grid_var(ds, str(var)):
+            return ds[var]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +281,7 @@ def compute_job_metrics(
         model = str(ds.attrs.get("model", ""))
         window_label = str(ds.attrs.get("verification_window", "")).replace(",", "-")
         tolerance_days = int(ds.attrs["tolerance_days"]) if "tolerance_days" in ds.attrs else None
+        provenance = _parse_provenance_attrs(ds.attrs)
 
         metrics: dict[str, MetricStats] = {}
         for var in ds.data_vars:
@@ -210,6 +307,7 @@ def compute_job_metrics(
                 model=model,
                 tolerance_days=tolerance_days,
                 metrics=metrics,
+                **provenance,
             )
         )
 
@@ -242,10 +340,19 @@ def _map_vars(ds) -> list[str]:
     ]
 
 
+def _as_lat_lon_grid(da):
+    extra_singleton_dims = [
+        dim for dim in da.dims if dim not in ("lat", "lon") and da.sizes[dim] == 1
+    ]
+    if extra_singleton_dims:
+        da = da.squeeze(dim=extra_singleton_dims, drop=True)
+    return da.transpose("lat", "lon")
+
+
 def _grid_response(job_id: str, model: str, window: str, metric: str, da) -> JobGridResponse:
     import numpy as np
 
-    da = da.transpose("lat", "lon").squeeze()
+    da = _as_lat_lon_grid(da)
     arr = da.values.astype(float)
     if arr.ndim != 2:
         raise ValueError(f"Expected 2D array for {metric!r}, got {arr.ndim}D {arr.shape}")
@@ -273,6 +380,14 @@ def build_job_grids(job_id: str, storage: StorageBackend) -> JobGrids:
         window = str(ds.attrs.get("verification_window", "")).replace(",", "-")
         grids.extend(_grid_response(job_id, model, window, var, ds[var]) for var in _map_vars(ds))
         ds.close()
+    for clim_file in _get_climatology_onset_files(storage, job_id):
+        ds = _open_nc(storage, clim_file)
+        da = _climatology_onset_da(ds)
+        if da is not None:
+            grids.append(
+                _grid_response(job_id, "climatology", "climatology", "climatology_onset_doy", da)
+            )
+        ds.close()
     return JobGrids(job_id=job_id, grids=grids)
 
 
@@ -282,6 +397,14 @@ def build_job_grids(job_id: str, storage: StorageBackend) -> JobGrids:
 def _metrics_file(storage: StorageBackend, job_id: str, model: str, window: str):
     path = storage.find_nc_output_file(job_id, model, window)
     return _open_nc(storage, path) if path else None
+
+
+@lru_cache(maxsize=32)
+def _climatology_onset_file(storage: StorageBackend, job_id: str):
+    files = _get_climatology_onset_files(storage, job_id)
+    if not files:
+        return None
+    return _open_nc(storage, files[0])
 
 
 def compute_job_cell(
@@ -350,6 +473,18 @@ def compute_job_cell(
             )
         )
 
+    clim_doy: float | None = None
+    ds_clim = _climatology_onset_file(storage, job_id)
+    if ds_clim is not None:
+        da_clim = _climatology_onset_da(ds_clim)
+        if da_clim is not None:
+            da_clim = _as_lat_lon_grid(da_clim)
+            c_lat_idx = int(np.abs(da_clim.lat.values.astype(float) - cell_lat).argmin())
+            c_lon_idx = int(np.abs(da_clim.lon.values.astype(float) - cell_lon).argmin())
+            val = float(da_clim.values[c_lat_idx, c_lon_idx])
+            if not np.isnan(val):
+                clim_doy = val
+
     return JobCellResponse(
         job_id=job_id,
         model=model,
@@ -360,6 +495,7 @@ def compute_job_cell(
         lon=cell_lon,
         metrics=metrics,
         mae_series=mae_series,
+        climatology_onset_doy=clim_doy,
     )
 
 

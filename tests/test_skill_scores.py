@@ -297,3 +297,123 @@ async def test_llm_tool_returns_scores_with_interpretation_notes(client, user_id
     # The notes exist so the model doesn't have to infer the semantics — and in
     # particular doesn't read an uncomputed metric as a passing one.
     assert {"scores_are_fair", "reference", "not_computed"} <= result["notes"].keys()
+    assert "Reliability" in result["notes"]["not_computed"]
+
+
+_OVERALL_WITH_CLIM_CSV = (
+    "Fair_Brier_Score,Fair_Brier_Score_Climatology,Fair_Brier_Skill_Score,"
+    "Fair_RPS,Fair_RPS_Climatology,Fair_RPS_Skill_Score,AUC,AUC_ref\n"
+    "0.1100,0.1600,0.3125,0.0800,0.1200,0.3333,0.8400,0.5200\n"
+)
+
+_RELIABILITY_CSV = (
+    "Bin_Range,Bin_Lower,Bin_Upper,N_Forecasts,Mean_Forecast_Prob,"
+    "Observed_Frequency,Frequency,Error_Bar\n"
+    "0.0-0.1,0.0,0.1,100,0.050,0.060,0.500,0.024\n"
+    "0.5-0.6,0.5,0.6,100,0.550,0.510,0.500,0.050\n"
+    "0.9-1.0,0.9,1.0,0,,,0.000,\n"
+)
+
+_RELIABILITY_LEGACY_CSV = (
+    "Bin_Range,N_Forecasts,Mean_Forecast_Prob,Observed_Frequency,Frequency,Error_Bar\n"
+    "0.2-0.3,40,0.240,0.250,1.000,0.068\n"
+)
+
+
+def test_parse_overall_includes_climatology_reference_columns() -> None:
+    scores = skill_scores.parse_overall_csv(_OVERALL_WITH_CLIM_CSV)
+    assert scores["brier_score_climatology"] == 0.16
+    assert scores["ranked_probability_score_climatology"] == 0.12
+
+
+def test_parse_reliability_csv_with_explicit_and_fallback_bounds() -> None:
+    bins = skill_scores.parse_reliability_csv(_RELIABILITY_CSV)
+    assert len(bins) == 3
+    assert bins[0].bin_lower == 0.0
+    assert bins[0].bin_upper == 0.1
+    assert bins[0].n_forecasts == 100
+    assert bins[0].mean_forecast_prob == 0.05
+    assert bins[0].observed_frequency == 0.06
+    assert bins[2].n_forecasts == 0
+    assert bins[2].mean_forecast_prob is None
+    assert bins[2].error_bar is None
+
+    legacy_bins = skill_scores.parse_reliability_csv(_RELIABILITY_LEGACY_CSV)
+    assert len(legacy_bins) == 1
+    assert (legacy_bins[0].bin_lower, legacy_bins[0].bin_upper) == (0.2, 0.3)
+
+
+def test_compute_parses_reliability_and_run_metadata() -> None:
+    import json
+
+    meta = {
+        "onset_rule": "moron_robertson",
+        "onset_rule_params": {"wet_days": 5, "follow_days": 30},
+        "onset_rule_fingerprint": "abc1234567",
+        "momp_version": "0.5.0",
+        "onset_percentage_threshold": 0.6,
+    }
+    storage = FakeStorage(
+        {
+            "overall_skill_scores_fuxi_1-15.csv": _OVERALL_WITH_CLIM_CSV,
+            "binned_skill_scores_fuxi_1-15.csv": _BINNED_CSV,
+            "reliability_fuxi_1-15.csv": _RELIABILITY_CSV,
+            "run_metadata_fuxi.json": json.dumps(meta),
+        }
+    )
+
+    result = skill_scores.compute_job_skill_scores("job-1", storage)  # type: ignore[arg-type]
+
+    assert result.onset_rule == "moron_robertson"
+    assert result.onset_rule_params == {"wet_days": 5, "follow_days": 30}
+    assert result.onset_rule_fingerprint == "abc1234567"
+    assert result.momp_version == "0.5.0"
+    assert result.onset_percentage_threshold == 0.6
+    assert len(result.windows[0].reliability) == 3
+    assert result.windows[0].overall["brier_score_climatology"] == 0.16
+
+
+def test_probabilistic_stub_outputs_round_trip(tmp_path) -> None:
+    from ai_almanac.server.services import metrics, stub_outputs
+    from ai_almanac.server.services.storage import LocalStorage
+
+    storage = LocalStorage(tmp_path / "uploads", tmp_path / "jobs")
+    job_id = "stub-prob-1"
+    out_dir_raw, _ = storage.job_output_uri(job_id)
+    out_dir = tmp_path / "jobs" / job_id / "output"
+    lat, lon = [8.0, 9.0], [38.0, 39.0]
+    cfg = {"romp_params": {"onset_rule": "legacy", "onset_percentage_threshold": 0.55}}
+
+    for window in stub_outputs.WINDOWS:
+        stub_outputs.write_skill_score_csvs(out_dir, "aifs", window)
+        stub_outputs.write_metric_nc(
+            out_dir / f"spatial_metrics_aifs_{window}.nc", lat, lon, "aifs", window, config=cfg
+        )
+        stub_outputs.write_metric_nc(
+            out_dir / f"spatial_metrics_climatology_{window}.nc",
+            lat,
+            lon,
+            "climatology",
+            window,
+            config=cfg,
+        )
+    stub_outputs.write_climatology_onset_nc(out_dir, lat, lon)
+    stub_outputs.write_run_metadata(out_dir, "aifs", config=cfg)
+
+    scores = skill_scores.compute_job_skill_scores(job_id, storage)
+    assert len(scores.windows) == 2
+    assert len(scores.windows[0].reliability) == 10
+    assert "brier_score_climatology" in scores.windows[0].overall
+    assert "ranked_probability_score_climatology" in scores.windows[0].overall
+    assert scores.onset_percentage_threshold == 0.55
+
+    grids = metrics.build_job_grids(job_id, storage)
+    assert any(
+        g.model == "climatology"
+        and g.window == "climatology"
+        and g.metric == "climatology_onset_doy"
+        and g.unit == "day_of_year"
+        for g in grids.grids
+    )
+    cell = metrics.compute_job_cell(job_id, storage, "aifs", "1-15", 8.0, 38.0)
+    assert cell.climatology_onset_doy is not None

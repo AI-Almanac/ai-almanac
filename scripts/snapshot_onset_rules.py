@@ -46,8 +46,16 @@ def lookahead_samples(cls) -> list[dict]:
     return recorded
 
 
+def rule_schema(cls) -> dict:
+    """Snapshot cls.schema(), preserving uses_threshold when exposed by ROMP."""
+    schema = dict(cls.schema())
+    if "uses_threshold" not in schema and hasattr(cls, "uses_threshold"):
+        schema["uses_threshold"] = cls.uses_threshold
+    return schema
+
+
 rules = sorted(list_rules().items())
-CATALOG.write_text(json.dumps([cls.schema() for _, cls in rules], indent=2) + "\n")
+CATALOG.write_text(json.dumps([rule_schema(cls) for _, cls in rules], indent=2) + "\n")
 LOOKAHEAD_SAMPLES.write_text(
     json.dumps({name: lookahead_samples(cls) for name, cls in rules}, indent=2) + "\n"
 )

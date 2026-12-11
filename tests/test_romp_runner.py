@@ -288,3 +288,135 @@ def test_a_run_scores_one_model_file_per_year_of_its_dates(
     config: dict, names: set[str] | None
 ) -> None:
     assert model_file_names(config) == names
+
+
+@pytest.mark.parametrize(
+    ("max_day", "expected_windows", "expected_tolerances", "expected_bin_count", "last_bin"),
+    [
+        (30, ((1, 15), (16, 30)), (3, 5), 6, (26, 30)),
+        (45, ((1, 15), (16, 30), (31, 45)), (3, 5, 5), 9, (41, 45)),
+        (15, ((1, 15),), (3,), 3, (11, 15)),
+        (20, ((1, 15), (16, 20)), (3, 5), 4, (16, 20)),
+        (31, ((1, 15), (16, 31)), (3, 5), 6, (26, 31)),
+    ],
+)
+def test_default_lead_schedule_partitions_windows_tolerances_and_bins(
+    max_day: int,
+    expected_windows: tuple[tuple[int, int], ...],
+    expected_tolerances: tuple[int, ...],
+    expected_bin_count: int,
+    last_bin: tuple[int, int],
+) -> None:
+    from ai_almanac.server.services.romp import default_lead_schedule
+
+    windows, tolerances, bins = default_lead_schedule(max_day)
+
+    assert windows == expected_windows
+    assert tolerances == expected_tolerances
+    assert len(bins) == expected_bin_count
+    assert bins[0] == (1, 5)
+    assert bins[-1] == last_bin
+
+
+def test_default_lead_schedule_rejects_short_horizon() -> None:
+    from ai_almanac.server.services.romp import default_lead_schedule
+
+    with pytest.raises(ValueError, match="at least 15"):
+        default_lead_schedule(14)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, "All"),
+        ("All", "All"),
+        ("all", "All"),
+        (11, 11),
+        ("11", 11),
+        (" 51 ", 51),
+        ("0,1,2", (0, 1, 2)),
+        ("0, 2, 4", (0, 2, 4)),
+        ([0, 1], (0, 1)),
+    ],
+)
+def test_members_accepts_all_count_or_indices(raw, expected) -> None:
+    from ai_almanac.server.services.romp import _members
+
+    assert _members(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [0, 1, -2, "0", "1", "0,", [0], True, False, "bad", "0,0", "0, 1, 0", (1, 1), [2, 2], [0, 1.5]],
+)
+def test_members_rejects_fewer_than_two_members_or_invalid(bad) -> None:
+    from pydantic import ValidationError
+
+    from ai_almanac.server.services.romp import _members
+
+    with pytest.raises(ValidationError):
+        _members(bad)
+
+
+def test_render_romp_config_renders_extended_schedule_ref_model_and_new_fields() -> None:
+    config = _job_config()
+    config["ref_model"] = "ECMWF_ENS"
+    config["ref_model_dir"] = "/data/ecmwf"
+    config["ref_model_config"] = {
+        "model_var": "pr",
+        "file_pattern": "ecmwf_{}.nc",
+        "unit_cvt": 86400.0,
+        "forecast_dims": {"init_time": "time", "step": "lead_time", "member": "number"},
+    }
+    config["romp_params"] |= {
+        "max_forecast_day": 45,
+        "onset_percentage_threshold": 0.6,
+        "mok": "05-15",
+        "fallback_date": "04-01",
+        "thresh_var": "wet_thresh",
+        "members": 11,
+        "probabilistic": True,
+    }
+    namespace: dict = {}
+
+    exec(render_romp_config(config, Path("/tmp/out"), Path("/tmp/fig")), {}, namespace)
+
+    assert namespace["verification_window_list"] == ((1, 15), (16, 30), (31, 45))
+    assert namespace["tolerance_days_list"] == (3, 5, 5)
+    assert len(namespace["day_bins"]) == 9
+    assert namespace["day_bins"][-1] == (41, 45)
+    assert namespace["onset_percentage_threshold"] == 0.6
+    assert namespace["mok"] == (5, 15)
+    assert namespace["fallback_date"] == (4, 1)
+    assert namespace["thresh_var"] == "wet_thresh"
+    assert namespace["members"] == 11
+    assert namespace["ref_model"] == "ECMWF_ENS"
+    assert namespace["ref_model_dir"] == "/data/ecmwf"
+    assert namespace["ref_model_var"] == "pr"
+    assert namespace["ref_model_file_pattern"] == "ecmwf_{}.nc"
+    assert namespace["ref_model_unit_cvt"] == 86400.0
+    assert namespace["ref_model_dims"] == {
+        "init_time": "time",
+        "step": "lead_time",
+        "member": "number",
+    }
+    assert namespace["plot_portrait"] is False
+    assert namespace["save_fig"] is False
+
+
+def test_render_romp_config_sets_ref_model_dims_none_without_ref_config() -> None:
+    namespace: dict = {}
+    exec(render_romp_config(_job_config(), Path("/tmp/out"), Path("/tmp/fig")), {}, namespace)
+    assert namespace["ref_model_dims"] is None
+
+
+def test_render_romp_config_rejects_unsafe_ref_model_dims() -> None:
+    from pydantic import ValidationError
+
+    config = _job_config()
+    config["ref_model_config"] = {
+        "forecast_dims": {"init_time": "time'); __import__('os').system('true"}
+    }
+
+    with pytest.raises(ValidationError):
+        render_romp_config(config, Path("/tmp/out"), Path("/tmp/fig"))
