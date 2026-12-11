@@ -11,7 +11,6 @@
 	} from '#lib/api/index.js';
 	import { failureOf, settled } from '#lib/api/core.js';
 	import type { FocusAreaValue } from '#lib/api/jobs.js';
-	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import type { WorkspaceJob } from '#lib/api/workspaces.js';
 	import BlendForm from '#lib/components/blend-setup/BlendForm.svelte';
 	import type { BlendDraft } from '#lib/interface-actions/actions.js';
@@ -31,8 +30,8 @@
 		draft?: BlendDraft;
 		/** Where the workspace works: where a blend with no setup of its own starts. */
 		area?: FocusAreaValue | null;
-		/** The workspace's season, whose start seeds where the blend searches for onset. */
-		season?: SeasonWindow | null;
+		/** Where a new blend here searches for onset when it names no date, as the workspace settings give it. */
+		blendSearchStart?: string | null;
 		/** The reference onset the workspace scores new blends against when they name none. */
 		referenceOnset?: string | null;
 		/** The blend has been submitted; resolves once it is in the workspace. */
@@ -44,7 +43,7 @@
 		jobs = [],
 		draft,
 		area = null,
-		season = null,
+		blendSearchStart = null,
 		referenceOnset = null,
 		onStarted,
 		onCancel
@@ -106,7 +105,7 @@
 			obsSources,
 			modelSources,
 			area,
-			season,
+			blendSearchStart,
 			referenceOnset
 		});
 		startFrom = resolved?.spec ?? null;

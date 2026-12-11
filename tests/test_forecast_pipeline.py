@@ -666,6 +666,35 @@ def test_a_season_holds_millimetres_whatever_units_its_archive_was_uploaded_in(
     )
 
 
+def test_a_season_that_runs_into_the_next_year_is_assembled_and_mapped_across_both(tmp_path):
+    import xarray as xr
+    from ai_almanac_tools.maps.fields import raw_forecast_fields
+
+    from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
+
+    plan = plan_season(
+        {"fuxi": (FUXI, ArchiveLayout.parse({"init_month_days": ["12-04", "01-04", "03-04"]}))},
+        season=2026,
+        season_start_month_day="12-01",
+        last_issue_month_day="02-28",
+        init_source="gfs",
+        today=dt.date(2027, 3, 10),
+    )
+    run = plan.run("fuxi")
+    _store_season(tmp_path / "store", FUXI_GFS, run.issue_dates)
+
+    season_path = assemble_season_netcdf(
+        tmp_path / "store", FUXI_GFS, run, tmp_path / "scratch", tmp_path / "2026.nc"
+    )
+    with xr.open_dataset(season_path) as season:
+        issue_days = raw_forecast_fields(season).issue_days
+
+    winter = (dt.date(2026, 12, 4), dt.date(2027, 1, 4))
+    assert run.issue_dates == winter
+    epoch = dt.date(1970, 1, 1)
+    assert list(issue_days) == [(day - epoch).days for day in winter]
+
+
 def _global_0_360_trajectory():
     """A GFS-style trajectory, longitudes 0..359; each cell holds its own longitude."""
     import numpy as np

@@ -35,7 +35,7 @@ from ..blend_forecast import WEEKLY_PROBABILITIES_CSV
 from ..chat_tools import BenchmarkAdvancedParams, PerModelRompParams
 from ..focus_area import FocusArea, area_label
 from ..job_submission import ForecastExtent
-from ..seasons import SeasonWindow, spoken_date
+from ..seasons import SeasonWindow, blend_search_start, spoken_date
 from .registry import Refusal, json_params, primitive
 
 
@@ -152,10 +152,11 @@ def with_season_dates(
     spec: BlendSpec, season: SeasonWindow | None, reference_onset: str | None = None
 ) -> BlendSpec:
     """The spec with the onset dates it leaves unset taken from the workspace: the search
-    starts at its season's start, and onset is scored against its reference onset."""
+    starts where blend_search_start says, and onset is scored against its reference onset."""
     update = {}
-    if season is not None and not spec.cutoff_month_day:
-        update["cutoff_month_day"] = season.starts
+    search_start = blend_search_start(season) if season is not None else None
+    if search_start and not spec.cutoff_month_day:
+        update["cutoff_month_day"] = search_start
     if reference_onset and not spec.ref_onset_month_day:
         update["ref_onset_month_day"] = reference_onset
     return spec.model_copy(update=update)

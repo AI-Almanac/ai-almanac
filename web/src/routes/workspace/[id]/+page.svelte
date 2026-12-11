@@ -497,6 +497,7 @@
 							jobs={workspace.jobs}
 							area={workspace.settings.study_area ?? null}
 							season={workspace.settings.season ?? null}
+							blendSearchStart={workspace.settings.blend_search_start ?? null}
 							referenceOnset={workspace.settings.reference_onset ?? null}
 							seasonYear={workspace.settings.season_year ?? null}
 							workspacePlace={summary?.setup.region ?? null}

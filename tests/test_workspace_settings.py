@@ -30,13 +30,19 @@ async def test_workspace_settings_create_patch_clear_and_effective_round_trip(
     )
     assert made.status_code == 201, made.text
     stored = await client.get(f"/workspaces/{made.json()['id']}/settings", headers=as_new_user)
-    assert stored.json() == {**initial, "reference_onset": None}
+    assert stored.json() == {**initial, "reference_onset": None, "blend_search_start": "05-01"}
 
     workspace, _ = await workspace_with_session(client, as_new_user)
     wid = workspace["id"]
     url = f"/workspaces/{wid}/settings"
     effective_url = f"{url}/effective"
-    unset = {"season": None, "study_area": None, "season_year": None, "reference_onset": None}
+    unset = {
+        "season": None,
+        "study_area": None,
+        "season_year": None,
+        "reference_onset": None,
+        "blend_search_start": None,
+    }
 
     fresh = await client.get(url, headers=as_new_user)
     effective_unset = await client.get(effective_url, headers=as_new_user)
@@ -46,6 +52,7 @@ async def test_workspace_settings_create_patch_clear_and_effective_round_trip(
         "study_area": None,
         "season_year": None,
         "reference_onset": None,
+        "blend_search_start": "05-01",
     }
 
     updated = await _patch(client, as_new_user, wid, {"season": KIREMT})
@@ -58,6 +65,7 @@ async def test_workspace_settings_create_patch_clear_and_effective_round_trip(
         "study_area": None,
         "season_year": None,
         "reference_onset": None,
+        "blend_search_start": "05-01",
     }
     assert detail.json()["settings"] == updated.json()
     assert effective_set.json() == updated.json()
@@ -71,6 +79,7 @@ async def test_workspace_settings_create_patch_clear_and_effective_round_trip(
             "study_area": area,
             "season_year": None,
             "reference_onset": None,
+            "blend_search_start": "05-01",
         }
 
     with_year = await _patch(client, as_new_user, wid, {"season_year": 2026})
@@ -94,12 +103,12 @@ async def test_invalid_workspace_settings_are_refused_with_422(client, as_new_us
     assert unknown.status_code == 422
     assert unknown.json()["detail"] == "Invalid workspace settings: unknown setting colour"
 
-    backwards = await _patch(client, as_new_user, wid, {"season": {**KIREMT, "ends": "02-28"}})
-    assert backwards.status_code == 422
-    assert backwards.json()["detail"].startswith(
-        "Invalid workspace settings: season: the season ends on 02-28, before it starts on 05-01"
+    one_day = await _patch(client, as_new_user, wid, {"season": {**KIREMT, "ends": "05-01"}})
+    assert one_day.status_code == 422
+    assert one_day.json()["detail"].startswith(
+        "Invalid workspace settings: season: the season ends on the day it starts, 05-01"
     )
-    assert "Value error" not in backwards.json()["detail"]
+    assert "Value error" not in one_day.json()["detail"]
 
     missing_iso = await _patch(
         client, as_new_user, wid, {"study_area": {"level": "adm1", "units": ["Amhara"]}}
@@ -117,6 +126,7 @@ async def test_invalid_workspace_settings_are_refused_with_422(client, as_new_us
         "study_area": None,
         "season_year": None,
         "reference_onset": None,
+        "blend_search_start": None,
     }
 
     before = (await client.get("/workspaces", headers=as_new_user)).json()
@@ -162,15 +172,10 @@ async def test_a_season_given_with_onset_names_is_kept_as_its_start_and_end(
     assert updated.json()["season"] == KIREMT
 
 
-def test_a_saved_season_keeps_the_shape_the_previous_release_reads() -> None:
+def test_a_saved_season_keeps_its_start_and_end() -> None:
     saved = workspace_settings.serialize(workspace_settings.parse_patch({"season": KIREMT}))
 
-    assert json.loads(saved)["season"] == {
-        "name": "Kiremt",
-        "onset_search_start": "05-01",
-        "reference_onset": "06-01",
-        "last_issue_date": "07-31",
-    }
+    assert json.loads(saved)["season"] == KIREMT
     assert workspace_settings.parse_settings(saved).season.model_dump() == KIREMT
 
 
@@ -190,7 +195,7 @@ def test_a_season_saved_with_its_own_reference_onset_keeps_it_for_new_blends() -
     saved = json.loads(workspace_settings.serialize(settings))
 
     assert settings.reference_onset == "06-15"
-    assert saved["season"]["reference_onset"] == "06-15"
+    assert saved["reference_onset"] == "06-15"
     assert workspace_settings.parse_settings(json.dumps(saved)).reference_onset == "06-15"
 
 
@@ -207,7 +212,7 @@ def test_a_stored_season_that_runs_into_the_next_year_still_opens() -> None:
     }
 
 
-async def test_a_new_workspace_cannot_start_with_a_season_that_runs_into_the_next_year(
+async def test_a_new_workspace_can_start_with_a_season_that_runs_into_the_next_year(
     client, as_new_user
 ) -> None:
     winter = {"name": "Winter", "starts": "12-01", "ends": "02-28"}
@@ -216,5 +221,27 @@ async def test_a_new_workspace_cannot_start_with_a_season_that_runs_into_the_nex
         "/workspaces", headers=as_new_user, json={"name": "Winter", "settings": {"season": winter}}
     )
 
-    assert made.status_code == 422
-    assert "runs into the next year is not supported yet" in made.text
+    assert made.status_code == 201, made.text
+    shown = await client.get(f"/workspaces/{made.json()['id']}", headers=as_new_user)
+    assert shown.json()["settings"]["season"] == winter
+
+
+async def test_a_season_that_runs_into_the_next_year_can_be_saved(client, as_new_user) -> None:
+    workspace, _ = await workspace_with_session(client, as_new_user)
+    winter = {"name": "Winter", "starts": "12-01", "ends": "02-28"}
+
+    updated = await _patch(client, as_new_user, workspace["id"], {"season": winter})
+
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["season"] == winter
+    assert updated.json()["blend_search_start"] is None
+
+
+async def test_the_settings_say_where_a_new_blend_searches_for_onset(client, as_new_user) -> None:
+    workspace, _ = await workspace_with_session(client, as_new_user)
+
+    updated = await _patch(client, as_new_user, workspace["id"], {"season": KIREMT})
+    shown = await client.get(f"/workspaces/{workspace['id']}", headers=as_new_user)
+
+    assert updated.json()["blend_search_start"] == "05-01"
+    assert shown.json()["settings"]["blend_search_start"] == "05-01"

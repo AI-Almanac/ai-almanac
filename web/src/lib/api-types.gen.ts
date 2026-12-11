@@ -4094,20 +4094,6 @@ export interface components {
             title: string | null;
         };
         /**
-         * RequestedSettings
-         * @description Settings as a request sends them: a season it saves must be one that can be
-         *     stored. Stored settings parse as WorkspaceSettings, whatever release saved them.
-         */
-        RequestedSettings: {
-            season?: components["schemas"]["SeasonWindow"] | null;
-            /** Season Year */
-            season_year?: number | null;
-            /** Study Area */
-            study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
-            /** Reference Onset */
-            reference_onset?: string | null;
-        };
-        /**
          * ResourceEstimate
          * @description Upfront GPU resource estimate and warning for a schedule.
          */
@@ -4931,6 +4917,25 @@ export interface components {
             models: string[];
         };
         /**
+         * ShownSettings
+         * @description The settings as the API shows them, with what new runs here take from them.
+         */
+        ShownSettings: {
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Study Area */
+            study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
+            /** Reference Onset */
+            reference_onset?: string | null;
+            /**
+             * Blend Search Start
+             * @description Where a new blend here searches for onset when it names no date; None leaves
+             *     it to the blend default.
+             */
+            readonly blend_search_start: string | null;
+        };
+        /**
          * SkillBin
          * @description One lead-time bin's scores, from binned_skill_scores_*.csv.
          */
@@ -5210,7 +5215,7 @@ export interface components {
             updated_at: string;
             /** Untitled */
             untitled: boolean;
-            settings: components["schemas"]["WorkspaceSettings"];
+            settings: components["schemas"]["ShownSettings"];
             /** Jobs */
             jobs: components["schemas"]["WorkspaceJobOut"][];
             /** Artifacts */
@@ -5232,7 +5237,7 @@ export interface components {
              * @default
              */
             description: string;
-            settings?: components["schemas"]["RequestedSettings"] | null;
+            settings?: components["schemas"]["WorkspaceSettings"] | null;
         };
         /** WorkspaceJobOut */
         WorkspaceJobOut: {
@@ -9139,7 +9144,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceSettings"];
+                    "application/json": components["schemas"]["ShownSettings"];
                 };
             };
             /** @description Validation Error */
@@ -9174,7 +9179,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceSettings"];
+                    "application/json": components["schemas"]["ShownSettings"];
                 };
             };
             /** @description Validation Error */
@@ -9205,7 +9210,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceSettings"];
+                    "application/json": components["schemas"]["ShownSettings"];
                 };
             };
             /** @description Validation Error */
