@@ -613,6 +613,22 @@ async def test_scheduler_tick_full_lifecycle_and_completion(
 
 
 @pytest.mark.asyncio
+async def test_scheduler_tick_fires_nothing_while_switched_off(
+    create: CreateSchedule, upstream: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await create(start_date="2026-05-14", end_date="2026-05-14")
+
+    monkeypatch.setattr(settings, "enable_forecasting", False)
+    assert (await _tick(14, 5)).triggered == 0
+    monkeypatch.setattr(settings, "enable_forecasting", True)
+    monkeypatch.setattr(settings, "forecast_scheduling_audience", "off")
+    assert (await _tick(14, 5)).triggered == 0
+
+    monkeypatch.setattr(settings, "forecast_scheduling_audience", "admins")
+    assert (await _tick(14, 5)).triggered == 1
+
+
+@pytest.mark.asyncio
 async def test_final_issue_date_failure_completes_with_the_error(
     client: httpx.AsyncClient, create: CreateSchedule, upstream: SimpleNamespace
 ) -> None:

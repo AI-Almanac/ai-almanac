@@ -115,6 +115,18 @@ variable "staging_frontend_url" {
   default     = "https://staging.ai-almanac.org"
 }
 
+variable "scheduler_tick_enabled" {
+  description = "Tick prod's forecast schedules from Cloud Scheduler (README, \"Forecast scheduler tick\")."
+  type        = bool
+  default     = false
+}
+
+variable "staging_scheduler_tick_enabled" {
+  description = "Tick staging's forecast schedules from Cloud Scheduler (README, \"Forecast scheduler tick\")."
+  type        = bool
+  default     = false
+}
+
 variable "staging_db_password" {
   description = "Password for the staging Cloud SQL user. Defaults to db_password when empty."
   type        = string

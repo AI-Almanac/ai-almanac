@@ -63,7 +63,8 @@ locals {
       max_instances = var.backend_max_instances
       frontend_url  = var.frontend_url
       # Modal's default environment, where the apps lived before staging split off.
-      modal_environment = "main"
+      modal_environment      = "main"
+      scheduler_tick_enabled = var.scheduler_tick_enabled
     }
     staging = {
       service_name          = "almanac-backend-staging"
@@ -79,10 +80,11 @@ locals {
       upload_retention_days = var.staging_upload_retention_days
       output_retention_days = var.staging_job_output_retention_days
       # Staging tolerates cold starts; default to scaling all the way to zero.
-      min_instances     = var.staging_backend_min_instances
-      max_instances     = var.staging_backend_max_instances
-      frontend_url      = var.staging_frontend_url
-      modal_environment = "staging"
+      min_instances          = var.staging_backend_min_instances
+      max_instances          = var.staging_backend_max_instances
+      frontend_url           = var.staging_frontend_url
+      modal_environment      = "staging"
+      scheduler_tick_enabled = var.staging_scheduler_tick_enabled
     }
   }
 }
@@ -129,6 +131,8 @@ module "env" {
   enable_run_code         = var.enable_run_code
   enable_run_code_sandbox = var.enable_run_code_sandbox
   shared_secrets          = local.shared_secrets
+
+  scheduler_tick_enabled = each.value.scheduler_tick_enabled
 }
 
 output "backend_url" {
