@@ -2505,10 +2505,10 @@ async def create_job_for_user(
     if body.params.ref_model_source_id:
         ref_id = body.params.ref_model_source_id
         ref_model_source = await data_source_service.get_source(ref_id)
-        if not ref_model_source or ref_model_source["kind"] != "model":
-            raise HTTPException(status_code=400, detail=f"Unknown reference model: {ref_id!r}")
-        if not data_source_service.visible_to(ref_model_source, user_id):
+        if not ref_model_source or not data_source_service.visible_to(ref_model_source, user_id):
             raise HTTPException(status_code=404, detail=f"Unknown reference model: {ref_id!r}")
+        if ref_model_source["kind"] != "model":
+            raise HTTPException(status_code=400, detail=f"Unknown reference model: {ref_id!r}")
         if ref_model_source.get("status") != "ready":
             raise HTTPException(
                 status_code=409,
