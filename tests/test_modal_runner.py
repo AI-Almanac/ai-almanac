@@ -134,6 +134,14 @@ def test_preflight_requires_outputs_bucket() -> None:
             {"job_type": "forecast", "blend_config_snapshot": None},
             id="raw-forecast-stages-nothing",
         ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": "gs://data/models/ecmwf"},
+            id="gcs-ref-model-dir",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": _GCS_CONFIG["obs_dir"]},
+            id="ref-model-dir-matching-obs-dir",
+        ),
     ],
 )
 def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
@@ -176,6 +184,16 @@ def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
             },
             "obs_dir",
             id="forecast-snapshot-with-s3-obs",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": "/mnt/ref_models"},
+            "ref_model_dir",
+            id="local-ref-model-dir",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "romp_params": {"ref_model_dir": "/mnt/ref_models"}},
+            "ref_model_dir",
+            id="local-romp-params-ref-model-dir",
         ),
     ],
 )

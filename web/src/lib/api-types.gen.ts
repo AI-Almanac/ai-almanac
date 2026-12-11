@@ -3500,6 +3500,8 @@ export interface components {
             };
             /** Mae Series */
             mae_series: components["schemas"]["CellMaePoint"][];
+            /** Climatology Onset Doy */
+            climatology_onset_doy?: number | null;
         };
         /** JobCreate */
         JobCreate: {
@@ -3633,6 +3635,18 @@ export interface components {
             job_id: string;
             /** Windows */
             windows: components["schemas"]["WindowSkillScores"][];
+            /** Onset Rule */
+            onset_rule?: string | null;
+            /** Onset Rule Params */
+            onset_rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Onset Rule Fingerprint */
+            onset_rule_fingerprint?: string | null;
+            /** Momp Version */
+            momp_version?: string | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
         };
         /** LinkJobIn */
         LinkJobIn: {
@@ -4084,6 +4098,28 @@ export interface components {
             url: string;
             /** Variables */
             variables: string[];
+        };
+        /**
+         * ReliabilityBin
+         * @description One probability bin of a reliability diagram, from reliability_*.csv.
+         */
+        ReliabilityBin: {
+            /** Bin Range */
+            bin_range: string;
+            /** Bin Lower */
+            bin_lower: number;
+            /** Bin Upper */
+            bin_upper: number;
+            /** N Forecasts */
+            n_forecasts: number;
+            /** Mean Forecast Prob */
+            mean_forecast_prob: number | null;
+            /** Observed Frequency */
+            observed_frequency: number | null;
+            /** Frequency */
+            frequency: number;
+            /** Error Bar */
+            error_bar: number | null;
         };
         /** RenameIn */
         RenameIn: {
@@ -5177,6 +5213,18 @@ export interface components {
             metrics: {
                 [key: string]: components["schemas"]["MetricStats"];
             };
+            /** Onset Rule */
+            onset_rule?: string | null;
+            /** Onset Rule Params */
+            onset_rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Onset Rule Fingerprint */
+            onset_rule_fingerprint?: string | null;
+            /** Momp Version */
+            momp_version?: string | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
         };
         /** WindowSkillScores */
         WindowSkillScores: {
@@ -5190,6 +5238,11 @@ export interface components {
             };
             /** Bins */
             bins: components["schemas"]["SkillBin"][];
+            /**
+             * Reliability
+             * @default []
+             */
+            reliability: components["schemas"]["ReliabilityBin"][];
         };
         /**
          * WorkspaceDescriptionIn

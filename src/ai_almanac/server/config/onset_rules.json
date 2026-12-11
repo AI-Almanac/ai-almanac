@@ -2,6 +2,7 @@
   {
     "name": "legacy",
     "doc": "Every day of a wet_spell-day window is >= wet_init mm and the window total exceeds the threshold; optionally rejected if a dry_spell-day run of days < wet_init occurs within dry_extent days of the candidate (dry_extent > wet_spell enables the check).",
+    "uses_threshold": "required",
     "params": [
       {
         "name": "wet_init",
@@ -44,6 +45,7 @@
   {
     "name": "moron_robertson",
     "doc": "First day > wet_day_mm and the wet_days-day total exceeds the threshold, not followed within follow_days (from the candidate day) by any dry_window-day period totalling < dry_min_mm. threshold=None uses the per-cell threshold file.",
+    "uses_threshold": "optional",
     "params": [
       {
         "name": "wet_day_mm",
@@ -104,6 +106,7 @@
   {
     "name": "two_stage",
     "doc": "At least stage1_mm over the first stage1_days, and at least stage2_mm over the following stage2_days. Ignores the per-cell threshold file.",
+    "uses_threshold": "ignored",
     "params": [
       {
         "name": "stage1_days",

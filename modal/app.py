@@ -42,10 +42,10 @@ ENABLE_GCS_FUNCTIONS = os.environ.get("ALMANAC_MODAL_ENABLE_GCS", "1").lower() n
 # mutable tag like :latest keeps serving whatever it resolved to first. Bump this
 # when ROMP changes, together with the momp rev in src/ai_almanac/envs/benchmark.pixi.toml
 # and analysis.pixi.toml.
-# This digest is romp:sha-7271f27, AI-Almanac/ROMP main at 7271f27.
+# This digest is romp:sha-08ab75b, AI-Almanac/ROMP main at 08ab75b.
 ROMP_IMAGE_URI = os.environ.get(
     "ALMANAC_MODAL_ROMP_IMAGE_URI",
-    "us-central1-docker.pkg.dev/ai-almanac/almanac/romp@sha256:2215096b4e85fe72716b25be88f273f462349dcc79b1519eb029eb85978572d4",
+    "us-central1-docker.pkg.dev/ai-almanac/almanac/romp@sha256:4161e42722fc299d01a933663d8ec9abd8a35c1418adf3ed53865ae9e0ff34b6",
 )
 GCR_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCR_SECRET_NAME", "gcr-credentials")
 GCP_SECRET_NAME = os.environ.get("ALMANAC_MODAL_GCP_SECRET_NAME", "gcp-service-account")
@@ -577,7 +577,22 @@ def _env_value(value) -> str:
 
 
 # focus_area reaches ROMP as the nc_mask _with_focus_mask writes from it.
-_SETTINGS_NOT_FOR_ROMP = frozenset({"focus_area"})
+# ref_model_source_id is resolved on the server to ref_model / ref_model_dir / ref_model_config.
+_SETTINGS_NOT_FOR_ROMP = frozenset({"focus_area", "ref_model_source_id"})
+# Keys formatted explicitly in _romp_env rather than stringified generically.
+_STRUCTURED_ROMP_KEYS = frozenset(
+    {
+        "years",
+        "years_clim",
+        "verification_window_list",
+        "tolerance_days_list",
+        "day_bins",
+        "onset_percentage_threshold",
+        "mok",
+        "fallback_date",
+        "thresh_var",
+    }
+)
 
 
 def _almanac_module(name: str):
@@ -603,15 +618,36 @@ def _model_file_env(model_config: dict) -> dict:
     return env
 
 
+def _format_pairs_env(pairs) -> str:
+    return " ".join(f"{int(start)},{int(end)}" for start, end in pairs)
+
+
+def _format_ints_env(values) -> str:
+    return ",".join(str(int(v)) for v in values)
+
+
+def _format_month_day_env(value) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list | tuple) and len(value) == 2:
+        return f"{int(value[0]):02d}-{int(value[1]):02d}"
+    return str(value)
+
+
 def _romp_env(
     config: dict,
     local_obs: Path,
     local_model: Path,
     local_out: Path,
     local_fig: Path,
+    local_ref_model: Path | None = None,
 ) -> dict:
     romp_params = config.get("romp_params", {})
-    return {
+    dataset_config = config.get("dataset_config") or {}
+    ref_model_config = config.get("ref_model_config") or {}
+    almanac_romp = _almanac_module("almanac_romp")
+
+    env = {
         **os.environ,
         **_model_file_env(config.get("model_config") or {}),
         "ROMP_OBS_DIR": str(local_obs),
@@ -619,12 +655,96 @@ def _romp_env(
         "ROMP_MODEL_NAME": config["model_name"],
         "ROMP_DIR_OUT": str(local_out),
         "ROMP_DIR_FIG": str(local_fig),
-        **{
-            f"ROMP_{k.upper()}": _env_value(v)
-            for k, v in romp_params.items()
-            if v is not None and k not in _SETTINGS_NOT_FOR_ROMP
-        },
     }
+
+    if dataset_config.get("unit_cvt") is not None:
+        env["ROMP_OBS_UNIT_CVT"] = repr(float(dataset_config["unit_cvt"]))
+
+    if ref_model_config:
+        ref_var = (
+            ref_model_config.get("model_var")
+            or romp_params.get("obs_var")
+            or dataset_config.get("obs_var")
+        )
+        ref_pattern = (
+            ref_model_config.get("file_pattern")
+            or romp_params.get("obs_file_pattern")
+            or dataset_config.get("obs_file_pattern")
+        )
+        ref_unit_cvt = ref_model_config.get("unit_cvt")
+        ref_dims = almanac_romp.parse_model_dims(ref_model_config.get("forecast_dims"))
+    else:
+        ref_var = romp_params.get("obs_var") or dataset_config.get("obs_var")
+        ref_pattern = romp_params.get("obs_file_pattern") or dataset_config.get("obs_file_pattern")
+        ref_unit_cvt = dataset_config.get("unit_cvt")
+        ref_dims = None
+
+    if ref_var:
+        env["ROMP_REF_MODEL_VAR"] = str(ref_var)
+    if ref_pattern:
+        env["ROMP_REF_MODEL_FILE_PATTERN"] = str(ref_pattern)
+    if ref_unit_cvt is not None:
+        env["ROMP_REF_MODEL_UNIT_CVT"] = repr(float(ref_unit_cvt))
+    if ref_dims:
+        env["ROMP_REF_MODEL_DIMS"] = json.dumps(ref_dims)
+
+    if config.get("ref_model"):
+        env["ROMP_REF_MODEL"] = str(config["ref_model"])
+    if config.get("ref_model_dir"):
+        env["ROMP_REF_MODEL_DIR"] = str(config["ref_model_dir"])
+
+    for k, v in romp_params.items():
+        if v is None or k in _SETTINGS_NOT_FOR_ROMP or k in _STRUCTURED_ROMP_KEYS:
+            continue
+        env[f"ROMP_{k.upper()}"] = _env_value(v)
+
+    if local_ref_model is not None:
+        env["ROMP_REF_MODEL_DIR"] = str(local_ref_model)
+
+    if years := romp_params.get("years"):
+        env["ROMP_YEARS"] = _format_ints_env(years)
+    if years_clim := romp_params.get("years_clim"):
+        env["ROMP_YEARS_CLIM"] = _format_ints_env(years_clim)
+
+    max_forecast_day = int(romp_params.get("max_forecast_day") or 30)
+    if max_forecast_day >= 15:
+        default_windows, default_tolerances, default_bins = almanac_romp.default_lead_schedule(
+            max_forecast_day
+        )
+    else:
+        default_windows, default_tolerances, default_bins = None, None, None
+
+    windows = (
+        romp_params["verification_window_list"]
+        if romp_params.get("verification_window_list") is not None
+        else default_windows
+    )
+    if romp_params.get("tolerance_days_list") is not None:
+        tolerances = romp_params["tolerance_days_list"]
+    elif romp_params.get("verification_window_list") is not None:
+        tolerances = tuple(3 if index == 0 else 5 for index in range(len(windows)))
+    else:
+        tolerances = default_tolerances
+    day_bins = romp_params["day_bins"] if romp_params.get("day_bins") is not None else default_bins
+
+    if windows is not None:
+        env["ROMP_VERIFICATION_WINDOW_LIST"] = _format_pairs_env(windows)
+    if tolerances is not None:
+        env["ROMP_TOLERANCE_DAYS_LIST"] = _format_ints_env(tolerances)
+    if day_bins is not None:
+        env["ROMP_DAY_BINS"] = _format_pairs_env(day_bins)
+
+    onset_pct = romp_params.get("onset_percentage_threshold")
+    env["ROMP_ONSET_PERCENTAGE_THRESHOLD"] = str(float(onset_pct if onset_pct is not None else 0.5))
+
+    if romp_params.get("mok") is not None:
+        env["ROMP_MOK"] = _format_month_day_env(romp_params["mok"])
+    if romp_params.get("fallback_date") is not None:
+        env["ROMP_FALLBACK_DATE"] = _format_month_day_env(romp_params["fallback_date"])
+    if romp_params.get("thresh_var") is not None:
+        env["ROMP_THRESH_VAR"] = str(romp_params["thresh_var"])
+
+    return env
 
 
 def _patch_romp_config(config_path: str, env: dict) -> None:
@@ -636,6 +756,7 @@ def _patch_romp_config(config_path: str, env: dict) -> None:
     Last-assignment wins when ROMP exec()s the config file.
     """
     extra: list[str] = [
+        "save_fig = False",
         "plot_spatial_far_mr_mae = False",
         "plot_heatmap_bss_auc = False",
         "plot_reliability = False",
@@ -720,12 +841,17 @@ def _run_staged_benchmark(
     local_model: Path,
     local_out: Path,
     local_fig: Path,
+    local_ref_model: Path | None = None,
 ) -> None:
     config = _with_focus_mask(config, local_obs, local_out.parent)
-    env = _romp_env(config, local_obs, local_model, local_out, local_fig)
+    env = _romp_env(
+        config, local_obs, local_model, local_out, local_fig, local_ref_model=local_ref_model
+    )
     print(f"==> Running benchmark for {job_id}")
     print(f"    obs files: {sum(1 for _ in local_obs.iterdir())}")
     print(f"    model files: {sum(1 for _ in local_model.iterdir())}")
+    if local_ref_model is not None:
+        print(f"    ref_model files: {sum(1 for _ in local_ref_model.iterdir())}")
     _run_romp_entry(env, local_out)
     if config.get("compute_e2s_metrics"):
         try:
@@ -752,7 +878,8 @@ def _stage_benchmark_inputs(
     config: dict,
     local_obs: Path,
     local_model: Path,
-) -> None:
+    local_ref_model: Path | None = None,
+) -> Path | None:
     romp_params = config.get("romp_params", {})
     dataset_config = config.get("dataset_config", {})
 
@@ -766,7 +893,8 @@ def _stage_benchmark_inputs(
 
     model_uri = config["model_dir"]
     # The files the run scores, by the same rule the scoring settings use.
-    scored = _almanac_module("almanac_romp").model_file_names(config)
+    almanac_romp = _almanac_module("almanac_romp")
+    scored = almanac_romp.model_file_names(config)
     print(f"==> Staging model from {model_uri}")
     count = _stage_prefix(
         client,
@@ -776,6 +904,33 @@ def _stage_benchmark_inputs(
         _keep_all if scored is None else scored.__contains__,
     )
     print(f"    model staged: {count} files")
+
+    ref_uri = config.get("ref_model_dir") or romp_params.get("ref_model_dir")
+    if (
+        ref_uri
+        and isinstance(ref_uri, str)
+        and ref_uri.startswith(("gs://", "s3://"))
+        and ref_uri != config.get("obs_dir")
+    ):
+        target_dir = local_ref_model or (local_obs.parent / "ref_model")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        ref_cfg = {
+            **config,
+            "model_config": config.get("ref_model_config") or {},
+            "romp_params": {k: v for k, v in romp_params.items() if k != "file_pattern"},
+        }
+        ref_scored = almanac_romp.model_file_names(ref_cfg)
+        print(f"==> Staging ref_model from {ref_uri}")
+        ref_count = _stage_prefix(
+            client,
+            ref_uri,
+            target_dir,
+            "ref_model",
+            _keep_all if ref_scored is None else ref_scored.__contains__,
+        )
+        print(f"    ref_model staged: {ref_count} files")
+        return target_dir
+    return None
 
 
 def _upload_outputs_to_gcs(
@@ -880,8 +1035,16 @@ if ENABLE_GCS_FUNCTIONS:
                 client = gcs.Client()
                 local_obs, local_model, local_out, local_fig = _stage_paths(Path("/tmp/romp_stage"))
 
-                _stage_benchmark_inputs(client, config, local_obs, local_model)
-                _run_staged_benchmark(job_id, config, local_obs, local_model, local_out, local_fig)
+                local_ref_model = _stage_benchmark_inputs(client, config, local_obs, local_model)
+                _run_staged_benchmark(
+                    job_id,
+                    config,
+                    local_obs,
+                    local_model,
+                    local_out,
+                    local_fig,
+                    local_ref_model=local_ref_model,
+                )
                 _upload_outputs_to_gcs(client, outputs_bucket, job_id, local_out, local_fig)
                 print("==> Done.")
             except Exception as exc:

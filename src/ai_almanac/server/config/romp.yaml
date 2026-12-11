@@ -41,6 +41,15 @@ metrics:
       description: >
         Average absolute difference between forecast and observed onset date.
 
+    - id: climatology_onset_doy
+      label: "Climatological Onset Day"
+      abbreviation: Clim. Onset
+      unit: day_of_year
+      range: [1, 366]
+      lower_is_better: null
+      description: >
+        Mean observed rainy-season onset day of year across the climatology period.
+
   probabilistic:
     - id: brier_score
       label: "Brier Score"
