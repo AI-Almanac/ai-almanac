@@ -76,13 +76,14 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
     is_blend = "model_files" in staging_config
     obs_prefixes = BLEND_INPUT_PREFIXES if is_blend else CLOUD_PREFIXES
     dataset_config = staging_config.get("dataset_config") or {}
-    if dataset_config.get("provider") not in _REMOTE_OBS_PROVIDERS:
-        obs_dir = staging_config.get("obs_dir", "")
-        if not str(obs_dir).startswith(obs_prefixes):
-            return (
-                f"job_runner=modal requires obs_dir to be a {' or '.join(obs_prefixes)} URI; "
-                f"got {obs_dir!r}."
-            )
+    obs_dir = staging_config.get("obs_dir", "")
+    if dataset_config.get("provider") not in _REMOTE_OBS_PROVIDERS and not str(obs_dir).startswith(
+        obs_prefixes
+    ):
+        return (
+            f"job_runner=modal requires obs_dir to be a {' or '.join(obs_prefixes)} URI; "
+            f"got {obs_dir!r}."
+        )
 
     # Blend jobs (and forecast jobs' blend snapshot) carry per-model yearly
     # staging URIs the server pre-resolved on the active backend; benchmark
@@ -105,6 +106,14 @@ def _preflight_error(config: dict, outputs_bucket: str) -> str | None:
     model_dir = staging_config.get("model_dir", "")
     if not str(model_dir).startswith(CLOUD_PREFIXES):
         return f"job_runner=modal requires model_dir to be a gs:// or s3:// URI; got {model_dir!r}."
+
+    ref_dir = staging_config.get("ref_model_dir") or (staging_config.get("romp_params") or {}).get(
+        "ref_model_dir"
+    )
+    if ref_dir and ref_dir != obs_dir and not str(ref_dir).startswith(CLOUD_PREFIXES):
+        return (
+            f"job_runner=modal requires ref_model_dir to be a gs:// or s3:// URI; got {ref_dir!r}."
+        )
 
     return None
 

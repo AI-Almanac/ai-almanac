@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import math
 import re
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -44,10 +46,11 @@ logger = logging.getLogger(__name__)
 # and lets the model group be greedy. The comma alternative mirrors the legacy
 # fallback in StorageBackend.find_nc_output_file.
 _SKILL_FILE_RE = re.compile(
-    r"^(?P<kind>overall|binned)_skill_scores_"
+    r"^(?:(?P<kind>overall|binned)_skill_scores|(?P<rel>reliability))_"
     r"(?P<model>.+)_"
     r"(?P<window>\d+[-,]\d+)\.csv$"
 )
+_METADATA_FILE_RE = re.compile(r"^run_metadata_(?P<model>.+)\.json$")
 
 
 def is_skill_score_file(filename: str) -> bool:
@@ -64,8 +67,10 @@ _BIN_LABEL_RE = re.compile(r"^Days\s+(?P<start>\d+)\s*-\s*(?P<end>\d+)$")
 # romp.yaml definition of its own.
 _OVERALL_COLUMNS: dict[str, str] = {
     "Fair_Brier_Score": "brier_score",
+    "Fair_Brier_Score_Climatology": "brier_score_climatology",
     "Fair_Brier_Skill_Score": "brier_skill_score",
     "Fair_RPS": "ranked_probability_score",
+    "Fair_RPS_Climatology": "ranked_probability_score_climatology",
     "Fair_RPS_Skill_Score": "ranked_probability_skill_score",
     "AUC": "auc",
     "AUC_ref": "auc_ref",
@@ -91,6 +96,19 @@ class SkillBin(BaseModel):
     brier_score_climatology: float | None
 
 
+class ReliabilityBin(BaseModel):
+    """One probability bin of a reliability diagram, from reliability_*.csv."""
+
+    bin_range: str
+    bin_lower: float
+    bin_upper: float
+    n_forecasts: int
+    mean_forecast_prob: float | None
+    observed_frequency: float | None
+    frequency: float
+    error_bar: float | None
+
+
 class WindowSkillScores(BaseModel):
     model: str
     window: str
@@ -98,11 +116,17 @@ class WindowSkillScores(BaseModel):
     # resolve labels and units without a second mapping.
     overall: dict[str, float | None]
     bins: list[SkillBin]
+    reliability: list[ReliabilityBin] = []
 
 
 class JobSkillScores(BaseModel):
     job_id: str
     windows: list[WindowSkillScores]
+    onset_rule: str | None = None
+    onset_rule_params: dict[str, Any] | None = None
+    onset_rule_fingerprint: str | None = None
+    momp_version: str | None = None
+    onset_percentage_threshold: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +205,79 @@ def parse_binned_csv(text: str) -> list[SkillBin]:
     return bins
 
 
+def _parse_int(raw: str | None) -> int:
+    value = _parse_float(raw)
+    return int(round(value)) if value is not None else 0
+
+
+def _parse_bin_bounds(
+    raw_range: str, raw_lower: str | None, raw_upper: str | None
+) -> tuple[float, float] | None:
+    lower = _parse_float(raw_lower)
+    upper = _parse_float(raw_upper)
+    if lower is not None and upper is not None:
+        return lower, upper
+    parts = raw_range.strip().split("-")
+    if len(parts) == 2:
+        lower = _parse_float(parts[0])
+        upper = _parse_float(parts[1])
+        if lower is not None and upper is not None:
+            return lower, upper
+    return None
+
+
+def parse_reliability_csv(text: str) -> list[ReliabilityBin]:
+    """Parse reliability_{model}_{window}.csv into probability bins sorted by bin_lower."""
+    bins: list[ReliabilityBin] = []
+    for row in csv.DictReader(io.StringIO(text)):
+        bin_range = (row.get("Bin_Range") or "").strip()
+        bounds = _parse_bin_bounds(bin_range, row.get("Bin_Lower"), row.get("Bin_Upper"))
+        if bounds is None:
+            continue
+        lower, upper = bounds
+        bins.append(
+            ReliabilityBin(
+                bin_range=bin_range or f"{lower:.1f}-{upper:.1f}",
+                bin_lower=lower,
+                bin_upper=upper,
+                n_forecasts=_parse_int(row.get("N_Forecasts")),
+                mean_forecast_prob=_parse_float(row.get("Mean_Forecast_Prob")),
+                observed_frequency=_parse_float(row.get("Observed_Frequency")),
+                frequency=_parse_float(row.get("Frequency")) or 0.0,
+                error_bar=_parse_float(row.get("Error_Bar")),
+            )
+        )
+    bins.sort(key=lambda b: (b.bin_lower, b.bin_upper))
+    return bins
+
+
+def _parse_run_metadata(text: str) -> dict[str, Any]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        logger.warning("Ignoring malformed run_metadata JSON")
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    onset_pct = _parse_float(
+        str(data["onset_percentage_threshold"])
+        if data.get("onset_percentage_threshold") is not None
+        and not isinstance(data.get("onset_percentage_threshold"), bool)
+        else None
+    )
+    return {
+        "onset_rule": str(data["onset_rule"]) if data.get("onset_rule") else None,
+        "onset_rule_params": data["onset_rule_params"]
+        if isinstance(data.get("onset_rule_params"), dict)
+        else None,
+        "onset_rule_fingerprint": (
+            str(data["onset_rule_fingerprint"]) if data.get("onset_rule_fingerprint") else None
+        ),
+        "momp_version": str(data["momp_version"]) if data.get("momp_version") else None,
+        "onset_percentage_threshold": onset_pct,
+    }
+
+
 def _window_sort_key(window: str) -> tuple[int, int, str]:
     """Sort "1-15" before "16-30" numerically rather than lexicographically."""
     parts = window.split("-")
@@ -202,10 +299,14 @@ def compute_job_skill_scores(job_id: str, storage: StorageBackend) -> JobSkillSc
     skill CSVs at all. That is a normal outcome, not an error — ROMP's
     deterministic and probabilistic paths are mutually exclusive.
     """
-    # Group the two CSV kinds by the (model, window) pair encoded in their names.
+    # Group skill CSVs (overall, binned, reliability) by (model, window) and discover run_metadata.
     grouped: dict[tuple[str, str], dict[str, str]] = {}
+    metadata_files: list[str] = []
     for kind, filename in storage.list_result_files(job_id):
         if kind != "output":
+            continue
+        if _METADATA_FILE_RE.match(filename):
+            metadata_files.append(filename)
             continue
         match = _SKILL_FILE_RE.match(filename)
         if match is None:
@@ -214,12 +315,14 @@ def compute_job_skill_scores(job_id: str, storage: StorageBackend) -> JobSkillSc
         # of the verification_window NetCDF attribute.
         window = match.group("window").replace(",", "-")
         key = (match.group("model"), window)
-        grouped.setdefault(key, {})[match.group("kind")] = filename
+        file_kind = match.group("kind") or "reliability"
+        grouped.setdefault(key, {})[file_kind] = filename
 
     windows: list[WindowSkillScores] = []
     for (model, window), files in grouped.items():
         overall: dict[str, float | None] = {}
         bins: list[SkillBin] = []
+        reliability: list[ReliabilityBin] = []
 
         if overall_name := files.get("overall"):
             text = storage.read_result_text(job_id, "output", overall_name)
@@ -231,7 +334,12 @@ def compute_job_skill_scores(job_id: str, storage: StorageBackend) -> JobSkillSc
             if text:
                 bins = parse_binned_csv(text)
 
-        if not overall and not bins:
+        if rel_name := files.get("reliability"):
+            text = storage.read_result_text(job_id, "output", rel_name)
+            if text:
+                reliability = parse_reliability_csv(text)
+
+        if not overall and not bins and not reliability:
             logger.warning(
                 "Skill-score CSVs for job %s model=%s window=%s parsed to nothing",
                 job_id,
@@ -240,7 +348,23 @@ def compute_job_skill_scores(job_id: str, storage: StorageBackend) -> JobSkillSc
             )
             continue
 
-        windows.append(WindowSkillScores(model=model, window=window, overall=overall, bins=bins))
+        windows.append(
+            WindowSkillScores(
+                model=model,
+                window=window,
+                overall=overall,
+                bins=bins,
+                reliability=reliability,
+            )
+        )
+
+    metadata: dict[str, Any] = {}
+    for meta_name in metadata_files:
+        text = storage.read_result_text(job_id, "output", meta_name)
+        if text:
+            metadata = _parse_run_metadata(text)
+            if metadata:
+                break
 
     windows.sort(key=lambda w: (w.model, _window_sort_key(w.window)))
-    return JobSkillScores(job_id=job_id, windows=windows)
+    return JobSkillScores(job_id=job_id, windows=windows, **metadata)

@@ -12,6 +12,16 @@ export function crossesNewYear(season: SeasonWindow): boolean {
 	return season.ends < season.starts;
 }
 
+/** The start year of the season under way on `now`, else of the next to start: the year before while a season that runs into the next year is still going. */
+export function seasonStartYearOn(
+	season: SeasonWindow | null | undefined,
+	now: Date = new Date()
+): number {
+	const year = now.getUTCFullYear();
+	if (!season || !crossesNewYear(season)) return year;
+	return now.toISOString().slice(5, 10) <= season.ends ? year - 1 : year;
+}
+
 /** `Kiremt 2026`, or `Winter 2026–27` for a season that runs into the next year. */
 export function seasonYearLabel(season: SeasonWindow | null, year: number): string {
 	if (!season) return String(year);

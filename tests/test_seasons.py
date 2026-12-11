@@ -3,11 +3,10 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from ai_almanac.server.services.seasons import (
     SeasonWindow,
-    StorableSeason,
     blend_season_window,
     resolve_season,
 )
@@ -75,11 +74,13 @@ def test_in_january_the_winter_under_way_is_the_one_that_started_last_year():
     assert state.summary.startswith("Winter 2026–27 is under way")
 
 
-def test_after_the_winter_ends_the_next_one_is_upcoming():
+def test_after_the_winter_ends_it_reads_as_ended_until_the_next_one_starts():
     state = resolve_season(WINTER, date(2027, 3, 10))
 
-    assert (state.phase, state.year) == ("upcoming", 2027)
-    assert state.first_issue_date == date(2027, 12, 1)
+    assert (state.phase, state.year) == ("ended", 2026)
+    assert state.next_season_start == date(2027, 12, 1)
+    assert "To forecast it again, choose Winter 2026–27" in state.refusal
+    assert resolve_season(WINTER, date(2027, 12, 1)).year == 2027
 
 
 def test_a_season_that_ends_the_day_it_starts_is_refused():
@@ -100,26 +101,6 @@ def test_a_season_stored_with_onset_names_reads_as_its_start_and_end():
     )
 
 
-def test_a_season_is_stored_in_the_shape_the_previous_release_reads():
-    stored = SeasonWindow(name="Kiremt", starts="05-15", ends="08-31").stored()
-
-    assert stored == {
-        "name": "Kiremt",
-        "onset_search_start": "05-15",
-        "reference_onset": "06-01",
-        "last_issue_date": "08-31",
-    }
-    assert SeasonWindow.model_validate(stored).stored() == stored
-
-
-def test_a_season_that_runs_into_the_next_year_cannot_be_stored_yet():
-    storable = TypeAdapter(StorableSeason)
-
-    assert storable.validate_python(KIREMT.model_dump()) == KIREMT
-    with pytest.raises(ValidationError, match="runs into the next year is not supported yet"):
-        storable.validate_python(WINTER.model_dump())
-
-
 def test_a_blend_forecast_starts_on_the_onset_search_start_the_blend_was_trained_on():
     window = blend_season_window(
         {"cutoff_month_day": "05-15", "ref_onset_month_day": "06-10"},
@@ -138,18 +119,6 @@ def test_a_blend_with_no_season_given_runs_over_its_own_dates():
 def test_a_blend_season_that_would_run_into_the_next_year_is_refused():
     with pytest.raises(ValueError, match="scores one calendar year at a time"):
         blend_season_window({"cutoff_month_day": "08-01"}, None)
-
-
-def test_a_stored_reference_onset_is_never_before_the_start():
-    late = SeasonWindow(name="Late", starts="07-01", ends="09-30")
-
-    assert late.stored()["reference_onset"] == "07-01"
-    assert late.stored("06-15")["reference_onset"] == "07-01"
-    assert KIREMT.stored("06-15")["reference_onset"] == "06-15"
-
-
-def test_a_season_that_runs_into_the_next_year_is_stored_by_its_start_and_end():
-    assert WINTER.stored() == {"name": "Winter", "starts": "12-01", "ends": "02-28"}
 
 
 def test_a_season_given_both_namings_at_once_is_refused():

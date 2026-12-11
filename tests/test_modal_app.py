@@ -250,3 +250,164 @@ def test_an_s3_file_that_fails_to_download_stops_the_run(tmp_path: Path) -> None
 
     with pytest.raises(RuntimeError, match=r"1 model file\(s\): 2005\.nc: Broken pipe"):
         module._stage_s3_prefix(fs, "s3://open-data/model", tmp_path, "model")
+
+
+def test_romp_env_parity_with_render_romp_config(tmp_path: Path, almanac_modules) -> None:
+    from ai_almanac.server.services.romp import render_romp_config
+
+    module = _load_modal_app()
+    config = {
+        "model_name": "aifs",
+        "obs_dir": "/data/obs",
+        "model_dir": "/data/aifs",
+        "ref_model": "ECMWF",
+        "ref_model_dir": "gs://bucket/ecmwf",
+        "dataset_config": {
+            "source_name": "CHIRPS",
+            "obs_file_pattern": "chirps_{}.nc",
+            "obs_var": "precip",
+            "unit_cvt": 1.0,
+        },
+        "model_config": {
+            "file_pattern": "aifs_{}.nc",
+            "model_var": "tp",
+            "unit_cvt": 1000.0,
+            "start_date": "2019-05-01",
+            "end_date": "2024-07-31",
+        },
+        "ref_model_config": {
+            "file_pattern": "ecmwf_{}.nc",
+            "model_var": "pr",
+            "unit_cvt": 86400.0,
+            "forecast_dims": {"init_time": "time", "step": "lead_time", "member": "number"},
+        },
+        "romp_params": {
+            "start_date": "2019-05-01",
+            "end_date": "2024-07-31",
+            "max_forecast_day": 45,
+            "years": [2019, 2021, 2024],
+            "years_clim": [2000, 2001, 2002],
+            "onset_percentage_threshold": 0.65,
+            "mok": "05-15",
+            "fallback_date": "04-10",
+            "thresh_var": "onset_thresh",
+            "ref_model_source_id": "src-ecmwf",
+            "members": "11",
+            "probabilistic": True,
+        },
+    }
+
+    local_obs, local_model, local_out, local_fig = module._stage_paths(tmp_path)
+    local_ref = tmp_path / "ref_model"
+    env = module._romp_env(
+        config, local_obs, local_model, local_out, local_fig, local_ref_model=local_ref
+    )
+
+    ns: dict = {}
+    exec(render_romp_config(config, local_out, local_fig), {}, ns)
+
+    assert float(env["ROMP_OBS_UNIT_CVT"]) == ns["obs_unit_cvt"] == 1.0
+    assert float(env["ROMP_REF_MODEL_UNIT_CVT"]) == ns["ref_model_unit_cvt"] == 86400.0
+    assert env["ROMP_REF_MODEL_VAR"] == ns["ref_model_var"] == "pr"
+    assert env["ROMP_REF_MODEL_FILE_PATTERN"] == ns["ref_model_file_pattern"] == "ecmwf_{}.nc"
+    assert env["ROMP_REF_MODEL"] == ns["ref_model"] == "ECMWF"
+    assert env["ROMP_REF_MODEL_DIR"] == str(local_ref)
+    import json
+
+    assert (
+        json.loads(env["ROMP_REF_MODEL_DIMS"])
+        == ns["ref_model_dims"]
+        == {
+            "init_time": "time",
+            "step": "lead_time",
+            "member": "number",
+        }
+    )
+    assert "ROMP_REF_MODEL_SOURCE_ID" not in env
+    assert env["ROMP_YEARS"] == "2019,2021,2024"
+    assert env["ROMP_YEARS_CLIM"] == "2000,2001,2002"
+    assert env["ROMP_VERIFICATION_WINDOW_LIST"] == "1,15 16,30 31,45"
+    assert env["ROMP_TOLERANCE_DAYS_LIST"] == "3,5,5"
+    assert env["ROMP_DAY_BINS"] == "1,5 6,10 11,15 16,20 21,25 26,30 31,35 36,40 41,45"
+    assert float(env["ROMP_ONSET_PERCENTAGE_THRESHOLD"]) == ns["onset_percentage_threshold"] == 0.65
+    assert env["ROMP_MOK"] == "05-15"
+    assert env["ROMP_FALLBACK_DATE"] == "04-10"
+    assert env["ROMP_THRESH_VAR"] == ns["thresh_var"] == "onset_thresh"
+
+
+def test_stage_benchmark_inputs_stages_ref_model_when_distinct_from_obs(
+    tmp_path: Path, monkeypatch, almanac_modules
+) -> None:
+    from google.cloud.storage import transfer_manager
+
+    downloads: list[tuple[str, list[str]]] = []
+
+    def download_many_to_path(bucket, names, destination_directory, blob_name_prefix="", **kwargs):
+        downloads.append((blob_name_prefix, list(names)))
+        return [None for _ in names]
+
+    monkeypatch.setattr(transfer_manager, "download_many_to_path", download_many_to_path)
+    module = _load_modal_app()
+
+    class _RoutingClient:
+        def list_blobs(self, bucket_name: str, prefix: str, delimiter: str):
+            from types import SimpleNamespace
+
+            files = {
+                "obs/": ["2020.nc"],
+                "aifs/": ["aifs_2020.nc"],
+                "ecmwf/": ["ecmwf_2020.nc"],
+            }
+            return [SimpleNamespace(name=prefix + name) for name in files.get(prefix, [])]
+
+        def bucket(self, bucket_name: str):
+            return bucket_name
+
+    local_obs, local_model, _, _ = module._stage_paths(tmp_path)
+    config = {
+        "obs_dir": "gs://bucket/obs",
+        "model_dir": "gs://bucket/aifs",
+        "ref_model_dir": "gs://bucket/ecmwf",
+        "model_config": {"file_pattern": "aifs_{}.nc"},
+        "ref_model_config": {"file_pattern": "ecmwf_{}.nc"},
+        "romp_params": {"start_date": "2020-05-01", "end_date": "2020-07-31"},
+    }
+
+    local_ref = module._stage_benchmark_inputs(_RoutingClient(), config, local_obs, local_model)
+
+    assert local_ref == tmp_path / "ref_model"
+    assert ("ecmwf/", ["ecmwf_2020.nc"]) in downloads
+    assert ("aifs/", ["aifs_2020.nc"]) in downloads
+
+
+def test_romp_env_skips_default_schedule_when_max_forecast_day_under_15(
+    tmp_path: Path, almanac_modules
+) -> None:
+    module = _load_modal_app()
+    config = {"model_name": "m", "romp_params": {"max_forecast_day": 10}}
+
+    env = module._romp_env(config, *module._stage_paths(tmp_path))
+
+    assert "ROMP_VERIFICATION_WINDOW_LIST" not in env
+    assert "ROMP_TOLERANCE_DAYS_LIST" not in env
+    assert "ROMP_DAY_BINS" not in env
+    assert "ROMP_REF_MODEL_DIMS" not in env
+
+
+def test_romp_env_keeps_explicit_windows_when_max_forecast_day_under_15(
+    tmp_path: Path, almanac_modules
+) -> None:
+    module = _load_modal_app()
+    config = {
+        "model_name": "m",
+        "romp_params": {
+            "max_forecast_day": 10,
+            "verification_window_list": [[1, 5], [6, 10]],
+        },
+    }
+
+    env = module._romp_env(config, *module._stage_paths(tmp_path))
+
+    assert env["ROMP_VERIFICATION_WINDOW_LIST"] == "1,5 6,10"
+    assert env["ROMP_TOLERANCE_DAYS_LIST"] == "3,5"
+    assert "ROMP_DAY_BINS" not in env

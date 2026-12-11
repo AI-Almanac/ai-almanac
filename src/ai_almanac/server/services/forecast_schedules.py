@@ -56,7 +56,7 @@ from ai_almanac.server.services.schedule_domain import (
     resolve_catchup_target,
     validate_cadence_and_lead_day,
 )
-from ai_almanac.server.services.seasons import SeasonWindow, StorableSeason
+from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.server.tables import forecast_schedules, jobs
 from ai_almanac.settings import get_packaged_forecast_models
 
@@ -100,7 +100,7 @@ class SchedulePreviewRequest(BaseModel):
     cadence_kind: CadenceKind | None = None
     cadence_weekdays: list[Weekday] | None = None
     lead_day: LeadDay | None = None
-    season: StorableSeason | None = None
+    season: SeasonWindow | None = None
     season_year: int | None = Field(default=None, ge=1900, le=2200)
     start_date: date | None = None
     end_date: date | None = None
@@ -381,7 +381,7 @@ class _ScheduleSpec:
             "cadence_kind": self.cadence.kind,
             "cadence_weekdays": list(self.cadence.weekdays),
             "lead_day": self.lead_day,
-            "season_window_json": self.season_window.stored() if self.season_window else None,
+            "season_window_json": self.season_window.model_dump() if self.season_window else None,
             "season_year": self.season_year,
             "start_date": self.start_date.isoformat(),
             "end_date": self.end_date.isoformat() if self.end_date else None,

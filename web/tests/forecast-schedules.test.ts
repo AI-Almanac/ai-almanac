@@ -87,6 +87,13 @@ describe('schedule-helpers', () => {
 				now
 			)
 		).toEqual({ startDate: '2026-11-01', endDate: '2027-02-15' });
+
+		expect(
+			defaultSeasonDates(
+				{ name: 'Winter', starts: '12-01', ends: '02-28' },
+				new Date('2027-01-15T00:00:00Z')
+			)
+		).toEqual({ startDate: '2026-12-01', endDate: '2027-02-28' });
 	});
 
 	it('builds an open-ended standalone schedule request', () => {
