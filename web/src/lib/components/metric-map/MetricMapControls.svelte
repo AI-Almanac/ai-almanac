@@ -81,10 +81,12 @@
 
 	const selectableMetrics = $derived(
 		metrics.filter((metric) => {
+			if (metric.value === 'climatology_onset_doy') return true;
 			const availability = availabilityForJob(selectedModelJobId);
 			return !availability || availability[metric.value]?.includes(selectedWindow);
 		})
 	);
+	const isClimatologyOnset = $derived(selectedMetric === 'climatology_onset_doy');
 
 	const selectableReferenceWindows = $derived(
 		activeWindows.filter((window) => {
@@ -122,6 +124,7 @@
 					<span>Lead time</span>
 					<select
 						value={selectedWindow}
+						disabled={isClimatologyOnset}
 						onchange={(event) => onSelectWindow(event.currentTarget.value)}
 					>
 						{#each activeWindows as window}
@@ -134,6 +137,7 @@
 					<span>Model</span>
 					<select
 						value={selectedModelJobId}
+						disabled={isClimatologyOnset}
 						onchange={(event) => onSelectModel(event.currentTarget.value)}
 					>
 						{#each availableModelRuns as run}
@@ -143,61 +147,67 @@
 				</label>
 			</div>
 
-			<div class="control-row mode-row">
-				<div class="view-toggle" aria-label="Map view">
-					<button class:active={viewMode === 'single'} onclick={() => onSelectViewMode('single')}>
-						Values
-					</button>
-					<button
-						class:active={viewMode === 'baseline'}
-						onclick={() => onSelectViewMode('baseline')}
-					>
-						Skill
-					</button>
-					<button
-						class:active={viewMode === 'difference'}
-						onclick={() => onSelectViewMode('difference')}
-					>
-						Difference
-					</button>
-					<button class:active={viewMode === 'swipe'} onclick={() => onSelectViewMode('swipe')}>
-						Swipe
-					</button>
+			{#if isClimatologyOnset}
+				<p class="lens-note">
+					Observed climatological rainy-season onset date across the climatology period.
+				</p>
+			{:else}
+				<div class="control-row mode-row">
+					<div class="view-toggle" aria-label="Map view">
+						<button class:active={viewMode === 'single'} onclick={() => onSelectViewMode('single')}>
+							Values
+						</button>
+						<button
+							class:active={viewMode === 'baseline'}
+							onclick={() => onSelectViewMode('baseline')}
+						>
+							Skill
+						</button>
+						<button
+							class:active={viewMode === 'difference'}
+							onclick={() => onSelectViewMode('difference')}
+						>
+							Difference
+						</button>
+						<button class:active={viewMode === 'swipe'} onclick={() => onSelectViewMode('swipe')}>
+							Swipe
+						</button>
+					</div>
+					<p class="lens-note">{viewModeDescription(viewMode)}</p>
 				</div>
-				<p class="lens-note">{viewModeDescription(viewMode)}</p>
-			</div>
 
-			<div class="control-row secondary-row">
-				{#if viewMode === 'difference' || viewMode === 'swipe'}
-					<label class="control-field">
-						<span>Compare with</span>
-						<select
-							value={selectedReferenceJobId}
-							onchange={(event) => onSelectReferenceJob(event.currentTarget.value)}
-						>
-							{#if activeRuns.some((run) => run.modelName === 'climatology')}
-								<option value="climatology">Traditional Climatology</option>
-							{/if}
-							{#each availableModelRuns as run}
-								<option value={run.jobId}>{modelRunLabel(run)}</option>
-							{/each}
-						</select>
-					</label>
-					<label class="control-field">
-						<span>Compare lead time</span>
-						<select
-							value={selectedReferenceWindow}
-							onchange={(event) => onSelectReferenceWindow(event.currentTarget.value)}
-						>
-							{#each selectableReferenceWindows as window}
-								<option value={window.value}>{window.label}</option>
-							{/each}
-						</select>
-					</label>
-				{:else if viewMode === 'baseline'}
-					<p class="lens-note">Blue is better for error metrics; red is worse.</p>
-				{/if}
-			</div>
+				<div class="control-row secondary-row">
+					{#if viewMode === 'difference' || viewMode === 'swipe'}
+						<label class="control-field">
+							<span>Compare with</span>
+							<select
+								value={selectedReferenceJobId}
+								onchange={(event) => onSelectReferenceJob(event.currentTarget.value)}
+							>
+								{#if activeRuns.some((run) => run.modelName === 'climatology')}
+									<option value="climatology">Traditional Climatology</option>
+								{/if}
+								{#each availableModelRuns as run}
+									<option value={run.jobId}>{modelRunLabel(run)}</option>
+								{/each}
+							</select>
+						</label>
+						<label class="control-field">
+							<span>Compare lead time</span>
+							<select
+								value={selectedReferenceWindow}
+								onchange={(event) => onSelectReferenceWindow(event.currentTarget.value)}
+							>
+								{#each selectableReferenceWindows as window}
+									<option value={window.value}>{window.label}</option>
+								{/each}
+							</select>
+						</label>
+					{:else if viewMode === 'baseline'}
+						<p class="lens-note">Blue is better for error metrics; red is worse.</p>
+					{/if}
+				</div>
+			{/if}
 		</div>
 
 		<div class="map-context-row">

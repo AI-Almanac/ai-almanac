@@ -4,10 +4,12 @@
 		getDatasets,
 		getGuardrailThresholds,
 		getJob,
+		getOnsetRules,
 		getRegions,
 		getRompDefaults,
 		type Dataset,
 		type GuardrailThresholds,
+		type OnsetRuleSpec,
 		type Region,
 		type RompDefaults
 	} from '#lib/api/index.js';
@@ -56,6 +58,7 @@
 	let datasets = $state<Dataset[]>([]);
 	let parameterDefaults = $state<RompDefaults | null>(null);
 	let guardrails = $state<GuardrailThresholds | null>(null);
+	let onsetRules = $state<OnsetRuleSpec[]>([]);
 	let startFrom = $state<BenchmarkStart | null>(null);
 	let startSource = $state<BenchmarkStartSource | null>(null);
 	let dataLoaded = $state(false);
@@ -73,18 +76,26 @@
 	}
 
 	async function loadChoices(jobIds: string[]) {
-		const [fetchedRegions, fetchedDatasets, fetchedDefaults, fetchedGuardrails, previous] =
-			await Promise.allSettled([
-				getRegions(),
-				getDatasets(),
-				getRompDefaults(),
-				getGuardrailThresholds(),
-				previousSetup(jobIds)
-			]);
+		const [
+			fetchedRegions,
+			fetchedDatasets,
+			fetchedDefaults,
+			fetchedGuardrails,
+			fetchedOnsetRules,
+			previous
+		] = await Promise.allSettled([
+			getRegions(),
+			getDatasets(),
+			getRompDefaults(),
+			getGuardrailThresholds(),
+			getOnsetRules(),
+			previousSetup(jobIds)
+		]);
 		regions = settled(fetchedRegions, []);
 		datasets = settled(fetchedDatasets, []);
 		parameterDefaults = settled(fetchedDefaults, null);
 		guardrails = settled(fetchedGuardrails, null);
+		onsetRules = settled(fetchedOnsetRules, []);
 		const resolved = resolveBenchmarkStart({
 			draft,
 			previous: settled(previous, null),
@@ -140,6 +151,7 @@
 		{dataLoaded}
 		{parameterDefaults}
 		{guardrails}
+		{onsetRules}
 		{startFrom}
 	/>
 </SetupPanel>

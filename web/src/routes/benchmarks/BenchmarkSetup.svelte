@@ -1,5 +1,11 @@
 <script lang="ts">
-	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '#lib/api/index.js';
+	import type {
+		Dataset,
+		GuardrailThresholds,
+		OnsetRuleSpec,
+		Region,
+		RompDefaults
+	} from '#lib/api/index.js';
 	import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
 	import { goToBlend } from '#lib/blend-nav.js';
 	import ChatPanel from '#lib/components/ChatPanel.svelte';
@@ -15,6 +21,7 @@
 		dataLoaded: boolean;
 		parameterDefaults: RompDefaults | null;
 		guardrails: GuardrailThresholds | null;
+		onsetRules?: OnsetRuleSpec[];
 		/** What the user asked for before the page opened, sent to the assistant first. */
 		initialPrompt?: string;
 		/** Open the full benchmark settings straight away. */
@@ -30,6 +37,7 @@
 		dataLoaded,
 		parameterDefaults,
 		guardrails,
+		onsetRules = [],
 		initialPrompt = '',
 		initialManualOpen = false,
 		chatAvailable = false,
@@ -108,6 +116,7 @@
 			{dataLoaded}
 			{parameterDefaults}
 			{guardrails}
+			{onsetRules}
 			{chatAvailable}
 			bind:settingsOpen
 		/>

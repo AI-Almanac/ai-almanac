@@ -74,6 +74,15 @@ export async function getCachedJobGrid(
 	return grid;
 }
 
+export async function getCachedJobGridOptional(
+	jobId: string,
+	model: string,
+	window: string,
+	metric: string
+): Promise<JobGridResponse | null> {
+	return (await getJobGridsByKey(jobId)).get(gridKey(model, window, metric)) ?? null;
+}
+
 // Probabilistic skill scores. The endpoint returns an empty `windows` array for
 // deterministic jobs rather than 404ing, so a miss caches like any other result
 // and repeated tab switches don't re-request.

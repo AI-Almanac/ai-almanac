@@ -26,6 +26,8 @@ type LensSelectionContext = {
 	metricWindowAvailabilityByJob?: MetricWindowAvailabilityByJob;
 };
 
+export const CLIMATOLOGY_ONSET_METRIC = 'climatology_onset_doy';
+
 export function availableModelRuns(activeRuns: RunDef[]) {
 	return activeRuns.filter((run) => run.modelName !== 'climatology');
 }
@@ -74,7 +76,9 @@ export function normalizeLensSelection(
 	const availableMetricsForWindow = (window: string) =>
 		metrics.filter(
 			(metric) =>
-				!selectedModelAvailability || selectedModelAvailability[metric.value]?.includes(window)
+				metric.value === CLIMATOLOGY_ONSET_METRIC ||
+				!selectedModelAvailability ||
+				selectedModelAvailability[metric.value]?.includes(window)
 		);
 
 	if (
@@ -101,6 +105,7 @@ export function normalizeLensSelection(
 	}
 	if (
 		next.selectedMetric &&
+		next.selectedMetric !== CLIMATOLOGY_ONSET_METRIC &&
 		!availableWindowsForMetric(next.selectedMetric).some(
 			(window) => window.value === next.selectedWindow
 		)
@@ -110,6 +115,7 @@ export function normalizeLensSelection(
 	}
 	if (
 		next.selectedMetric &&
+		next.selectedMetric !== CLIMATOLOGY_ONSET_METRIC &&
 		!availableWindowsForMetric(next.selectedMetric).some(
 			(window) => window.value === next.selectedReferenceWindow
 		)
@@ -145,6 +151,13 @@ export function currentLensKey(
 	activeRuns: RunDef[],
 	hasLayer: (key: string) => boolean = () => true
 ) {
+	if (selection.selectedMetric === CLIMATOLOGY_ONSET_METRIC) {
+		for (const run of activeRuns) {
+			const key = rawLayerKey(run.jobId, 'climatology', CLIMATOLOGY_ONSET_METRIC, 'climatology');
+			if (hasLayer(key)) return key;
+		}
+		return null;
+	}
 	const modelRun = selectedModelRun(selection, activeRuns);
 	if (!modelRun || !selection.selectedMetric) return null;
 	const rawKey = rawLayerKey(
@@ -185,7 +198,7 @@ export function currentLensKeys(
 	activeRuns: RunDef[],
 	hasLayer: (key: string) => boolean = () => true
 ) {
-	if (selection.viewMode !== 'swipe') {
+	if (selection.selectedMetric === CLIMATOLOGY_ONSET_METRIC || selection.viewMode !== 'swipe') {
 		const key = currentLensKey(selection, activeRuns, hasLayer);
 		return key ? [key] : [];
 	}

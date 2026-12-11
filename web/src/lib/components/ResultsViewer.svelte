@@ -90,7 +90,9 @@
 		});
 	});
 
-	// Probabilistic runs write region-pooled scores only, so they have nothing to map.
+	// Legacy probabilistic runs wrote region-pooled scores only and have no spatial
+	// NetCDFs; newer ensemble runs emit both spatial consensus maps and probabilistic
+	// scores, so only flag jobs as pooled-only once their metrics have settled empty.
 	const spatialJobIds = $derived(
 		new Set(
 			currentMetrics
@@ -100,7 +102,12 @@
 	);
 	const spatialJobs = $derived(jobs.filter((job) => spatialJobIds.has(job.id)));
 	const pooledOnlyJobs = $derived(
-		jobs.filter((job) => job.params?.probabilistic && !spatialJobIds.has(job.id))
+		jobs.filter(
+			(job) =>
+				job.params?.probabilistic &&
+				Boolean(metricsByJob[job.id] || unreadableMetrics[job.id]) &&
+				!spatialJobIds.has(job.id)
+		)
 	);
 	const climatologyJobIds = $derived(
 		currentMetrics
@@ -241,6 +248,7 @@
 			{#key stageView?.finishedModels}
 				<MetricMap
 					jobs={spatialJobs}
+					jobMetrics={currentMetrics}
 					forecastWindow={windowOptions.find((option) => option.value === initialWindow)?.value ??
 						windowOptions[0].value}
 					forecastWindows={windowOptions}

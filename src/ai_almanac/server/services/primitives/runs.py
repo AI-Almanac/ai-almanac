@@ -48,7 +48,7 @@ class BenchmarkSpec(BaseModel):
         default=None, description="Region id from list_regions; defaults to the dataset's region."
     )
     event_type: str = "monsoon_onset"
-    forecast_window_days: int = Field(default=30, ge=30)
+    forecast_window_days: int = Field(default=30, ge=15)
     intent: str = Field(default="", description="One sentence on what the user wants to learn.")
     advanced_params: BenchmarkAdvancedParams = Field(default_factory=BenchmarkAdvancedParams)
 
@@ -117,6 +117,13 @@ class RerunOverrides(PerModelRompParams):
     dry_extent: int | None = None
     onset_rule: str | None = None
     onset_rule_params: dict | None = None
+    mok: str | None = None
+    fallback_date: str | None = None
+    thresh_var: str | None = None
+    verification_window_list: list[tuple[int, int]] | None = None
+    tolerance_days_list: list[int] | None = None
+    day_bins: list[tuple[int, int]] | None = None
+    ref_model_source_id: str | None = None
 
 
 def _approved_submission(ctx: RunContext, **params: object) -> ledger.Attribution:

@@ -3,6 +3,7 @@
  * with its colour scale and the credits the basemap requires.
  */
 import type * as maplibregl from 'maplibre-gl';
+import { formatDayOfYear } from '#lib/doy.js';
 import { scaleEnd } from './colourRange';
 import { mapFileName } from './exportTitle';
 import { isHigherBetterMetric, isNeutralDeltaMetric } from './mapUi';
@@ -29,6 +30,7 @@ export type MapImageText = {
 };
 
 function scaleNumber(value: number, unit: string): string {
+	if (unit === 'day_of_year') return formatDayOfYear(value);
 	if (unit === 'fraction') return `${Math.round(value * 100)}%`;
 	if (unit === 'days') return `${value.toFixed(1)} days`;
 	return `${value.toFixed(2)}${unit && unit !== 'dimensionless' ? ` ${unit}` : ''}`;

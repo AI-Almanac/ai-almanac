@@ -3,6 +3,7 @@
 	import GridCellModelCard from '#lib/components/GridCellModelCard.svelte';
 	import MaeSeriesChart from '#lib/components/MaeSeriesChart.svelte';
 	import { windowLabel } from '#lib/metric-metadata.js';
+	import { formatDayOfYear } from '#lib/doy.js';
 	import { formatCoord } from '#lib/geo/coordinates.js';
 
 	type MetricDef = { value: string; label: string };
@@ -18,6 +19,10 @@
 	};
 
 	let { cell, forecastWindow, metrics, results, loading, error, onclose }: Props = $props();
+
+	const climatologyOnsetDoy = $derived(
+		results.find((result) => result.climatology_onset_doy != null)?.climatology_onset_doy ?? null
+	);
 </script>
 
 <div class="cell-backdrop" role="presentation" onclick={onclose}></div>
@@ -36,6 +41,11 @@
 			</h3>
 			<p class="cell-subtitle">
 				{windowLabel(forecastWindow)}, compared with climatology when available
+				{#if climatologyOnsetDoy != null}
+					· Normal onset: {formatDayOfYear(climatologyOnsetDoy)} (day {Math.round(
+						climatologyOnsetDoy
+					)})
+				{/if}
 			</p>
 		</div>
 		<button class="cell-close" onclick={onclose} aria-label="Close cell inspector">×</button>

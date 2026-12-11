@@ -1,9 +1,11 @@
 <script lang="ts">
 	import InfoTip from '#lib/components/InfoTip.svelte';
+	import OnsetRuleEditor from './OnsetRuleEditor.svelte';
 	import PerModelConfig from './PerModelConfig.svelte';
 	import OtherGridModels from './OtherGridModels.svelte';
 	import AddModelDialog from './AddModelDialog.svelte';
 	import { account } from '#lib/account.svelte.js';
+	import { VERIFICATION_PRESETS, type VerificationPresetId } from '#lib/onset-rules.js';
 	import { regionName } from '#lib/places.js';
 	import type { BenchmarkSetupForm } from './setup-form.svelte';
 
@@ -19,11 +21,23 @@
 	let panelBody = $state<HTMLElement | null>(null);
 	let addingModel = $state(false);
 	$effect(() => {
+		if (open) void form.ensureOnsetRules();
+	});
+	$effect(() => {
 		if (!open || !focusSection) return;
 		panelBody
 			?.querySelector(`[data-section="${focusSection}"]`)
 			?.scrollIntoView({ block: 'start' });
 	});
+
+	const activePreset = $derived(
+		VERIFICATION_PRESETS.find((preset) => preset.id === form.verificationPreset) ?? null
+	);
+
+	function handleScheduleChange(value: string) {
+		if (value === 'custom') return;
+		form.applyVerificationPreset(value as Exclude<VerificationPresetId, 'custom'>);
+	}
 
 	function isSelected(modelId: string) {
 		return form.selectedModelIds.includes(modelId);
@@ -149,17 +163,32 @@
 									</label>
 
 									<label>
-										<span>Forecast window</span>
+										<span class="label-with-help">
+											Verification schedule
+											<InfoTip
+												text="Sets the forecast horizon, scoring windows, tolerances, and lead-time bins."
+											/>
+										</span>
 										<select
-											value={form.forecastWindowDays ?? ''}
-											onchange={(e) => {
-												const value = (e.target as HTMLSelectElement).value;
-												form.setForecastWindowDays(value ? Number(value) : null);
-											}}
+											value={form.verificationPreset}
+											onchange={(e) => handleScheduleChange((e.target as HTMLSelectElement).value)}
 										>
-											<option value={30}>Days 1-30</option>
-											<option value={45}>Days 1-45</option>
+											{#each VERIFICATION_PRESETS as preset (preset.id)}
+												<option value={preset.id}>{preset.label}</option>
+											{/each}
+											{#if form.verificationPreset === 'custom'}
+												<option value="custom">
+													Custom ({form.forecastWindowDays
+														? `Days 1–${form.forecastWindowDays}`
+														: 'custom windows'})
+												</option>
+											{/if}
 										</select>
+										<small>
+											{activePreset
+												? activePreset.summary
+												: 'Custom verification windows or bins configured for this run.'}
+										</small>
 									</label>
 								</fieldset>
 							</div>
@@ -318,8 +347,8 @@
 											</h3>
 											<p>
 												These define what counts as a monsoon onset and the baseline skill is
-												measured against. The defaults follow the standard ROMP definition — most
-												benchmarks should keep them.
+												measured against. The defaults follow the standard wet-spell definition —
+												most benchmarks should keep them.
 											</p>
 										</div>
 										<strong>Optional <span class="chevron" aria-hidden="true"></span></strong>
@@ -327,98 +356,7 @@
 								</summary>
 
 								<div class="details-body settings-columns">
-									<fieldset>
-										<legend>Event detection</legend>
-										<label>
-											<span class="label-with-help">
-												Wet-day threshold
-												<InfoTip
-													text="Rainfall amount used to classify a day as wet when detecting onset behavior."
-												/>
-											</span>
-											<input
-												type="number"
-												step="any"
-												placeholder={defaultValue(form.parameterDefaults?.wet_threshold)}
-												value={form.sharedAdvancedParams.wet_threshold ?? ''}
-												oninput={(e) =>
-													form.setSharedParam(
-														'wet_threshold',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-											<small>
-												Default: {defaultValue(form.parameterDefaults?.wet_threshold)} mm
-											</small>
-										</label>
-										<label>
-											<span class="label-with-help">
-												Minimum wet-day rainfall
-												<InfoTip
-													text="Minimum daily rainfall counted toward a wet spell during onset detection."
-												/>
-											</span>
-											<input
-												type="number"
-												step="any"
-												placeholder={defaultValue(form.parameterDefaults?.wet_init)}
-												value={form.sharedAdvancedParams.wet_init ?? ''}
-												oninput={(e) =>
-													form.setSharedParam('wet_init', (e.target as HTMLInputElement).value)}
-											/>
-											<small>Default: {defaultValue(form.parameterDefaults?.wet_init)} mm</small>
-										</label>
-										<label>
-											<span class="label-with-help">
-												Wet spell length
-												<InfoTip
-													text="Number of consecutive wet days required before a wet spell can support onset."
-												/>
-											</span>
-											<input
-												type="number"
-												placeholder={defaultValue(form.parameterDefaults?.wet_spell)}
-												value={form.sharedAdvancedParams.wet_spell ?? ''}
-												oninput={(e) =>
-													form.setSharedParam('wet_spell', (e.target as HTMLInputElement).value)}
-											/>
-											<small>Default: {defaultValue(form.parameterDefaults?.wet_spell)} days</small>
-										</label>
-										<label>
-											<span class="label-with-help">
-												Dry spell limit
-												<InfoTip
-													text="Consecutive dry days used to reject false onsets after an initial wet period."
-												/>
-											</span>
-											<input
-												type="number"
-												placeholder={defaultValue(form.parameterDefaults?.dry_spell)}
-												value={form.sharedAdvancedParams.dry_spell ?? ''}
-												oninput={(e) =>
-													form.setSharedParam('dry_spell', (e.target as HTMLInputElement).value)}
-											/>
-											<small>Default: {defaultValue(form.parameterDefaults?.dry_spell)} days</small>
-										</label>
-										<label>
-											<span class="label-with-help">
-												Dry spell search extension
-												<InfoTip
-													text="Extra days searched for dry spells after candidate onset; larger values make onset validation stricter."
-												/>
-											</span>
-											<input
-												type="number"
-												placeholder={defaultValue(form.parameterDefaults?.dry_extent)}
-												value={form.sharedAdvancedParams.dry_extent ?? ''}
-												oninput={(e) =>
-													form.setSharedParam('dry_extent', (e.target as HTMLInputElement).value)}
-											/>
-											<small>
-												Default: {defaultValue(form.parameterDefaults?.dry_extent)} days
-											</small>
-										</label>
-									</fieldset>
+									<OnsetRuleEditor {form} />
 
 									<fieldset>
 										<legend>Masks and baseline</legend>
@@ -441,68 +379,24 @@
 										</label>
 										<label>
 											<span class="label-with-help">
-												Onset threshold file
-												<InfoTip
-													text="Optional threshold file for onset detection; leave empty to use the standard dataset-derived thresholds."
-												/>
-											</span>
-											<input
-												placeholder={defaultValue(
-													form.parameterDefaults?.thresh_file,
-													'Dataset default'
-												)}
-												value={form.sharedAdvancedParams.thresh_file ?? ''}
-												oninput={(e) =>
-													form.setSharedParam('thresh_file', (e.target as HTMLInputElement).value)}
-											/>
-											<small>
-												Default: {defaultValue(
-													form.parameterDefaults?.thresh_file,
-													'Dataset default'
-												)}
-											</small>
-										</label>
-										<label>
-											<span class="label-with-help">
 												Baseline forecast
 												<InfoTip
-													text="Reference forecast used for skill comparisons; climatology is the standard baseline."
+													text="Reference forecast used for skill comparisons. Climatology is the standard baseline, or choose another compatible model."
 												/>
 											</span>
-											<input
-												value={form.sharedAdvancedParams.ref_model ?? ''}
-												placeholder={defaultValue(form.parameterDefaults?.ref_model, 'climatology')}
-												oninput={(e) =>
-													form.setSharedParam('ref_model', (e.target as HTMLInputElement).value)}
-											/>
+											<select
+												value={String(form.sharedAdvancedParams.ref_model_source_id ?? '')}
+												onchange={(e) =>
+													form.setReferenceModelSourceId((e.target as HTMLSelectElement).value)}
+											>
+												<option value="">Climatology (default)</option>
+												{#each form.availableModels as model (model.id)}
+													<option value={model.id}>{model.display_name}</option>
+												{/each}
+											</select>
 											<small>
-												Default: {defaultValue(form.parameterDefaults?.ref_model, 'climatology')}
-											</small>
-										</label>
-										<label>
-											<span class="label-with-help">
-												Baseline data path
-												<InfoTip
-													text="Optional path for baseline forecast files; leave empty to use the benchmark ground-truth data path."
-												/>
-											</span>
-											<input
-												placeholder={defaultValue(
-													form.parameterDefaults?.ref_model_dir,
-													'Ground truth path'
-												)}
-												value={form.sharedAdvancedParams.ref_model_dir ?? ''}
-												oninput={(e) =>
-													form.setSharedParam(
-														'ref_model_dir',
-														(e.target as HTMLInputElement).value
-													)}
-											/>
-											<small>
-												Default: {defaultValue(
-													form.parameterDefaults?.ref_model_dir,
-													'Ground truth path'
-												)}
+												Default: Climatology. Compatible models on the same grid appear here once
+												ground truth is selected.
 											</small>
 										</label>
 									</fieldset>
@@ -855,7 +749,6 @@
 	}
 
 	input:not([type]),
-	input[type='number'],
 	select {
 		width: 100%;
 		box-sizing: border-box;

@@ -5,6 +5,7 @@ import {
 	collectLeadBins,
 	formatSkillValue,
 	hasMetric,
+	referenceSeriesValues,
 	seriesValues
 } from '../src/lib/skill-series';
 
@@ -113,6 +114,28 @@ describe('seriesValues', () => {
 		const res = response('a', [{ brier_skill_score: -0.42 }]);
 		const leads = collectLeadBins([res]);
 		expect(seriesValues(res, leads, 'brier_skill_score')[0]).toBe(-0.42);
+	});
+
+	it('extracts binned brier_score_forecast values', () => {
+		const res = response('a', [{ brier_score_forecast: 0.08 }]);
+		const leads = collectLeadBins([res]);
+		expect(seriesValues(res, leads, 'brier_score_forecast')[0]).toBe(0.08);
+		expect(hasMetric(res, 'brier_score_forecast')).toBe(true);
+	});
+});
+
+describe('referenceSeriesValues', () => {
+	it('extracts binned auc_ref and brier_score_climatology reference curves', () => {
+		const res = response('a', [{ auc_ref: 0.55, brier_score_climatology: 0.18 }]);
+		const leads = collectLeadBins([res]);
+		expect(referenceSeriesValues([res], leads, 'auc_ref')?.[0]).toBe(0.55);
+		expect(referenceSeriesValues([res], leads, 'brier_score_climatology')?.[0]).toBe(0.18);
+	});
+
+	it('returns null when every bin lacks the reference field', () => {
+		const res = response('a', Array(6).fill({ auc_ref: null }));
+		const leads = collectLeadBins([res]);
+		expect(referenceSeriesValues([res], leads, 'auc_ref')).toBeNull();
 	});
 });
 

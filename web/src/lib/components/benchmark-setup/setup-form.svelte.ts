@@ -1,6 +1,7 @@
 import { failureMessage } from '#lib/api/core.js';
 import {
 	getModelsScoredWith,
+	getOnsetRules,
 	submitChatBenchmark,
 	updateChatBenchmarkConfig,
 	type BenchmarkRunSpec,
@@ -11,13 +12,32 @@ import {
 	type ModelConfig,
 	type FocusAreaValue,
 	type GuardrailThresholds,
+	type OnsetRuleParamSpec,
+	type OnsetRuleSpec,
 	type Region,
 	type RompDefaults
 } from '#lib/api/index.js';
 import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+import {
+	DEFAULT_ONSET_RULE,
+	detectVerificationPreset,
+	LEGACY_FLAT_KEYS,
+	usesThresholdForRule,
+	validateOnsetRuleClient,
+	VERIFICATION_PRESETS,
+	type VerificationPresetId
+} from '#lib/onset-rules.js';
 import { gridsMatch } from '#lib/source-coverage.js';
 
-export type SharedParamValue = string | number | FocusAreaValue | null;
+export type SharedParamValue =
+	| string
+	| number
+	| boolean
+	| FocusAreaValue
+	| Record<string, unknown>
+	| [number, number][]
+	| number[]
+	| null;
 
 /** An earlier benchmark's setup, for a new one to begin from. */
 export type BenchmarkStart = {
@@ -25,6 +45,7 @@ export type BenchmarkStart = {
 	regionId?: string | null;
 	datasetId: string;
 	modelIds: string[];
+	forecastWindowDays?: number | null;
 	sharedParams: Record<string, SharedParamValue>;
 };
 type ModelOverrideValue = string | boolean | number;
@@ -50,7 +71,47 @@ function booleanParam(value: unknown): boolean | undefined {
 	return typeof value === 'boolean' ? value : undefined;
 }
 
-// The shared ROMP parameters under "How onset is detected".
+function recordParam(value: unknown): Record<string, unknown> | undefined {
+	if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+		return value as Record<string, unknown>;
+	}
+	return undefined;
+}
+
+function tupleListParam(value: unknown): [number, number][] | undefined {
+	if (!Array.isArray(value) || value.length === 0) return undefined;
+	const tuples: [number, number][] = [];
+	for (const item of value) {
+		if (!Array.isArray(item) || item.length !== 2) return undefined;
+		const a = Number(item[0]);
+		const b = Number(item[1]);
+		if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined;
+		tuples.push([a, b]);
+	}
+	return tuples;
+}
+
+function numberListParam(value: unknown): number[] | undefined {
+	if (!Array.isArray(value) || value.length === 0) return undefined;
+	const nums: number[] = [];
+	for (const item of value) {
+		const n = Number(item);
+		if (!Number.isFinite(n)) return undefined;
+		nums.push(n);
+	}
+	return nums;
+}
+
+function coerceRuleParamValue(raw: unknown, spec?: OnsetRuleParamSpec): unknown {
+	if (raw === undefined || raw === '') return undefined;
+	if (raw === null) return null;
+	if (spec?.type === 'bool') return Boolean(raw);
+	if (typeof raw === 'boolean') return raw;
+	const num = Number(raw);
+	return Number.isFinite(num) ? num : raw;
+}
+
+// The shared parameters under "How onset is detected".
 const ONSET_PARAM_KEYS = [
 	'wet_threshold',
 	'wet_init',
@@ -59,8 +120,12 @@ const ONSET_PARAM_KEYS = [
 	'dry_extent',
 	'nc_mask',
 	'thresh_file',
+	'thresh_var',
+	'mok',
+	'fallback_date',
 	'ref_model',
-	'ref_model_dir'
+	'ref_model_dir',
+	'ref_model_source_id'
 ] as const;
 
 function hasValue(value: unknown): boolean {
@@ -91,6 +156,7 @@ export class BenchmarkSetupForm {
 	datasets = $state<Dataset[]>([]);
 	parameterDefaults = $state<RompDefaults | null>(null);
 	guardrails = $state<GuardrailThresholds | null>(null);
+	onsetRules = $state<OnsetRuleSpec[]>([]);
 	dataLoaded = $state(false);
 
 	spec = $state<BenchmarkRunSpec | null>(null);
@@ -124,9 +190,52 @@ export class BenchmarkSetupForm {
 	readonly selectedModels = $derived(
 		this.models.filter((model) => this.selectedModelIds.includes(model.id))
 	);
-	readonly onsetCustomised = $derived(
-		ONSET_PARAM_KEYS.some((key) => hasValue(this.sharedAdvancedParams[key]))
+	readonly activeOnsetRuleName = $derived(
+		stringParam(this.sharedAdvancedParams.onset_rule) ?? DEFAULT_ONSET_RULE
 	);
+	readonly activeOnsetRuleSpec = $derived(
+		this.onsetRules.find((rule) => rule.name === this.activeOnsetRuleName)
+	);
+	readonly activeOnsetRuleParams = $derived.by((): Record<string, unknown> => {
+		const params = this.sharedAdvancedParams;
+		const merged: Record<string, unknown> = {};
+		if (this.activeOnsetRuleName === DEFAULT_ONSET_RULE) {
+			for (const key of ['wet_threshold', ...LEGACY_FLAT_KEYS]) {
+				if (params[key] !== undefined && params[key] !== '') merged[key] = params[key];
+			}
+		}
+		const ruleParams = recordParam(params.onset_rule_params);
+		if (ruleParams) {
+			for (const [k, v] of Object.entries(ruleParams)) {
+				if (v !== undefined && v !== '') merged[k] = v;
+			}
+		}
+		return merged;
+	});
+	readonly onsetValidationErrors = $derived(
+		validateOnsetRuleClient(
+			this.activeOnsetRuleName,
+			this.activeOnsetRuleParams,
+			this.activeOnsetRuleSpec,
+			this.forecastWindowDays,
+			this.selectedModels,
+			this.parameterDefaults
+		)
+	);
+	readonly verificationPreset = $derived<VerificationPresetId>(
+		detectVerificationPreset(
+			this.forecastWindowDays,
+			this.sharedAdvancedParams.verification_window_list,
+			this.sharedAdvancedParams.tolerance_days_list,
+			this.sharedAdvancedParams.day_bins
+		)
+	);
+	readonly onsetCustomised = $derived.by(() => {
+		if (this.activeOnsetRuleName !== DEFAULT_ONSET_RULE) return true;
+		const ruleParams = recordParam(this.sharedAdvancedParams.onset_rule_params);
+		if (ruleParams && Object.values(ruleParams).some(hasValue)) return true;
+		return ONSET_PARAM_KEYS.some((key) => hasValue(this.sharedAdvancedParams[key]));
+	});
 	readonly yearsCustomised = $derived(
 		this.selectedModelIds.some((id) =>
 			differsFromDefaults(
@@ -139,7 +248,8 @@ export class BenchmarkSetupForm {
 		Boolean(
 			this.selectedDatasetId &&
 			this.selectedModelIds.length > 0 &&
-			!(this.validation?.errors.length ?? 0)
+			!(this.validation?.errors.length ?? 0) &&
+			this.onsetValidationErrors.length === 0
 		)
 	);
 	readonly runState = $derived(
@@ -147,11 +257,22 @@ export class BenchmarkSetupForm {
 	);
 
 	private modelsRequestToken = 0;
+	private onsetRulesLoaded = false;
 
 	constructor(
 		private getStore: () => BenchmarkStore,
 		private onSubmitted: (runId: string, chatSessionId: string | null) => void
 	) {}
+
+	ensureOnsetRules = async () => {
+		if (this.onsetRules.length > 0 || this.onsetRulesLoaded) return;
+		this.onsetRulesLoaded = true;
+		try {
+			this.onsetRules = await getOnsetRules();
+		} catch {
+			// Fall back to default rule metadata when offline or unavailable.
+		}
+	};
 
 	applySpec = (nextSpec: BenchmarkRunSpec, nextValidation?: BenchmarkValidation | null) => {
 		this.spec = nextSpec;
@@ -180,6 +301,9 @@ export class BenchmarkSetupForm {
 		this.selectedRegionId = known(this.regions, start.regionId);
 		this.selectedDatasetId = known(this.datasets, start.datasetId);
 		this.selectedModelIds = start.modelIds;
+		if (start.forecastWindowDays !== undefined) {
+			this.forecastWindowDays = start.forecastWindowDays;
+		}
 		this.sharedAdvancedParams = { ...start.sharedParams };
 		await this.loadModels(this.selectedDatasetId);
 		this.dropUnavailableModels();
@@ -272,6 +396,75 @@ export class BenchmarkSetupForm {
 		this.markManualConfigDirty();
 	};
 
+	setOnsetRule = (ruleName: string) => {
+		const next: Record<string, SharedParamValue> = {
+			...this.sharedAdvancedParams,
+			onset_rule: ruleName === DEFAULT_ONSET_RULE ? null : ruleName,
+			onset_rule_params: null
+		};
+		if (ruleName !== DEFAULT_ONSET_RULE) {
+			for (const key of LEGACY_FLAT_KEYS) delete next[key];
+		}
+		if (usesThresholdForRule(ruleName, this.onsetRules) === 'ignored') {
+			delete next.wet_threshold;
+			delete next.thresh_file;
+			delete next.thresh_var;
+		}
+		this.sharedAdvancedParams = next;
+		this.markManualConfigDirty();
+	};
+
+	setOnsetRuleParam = (paramName: string, value: unknown) => {
+		const next: Record<string, SharedParamValue> = { ...this.sharedAdvancedParams };
+		if (
+			this.activeOnsetRuleName === DEFAULT_ONSET_RULE &&
+			(LEGACY_FLAT_KEYS as readonly string[]).includes(paramName)
+		) {
+			next[paramName] = value as SharedParamValue;
+			const existing = recordParam(next.onset_rule_params);
+			if (existing && paramName in existing) {
+				const { [paramName]: _removed, ...rest } = existing;
+				next.onset_rule_params = Object.keys(rest).length > 0 ? rest : null;
+			}
+		} else {
+			const existing = { ...(recordParam(next.onset_rule_params) ?? {}) };
+			if (value === '' || value === undefined) {
+				delete existing[paramName];
+			} else {
+				existing[paramName] = value;
+			}
+			next.onset_rule_params = Object.keys(existing).length > 0 ? existing : null;
+		}
+		this.sharedAdvancedParams = next;
+		this.markManualConfigDirty();
+	};
+
+	applyVerificationPreset = (presetId: Exclude<VerificationPresetId, 'custom'>) => {
+		const preset = VERIFICATION_PRESETS.find((p) => p.id === presetId);
+		if (!preset) return;
+		this.forecastWindowDays = preset.forecastWindowDays;
+		const copyTuples = (tuples: [number, number][] | null): [number, number][] | null =>
+			tuples ? tuples.map(([a, b]): [number, number] => [a, b]) : null;
+		this.sharedAdvancedParams = {
+			...this.sharedAdvancedParams,
+			verification_window_list: copyTuples(preset.verification_window_list),
+			tolerance_days_list: preset.tolerance_days_list ? [...preset.tolerance_days_list] : null,
+			day_bins: copyTuples(preset.day_bins)
+		};
+		this.markManualConfigDirty();
+	};
+
+	setReferenceModelSourceId = (sourceId: string) => {
+		const next: Record<string, SharedParamValue> = {
+			...this.sharedAdvancedParams,
+			ref_model_source_id: sourceId || null
+		};
+		delete next.ref_model;
+		delete next.ref_model_dir;
+		this.sharedAdvancedParams = next;
+		this.markManualConfigDirty();
+	};
+
 	setOverride = (modelId: string, key: string, value: ModelOverrideValue) => {
 		this.perModelOverrides = {
 			...this.perModelOverrides,
@@ -316,6 +509,13 @@ export class BenchmarkSetupForm {
 		this.perModelOverrides = Object.fromEntries(
 			Object.entries(this.perModelOverrides).filter(([id]) => available.has(id))
 		);
+		const refSourceId = stringParam(this.sharedAdvancedParams.ref_model_source_id);
+		if (refSourceId && !available.has(refSourceId)) {
+			this.sharedAdvancedParams = {
+				...this.sharedAdvancedParams,
+				ref_model_source_id: null
+			};
+		}
 	}
 
 	setForecastWindowDays = (days: number | null) => {
@@ -323,36 +523,69 @@ export class BenchmarkSetupForm {
 		this.markManualConfigDirty();
 	};
 
-	private sharedAdvancedPatch(): Partial<JobParams> {
+	private sharedAdvancedPatch(includeNullClears = false): Record<string, unknown> {
 		const params = this.sharedAdvancedParams;
-		return {
-			...(stringParam(params.obs) && { obs: stringParam(params.obs) }),
-			...(stringParam(params.obs_file_pattern) && {
-				obs_file_pattern: stringParam(params.obs_file_pattern)
-			}),
-			...(stringParam(params.obs_var) && { obs_var: stringParam(params.obs_var) }),
-			...(numberParam(params.wet_threshold) !== undefined && {
-				wet_threshold: numberParam(params.wet_threshold)
-			}),
-			...(numberParam(params.wet_init) !== undefined && { wet_init: numberParam(params.wet_init) }),
-			...(numberParam(params.wet_spell) !== undefined && {
-				wet_spell: numberParam(params.wet_spell)
-			}),
-			...(numberParam(params.dry_spell) !== undefined && {
-				dry_spell: numberParam(params.dry_spell)
-			}),
-			...(numberParam(params.dry_extent) !== undefined && {
-				dry_extent: numberParam(params.dry_extent)
-			}),
-			...(stringParam(params.nc_mask) && { nc_mask: stringParam(params.nc_mask) }),
-			// A cleared box must reach the server as null, or the merge keeps the old one.
-			...('focus_area' in params && { focus_area: focusAreaParam(params.focus_area) ?? null }),
-			...(stringParam(params.thresh_file) && { thresh_file: stringParam(params.thresh_file) }),
-			...(stringParam(params.ref_model) && { ref_model: stringParam(params.ref_model) }),
-			...(stringParam(params.ref_model_dir) && {
-				ref_model_dir: stringParam(params.ref_model_dir)
-			})
+		const previous = this.spec?.advanced_params ?? {};
+		const activeRule = stringParam(params.onset_rule) ?? DEFAULT_ONSET_RULE;
+		const isLegacy = activeRule === DEFAULT_ONSET_RULE;
+		const usesThreshold = usesThresholdForRule(activeRule, this.onsetRules);
+
+		const rawRuleParams = recordParam(params.onset_rule_params);
+		const specsByName = new Map(
+			(this.activeOnsetRuleSpec?.params ?? []).map((spec) => [spec.name, spec])
+		);
+		let cleanedRuleParams: Record<string, unknown> | undefined;
+		if (rawRuleParams) {
+			const entries: [string, unknown][] = [];
+			for (const [key, val] of Object.entries(rawRuleParams)) {
+				const coerced = coerceRuleParamValue(val, specsByName.get(key));
+				if (coerced !== undefined) entries.push([key, coerced]);
+			}
+			if (entries.length > 0) cleanedRuleParams = Object.fromEntries(entries);
+		}
+
+		const threshFile = usesThreshold !== 'ignored' ? stringParam(params.thresh_file) : undefined;
+		const refSourceId = stringParam(params.ref_model_source_id);
+		const verificationWindowList = tupleListParam(params.verification_window_list);
+		const toleranceDaysList = numberListParam(params.tolerance_days_list);
+		const dayBins = tupleListParam(params.day_bins);
+
+		const resolved: Record<string, unknown> = {
+			obs: stringParam(params.obs),
+			obs_file_pattern: stringParam(params.obs_file_pattern),
+			obs_var: stringParam(params.obs_var),
+			onset_rule: !isLegacy ? activeRule : undefined,
+			onset_rule_params: cleanedRuleParams,
+			wet_threshold: usesThreshold !== 'ignored' ? numberParam(params.wet_threshold) : undefined,
+			wet_init: isLegacy ? numberParam(params.wet_init) : undefined,
+			wet_spell: isLegacy ? numberParam(params.wet_spell) : undefined,
+			dry_spell: isLegacy ? numberParam(params.dry_spell) : undefined,
+			dry_extent: isLegacy ? numberParam(params.dry_extent) : undefined,
+			mok: stringParam(params.mok),
+			fallback_date: stringParam(params.fallback_date),
+			onset_percentage_threshold: numberParam(params.onset_percentage_threshold),
+			verification_window_list: verificationWindowList,
+			tolerance_days_list: toleranceDaysList,
+			day_bins: dayBins,
+			nc_mask: stringParam(params.nc_mask),
+			focus_area: focusAreaParam(params.focus_area),
+			thresh_file: threshFile,
+			thresh_var: threshFile ? stringParam(params.thresh_var) : undefined,
+			ref_model_source_id: refSourceId,
+			ref_model: refSourceId ? undefined : stringParam(params.ref_model),
+			ref_model_dir: refSourceId ? undefined : stringParam(params.ref_model_dir)
 		};
+
+		const patch: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(resolved)) {
+			if (value !== undefined) {
+				patch[key] = value;
+			} else if (includeNullClears && (key in params || key in previous)) {
+				// Cleared keys must reach the chat server as explicit null so the merge drops them.
+				patch[key] = null;
+			}
+		}
+		return patch;
 	}
 
 	private perModelPatch() {
@@ -376,6 +609,10 @@ export class BenchmarkSetupForm {
 				...(probabilistic !== undefined && { probabilistic }),
 				parallel: probabilistic ? false : Boolean(raw.parallel ?? true),
 				...(stringParam(raw.members) && { members: stringParam(raw.members) }),
+				...(probabilistic &&
+					numberParam(raw.onset_percentage_threshold) !== undefined && {
+						onset_percentage_threshold: numberParam(raw.onset_percentage_threshold)
+					}),
 				...(stringParam(raw.model_var) && { model_var: stringParam(raw.model_var) }),
 				...(stringParam(raw.file_pattern) && { file_pattern: stringParam(raw.file_pattern) })
 			};
@@ -393,7 +630,7 @@ export class BenchmarkSetupForm {
 			event_type: this.spec?.event_type ?? 'monsoon_onset',
 			forecast_window_days: this.forecastWindowDays,
 			advanced_params: {
-				...this.sharedAdvancedPatch(),
+				...this.sharedAdvancedPatch(true),
 				...(Object.keys(modelParams).length > 0 && { per_model_params: modelParams })
 			}
 		};
@@ -442,7 +679,7 @@ export class BenchmarkSetupForm {
 						...(this.forecastWindowDays !== null && {
 							max_forecast_day: this.forecastWindowDays
 						}),
-						...this.sharedAdvancedPatch()
+						...(this.sharedAdvancedPatch(false) as Partial<JobParams>)
 					},
 					perModelOverrides: this.perModelPatch()
 				});

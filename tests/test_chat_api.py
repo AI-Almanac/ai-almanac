@@ -1199,3 +1199,85 @@ async def test_a_turn_in_a_session_of_a_newer_scope_kind_leaves_its_stored_scope
             )
         ).scalar_one()
     assert json.loads(stored) == newer
+
+
+def test_benchmark_config_patch_and_validation_allow_15_to_28_day_windows() -> None:
+    from pydantic import ValidationError
+
+    from ai_almanac.server.services import benchmark_domain, chat_tools
+    from ai_almanac.server.services.benchmark_state import BenchmarkRunSpec
+
+    assert chat_tools.BenchmarkConfigPatch(forecast_window_days=15).forecast_window_days == 15
+    assert chat_tools.BenchmarkConfigPatch(forecast_window_days=28).forecast_window_days == 28
+    with pytest.raises(ValidationError):
+        chat_tools.BenchmarkConfigPatch(forecast_window_days=14)
+
+    catalog = _packaged_catalog(
+        models=(
+            {
+                "id": "e2s-test",
+                "region": "bangladesh",
+                "start_date": "2020-05-01",
+                "end_date": "2022-09-30",
+                "start_year_clim": 2020,
+                "end_year_clim": 2022,
+                "init_days": "0,3",
+                "probabilistic": False,
+            },
+        )
+    )
+    base_spec = BenchmarkRunSpec(
+        region_id="bangladesh",
+        dataset_id="demo:bangladesh",
+        model_ids=["e2s-test"],
+    )
+    for valid_days in (15, 28):
+        val = benchmark_domain._validation_for_config(
+            base_spec.model_copy(update={"forecast_window_days": valid_days}), catalog
+        )
+        assert not any("forecast_window_days" in err for err in val.errors)
+
+    too_short = benchmark_domain._validation_for_config(
+        base_spec.model_copy(update={"forecast_window_days": 14}), catalog
+    )
+    assert any("at least 15" in err for err in too_short.errors)
+
+
+def test_per_model_onset_percentage_threshold_is_validated_and_preserved() -> None:
+    from pydantic import ValidationError
+
+    from ai_almanac.server.services import benchmark_domain, chat_tools
+    from ai_almanac.server.services.benchmark_state import BenchmarkRunSpec
+
+    assert (
+        chat_tools.PerModelRompParams(onset_percentage_threshold=0.65).onset_percentage_threshold
+        == 0.65
+    )
+    for bad in (0.0, -0.1, 1.05):
+        with pytest.raises(ValidationError):
+            chat_tools.PerModelRompParams(onset_percentage_threshold=bad)
+
+    cleaned = benchmark_domain._clean_advanced_params(
+        {"per_model_params": {"m1": {"onset_percentage_threshold": 0.7}}},
+        ["m1"],
+    )
+    assert cleaned["per_model_params"]["m1"]["onset_percentage_threshold"] == 0.7
+
+    spec = BenchmarkRunSpec(
+        dataset_id="obs",
+        model_ids=["m1"],
+        advanced_params={"per_model_params": {"m1": {"onset_percentage_threshold": 0.7}}},
+    )
+    clamped = benchmark_domain._clamp_model_params(
+        {
+            "id": "m1",
+            "start_date": "2020-05-01",
+            "end_date": "2022-07-31",
+            "start_year_clim": 2020,
+            "end_year_clim": 2022,
+            "init_days": "0,3",
+            "probabilistic": True,
+        },
+        spec,
+    )
+    assert clamped["onset_percentage_threshold"] == 0.7

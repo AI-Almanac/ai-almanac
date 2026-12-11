@@ -131,6 +131,7 @@ export function lowerIsBetter(
 	definitions: MetricDefinition[] | Map<string, MetricDefinition>
 ): boolean | null {
 	if (metric === 'bias') return null;
+	if (metric === 'reliability') return true;
 	const definition =
 		definitions instanceof Map ? definitions.get(metric) : metricMap(definitions).get(metric);
 	return definition?.lower_is_better ?? null;

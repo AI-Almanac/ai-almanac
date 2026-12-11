@@ -1,6 +1,12 @@
 <script lang="ts">
 	import InfoTip from '#lib/components/InfoTip.svelte';
-	import type { Dataset, GuardrailThresholds, Region, RompDefaults } from '#lib/api/index.js';
+	import type {
+		Dataset,
+		GuardrailThresholds,
+		OnsetRuleSpec,
+		Region,
+		RompDefaults
+	} from '#lib/api/index.js';
 	import { isFocusUnits, type BboxExtent, type FocusAreaValue } from '#lib/api/jobs.js';
 	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
 	import { regionCountry } from '#lib/places.js';
@@ -14,6 +20,7 @@
 		dataLoaded,
 		parameterDefaults,
 		guardrails,
+		onsetRules = [],
 		chatAvailable = false,
 		startFrom = null,
 		settingsOpen = $bindable(false)
@@ -25,6 +32,7 @@
 		dataLoaded: boolean;
 		parameterDefaults: RompDefaults | null;
 		guardrails: GuardrailThresholds | null;
+		onsetRules?: OnsetRuleSpec[];
 		/** An assistant beside the plan can fill it in, so the plan says so. */
 		chatAvailable?: boolean;
 		/** An earlier benchmark's setup to begin from, applied once the choices have loaded. */
@@ -38,6 +46,7 @@
 		form.datasets = datasets;
 		form.parameterDefaults = parameterDefaults;
 		form.guardrails = guardrails;
+		if (onsetRules.length > 0) form.onsetRules = onsetRules;
 		form.dataLoaded = dataLoaded;
 	});
 
@@ -201,6 +210,12 @@
 		<div class="form-error">
 			{#each form.validation.errors as validationError}
 				<p>{validationError}</p>
+			{/each}
+		</div>
+	{:else if form.onsetValidationErrors.length}
+		<div class="form-error">
+			{#each form.onsetValidationErrors as onsetError}
+				<p>{onsetError}</p>
 			{/each}
 		</div>
 	{:else if form.error}

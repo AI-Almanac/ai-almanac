@@ -125,10 +125,18 @@ SHARED_ROMP_PARAM_KEYS = {
     "nc_mask",
     "focus_area",
     "thresh_file",
+    "thresh_var",
     "ref_model",
     "ref_model_dir",
+    "ref_model_source_id",
     "onset_rule",
     "onset_rule_params",
+    "onset_percentage_threshold",
+    "mok",
+    "fallback_date",
+    "verification_window_list",
+    "tolerance_days_list",
+    "day_bins",
 }
 
 PER_MODEL_ROMP_PARAM_KEYS = {
@@ -141,6 +149,7 @@ PER_MODEL_ROMP_PARAM_KEYS = {
     "parallel",
     "probabilistic",
     "members",
+    "onset_percentage_threshold",
     "model_var",
     "file_pattern",
 }
@@ -304,11 +313,14 @@ def _model_windows(
 
 def _onset_rule_errors(params: dict[str, Any]) -> list[str]:
     rule, rule_params = params.get("onset_rule"), params.get("onset_rule_params")
-    if not rule and not rule_params:
+    has_flat_legacy = any(
+        params.get(key) is not None for key in ("wet_init", "wet_spell", "dry_spell", "dry_extent")
+    )
+    if not rule and not rule_params and not has_flat_legacy:
         return []
     if rule_params is not None and not isinstance(rule_params, dict):
         return ["onset_rule_params must be an object"]
-    return onset_rule_errors(rule or DEFAULT_ONSET_RULE, rule_params or {})
+    return onset_rule_errors(rule or DEFAULT_ONSET_RULE, rule_params or {}, settings=params)
 
 
 def _onset_fit_errors(spec: BenchmarkRunSpec, models: list[dict]) -> list[str]:
@@ -367,9 +379,9 @@ def _validation_for_config(spec: BenchmarkRunSpec, catalog: CatalogSnapshot) -> 
         errors.append(f"{unavailable}: {', '.join(bad_models)}")
     if spec.forecast_window_days is not None and spec.forecast_window_days <= 0:
         errors.append("forecast_window_days must be positive")
-    if spec.forecast_window_days is not None and spec.forecast_window_days < 30:
+    if spec.forecast_window_days is not None and spec.forecast_window_days < 15:
         errors.append(
-            "forecast_window_days must be at least 30 because the default verification window extends to day 30"
+            "forecast_window_days must be at least 15 because the default verification window requires at least 15 days"
         )
     onset_errors = _onset_rule_errors(spec.advanced_params)
     errors.extend(onset_errors)
@@ -526,6 +538,7 @@ async def _exec_list_models(args: dict, user_id: str, scope: BenchmarkScope) -> 
                     "end_date",
                     "start_year_clim",
                     "end_year_clim",
+                    "forecast_steps",
                 ]
             }
             | {"training": training_summary(model.get("forecast_model_id"))}
@@ -1250,11 +1263,48 @@ async def _exec_get_skill_scores(args: dict, user_id: str, scope: BenchmarkScope
                 )
             }
         payload = scores.model_dump()
+        has_reliability = False
+        for win_obj, win_dict in zip(scores.windows, payload["windows"], strict=True):
+            if not win_obj.reliability:
+                continue
+            has_reliability = True
+            populated = [
+                b
+                for b in win_obj.reliability
+                if b.n_forecasts > 0
+                and b.mean_forecast_prob is not None
+                and b.observed_frequency is not None
+            ]
+            total_forecasts = sum(b.n_forecasts for b in populated)
+            if total_forecasts > 0:
+                weighted_mae = (
+                    sum(
+                        b.n_forecasts * abs(b.mean_forecast_prob - b.observed_frequency)
+                        for b in populated
+                    )
+                    / total_forecasts
+                )
+                win_dict["calibration_summary"] = {
+                    "weighted_mean_abs_error": round(weighted_mae, 4),
+                    "total_forecasts": total_forecasts,
+                    "populated_bins": len(populated),
+                }
+
         # Interpretation the model would otherwise have to infer, and often gets
         # wrong: every score is the fair (ensemble-size debiased) variant, all are
         # pooled over the region, skill scores are measured against climatology,
         # and absent metrics are unmeasured rather than passing.
-        payload["notes"] = {
+        not_computed = (
+            "Continuous Ranked Probability Score, ensemble spread-skill ratio and "
+            "rank histograms are NOT computed by this benchmark. Do not treat their "
+            "absence as a passing result — ensemble spread is unmeasured."
+            if has_reliability
+            else "Reliability, Continuous Ranked Probability Score, ensemble spread-skill "
+            "ratio and rank histograms are NOT computed by this benchmark. Do not treat "
+            "their absence as a passing result — calibration and ensemble spread are "
+            "unmeasured."
+        )
+        notes = {
             "scores_are_fair": (
                 "All values are the fair (ensemble-size debiased) variants the benchmark stores."
             ),
@@ -1264,17 +1314,19 @@ async def _exec_get_skill_scores(args: dict, user_id: str, scope: BenchmarkScope
                 "climatology and negative means worse. auc_ref is climatology's own Area "
                 "Under ROC Curve for the same window."
             ),
-            "not_computed": (
-                "Reliability, Continuous Ranked Probability Score, ensemble spread-skill "
-                "ratio and rank histograms are NOT computed by this benchmark. Do not treat "
-                "their absence as a passing result — calibration and ensemble spread are "
-                "unmeasured."
-            ),
+            "not_computed": not_computed,
             "no_lead_breakdown": (
                 "Ranked Probability Score and its skill score have no per-bin values; they "
                 "are cumulative over the whole verification window by construction."
             ),
         }
+        if has_reliability:
+            notes["reliability"] = (
+                "Reliability bins compare mean forecast probability against observed onset "
+                "frequency; calibration_summary reports the forecast-count-weighted mean "
+                "absolute error across populated bins."
+            )
+        payload["notes"] = notes
         return payload
 
     return json.dumps(await asyncio.to_thread(_load))

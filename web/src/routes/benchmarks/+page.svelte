@@ -16,11 +16,13 @@
 		getDatasets,
 		getCapabilities,
 		getGuardrailThresholds,
+		getOnsetRules,
 		getRegions,
 		getRompDefaults,
 		type Dataset,
 		type GuardrailThresholds,
 		type Job,
+		type OnsetRuleSpec,
 		type Region,
 		type RompDefaults
 	} from '#lib/api/index.js';
@@ -38,6 +40,7 @@
 	let datasets = $state<Dataset[]>([]);
 	let parameterDefaults = $state<RompDefaults | null>(null);
 	let guardrails = $state<GuardrailThresholds | null>(null);
+	let onsetRules = $state<OnsetRuleSpec[]>([]);
 	let dataLoaded = $state(false);
 	let chatAvailable = $state(false);
 	let resultsSidebarOpen = $state(true);
@@ -82,13 +85,15 @@
 			fetchedDatasets,
 			fetchedParameterDefaults,
 			fetchedCapabilities,
-			fetchedGuardrails
+			fetchedGuardrails,
+			fetchedOnsetRules
 		] = await Promise.allSettled([
 			getRegions(),
 			getDatasets(),
 			getRompDefaults(),
 			getCapabilities(),
-			getGuardrailThresholds()
+			getGuardrailThresholds(),
+			getOnsetRules()
 		]);
 		if (fetchedRegions.status === 'fulfilled') regions = fetchedRegions.value;
 		if (fetchedDatasets.status === 'fulfilled') datasets = fetchedDatasets.value;
@@ -99,6 +104,7 @@
 			chatAvailable = fetchedCapabilities.value.chat;
 		}
 		if (fetchedGuardrails.status === 'fulfilled') guardrails = fetchedGuardrails.value;
+		if (fetchedOnsetRules.status === 'fulfilled') onsetRules = fetchedOnsetRules.value;
 		dataLoaded = true;
 	}
 
@@ -196,11 +202,7 @@
 	}
 
 	/**
-	 * Suggest questions the run set can actually answer.
-	 *
-	 * ROMP's two output paths are mutually exclusive, so offering "how do the
-	 * models compare on false alarm rate?" for an ensemble-only run points at a
-	 * metric that was never computed.
+	 * Suggest questions tailored to the run set's metrics.
 	 */
 	function chatSuggestions(jobs: Job[]): string[] {
 		const probabilistic = jobs.some((job) => job.params?.probabilistic);
@@ -243,6 +245,7 @@
 				{dataLoaded}
 				{parameterDefaults}
 				{guardrails}
+				{onsetRules}
 				{initialPrompt}
 				{chatAvailable}
 				initialManualOpen={manualSetupRequested}

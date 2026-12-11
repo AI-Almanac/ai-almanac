@@ -732,6 +732,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/onset-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Onset Rules */
+        get: operations["list_onset_rules_config_onset_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/guardrails": {
         parameters: {
             query?: never;
@@ -3827,6 +3844,49 @@ export interface components {
             /** Default */
             default: boolean | number | null;
         };
+        /** OnsetRuleParamSpec */
+        OnsetRuleParamSpec: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Default */
+            default?: unknown;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Unit */
+            unit?: string | null;
+            /** Doc */
+            doc?: string | null;
+            /** Choices */
+            choices?: unknown[] | null;
+            /** Label */
+            label: string;
+            /** Short Label */
+            short_label: string;
+        };
+        /** OnsetRuleSpec */
+        OnsetRuleSpec: {
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Description */
+            description?: string | null;
+            /** Is Default */
+            is_default: boolean;
+            /**
+             * Uses Threshold
+             * @enum {string}
+             */
+            uses_threshold: "required" | "optional" | "ignored";
+            /** Params */
+            params: components["schemas"]["OnsetRuleParamSpec"][];
+            /** Settings */
+            settings: components["schemas"]["OnsetRuleParamSpec"][];
+        };
         /** PreferenceIn */
         PreferenceIn: {
             /** Preference */
@@ -4256,14 +4316,36 @@ export interface components {
             focus_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
             /** Ref Model Dir */
             ref_model_dir?: string | null;
+            /** Ref Model Source Id */
+            ref_model_source_id?: string | null;
             /** Thresh File */
             thresh_file?: string | null;
+            /** Thresh Var */
+            thresh_var?: string | null;
             /** Onset Rule */
             onset_rule?: string | null;
             /** Onset Rule Params */
             onset_rule_params?: {
                 [key: string]: unknown;
             } | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
+            /** Verification Window List */
+            verification_window_list?: [
+                number,
+                number
+            ][] | null;
+            /** Tolerance Days List */
+            tolerance_days_list?: number[] | null;
+            /** Day Bins */
+            day_bins?: [
+                number,
+                number
+            ][] | null;
+            /** Mok */
+            mok?: string | null;
+            /** Fallback Date */
+            fallback_date?: string | null;
         };
         /** RulesetDetail */
         RulesetDetail: {
@@ -6748,6 +6830,26 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_onset_rules_config_onset_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnsetRuleSpec"][];
                 };
             };
         };
