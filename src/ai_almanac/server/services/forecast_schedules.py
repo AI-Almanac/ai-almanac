@@ -906,8 +906,17 @@ async def create_schedule(
                 **spec.stored_values(),
             )
         )
-    await _process_due_schedule(await _load_row(schedule_id), clock, {})
+    await _start_first_run(schedule_id, clock)
     return _schedule_out(await _load_row(schedule_id), spec.resource_estimate)
+
+
+async def _start_first_run(schedule_id: str, now: datetime) -> None:
+    """Fire a new schedule whose first issue date is already due; the schedule is saved
+    either way, so a failure here is left for the next scheduler tick to retry."""
+    try:
+        await _process_due_schedule(await _load_row(schedule_id), now, {})
+    except Exception:  # noqa: BLE001 - the saved schedule must still be returned
+        logger.exception("Could not start the first run of schedule %s", schedule_id)
 
 
 async def list_schedules(

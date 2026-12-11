@@ -673,6 +673,22 @@ async def test_a_schedule_whose_first_run_cant_be_submitted_is_still_created(
 
 
 @pytest.mark.asyncio
+async def test_a_schedule_is_still_created_when_checking_its_init_data_breaks(
+    client: httpx.AsyncClient, create: CreateSchedule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken_check(init_source, issue_date, **_):
+        raise RuntimeError("feed listing changed shape")
+
+    monkeypatch.setattr(schedule_service, "init_data_available", broken_check)
+
+    created = await create(now=datetime(2026, 5, 14, 6, 0, tzinfo=UTC), start_date="2026-05-14")
+
+    assert created["active_job_id"] is None
+    assert created["next_issue_date"] == "2026-05-14"
+    assert [s["id"] for s in (await client.get("/forecast-schedules")).json()] == [created["id"]]
+
+
+@pytest.mark.asyncio
 async def test_editing_the_models_source_and_area_changes_later_runs(
     client: httpx.AsyncClient, create: CreateSchedule
 ) -> None:
