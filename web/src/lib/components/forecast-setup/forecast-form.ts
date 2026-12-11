@@ -11,6 +11,7 @@ import type {
 	ForecastParams
 } from '#lib/api/forecasts.js';
 import type { SeasonWindow } from '#lib/api/workspace-settings.js';
+import { studyAreaWords } from '#lib/workspace/study-area.js';
 
 export type RunnableModel = {
 	/** The blend's name for the model: what is submitted, since it keys the blend's formula. */
@@ -67,6 +68,22 @@ export type ForecastExtent = NonNullable<ForecastParams['extent']>;
 /** A forecast covers the study area when there is one, and the whole world otherwise. */
 export function defaultCoverage(area: FocusAreaValue | null): ForecastCoverage {
 	return area ? 'study_area' : 'global';
+}
+
+/** The areas a models-only forecast can cover: the study area when there is one, and the world. */
+export function coverageOptions(
+	area: FocusAreaValue | null
+): { value: ForecastCoverage; label: string }[] {
+	return [
+		...(area ? [{ value: 'study_area' as const, label: 'Study area' }] : []),
+		{ value: 'global', label: 'Global' }
+	];
+}
+
+export function coverageNote(coverage: ForecastCoverage, area: FocusAreaValue | null): string {
+	return coverage === 'global'
+		? 'Covers the whole world. Its maps are larger and take longer to load.'
+		: `Covers your study area: ${studyAreaWords(area)}.`;
 }
 
 /** The extent a coverage choice asks for; none when it is the study area and there is none. */
