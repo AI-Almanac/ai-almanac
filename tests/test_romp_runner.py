@@ -420,3 +420,35 @@ def test_render_romp_config_rejects_unsafe_ref_model_dims() -> None:
 
     with pytest.raises(ValidationError):
         render_romp_config(config, Path("/tmp/out"), Path("/tmp/fig"))
+
+
+def test_render_romp_config_handles_max_forecast_day_under_15_matching_modal() -> None:
+    base = {
+        "job_id": "short-horizon",
+        "obs_dir": "/data/obs",
+        "model_dir": "/data/model",
+        "model_name": "aifs",
+        "romp_params": {
+            "start_date": "2019-05-01",
+            "end_date": "2020-07-31",
+            "max_forecast_day": 10,
+        },
+    }
+    ns_default: dict = {}
+    exec(render_romp_config(base, Path("/tmp/out"), Path("/tmp/fig")), {}, ns_default)
+    assert ns_default["verification_window_list"] == ((1, 15), (16, 30))
+    assert ns_default["tolerance_days_list"] == (3, 5)
+
+    explicit = {
+        **base,
+        "romp_params": {
+            **base["romp_params"],
+            "verification_window_list": [[1, 5], [6, 10]],
+            "day_bins": [[1, 5], [6, 10]],
+        },
+    }
+    ns_explicit: dict = {}
+    exec(render_romp_config(explicit, Path("/tmp/out"), Path("/tmp/fig")), {}, ns_explicit)
+    assert ns_explicit["verification_window_list"] == ((1, 5), (6, 10))
+    assert ns_explicit["tolerance_days_list"] == (3, 5)
+    assert ns_explicit["day_bins"] == ((1, 5), (6, 10))

@@ -187,7 +187,7 @@ def _parse_provenance_attrs(attrs: dict) -> dict[str, Any]:
             if math.isfinite(val):
                 onset_pct = val
         except (TypeError, ValueError):
-            pass
+            logger.warning("Ignoring malformed onset_percentage_threshold NetCDF attribute")
     return {
         "onset_rule": onset_rule,
         "onset_rule_params": onset_rule_params,

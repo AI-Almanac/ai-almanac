@@ -330,7 +330,14 @@ def render_romp_config(config: dict, output_dir: Path, figure_dir: Path) -> str:
         ref_model_dims = None
 
     max_forecast_day = int(params.get("max_forecast_day") or DEFAULT_MAX_FORECAST_DAY)
-    default_windows, default_tolerances, default_bins = default_lead_schedule(max_forecast_day)
+    needs_default_schedule = (
+        params.get("verification_window_list") is None or params.get("day_bins") is None
+    )
+    if needs_default_schedule:
+        schedule_day = max_forecast_day if max_forecast_day >= 15 else DEFAULT_MAX_FORECAST_DAY
+        default_windows, default_tolerances, default_bins = default_lead_schedule(schedule_day)
+    else:
+        default_windows, default_tolerances, default_bins = (), (), ()
     if params.get("verification_window_list") is not None:
         verification_window_list = _int_pairs(params["verification_window_list"])
     else:
