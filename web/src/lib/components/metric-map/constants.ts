@@ -65,7 +65,8 @@ export const COLOR_SCALES: Record<string, string[][]> = {
 		['#f7fcf5', '#c7e9c0', '#74c476', '#238b45', '#00441b'],
 		['#f7f7f7', '#cccccc', '#969696', '#525252', '#252525'],
 		['#f7fcfd', '#ccece6', '#66c2a4', '#238b45', '#005824']
-	]
+	],
+	climatology_onset_doy: [['#ffffd9', '#c7e9b4', '#41b6c4', '#225ea8', '#081d58']]
 };
 
 export const FALLBACK_SCALE = ['#f7f7f7', '#cccccc', '#969696', '#525252', '#252525'];

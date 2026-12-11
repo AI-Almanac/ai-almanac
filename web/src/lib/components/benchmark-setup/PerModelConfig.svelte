@@ -118,7 +118,7 @@
 			/>
 			<span class="label-text">
 				Ensemble Forecast <InfoTip
-					text="Compute ensemble metrics in addition to deterministic metrics."
+					text="Compute probabilistic skill metrics and ensemble-consensus spatial maps across ensemble members."
 				/>
 			</span>
 		</label>
@@ -126,13 +126,34 @@
 			<label>
 				<span class="label-text">
 					Ensemble Members <InfoTip
-						text="Number of ensemble members to use. Enter a count (e.g. '11', '51') or 'All'."
+						text="Number of members (e.g. '11', '51'), comma-separated indices (e.g. '0,1,2'), or 'All'. Minimum 2."
 					/>
 				</span>
 				<input
 					value={getOverride(modelId, 'members', cfg?.members ?? '')}
-					placeholder="e.g. 11 or All"
+					placeholder="e.g. 11, 0,1,2, or All"
 					oninput={(e) => setOverride(modelId, 'members', (e.target as HTMLInputElement).value)}
+				/>
+			</label>
+			<label>
+				<span class="label-text">
+					Ensemble Agreement Threshold <InfoTip
+						text="Fraction of ensemble members that must predict onset to form the spatial consensus map."
+					/>
+				</span>
+				<input
+					type="number"
+					step="0.05"
+					min="0.05"
+					max="1"
+					placeholder="0.5"
+					value={getOverride(modelId, 'onset_percentage_threshold', '')}
+					oninput={(e) =>
+						setOverride(
+							modelId,
+							'onset_percentage_threshold',
+							(e.target as HTMLInputElement).value
+						)}
 				/>
 			</label>
 		{/if}

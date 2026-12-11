@@ -14,7 +14,10 @@ export type LeadBin = {
 };
 
 /** Which numeric field of a bin a curve plots. */
-export type SkillMetricKey = 'brier_skill_score' | 'auc';
+export type SkillMetricKey = 'brier_skill_score' | 'auc' | 'brier_score_forecast';
+
+/** Reference fields on a lead-time bin plotted as a dashed climatology curve. */
+export type SkillReferenceKey = 'auc_ref' | 'brier_score_climatology';
 
 /** One model's curve on a shared lead axis. */
 export type SkillCurveSeries = {
@@ -78,6 +81,26 @@ export function seriesValues(
 /** True when a response carries at least one usable value for the metric. */
 export function hasMetric(response: JobSkillScores, metric: SkillMetricKey): boolean {
 	return response.windows.some((window) => window.bins.some((bin) => bin[metric] != null));
+}
+
+/**
+ * Shared binned climatology reference values across the lead axis, taking the
+ * first non-null value per bin across responses. Returns null when absent.
+ */
+export function referenceSeriesValues(
+	responses: JobSkillScores[],
+	leads: LeadBin[],
+	field: SkillReferenceKey
+): (number | null)[] | null {
+	const lookups = responses.map((response) => binsByLabel(response));
+	const values = leads.map((lead) => {
+		for (const lookup of lookups) {
+			const val = lookup.get(lead.label)?.[field];
+			if (val != null) return val;
+		}
+		return null;
+	});
+	return values.some((value) => value != null) ? values : null;
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { JobGridResponse } from '#lib/api/index.js';
+import { formatDayOfYear } from '#lib/doy.js';
 import { parseKey } from './layerKeys';
 import type { LayerState } from './types';
 
@@ -65,8 +66,14 @@ export function buildTooltipContent({
 			const layer = layers[key];
 			const { metric, window } = parseKey(key);
 			const val = getValueAtLatLon(layer.data, lat, lon);
-			const label = `${metricLabel(metric)} · ${windowLabelFor(window)}`;
+			const isDoy = metric === 'climatology_onset_doy' || layer.data.unit === 'day_of_year';
+			const label = isDoy
+				? metricLabel(metric)
+				: `${metricLabel(metric)} · ${windowLabelFor(window)}`;
 			if (val == null) return `<span class="tt-metric">${label}: —</span>`;
+			if (isDoy) {
+				return `<span class="tt-metric">${label}: ${formatDayOfYear(val)} (day ${Math.round(val)})</span>`;
+			}
 			if (layer.isDelta && layer.referenceData) {
 				const referenceVal = getValueAtLatLon(layer.referenceData, lat, lon);
 				const delta = referenceVal != null ? val - referenceVal : null;

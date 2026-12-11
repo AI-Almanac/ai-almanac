@@ -19,7 +19,12 @@
  *
  * Kept out of the component so it can be unit tested.
  */
-import type { JobMetrics, JobSkillScores, MetricDefinition } from '#lib/api/index.js';
+import type {
+	JobMetrics,
+	JobSkillScores,
+	MetricDefinition,
+	ReliabilityBin
+} from '#lib/api/index.js';
 import { lowerIsBetter } from '#lib/metric-metadata.js';
 
 /** Per-year MAE variables are a series, not a portrait row. */
@@ -94,9 +99,16 @@ export type Portrait = {
 	notComputed: string[];
 };
 
+export type PortraitModel = {
+	key: string;
+	model: string;
+	label: string;
+	refModel?: string | null;
+};
+
 export type PortraitInput = {
 	windows: string[];
-	models: { key: string; model: string; label: string }[];
+	models: PortraitModel[];
 	metricsByJob: Record<string, JobMetrics | undefined>;
 	skillByJob: Record<string, JobSkillScores | undefined>;
 	definitions: MetricDefinition[] | Map<string, MetricDefinition>;
@@ -238,17 +250,56 @@ export function markDisagreements(
 	return rows;
 }
 
-/** Region-mean of a spatial metric for one model and window. */
+/** Exact-model spatial value for a window (used for reference lookups). */
+function exactSpatialValue(
+	metrics: JobMetrics | undefined,
+	window: string,
+	metric: string,
+	model: string
+): number | null {
+	const match = metrics?.windows.find((w) => w.window === window && w.model === model);
+	return match?.metrics[metric]?.mean ?? null;
+}
+
+/**
+ * Region-mean of a spatial metric for one model and window.
+ * Matches `w.model === model` first so a custom reference model that sorts
+ * alphabetically before the forecast model is never picked instead; falls back
+ * to the first non-reference window only for legacy runs whose NetCDF model
+ * label differs from `job.model_name`.
+ */
 function spatialValue(
 	metrics: JobMetrics | undefined,
 	window: string,
 	metric: string,
-	model?: string
+	model?: string,
+	refModel?: string | null
 ): number | null {
-	const match = metrics?.windows.find(
-		(w) => w.window === window && (model ? w.model === model : w.model !== 'climatology')
+	if (model) {
+		const exact = metrics?.windows.find((w) => w.window === window && w.model === model);
+		if (exact) return exact.metrics[metric]?.mean ?? null;
+	}
+	const refName = refModel?.trim() || 'climatology';
+	const fallback = metrics?.windows.find(
+		(w) => w.window === window && w.model !== 'climatology' && w.model !== refName
 	);
-	return match?.metrics[metric]?.mean ?? null;
+	return fallback?.metrics[metric]?.mean ?? null;
+}
+
+/** Spatial reference value for a window: prefers the job's refModel, falling back to climatology. */
+function spatialReferenceValue(
+	metrics: JobMetrics | undefined,
+	window: string,
+	metric: string,
+	refModel?: string | null
+): number | null {
+	const refName = refModel?.trim() || 'climatology';
+	const direct = exactSpatialValue(metrics, window, metric, refName);
+	if (direct != null) return direct;
+	if (refName !== 'climatology') {
+		return exactSpatialValue(metrics, window, metric, 'climatology');
+	}
+	return null;
 }
 
 /** Probabilistic overall score for one model and window. */
@@ -262,11 +313,29 @@ function overallValue(
 }
 
 /**
+ * Weighted mean absolute calibration error across probability bins:
+ *   sum(n_k * |p_k - o_k|) / sum(n_k).
+ * Lower is better (0 = perfect calibration). Returns null when no populated bins exist.
+ */
+export function calibrationError(bins: ReliabilityBin[] | undefined): number | null {
+	if (!bins || bins.length === 0) return null;
+	let weightedError = 0;
+	let totalForecasts = 0;
+	for (const bin of bins) {
+		if (bin.n_forecasts > 0 && bin.mean_forecast_prob != null && bin.observed_frequency != null) {
+			weightedError += bin.n_forecasts * Math.abs(bin.mean_forecast_prob - bin.observed_frequency);
+			totalForecasts += bin.n_forecasts;
+		}
+	}
+	return totalForecasts > 0 ? weightedError / totalForecasts : null;
+}
+
+/**
  * The climatology reference for a probabilistic row.
  *
- * ROMP's overall CSV carries only AUC_ref, so the Brier reference is recovered
- * by averaging the per-bin climatology column. Ranked Probability Score has no
- * reference on disk.
+ * Newer payloads include exact overall climatology Brier Score and Ranked
+ * Probability Score; for legacy payloads without overall climatology BS, fall
+ * back to averaging the per-bin climatology column.
  */
 function probabilisticReference(
 	skill: JobSkillScores | undefined,
@@ -278,11 +347,17 @@ function probabilisticReference(
 	if (!match) return null;
 	if (metric === 'auc') return match.overall.auc_ref ?? null;
 	if (metric === 'brier_score') {
+		if (match.overall.brier_score_climatology != null) {
+			return match.overall.brier_score_climatology;
+		}
 		const values = match.bins
 			.map((bin) => bin.brier_score_climatology)
 			.filter((value): value is number => value != null);
 		if (values.length === 0) return null;
 		return values.reduce((sum, value) => sum + value, 0) / values.length;
+	}
+	if (metric === 'ranked_probability_score') {
+		return match.overall.ranked_probability_score_climatology ?? null;
 	}
 	return null;
 }
@@ -329,9 +404,10 @@ function buildRow(
 
 	return {
 		metric,
-		label: definition?.label ?? metric,
+		label:
+			definition?.label ?? (metric === 'reliability' ? 'Reliability (calibration error)' : metric),
 		group,
-		unit: definition?.unit ?? null,
+		unit: definition?.unit ?? (metric === 'reliability' ? 'dimensionless' : null),
 		lowerIsBetter: lower,
 		cellsByWindow,
 		referenceByWindow,
@@ -347,11 +423,16 @@ export function buildPortrait(input: PortraitInput): Portrait {
 	// per-year MAE series.
 	const spatialMetrics = [
 		...new Set(
-			models.flatMap((model) =>
-				(metricsByJob[model.key]?.windows ?? [])
-					.filter((w) => windows.includes(w.window) && w.model !== 'climatology')
-					.flatMap((w) => Object.keys(w.metrics))
-			)
+			models.flatMap((model) => {
+				const refName = model.refModel?.trim() || 'climatology';
+				return (metricsByJob[model.key]?.windows ?? [])
+					.filter(
+						(w) =>
+							windows.includes(w.window) &&
+							(w.model === model.model || (w.model !== 'climatology' && w.model !== refName))
+					)
+					.flatMap((w) => Object.keys(w.metrics));
+			})
 		)
 	].filter((metric) => !ANNUAL_MAE_RE.test(metric));
 
@@ -362,11 +443,13 @@ export function buildPortrait(input: PortraitInput): Portrait {
 		const referenceByWindow: Record<string, number | null> = {};
 		for (const window of windows) {
 			valuesByWindow[window] = models.map((model) =>
-				spatialValue(metricsByJob[model.key], window, metric)
+				spatialValue(metricsByJob[model.key], window, metric, model.model, model.refModel)
 			);
 			referenceByWindow[window] =
 				models
-					.map((model) => spatialValue(metricsByJob[model.key], window, metric, 'climatology'))
+					.map((model) =>
+						spatialReferenceValue(metricsByJob[model.key], window, metric, model.refModel)
+					)
 					.find((value) => value != null) ?? null;
 		}
 		if (Object.values(valuesByWindow).some((values) => values.some((v) => v != null))) {
@@ -390,21 +473,40 @@ export function buildPortrait(input: PortraitInput): Portrait {
 		rows.push(buildRow(metric, 'probabilistic', valuesByWindow, referenceByWindow, input));
 	}
 
-	const columns = models.map((model) => ({ ...model }));
+	let hasReliability = false;
+	const reliabilityByWindow: Record<string, (number | null)[]> = {};
+	const reliabilityRefByWindow: Record<string, number | null> = {};
+	for (const window of windows) {
+		reliabilityByWindow[window] = models.map((model) => {
+			const win = skillByJob[model.key]?.windows.find((w) => w.window === window);
+			return calibrationError(win?.reliability);
+		});
+		reliabilityRefByWindow[window] = null;
+	}
+	if (Object.values(reliabilityByWindow).some((values) => values.some((v) => v != null))) {
+		hasReliability = true;
+		rows.push(
+			buildRow('reliability', 'probabilistic', reliabilityByWindow, reliabilityRefByWindow, input)
+		);
+	}
+
+	const columns: PortraitColumn[] = models.map(({ key, model, label }) => ({ key, model, label }));
 	markDisagreements(rows, windows, columns);
+
+	const notComputed = [
+		...(hasReliability ? [] : ['Reliability']),
+		'Continuous Ranked Probability Score',
+		'Ensemble spread–skill ratio',
+		'Rank histogram'
+	];
 
 	return {
 		windows,
 		columns,
 		rows,
-		// Named explicitly so a user can see that calibration and ensemble
-		// dispersion are unmeasured rather than assuming discrimination covers them.
-		notComputed: [
-			'Reliability',
-			'Continuous Ranked Probability Score',
-			'Ensemble spread–skill ratio',
-			'Rank histogram'
-		]
+		// Named explicitly so a user can see that uncomputed dispersion/calibration
+		// diagnostics are absent rather than passing.
+		notComputed
 	};
 }
 

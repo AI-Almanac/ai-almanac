@@ -37,13 +37,24 @@ export function latestBenchmarkJobIds(jobs: WorkspaceJob[]): string[] {
 	return latest ? latest.jobs.map((job) => job.id) : [];
 }
 
-// What makes up an onset definition among a benchmark's settings.
+// What makes up an onset definition & verification setup among a benchmark's settings.
 const ONSET_DEFINITION_KEYS = [
+	'onset_rule',
+	'onset_rule_params',
 	'wet_threshold',
 	'wet_init',
 	'wet_spell',
 	'dry_spell',
-	'dry_extent'
+	'dry_extent',
+	'mok',
+	'fallback_date',
+	'thresh_file',
+	'thresh_var',
+	'verification_window_list',
+	'tolerance_days_list',
+	'day_bins',
+	'ref_model_source_id',
+	'onset_percentage_threshold'
 ] as const;
 
 function carriedSettings(params: Job['params']): Record<string, SharedParamValue> {
@@ -72,10 +83,12 @@ function formModelId(job: Job): string {
 export function benchmarkStart(jobs: Job[]): BenchmarkStart | null {
 	const first = jobs[0];
 	if (!first) return null;
+	const maxForecastDay = first.params?.max_forecast_day;
 	return {
 		regionId: first.region_id ?? first.params?.region ?? '',
 		datasetId: first.dataset_id,
 		modelIds: [...new Set(jobs.map(formModelId))],
+		...(typeof maxForecastDay === 'number' && { forecastWindowDays: maxForecastDay }),
 		sharedParams: carriedSettings(first.params)
 	};
 }

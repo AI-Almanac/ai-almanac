@@ -2,7 +2,7 @@
 /**
  * AllMetricsPanel rendering, empty state, and error handling.
  */
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import AllMetricsPanel from '../src/lib/components/AllMetricsPanel.svelte';
@@ -203,5 +203,192 @@ describe('AllMetricsPanel', () => {
 		await waitFor(() => {
 			expect(screen.getByText(/Failed to load metrics: boom/)).toBeTruthy();
 		});
+	});
+
+	it('renders the reliability diagram when selecting the reliability row and removes it from notComputed', async () => {
+		api.getJobMetrics.mockResolvedValue({ ...EMPTY_METRICS, job_id: 'rel-1' });
+		api.getJobSkillScores.mockResolvedValue({
+			job_id: 'rel-1',
+			onset_rule: 'legacy',
+			onset_rule_fingerprint: 'fp-a',
+			windows: [
+				{
+					model: 'aifsens2',
+					window: '1-15',
+					overall: { brier_skill_score: 0.2, auc: 0.82, auc_ref: 0.52 },
+					bins: [],
+					reliability: [
+						{
+							bin_range: '0.2-0.4',
+							bin_lower: 0.2,
+							bin_upper: 0.4,
+							n_forecasts: 25,
+							mean_forecast_prob: 0.3,
+							observed_frequency: 0.28,
+							frequency: 0.5,
+							error_bar: 0.04
+						},
+						{
+							bin_range: '0.6-0.8',
+							bin_lower: 0.6,
+							bin_upper: 0.8,
+							n_forecasts: 60,
+							mean_forecast_prob: 0.7,
+							observed_frequency: 0.72,
+							frequency: 0.5,
+							error_bar: 0.03
+						}
+					]
+				}
+			]
+		});
+		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+
+		render(AllMetricsPanel, { props: { jobs: [job('rel-1')] } });
+
+		const reliabilityBtn = await screen.findByRole('button', {
+			name: /Reliability \(calibration error\)/
+		});
+		expect(screen.getByText('Onset definition: Standard wet spell')).toBeTruthy();
+		expect(screen.queryByText(/Not computed by this benchmark:.*Reliability/)).toBeNull();
+
+		await fireEvent.click(reliabilityBtn);
+
+		expect(screen.getByText('Reliability diagram')).toBeTruthy();
+		expect(screen.getByText('Forecast frequency (sharpness)')).toBeTruthy();
+		expect(
+			screen.getByText(
+				/Points below the diagonal indicate over-forecasting \(predicted probabilities exceed observed frequency\); points above indicate under-forecasting\./
+			)
+		).toBeTruthy();
+	});
+
+	it('displays a warning banner when compared runs used different onset definitions', async () => {
+		api.getJobMetrics.mockImplementation(async (id: string) => ({
+			...EMPTY_METRICS,
+			job_id: id
+		}));
+		api.getJobSkillScores.mockImplementation(async (id: string) => ({
+			...skill(id),
+			onset_rule: id === 'm-1' ? 'legacy' : 'two_stage',
+			onset_rule_fingerprint: id === 'm-1' ? 'fp-legacy' : 'fp-two-stage'
+		}));
+		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('m-1', { model_name: 'aifs', model_display_name: 'AIFS' }),
+					job('m-2', { model_name: 'fuxi', model_display_name: 'FuXi' })
+				]
+			}
+		});
+
+		await waitFor(() => {
+			expect(
+				screen.getByText(
+					/Runs in this comparison used different onset definitions — scores are not directly comparable\./
+				)
+			).toBeTruthy();
+		});
+	});
+
+	it('displays a partial provenance note when an untracked run is compared with a non-default rule', async () => {
+		api.getJobMetrics.mockImplementation(async (id: string) => ({
+			...EMPTY_METRICS,
+			job_id: id
+		}));
+		api.getJobSkillScores.mockImplementation(async (id: string) => ({
+			...skill(id),
+			...(id === 'pp-2' ? { onset_rule: 'two_stage', onset_rule_fingerprint: 'fp-two-stage' } : {})
+		}));
+		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('pp-1', { model_name: 'aifs', model_display_name: 'AIFS' }),
+					job('pp-2', { model_name: 'fuxi', model_display_name: 'FuXi' })
+				]
+			}
+		});
+
+		await waitFor(() => {
+			expect(
+				screen.getByText(/Some runs in this comparison predate onset definition tracking/)
+			).toBeTruthy();
+		});
+	});
+
+	it('shows the model spatial score rather than an alphabetically earlier custom ref_model', async () => {
+		const stat = (mean: number, unit: string) => ({
+			mean,
+			min: mean,
+			max: mean,
+			p25: mean,
+			p50: mean,
+			p75: mean,
+			p90: mean,
+			unit
+		});
+		api.getJobMetrics.mockResolvedValue({
+			job_id: 'ref-1',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'aifs',
+					tolerance_days: 3,
+					onset_rule: 'two_stage',
+					onset_rule_fingerprint: 'fp-ts',
+					metrics: { false_alarm_rate: stat(0.45, 'fraction') }
+				},
+				{
+					window: '1-15',
+					model: 'graphcast',
+					tolerance_days: 3,
+					onset_rule: 'two_stage',
+					onset_rule_fingerprint: 'fp-ts',
+					metrics: { false_alarm_rate: stat(0.123, 'fraction') }
+				}
+			]
+		} as JobMetrics);
+		api.getJobSkillScores.mockResolvedValue({ job_id: 'ref-1', windows: [] });
+		api.getMetricDefinitions.mockResolvedValue([
+			{
+				id: 'false_alarm_rate',
+				label: 'False Alarm Rate',
+				abbreviation: 'FAR',
+				unit: 'fraction',
+				lower_is_better: true
+			}
+		]);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('ref-1', {
+						model_name: 'graphcast',
+						model_display_name: 'GraphCast',
+						params: { ref_model: 'aifs' }
+					})
+				]
+			}
+		});
+
+		await waitFor(() => {
+			expect(screen.getByText('12.3%')).toBeTruthy();
+		});
+		// Model cell displays graphcast's 12.3%; reference cell displays custom ref_model aifs's 45.0%.
+		const modelCell = screen.getByText('12.3%').closest('td');
+		const refCell = screen.getByText('45.0%').closest('td');
+		expect(modelCell?.classList.contains('ref')).toBe(false);
+		expect(refCell?.classList.contains('ref')).toBe(true);
+		// Deterministic two_stage job with empty skill scores must not trigger partial provenance.
+		expect(screen.getByText('Onset definition: Two-stage')).toBeTruthy();
+		expect(
+			screen.queryByText(/Some runs in this comparison predate onset definition tracking/)
+		).toBeNull();
 	});
 });

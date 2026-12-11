@@ -39,6 +39,7 @@ class PerModelRompParams(BaseModel):
     parallel: bool | None = None
     probabilistic: bool | None = None
     members: Members | None = None
+    onset_percentage_threshold: float | None = PydanticField(default=None, gt=0.0, le=1.0)
     model_var: RompName | None = None
     file_pattern: FilePattern | None = None
 
@@ -54,9 +55,17 @@ class BenchmarkAdvancedParams(BaseModel):
     dry_extent: int | None = None
     nc_mask: DataPath | None = None
     thresh_file: DataPath | None = None
+    thresh_var: RompName | None = None
     ref_model: RompName | None = None
     ref_model_dir: DataPath | None = None
+    ref_model_source_id: str | None = None
     focus_area: FocusArea | None = None
+    onset_percentage_threshold: float | None = None
+    mok: str | None = None
+    fallback_date: str | None = None
+    verification_window_list: list[tuple[int, int]] | None = None
+    tolerance_days_list: list[int] | None = None
+    day_bins: list[tuple[int, int]] | None = None
     onset_rule: RompName | None = PydanticField(
         default=None,
         description=(
@@ -77,7 +86,7 @@ class BenchmarkConfigPatch(BaseModel):
     dataset_id: str | None = None
     model_ids: list[str] | None = None
     event_type: BenchmarkEventType | None = None
-    forecast_window_days: Annotated[int, PydanticField(ge=30)] | None = None
+    forecast_window_days: Annotated[int, PydanticField(ge=15)] | None = None
     advanced_params: BenchmarkAdvancedParams | None = PydanticField(default=None)
 
 

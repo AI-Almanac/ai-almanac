@@ -1,4 +1,5 @@
 // ---- Jobs: submission, streaming, results, metrics ----------------------------
+import type { components } from '../api-types.gen';
 import { authHeaders } from '../auth';
 import { addBreadcrumb } from '../breadcrumbs';
 import { BASE_URL, request } from './core';
@@ -68,22 +69,33 @@ export type JobParams = {
 	obs_var?: string;
 	model_var?: string;
 	file_pattern?: string;
-	// Advanced — wet/dry spell thresholds
+	// Advanced — wet/dry spell thresholds & onset rule
 	wet_threshold?: number;
 	wet_init?: number;
 	wet_spell?: number;
 	dry_spell?: number;
 	dry_extent?: number;
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	mok?: string | null;
+	fallback_date?: string | null;
+	// Advanced — verification schedule
+	verification_window_list?: [number, number][] | null;
+	tolerance_days_list?: number[] | null;
+	day_bins?: [number, number][] | null;
 	// Advanced — probabilistic
 	probabilistic?: boolean;
 	members?: string;
+	onset_percentage_threshold?: number | null;
 	// Advanced — reference model
 	ref_model?: string;
 	ref_model_dir?: string;
+	ref_model_source_id?: string | null;
 	// Advanced — masks/thresholds
 	nc_mask?: string;
 	focus_area?: FocusAreaValue | null;
 	thresh_file?: string;
+	thresh_var?: string | null;
 };
 
 export type SubmitJobParams = {
@@ -116,6 +128,8 @@ export type ModelConfig = {
 	forecast_model_id?: string | null;
 	// Absent for sources registered before grid steps were recorded.
 	grid_step_deg?: number | null;
+	// Forecast lead-day horizon recorded at registration, when available.
+	forecast_steps?: number | null;
 };
 
 export type JobResult = {
@@ -280,6 +294,11 @@ export type WindowMetrics = {
 	model: string;
 	tolerance_days: number | null;
 	metrics: Record<string, MetricStats>;
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	onset_rule_fingerprint?: string | null;
+	momp_version?: string | null;
+	onset_percentage_threshold?: number | null;
 };
 
 export type BboxExtent = {
@@ -367,6 +386,7 @@ export type JobCellResponse = {
 	lon: number;
 	metrics: Record<string, CellMetricComparison>;
 	mae_series: CellMaePoint[];
+	climatology_onset_doy?: number | null;
 };
 
 export type JobGrids = {
@@ -404,17 +424,25 @@ export type SkillBin = {
 	brier_score_climatology: number | null;
 };
 
+export type ReliabilityBin = components['schemas']['ReliabilityBin'];
+
 export type WindowSkillScores = {
 	model: string;
 	window: string;
-	/** Keyed by romp.yaml metric id, plus `auc_ref` for the climatology baseline. */
+	/** Keyed by romp.yaml metric id, plus reference keys like `auc_ref`, `brier_score_climatology`, `ranked_probability_score_climatology`. */
 	overall: Record<string, number | null>;
 	bins: SkillBin[];
+	reliability?: ReliabilityBin[];
 };
 
 export type JobSkillScores = {
 	job_id: string;
 	windows: WindowSkillScores[];
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	onset_rule_fingerprint?: string | null;
+	momp_version?: string | null;
+	onset_percentage_threshold?: number | null;
 };
 
 /**

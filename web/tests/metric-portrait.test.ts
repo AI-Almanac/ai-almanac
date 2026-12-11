@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import type { JobMetrics, JobSkillScores, MetricDefinition } from '../src/lib/api';
 import {
 	buildPortrait,
+	calibrationError,
 	markDisagreements,
 	portraitWindows,
 	rankValues,
@@ -454,6 +455,207 @@ describe('buildPortrait', () => {
 		const rows = buildPortrait({ ...input, [drop]: {} }).rows;
 		expect(rows.length).toBeGreaterThan(0);
 		expect(rows.every((r) => r.group === group)).toBe(true);
+	});
+
+	it('prefers exact overall climatology BS and RPS over legacy bin averages when present', () => {
+		const exactSkill: JobSkillScores = {
+			job_id: 'job-gc',
+			windows: [
+				{
+					model: 'graphcast',
+					window: '1-15',
+					overall: {
+						brier_score: 0.08,
+						brier_score_climatology: 0.16,
+						ranked_probability_score: 0.06,
+						ranked_probability_score_climatology: 0.12
+					},
+					bins: [
+						{
+							bin: 'Days 1-5',
+							label: '1-5',
+							lead_day_min: 1,
+							lead_day_max: 5,
+							brier_skill_score: 0.5,
+							auc: 0.85,
+							auc_ref: 0.52,
+							brier_score_forecast: 0.08,
+							brier_score_climatology: 0.22
+						}
+					]
+				}
+			]
+		};
+		const portrait = buildPortrait({
+			windows: ['1-15'],
+			models: [models[0]],
+			metricsByJob: {},
+			skillByJob: { 'job-gc': exactSkill },
+			definitions: [
+				...DEFINITIONS,
+				{
+					id: 'ranked_probability_score',
+					label: 'Ranked Probability Score',
+					abbreviation: 'RPS',
+					unit: 'dimensionless',
+					lower_is_better: true,
+					description: ''
+				}
+			]
+		});
+		const bs = portrait.rows.find((r) => r.metric === 'brier_score')!;
+		const rps = portrait.rows.find((r) => r.metric === 'ranked_probability_score')!;
+		expect(bs.referenceByWindow['1-15']).toBeCloseTo(0.16);
+		expect(bs.cellsByWindow['1-15'][0].skill).toBeCloseTo(0.5);
+		expect(rps.referenceByWindow['1-15']).toBeCloseTo(0.12);
+		expect(rps.cellsByWindow['1-15'][0].skill).toBeCloseTo(0.5);
+	});
+
+	it('computes a reliability calibration row and drops Reliability from notComputed when bins exist', () => {
+		expect(
+			calibrationError([
+				{
+					bin_range: '0.0-0.2',
+					bin_lower: 0,
+					bin_upper: 0.2,
+					n_forecasts: 100,
+					mean_forecast_prob: 0.1,
+					observed_frequency: 0.12,
+					frequency: 0.5,
+					error_bar: 0.03
+				},
+				{
+					bin_range: '0.8-1.0',
+					bin_lower: 0.8,
+					bin_upper: 1.0,
+					n_forecasts: 100,
+					mean_forecast_prob: 0.9,
+					observed_frequency: 0.84,
+					frequency: 0.5,
+					error_bar: 0.04
+				}
+			])
+		).toBeCloseTo(0.04);
+
+		const withReliability = (jobId: string, model: string, obsHigh: number): JobSkillScores => ({
+			job_id: jobId,
+			windows: [
+				{
+					model,
+					window: '1-15',
+					overall: { brier_skill_score: 0.2 },
+					bins: [],
+					reliability: [
+						{
+							bin_range: '0.8-1.0',
+							bin_lower: 0.8,
+							bin_upper: 1.0,
+							n_forecasts: 80,
+							mean_forecast_prob: 0.9,
+							observed_frequency: obsHigh,
+							frequency: 1.0,
+							error_bar: 0.03
+						}
+					]
+				}
+			]
+		});
+
+		const portrait = buildPortrait({
+			windows: ['1-15'],
+			models,
+			metricsByJob: {},
+			skillByJob: {
+				'job-gc': withReliability('job-gc', 'graphcast', 0.88),
+				'job-ai': withReliability('job-ai', 'aifsens2', 0.7)
+			},
+			definitions: DEFINITIONS
+		});
+
+		const relRow = portrait.rows.find((r) => r.metric === 'reliability');
+		expect(relRow).toBeDefined();
+		expect(relRow!.lowerIsBetter).toBe(true);
+		expect(relRow!.cellsByWindow['1-15'][0].value).toBeCloseTo(0.02);
+		expect(relRow!.cellsByWindow['1-15'][0].isBest).toBe(true);
+		expect(relRow!.cellsByWindow['1-15'][1].value).toBeCloseTo(0.2);
+		expect(portrait.notComputed).not.toContain('Reliability');
+	});
+
+	it('picks the forecast model spatial window and custom refModel reference even when ref_model sorts before model', () => {
+		const metricsWithAlphaEarlierRef: JobMetrics = {
+			job_id: 'job-gc',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'aifs',
+					tolerance_days: 3,
+					metrics: { false_alarm_rate: stats(0.4) }
+				},
+				{
+					window: '1-15',
+					model: 'graphcast',
+					tolerance_days: 3,
+					metrics: { false_alarm_rate: stats(0.1) }
+				}
+			]
+		};
+
+		const portrait = buildPortrait({
+			windows: ['1-15'],
+			models: [{ key: 'job-gc', model: 'graphcast', label: 'GraphCast', refModel: 'aifs' }],
+			metricsByJob: { 'job-gc': metricsWithAlphaEarlierRef },
+			skillByJob: {},
+			definitions: DEFINITIONS
+		});
+
+		const far = portrait.rows.find((r) => r.metric === 'false_alarm_rate')!;
+		expect(far.cellsByWindow['1-15'][0].value).toBeCloseTo(0.1);
+		expect(far.referenceByWindow['1-15']).toBeCloseTo(0.4);
+		expect(far.cellsByWindow['1-15'][0].skill).toBeCloseTo(1 - 0.1 / 0.4, 6);
+		expect(far.cellsByWindow['1-15'][0].worseThanReference).toBe(false);
+	});
+
+	it('falls back to the first non-reference spatial window for legacy runs and climatology when refModel is absent', () => {
+		const legacyMetrics: JobMetrics = {
+			job_id: 'job-legacy',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'climatology',
+					tolerance_days: 3,
+					metrics: { false_alarm_rate: stats(0.5) }
+				},
+				{
+					window: '1-15',
+					model: 'legacy_netcdf_name',
+					tolerance_days: 3,
+					metrics: { false_alarm_rate: stats(0.2) }
+				}
+			]
+		};
+
+		const portrait = buildPortrait({
+			windows: ['1-15'],
+			models: [
+				{
+					key: 'job-legacy',
+					model: 'different_job_model_name',
+					label: 'Legacy Model',
+					refModel: 'missing_ref'
+				}
+			],
+			metricsByJob: { 'job-legacy': legacyMetrics },
+			skillByJob: {},
+			definitions: DEFINITIONS
+		});
+
+		const far = portrait.rows.find((r) => r.metric === 'false_alarm_rate')!;
+		expect(far.cellsByWindow['1-15'][0].value).toBeCloseTo(0.2);
+		expect(far.referenceByWindow['1-15']).toBeCloseTo(0.5);
 	});
 });
 

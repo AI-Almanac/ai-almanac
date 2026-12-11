@@ -3,8 +3,9 @@
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import '#lib/maplibre-worker.js';
-	import { type Job } from '#lib/api/index.js';
-	import { getCachedJobGrid } from '#lib/benchmarks.svelte.js';
+	import { type Job, type JobMetrics } from '#lib/api/index.js';
+	import { getCachedJobGrid, getCachedJobGridOptional } from '#lib/benchmarks.svelte.js';
+	import { summarizeOnsetProvenance } from '#lib/onset-rules.js';
 	import GridCellInspector from '#lib/components/GridCellInspector.svelte';
 	import MetricMapControls from '#lib/components/metric-map/MetricMapControls.svelte';
 	import MetricMapLegend from '#lib/components/metric-map/MetricMapLegend.svelte';
@@ -23,6 +24,7 @@
 	} from '#lib/components/metric-map/exportTitle.js';
 	import {
 		availableModelRuns as getAvailableModelRuns,
+		CLIMATOLOGY_ONSET_METRIC,
 		currentLensKey as getCurrentLensKey,
 		currentLensKeys as getCurrentLensKeys,
 		lensSelectionsEqual,
@@ -56,6 +58,7 @@
 
 	type Props = {
 		jobs: Job[]; // complete jobs in the selected run group
+		jobMetrics?: JobMetrics[];
 		forecastWindow: string;
 		metrics: MetricDef[];
 		forecastWindows?: WindowDef[];
@@ -75,6 +78,7 @@
 	};
 	let {
 		jobs,
+		jobMetrics = [],
 		forecastWindow,
 		metrics,
 		forecastWindows,
@@ -103,6 +107,7 @@
 	let visibleKeys = $state<Set<string>>(new Set());
 	let opacities = $state<Record<string, number>>({});
 	let activeRuns = $state<RunDef[]>([]);
+	let hasClimatologyOnset = $state(false);
 	let lens = $state<LensSelection>({
 		viewMode: opening.viewMode ?? 'baseline',
 		selectedMetric: opening.metric ?? '',
@@ -158,9 +163,26 @@
 		forecastWindows?.length ? forecastWindows : [{ value: forecastWindow, label: forecastWindow }]
 	);
 	const activeWindowKey = $derived(activeWindows.map((window) => window.value).join(','));
+	const provenance = $derived.by(() => {
+		const jobById = new Map(jobs.map((j) => [j.id, j]));
+		return summarizeOnsetProvenance(
+			jobMetrics.flatMap((m) => {
+				const job = jobById.get(m.job_id);
+				const refName = job?.params?.ref_model?.trim() || 'climatology';
+				return m.windows.filter(
+					(w) => w.model === job?.model_name || (w.model !== 'climatology' && w.model !== refName)
+				);
+			})
+		);
+	});
+	const effectiveMetrics = $derived(
+		hasClimatologyOnset && !metrics.some((m) => m.value === CLIMATOLOGY_ONSET_METRIC)
+			? [...metrics, { value: CLIMATOLOGY_ONSET_METRIC, label: 'Climatological Onset Day' }]
+			: metrics
+	);
 
 	function metricLabel(metricValue: string) {
-		return metrics.find((m) => m.value === metricValue)?.label ?? metricValue;
+		return effectiveMetrics.find((m) => m.value === metricValue)?.label ?? metricValue;
 	}
 
 	function selectedBasemapStyle() {
@@ -185,13 +207,17 @@
 
 	function metricsForWindow(window: string, jobId = lens.selectedModelJobId) {
 		const availability = metricAvailabilityForJob(jobId);
-		return metrics.filter(
-			(metric) => !availability || availability[metric.value]?.includes(window)
+		return effectiveMetrics.filter(
+			(metric) =>
+				metric.value === CLIMATOLOGY_ONSET_METRIC ||
+				!availability ||
+				availability[metric.value]?.includes(window)
 		);
 	}
 
 	function selectMetric(value: string) {
 		lens.selectedMetric = value;
+		if (value === CLIMATOLOGY_ONSET_METRIC) return;
 		const availableWindows = windowsForMetric(value);
 		if (
 			availableWindows.length > 0 &&
@@ -246,7 +272,7 @@
 			activeRuns,
 			activeWindows,
 			forecastWindow,
-			metrics,
+			metrics: effectiveMetrics,
 			metricWindowAvailability,
 			metricWindowAvailabilityByJob
 		});
@@ -450,10 +476,12 @@
 
 		if (jobs.length === 0 || metrics.length === 0) {
 			activeRuns = [];
+			hasClimatologyOnset = false;
 			visibleKeys = new Set();
 			opacities = {};
 			return;
 		}
+		hasClimatologyOnset = false;
 
 		const modelRuns = buildModelRuns(jobs);
 		const climRun = buildClimatologyRun(
@@ -522,6 +550,44 @@
 			addLayerState(key, state);
 			opacities = { ...opacities, [key]: previousOpacities[key] ?? 1 };
 		}
+
+		// Optional climatological onset DOY grid (emitted when climatology_onset_doy_*.nc exists).
+		const climCandidateIds = climRun
+			? [climRun.jobId, ...jobs.map((j) => j.id).filter((id) => id !== climRun.jobId)]
+			: jobs.map((j) => j.id);
+		for (const candidateId of climCandidateIds) {
+			try {
+				const doyGrid = await getCachedJobGridOptional(
+					candidateId,
+					'climatology',
+					'climatology',
+					CLIMATOLOGY_ONSET_METRIC
+				);
+				if (requestId !== loadRequestId) return;
+				if (doyGrid) {
+					hasClimatologyOnset = true;
+					const doyEntries = buildRawLayerEntries(
+						[
+							{
+								run: { jobId: candidateId, modelName: 'climatology', colorIndex: jobs.length },
+								windowValue: 'climatology',
+								metricValue: CLIMATOLOGY_ONSET_METRIC,
+								data: doyGrid
+							}
+						],
+						{}
+					);
+					for (const { key, state } of doyEntries.entries) {
+						addLayerState(key, state);
+						opacities = { ...opacities, [key]: previousOpacities[key] ?? 1 };
+					}
+					break;
+				}
+			} catch {
+				// Optional grid; ignore missing/unreadable climatology onset files.
+			}
+		}
+
 		errors = rawLayers.errors;
 		loading = new Set();
 
@@ -684,6 +750,20 @@
 </script>
 
 <div class="map-root" class:fullscreen class:compact data-tour="metric-map">
+	{#if provenance.mismatch}
+		<div class="map-provenance-warning" role="alert">
+			Runs in this comparison used different onset definitions — scores are not directly comparable.
+		</div>
+	{:else if provenance.partialProvenance}
+		<div class="map-provenance-warning" role="status">
+			Some runs in this comparison predate onset definition tracking (known rule:
+			{provenance.ruleLabel}) — verify that all runs used the same onset definition.
+		</div>
+	{:else if provenance.ruleLabel}
+		<div class="map-provenance-bar">
+			<span class="map-provenance-badge">Onset definition: {provenance.ruleLabel}</span>
+		</div>
+	{/if}
 	<div class="map-stage" class:grid-cell-hover={gridCellHover}>
 		{#if anyLoading}
 			<div class="status-overlay">Loading…</div>
@@ -760,7 +840,7 @@
 
 	<MetricMapControls
 		{panelCollapsed}
-		{metrics}
+		metrics={effectiveMetrics}
 		{activeWindows}
 		{metricWindowAvailability}
 		{metricWindowAvailabilityByJob}
@@ -1012,5 +1092,35 @@
 		font-size: 0.58rem;
 		line-height: 1.25;
 		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+	}
+
+	.map-provenance-bar {
+		display: flex;
+		align-items: center;
+		padding: 0.35rem 0.7rem;
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-muted);
+	}
+
+	.map-provenance-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.14rem 0.5rem;
+		border: 1px solid var(--color-border);
+		border-radius: 999rem;
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+		font-size: 0.7rem;
+		font-weight: 600;
+	}
+
+	.map-provenance-warning {
+		padding: 0.5rem 0.75rem;
+		border-bottom: 1px solid rgba(180, 83, 9, 0.35);
+		background: rgba(217, 119, 6, 0.12);
+		color: #92400e;
+		font-size: 0.78rem;
+		font-weight: 600;
+		line-height: 1.35;
 	}
 </style>

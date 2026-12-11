@@ -329,3 +329,294 @@ async def test_a_benchmark_carries_its_models_file_pattern_to_the_scoring_engine
 
     assert response.status_code in (200, 201), response.text
     assert (await _stored_settings(response.json()["id"]))["file_pattern"] == "my_model_{}.nc"
+
+
+@pytest.mark.parametrize(
+    ("bad_params", "expected_fragment"),
+    [
+        ({"onset_percentage_threshold": 0.0}, "onset_percentage_threshold"),
+        ({"onset_percentage_threshold": 1.2}, "onset_percentage_threshold"),
+        ({"mok": "02-30"}, "mok"),
+        ({"mok": "13-01"}, "mok"),
+        ({"fallback_date": "02-29"}, "fallback_date"),
+        ({"members": 1}, "members"),
+        ({"members": "1"}, "members"),
+        ({"members": "0,0"}, "duplicates"),
+        ({"wet_spell": 3, "dry_spell": 7, "dry_extent": 5}, "dry_extent"),
+        ({"verification_window_list": [[15, 10]]}, "verification_window"),
+        ({"verification_window_list": [[1, 15], [1, 15]]}, "duplicate"),
+        ({"verification_window_list": [[1, 35]], "max_forecast_day": 30}, "verification_window"),
+        (
+            {"verification_window_list": [[1, 15], [16, 30]], "tolerance_days_list": [3]},
+            "tolerance_days_list",
+        ),
+        (
+            {"verification_window_list": [[1, 15]], "tolerance_days_list": [-1]},
+            "tolerance_days_list",
+        ),
+        ({"day_bins": [[1, 10], [8, 15]]}, "non-overlapping"),
+        ({"day_bins": [[16, 20], [1, 5]]}, "non-overlapping"),
+        (
+            {
+                "verification_window_list": [[1, 15], [16, 30]],
+                "day_bins": [[1, 5], [6, 10], [11, 15]],
+            },
+            "contains no day_bins",
+        ),
+        (
+            {
+                "max_forecast_day": 28,
+                "verification_window_list": [[1, 14], [15, 28]],
+            },
+            "does not lie inside any verification window",
+        ),
+        (
+            {
+                "max_forecast_day": 20,
+                "verification_window_list": [[1, 10], [11, 20]],
+                "day_bins": [[1, 5], [6, 12], [13, 20]],
+            },
+            "does not lie inside any verification window",
+        ),
+        (
+            {
+                "probabilistic": True,
+                "verification_window_list": [[1, 15]],
+                "tolerance_days_list": [3],
+                "day_bins": [[1, 5], [16, 20]],
+            },
+            "last verification window",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_romp_params_boundary_validation_returns_422(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+    bad_params: dict,
+    expected_fragment: str,
+) -> None:
+    response = await _submit(client, as_new_user, {"region": "ethiopia", **bad_params})
+
+    assert response.status_code == 422, response.text
+    assert expected_fragment in json.dumps(response.json()["detail"])
+    assert launched == []
+
+
+@pytest.mark.asyncio
+async def test_ref_model_source_id_populates_job_config_and_enforces_visibility(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+) -> None:
+    obs_id, model_id = await _register_sources(client)
+    ref_resp = await client.post(
+        "/data-sources",
+        json={
+            "kind": "model",
+            "name": "ECMWF Baseline",
+            "path": str(FIXTURES / "fuxi"),
+            "region": "ethiopia",
+            "metadata": {"file_pattern": "{}.nc", "model_var": "tp", "unit_cvt": 1000.0},
+        },
+    )
+    assert ref_resp.status_code == 201
+    ref_id = ref_resp.json()["id"]
+
+    # Valid shared reference model populates ref_model / ref_model_dir / ref_model_config
+    ok = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "ref_model_source_id": ref_id},
+    )
+    assert ok.status_code == 201, ok.text
+    from ai_almanac.server.db import get_db
+
+    async with get_db() as conn:
+        raw_cfg = (
+            await conn.execute(
+                text("SELECT config_json FROM jobs WHERE id = :id"), {"id": ok.json()["id"]}
+            )
+        ).scalar_one()
+    cfg = json.loads(raw_cfg)
+    assert cfg["ref_model"] == "ECMWF_Baseline"
+    assert cfg["ref_model_dir"] == str((FIXTURES / "fuxi").resolve())
+    assert cfg["ref_model_config"]["model_var"] == "tp"
+    assert cfg["ref_model_config"]["file_pattern"] == "{}.nc"
+    assert cfg["ref_model_config"]["unit_cvt"] == 1000.0
+
+    # Passing an obs source id as ref_model_source_id is rejected (400)
+    bad_kind = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "ref_model_source_id": obs_id},
+    )
+    assert bad_kind.status_code == 400
+
+    # Private reference model owned by another user is hidden (404)
+    private_ref_resp = await client.post(
+        "/data-sources",
+        headers={"X-Forwarded-User": "other-owner"},
+        json={
+            "kind": "model",
+            "name": "Private Ref",
+            "path": str(FIXTURES / "fuxi"),
+            "region": "ethiopia",
+            "metadata": {"file_pattern": "{}.nc", "model_var": "tp"},
+        },
+    )
+    assert private_ref_resp.status_code == 201
+    private_ref_id = private_ref_resp.json()["id"]
+    # Mark private explicitly in DB (personal mode admin registers shared by default)
+    async with get_db() as conn:
+        await conn.execute(
+            text(
+                "UPDATE data_sources SET visibility = 'private', owner_id = 'other-owner' "
+                "WHERE id = :id"
+            ),
+            {"id": private_ref_id},
+        )
+
+    hidden = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "ref_model_source_id": private_ref_id},
+    )
+    assert hidden.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_operational_weekly_28_day_schedule_submits_cleanly(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+) -> None:
+    response = await _submit(
+        client,
+        as_new_user,
+        {
+            "region": "ethiopia",
+            "max_forecast_day": 28,
+            "verification_window_list": [[1, 14], [15, 28]],
+            "tolerance_days_list": [3, 5],
+            "day_bins": [[1, 7], [8, 14], [15, 21], [22, 28]],
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert launched == [response.json()["id"]]
+
+
+@pytest.mark.asyncio
+async def test_ref_model_source_validates_probabilistic_fit_and_spatial_overlap(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+) -> None:
+    from ai_almanac.server.db import get_db
+
+    obs_id, model_id = await _register_sources(client)
+
+    async def _register_ref(name: str, metadata: dict) -> str:
+        resp = await client.post(
+            "/data-sources",
+            json={
+                "kind": "model",
+                "name": name,
+                "path": str(FIXTURES / "fuxi"),
+                "region": "ethiopia",
+                "metadata": {"file_pattern": "{}.nc", "model_var": "tp", **metadata},
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    # Deterministic ref_model rejected for probabilistic job (422)
+    det_ref_id = await _register_ref("Deterministic Ref", {"probabilistic": False})
+    det_resp = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "probabilistic": True, "ref_model_source_id": det_ref_id},
+    )
+    assert det_resp.status_code == 422, det_resp.text
+    assert "probabilistic" in det_resp.json()["detail"].lower()
+
+    # Probabilistic ref_model accepted for probabilistic job (201)
+    prob_ref_id = await _register_ref("Ensemble Ref", {"probabilistic": True})
+    prob_resp = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "probabilistic": True, "ref_model_source_id": prob_ref_id},
+    )
+    assert prob_resp.status_code == 201, prob_resp.text
+
+    async def _patch_meta(source_id: str, patch: dict) -> None:
+        async with get_db() as conn:
+            raw_meta = (
+                await conn.execute(
+                    text("SELECT metadata FROM data_sources WHERE id = :id"), {"id": source_id}
+                )
+            ).scalar_one()
+            updated = {**json.loads(raw_meta or "{}"), **patch}
+            await conn.execute(
+                text("UPDATE data_sources SET metadata = :meta WHERE id = :id"),
+                {"meta": json.dumps(updated), "id": source_id},
+            )
+
+    # Short forecast_steps on ref_model rejected (422)
+    short_ref_id = await _register_ref("Short Ref", {})
+    await _patch_meta(short_ref_id, {"forecast_steps": 20})
+    short_resp = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "max_forecast_day": 30, "ref_model_source_id": short_ref_id},
+    )
+    assert short_resp.status_code == 422, short_resp.text
+    assert "Short Ref" in short_resp.json()["detail"]
+
+    # Spatially disjoint ref_model vs observations rejected (422)
+    disjoint_ref_id = await _register_ref("Disjoint Ref", {})
+    await _patch_meta(
+        disjoint_ref_id,
+        {
+            "spatial_bounds": {
+                "lat_min": -40.0,
+                "lat_max": -20.0,
+                "lon_min": -70.0,
+                "lon_max": -50.0,
+            }
+        },
+    )
+    disjoint_resp = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={"region": "ethiopia", "ref_model_source_id": disjoint_ref_id},
+    )
+    assert disjoint_resp.status_code == 422, disjoint_resp.text
+
+    # Ref_model overlapping obs overall but disjoint from focus_area rejected (422)
+    narrow_ref_id = await _register_ref("Narrow Ref", {})
+    await _patch_meta(
+        narrow_ref_id,
+        {"spatial_bounds": {"lat_min": 3.0, "lat_max": 6.0, "lon_min": 33.0, "lon_max": 36.0}},
+    )
+    focus_resp = await _post_job(
+        client,
+        as_new_user,
+        (obs_id, model_id),
+        params={
+            "region": "ethiopia",
+            "focus_area": {"lat_min": 10.0, "lat_max": 14.0, "lon_min": 40.0, "lon_max": 44.0},
+            "ref_model_source_id": narrow_ref_id,
+        },
+    )
+    assert focus_resp.status_code == 422, focus_resp.text
+    assert "Narrow Ref" in focus_resp.json()["detail"]

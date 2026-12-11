@@ -216,7 +216,9 @@
 			</div>
 			<p class="na">
 				Not computed by this benchmark: {portrait.notComputed.join(', ')}. An absent metric is not a
-				passing score — calibration and ensemble spread are unmeasured here.
+				passing score — {portrait.notComputed.includes('Reliability')
+					? 'calibration and ensemble spread are unmeasured here.'
+					: 'ensemble spread and full-distribution scores are unmeasured here.'}
 			</p>
 		</div>
 	{/if}

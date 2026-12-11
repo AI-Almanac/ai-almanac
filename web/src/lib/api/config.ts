@@ -1,5 +1,9 @@
 // ---- App config: capabilities, metric definitions, ROMP defaults -------------
+import type { components } from '../api-types.gen';
 import { request } from './core';
+
+export type OnsetRuleSpec = components['schemas']['OnsetRuleSpec'];
+export type OnsetRuleParamSpec = components['schemas']['OnsetRuleParamSpec'];
 
 export type MetricDefinition = {
 	id: string;
@@ -54,6 +58,10 @@ export async function getMetricDefinitions() {
 
 export async function getRompDefaults() {
 	return request<RompDefaults>('/config/romp-defaults');
+}
+
+export async function getOnsetRules(): Promise<OnsetRuleSpec[]> {
+	return request<OnsetRuleSpec[]>('/config/onset-rules');
 }
 
 export async function getCapabilities(): Promise<AppCapabilities> {

@@ -97,6 +97,7 @@ from ai_almanac.server.services.romp import (
     Members,
     RompName,
     Year,
+    default_lead_schedule,
     parse_model_dims,
     romp_safe_model_name,
     year_file_name,
@@ -154,18 +155,135 @@ class RompParams(BaseModel):
     nc_mask: DataPath | None = None
     focus_area: FocusArea | None = None
     ref_model_dir: DataPath | None = None
+    ref_model_source_id: str | None = None
     thresh_file: DataPath | None = None
+    thresh_var: RompName | None = None
     onset_rule: str | None = None
     onset_rule_params: dict[str, Any] | None = None
+    onset_percentage_threshold: Annotated[FiniteFloat, Field(gt=0.0, le=1.0)] | None = None
+    verification_window_list: list[tuple[int, int]] | None = None
+    tolerance_days_list: list[int] | None = None
+    day_bins: list[tuple[int, int]] | None = None
+    mok: str | None = None
+    fallback_date: str | None = None
 
     @model_validator(mode="after")
-    def _known_onset_rule(self) -> Self:
-        if self.onset_rule or self.onset_rule_params:
-            errors = onset_rule_errors(
-                self.onset_rule or DEFAULT_ONSET_RULE, self.onset_rule_params or {}
+    def _validate_romp_invariants(self) -> Self:
+        errors: list[str] = []
+
+        if self.ref_model_source_id and self.ref_model_dir:
+            errors.append("Specify either ref_model_source_id or ref_model_dir, not both")
+
+        for label, value in (("mok", self.mok), ("fallback_date", self.fallback_date)):
+            if value is not None and (err := _month_day_error(label, value)):
+                errors.append(err)
+
+        flat_legacy = {
+            key: getattr(self, key)
+            for key in ("wet_init", "wet_spell", "dry_spell", "dry_extent")
+            if getattr(self, key) is not None
+        }
+        if self.onset_rule or self.onset_rule_params or flat_legacy:
+            errors.extend(
+                onset_rule_errors(
+                    self.onset_rule or DEFAULT_ONSET_RULE,
+                    self.onset_rule_params or {},
+                    settings=flat_legacy,
+                )
             )
-            if errors:
-                raise ValueError("; ".join(errors))
+
+        if self.max_forecast_day is not None and self.max_forecast_day < 15:
+            errors.append(f"max_forecast_day must be at least 15, got {self.max_forecast_day}")
+        effective_max_day = (
+            self.max_forecast_day if self.max_forecast_day is not None else DEFAULT_MAX_FORECAST_DAY
+        )
+
+        if self.verification_window_list is not None:
+            if not self.verification_window_list:
+                errors.append("verification_window_list must contain at least one window")
+            if len(set(self.verification_window_list)) != len(self.verification_window_list):
+                errors.append("verification_window_list must not contain duplicate windows")
+            for start, end in self.verification_window_list:
+                if not (1 <= start < end <= effective_max_day):
+                    errors.append(
+                        f"verification_window ({start}, {end}) must satisfy "
+                        f"1 <= start < end <= {effective_max_day}"
+                    )
+
+        if self.tolerance_days_list is not None:
+            if any(isinstance(t, bool) or t < 0 for t in self.tolerance_days_list):
+                errors.append("tolerance_days_list entries must be non-negative integers")
+            expected_windows = (
+                len(self.verification_window_list)
+                if self.verification_window_list is not None
+                else (
+                    len(default_lead_schedule(effective_max_day)[0])
+                    if effective_max_day >= 15
+                    else None
+                )
+            )
+            if expected_windows is not None and len(self.tolerance_days_list) != expected_windows:
+                errors.append(
+                    f"tolerance_days_list length ({len(self.tolerance_days_list)}) must match "
+                    f"verification_window_list length ({expected_windows})"
+                )
+
+        if self.day_bins is not None:
+            if not self.day_bins:
+                errors.append("day_bins must contain at least one bin")
+            for start, end in self.day_bins:
+                if not (1 <= start < end <= effective_max_day):
+                    errors.append(
+                        f"day_bins entry ({start}, {end}) must satisfy "
+                        f"1 <= start < end <= {effective_max_day}"
+                    )
+            for (_, prev_end), (next_start, _) in zip(
+                self.day_bins, self.day_bins[1:], strict=False
+            ):
+                if next_start <= prev_end:
+                    errors.append("day_bins must be strictly sorted and non-overlapping")
+                    break
+            if (
+                self.probabilistic
+                and self.verification_window_list
+                and self.day_bins
+                and max(end for _, end in self.day_bins)
+                > max(end for _, end in self.verification_window_list)
+            ):
+                errors.append(
+                    "day_bins maximum end day must not exceed the last verification window end day"
+                )
+
+        if (
+            self.verification_window_list is not None or self.day_bins is not None
+        ) and effective_max_day >= 15:
+            default_windows, _, default_bins = default_lead_schedule(effective_max_day)
+            effective_windows = (
+                self.verification_window_list
+                if self.verification_window_list is not None
+                else list(default_windows)
+            )
+            effective_bins = self.day_bins if self.day_bins is not None else list(default_bins)
+            if effective_windows and effective_bins:
+                for w_start, w_end in effective_windows:
+                    if not any(
+                        w_start <= b_start and b_end <= w_end for b_start, b_end in effective_bins
+                    ):
+                        errors.append(
+                            f"verification_window ({w_start}, {w_end}) contains no day_bins entry"
+                        )
+                for b_start, b_end in effective_bins:
+                    if not any(
+                        w_start <= b_start and b_end <= w_end
+                        for w_start, w_end in effective_windows
+                    ):
+                        errors.append(
+                            f"day_bins entry ({b_start}, {b_end}) does not lie inside any "
+                            "verification window"
+                        )
+
+        if errors:
+            raise ValueError("; ".join(errors))
         return self
 
 
@@ -2291,6 +2409,49 @@ async def _with_unit_outlines(params: dict, region_def: dict | None) -> dict:
     return {**params, "focus_area": area.model_dump(mode="json")}
 
 
+def _is_probabilistic_source(meta: Mapping[str, Any]) -> bool:
+    forecast_dims = meta.get("forecast_dims")
+    return bool(meta.get("probabilistic")) or (
+        isinstance(forecast_dims, Mapping) and "member" in forecast_dims
+    )
+
+
+def _ref_model_spatial_error(
+    ref_model_source: Mapping[str, Any],
+    observation_source: Mapping[str, Any],
+    model_source: Mapping[str, Any],
+    region_def: Mapping[str, Any] | None,
+    focus_area: FocusArea | None,
+    romp_params: Mapping[str, Any],
+) -> str | None:
+    ref_bounds = data_coverage.bounds_of(ref_model_source)
+    if ref_bounds is None:
+        return None
+    ref_name = ref_model_source["name"]
+    focus_box = area_bounds(focus_area) if focus_area is not None else None
+    if focus_box is not None and data_coverage.overlap(focus_box, ref_bounds) is None:
+        return f"Reference model {ref_name!r} does not overlap {area_label(focus_area)}."
+    if region_def is not None and not data_coverage.reaches(region_def, ref_model_source):
+        return f"Reference model {ref_name!r} does not reach {region_def['display_name']}."
+    known_boxes = [
+        box
+        for box in (
+            data_coverage.bounds_of(observation_source),
+            data_coverage.bounds_of(model_source),
+            data_coverage.box_of(romp_params),
+            focus_box,
+            ref_bounds,
+        )
+        if box is not None
+    ]
+    if len(known_boxes) >= 2 and data_coverage.overlap(*known_boxes) is None:
+        return (
+            f"Reference model {ref_name!r} does not overlap the selected observations, "
+            "model, and scoring area."
+        )
+    return None
+
+
 async def create_job_for_user(
     body: JobCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> JobOut:
@@ -2337,10 +2498,55 @@ async def create_job_for_user(
         raise HTTPException(status_code=400, detail=" ".join(grid_errors))
     obs_dir = await _resolve_obs_dir(body.dataset_id, user_id)
 
+    ref_model_source: dict | None = None
+    ref_model_dir: str | None = None
+    ref_model_name: str | None = None
+    ref_model_config: dict | None = None
+    if body.params.ref_model_source_id:
+        ref_id = body.params.ref_model_source_id
+        ref_model_source = await data_source_service.get_source(ref_id)
+        if not ref_model_source or ref_model_source["kind"] != "model":
+            raise HTTPException(status_code=400, detail=f"Unknown reference model: {ref_id!r}")
+        if not data_source_service.visible_to(ref_model_source, user_id):
+            raise HTTPException(status_code=404, detail=f"Unknown reference model: {ref_id!r}")
+        if ref_model_source.get("status") != "ready":
+            raise HTTPException(
+                status_code=409,
+                detail=_not_ready_detail(
+                    ref_model_source, user_id, "Reference model source is not ready"
+                ),
+            )
+        ref_unpaired = data_coverage.mismatch(observation_source, ref_model_source)
+        if ref_unpaired:
+            raise HTTPException(status_code=422, detail=ref_unpaired)
+        ref_grid_errors = grid_mismatch_errors(
+            archive_grid_step(observation_source),
+            [(ref_model_source["name"], archive_grid_step(ref_model_source))],
+        )
+        if ref_grid_errors:
+            raise HTTPException(status_code=400, detail=" ".join(ref_grid_errors))
+        ref_meta = ref_model_source.get("metadata") or {}
+        ref_model_dir = _readable_path(ref_model_source, user_id)
+        ref_model_name = romp_safe_model_name(ref_meta.get("romp_name") or ref_model_source["name"])
+        try:
+            ref_forecast_dims = parse_model_dims(ref_meta.get("forecast_dims"))
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid reference model forecast_dims: {exc}"
+            ) from exc
+        ref_model_config = {
+            "model_var": ref_meta.get("model_var") or "tp",
+            "file_pattern": ref_meta.get("file_pattern") or "{}.nc",
+            "unit_cvt": ref_meta.get("unit_cvt"),
+            "forecast_dims": ref_forecast_dims,
+        }
+
     job_id = str(uuid.uuid4())
     now = datetime.now(UTC).isoformat()
 
     romp_params = body.params.model_dump(mode="json", exclude_none=True)
+    if ref_model_name and "ref_model" not in romp_params:
+        romp_params["ref_model"] = ref_model_name
     for key in (
         "date_filter_year",
         "probabilistic",
@@ -2364,7 +2570,8 @@ async def create_job_for_user(
     romp_params = await _with_unit_outlines(romp_params, region_def)
 
     source_metadata = observation_source["metadata"] if observation_source else {}
-    place = scoring_region.place_of(_focus_area(romp_params))
+    focus_area = _focus_area(romp_params)
+    place = scoring_region.place_of(focus_area)
     if place:
         try:
             romp_params = scoring_region.scored_by_place(
@@ -2390,11 +2597,25 @@ async def create_job_for_user(
                 source_metadata,
                 model_source["metadata"],
             )
+    if ref_model_source is not None and (
+        ref_spatial_error := _ref_model_spatial_error(
+            ref_model_source,
+            observation_source,
+            model_source,
+            region_def,
+            focus_area,
+            romp_params,
+        )
+    ):
+        raise HTTPException(status_code=422, detail=ref_spatial_error)
     try:
+        model_missing = source_missing_years(model_source["metadata"])
+        if ref_model_source is not None:
+            model_missing |= source_missing_years(ref_model_source.get("metadata"))
         romp_params = skip_missing_years(
             romp_params,
             source_missing_years(source_metadata),
-            source_missing_years(model_source["metadata"]),
+            model_missing,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2406,14 +2627,33 @@ async def create_job_for_user(
     if "file_pattern" not in romp_params and model_cfg.get("file_pattern"):
         romp_params["file_pattern"] = model_cfg["file_pattern"]
     romp_params = parse_benchmark_settings(romp_params)
+    forecast_days = romp_params.get("max_forecast_day") or DEFAULT_MAX_FORECAST_DAY
     fit_errors = onset_fit_errors(
         romp_params,
-        forecast_days=romp_params.get("max_forecast_day") or DEFAULT_MAX_FORECAST_DAY,
+        forecast_days=forecast_days,
         forecast_steps=model_cfg.get("forecast_steps"),
         model_name=model_cfg["display_name"],
     )
     if fit_errors:
         raise HTTPException(status_code=400, detail=" ".join(fit_errors))
+    if ref_model_source is not None:
+        ref_meta = ref_model_source.get("metadata") or {}
+        if romp_params.get("probabilistic") and not _is_probabilistic_source(ref_meta):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Reference model {ref_model_source['name']!r} is not probabilistic and "
+                    "cannot be used for a probabilistic benchmark."
+                ),
+            )
+        ref_fit_errors = onset_fit_errors(
+            romp_params,
+            forecast_days=forecast_days,
+            forecast_steps=ref_meta.get("forecast_steps"),
+            model_name=ref_model_source["name"],
+        )
+        if ref_fit_errors:
+            raise HTTPException(status_code=422, detail=" ".join(ref_fit_errors))
     dataset_config = {
         "provider": "local",
         "source_id": body.dataset_id,
@@ -2444,6 +2684,10 @@ async def create_job_for_user(
         "compute_e2s_metrics": compute_e2s_metrics,
         "romp_params": romp_params,
     }
+    if ref_model_source is not None:
+        config["ref_model"] = ref_model_name
+        config["ref_model_dir"] = ref_model_dir
+        config["ref_model_config"] = ref_model_config
 
     runner = get_job_runner()
     async with get_db() as conn:

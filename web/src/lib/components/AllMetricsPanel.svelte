@@ -27,11 +27,15 @@
 	import {
 		collectLeadBins,
 		hasMetric,
+		referenceSeriesValues,
 		seriesValues,
 		type SkillCurveSeries,
-		type SkillMetricKey
+		type SkillMetricKey,
+		type SkillReferenceKey
 	} from '#lib/skill-series.js';
+	import { summarizeOnsetProvenance } from '#lib/onset-rules.js';
 	import MetricPortrait from './MetricPortrait.svelte';
+	import ReliabilityChart from './ReliabilityChart.svelte';
 	import SkillCurveChart from './SkillCurveChart.svelte';
 
 	type Props = { jobs: Job[] };
@@ -60,13 +64,35 @@
 		return untrack(() => jobs).map((job) => ({
 			key: job.id,
 			model: job.model_name,
-			label: job.model_display_name || modelDisplayName(job.model_name)
+			label: job.model_display_name || modelDisplayName(job.model_name),
+			refModel: job.params?.ref_model ?? null
 		}));
 	});
 
 	/** Only the run set on screen — the caches are never pruned across groups. */
 	const currentScores = $derived(
 		models.map((model) => skillByJob[model.key]).filter((scores) => scores != null)
+	);
+	const coloredModels = $derived(
+		models.map((model, index) => ({
+			key: model.key,
+			label: model.label,
+			color: modelColor(index)
+		}))
+	);
+	const provenance = $derived(
+		summarizeOnsetProvenance([
+			...models.flatMap((model) => {
+				const refName = model.refModel?.trim() || 'climatology';
+				return (metricsByJob[model.key]?.windows ?? []).filter(
+					(w) => w.model === model.model || (w.model !== 'climatology' && w.model !== refName)
+				);
+			}),
+			...currentScores.filter((scores) => scores.windows.length > 0)
+		])
+	);
+	const hasReliability = $derived(
+		currentScores.some((scores) => scores.windows.some((win) => (win.reliability?.length ?? 0) > 0))
 	);
 
 	const windows = $derived(
@@ -88,30 +114,57 @@
 	);
 
 	/**
-	 * Which bin field a metric's curve reads. Only these three have per-bin values
-	 * in ROMP's binned CSV; the Ranked Probability Score is cumulative by
-	 * construction and ROMP writes N/A per bin.
+	 * Which bin field a metric's curve reads. Ranked Probability Score is
+	 * cumulative by construction and has no per-bin breakdown.
 	 */
 	const CURVE_FIELD: Record<string, SkillMetricKey> = {
 		brier_skill_score: 'brier_skill_score',
-		auc: 'auc'
+		auc: 'auc',
+		brier_score: 'brier_score_forecast'
 	};
 
-	/** No-skill reference for the chart's dashed line. */
-	const CURVE_REFERENCE: Record<string, { value: number; label: string; caption: string }> = {
-		brier_skill_score: {
-			value: 0,
-			label: 'No skill versus climatology',
-			caption:
-				'Skill relative to a climatology forecast. Above the dashed line beats climatology; below it is worse. Click a model to toggle it; hover for exact values.'
-		},
-		auc: {
-			value: 0.5,
-			label: 'No discrimination',
-			caption:
-				'Ability to tell onset from no-onset. 0.5 is no better than chance, 1.0 is perfect. Click a model to toggle it; hover for exact values.'
-		}
+	const CURVE_REF_FIELD: Record<string, SkillReferenceKey> = {
+		auc: 'auc_ref',
+		brier_score: 'brier_score_climatology'
 	};
+
+	const referenceModelLabel = $derived.by(() => {
+		const custom = models
+			.map((model) => model.refModel?.trim())
+			.find((ref): ref is string => Boolean(ref && ref.toLowerCase() !== 'climatology'));
+		return custom ? modelDisplayName(custom) : 'Climatology';
+	});
+
+	/** No-skill reference and caption for each curve metric. */
+	const curveReference = $derived.by(
+		(): Record<
+			string,
+			{ value: number | null; label: string; lowerIsBetter?: boolean; caption: string }
+		> => {
+			const isClim = referenceModelLabel === 'Climatology';
+			const refLower = isClim ? 'climatology' : referenceModelLabel;
+			return {
+				brier_skill_score: {
+					value: 0,
+					label: `No skill versus ${refLower}`,
+					caption: isClim
+						? 'Skill relative to a climatology forecast. Above the dashed line beats climatology; below it is worse. Click a model to toggle it; hover for exact values.'
+						: `Skill relative to ${referenceModelLabel}. Above the dashed line beats ${referenceModelLabel}; below it is worse. Click a model to toggle it; hover for exact values.`
+				},
+				auc: {
+					value: 0.5,
+					label: 'No discrimination',
+					caption: `Ability to tell onset from no-onset. 0.5 is no better than chance, 1.0 is perfect; the dashed brown curve shows ${refLower}. Click a model to toggle it; hover for exact values.`
+				},
+				brier_score: {
+					value: null,
+					label: '',
+					lowerIsBetter: true,
+					caption: `Mean squared probability error (lower is better). Curves below the dashed ${refLower} curve outperform ${refLower}. Click a model to toggle it; hover for exact values.`
+				}
+			};
+		}
+	);
 
 	const selectedRow = $derived(portrait.rows.find((row) => row.metric === selectedMetric) ?? null);
 	const curveField = $derived(selectedMetric ? CURVE_FIELD[selectedMetric] : undefined);
@@ -138,6 +191,14 @@
 				color: entry.color,
 				values: seriesValues(entry.scores as JobSkillScores, leads, curveField)
 			}));
+	});
+
+	const curveReferenceSeries = $derived.by(() => {
+		if (!selectedMetric || leads.length === 0) return null;
+		const field = CURVE_REF_FIELD[selectedMetric];
+		if (!field) return null;
+		const values = referenceSeriesValues(currentScores, leads, field);
+		return values ? { label: referenceModelLabel, values } : null;
 	});
 
 	$effect(() => {
@@ -231,15 +292,35 @@
 			the fix that makes probabilistic runs emit results.
 		</p>
 	{:else}
+		{#if provenance.mismatch}
+			<div class="provenance-warning" role="alert">
+				Runs in this comparison used different onset definitions — scores are not directly
+				comparable.
+			</div>
+		{:else if provenance.partialProvenance}
+			<div class="provenance-warning" role="status">
+				Some runs in this comparison predate onset definition tracking (known rule:
+				{provenance.ruleLabel}) — verify that all runs used the same onset definition.
+			</div>
+		{:else if provenance.ruleLabel}
+			<div class="provenance-meta">
+				<span class="provenance-badge">Onset definition: {provenance.ruleLabel}</span>
+			</div>
+		{/if}
+
 		<div class="stage">
-			{#if curveField && curveSeries.length > 0 && leads.length > 0}
+			{#if selectedMetric === 'reliability' && hasReliability}
+				<ReliabilityChart models={coloredModels} {skillByJob} {windows} />
+			{:else if curveField && curveSeries.length > 0 && leads.length > 0}
 				<SkillCurveChart
 					title="{selectedRow?.label ?? ''} by lead time"
 					{leads}
 					series={curveSeries}
-					referenceValue={CURVE_REFERENCE[selectedMetric ?? '']?.value ?? 0}
-					referenceLabel={CURVE_REFERENCE[selectedMetric ?? '']?.label ?? ''}
-					caption={CURVE_REFERENCE[selectedMetric ?? '']?.caption ?? ''}
+					referenceValue={curveReference[selectedMetric ?? '']?.value ?? null}
+					referenceLabel={curveReference[selectedMetric ?? '']?.label ?? ''}
+					referenceSeries={curveReferenceSeries}
+					lowerIsBetter={curveReference[selectedMetric ?? '']?.lowerIsBetter ?? false}
+					caption={curveReference[selectedMetric ?? '']?.caption ?? ''}
 				/>
 			{:else if selectedRow?.group === 'spatial'}
 				<p class="stage-note">
@@ -302,5 +383,35 @@
 
 	.stage-note strong {
 		color: var(--color-text);
+	}
+
+	.provenance-meta {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+
+	.provenance-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.16rem 0.55rem;
+		border: 1px solid var(--color-border);
+		border-radius: 999rem;
+		background: var(--color-surface-muted);
+		color: var(--color-text-muted);
+		font-size: 0.72rem;
+		font-weight: 600;
+	}
+
+	.provenance-warning {
+		padding: 0.55rem 0.75rem;
+		border: 1px solid rgba(180, 83, 9, 0.35);
+		border-radius: 0.45rem;
+		background: rgba(217, 119, 6, 0.1);
+		color: #92400e;
+		font-size: 0.8rem;
+		font-weight: 600;
+		line-height: 1.4;
 	}
 </style>

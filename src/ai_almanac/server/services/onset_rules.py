@@ -1,13 +1,14 @@
 """ROMP's onset definitions, from the catalog written by scripts/snapshot_onset_rules.py.
 
-Checking params here makes a bad definition fail at submission rather than inside a run.
-ROMP's cross-field checks (e.g. legacy's dry_extent >= dry_spell) still only run in ROMP.
+Checking params and cross-field constraints here makes a bad definition fail at
+submission (422) rather than inside a run.
 """
 
 from __future__ import annotations
 
 import functools
 import json
+import math
 from collections.abc import Callable, Mapping
 from importlib.resources import files
 from typing import Any
@@ -24,6 +25,11 @@ _LEGACY_SETTINGS = ("wet_init", "wet_spell", "dry_spell", "dry_extent")
 # checked with.
 _DEFINITION_SETTINGS: dict[str, tuple[dict, ...]] = {
     "legacy": ({"name": "wet_threshold", "type": "float", "unit": "mm"},),
+}
+_DEFAULT_USES_THRESHOLD: dict[str, str] = {
+    "legacy": "required",
+    "moron_robertson": "optional",
+    "two_stage": "ignored",
 }
 
 
@@ -46,6 +52,8 @@ def _named(rule: dict, names: Mapping[str, Any]) -> dict:
         **rule,
         "display_name": names.get("display_name") or _words(rule["name"]),
         "description": names.get("description"),
+        "uses_threshold": rule.get("uses_threshold")
+        or _DEFAULT_USES_THRESHOLD.get(rule["name"], "optional"),
         "params": _worded_specs(rule["params"], worded),
         "settings": _worded_specs(rule["settings"], worded),
     }
@@ -142,6 +150,7 @@ def assistant_listing() -> list[dict]:
             "display_name": rule["display_name"],
             "description": rule["description"],
             "is_default": key == DEFAULT_ONSET_RULE,
+            "uses_threshold": rule["uses_threshold"],
             "internal_value": key,
             "params": rule["params"],
             "settings": rule["settings"],
@@ -150,7 +159,32 @@ def assistant_listing() -> list[dict]:
     ]
 
 
-def onset_rule_errors(name: str, params: dict[str, Any]) -> list[str]:
+def _cross_field_errors(name: str, resolved: Mapping[str, Any]) -> list[str]:
+    """Mirror ROMP's per-rule `validate()` cross-field checks."""
+    errors: list[str] = []
+    if name == "legacy":
+        dry_extent = resolved["dry_extent"]
+        dry_spell = resolved["dry_spell"]
+        wet_spell = resolved["wet_spell"]
+        if 0 < dry_extent < dry_spell:
+            errors.append(f"legacy: dry_extent ({dry_extent}) < dry_spell ({dry_spell})")
+        if dry_extent > wet_spell and dry_spell < 1:
+            errors.append("legacy: dry_extent > wet_spell requires dry_spell >= 1")
+    elif name == "moron_robertson":
+        follow_days = resolved["follow_days"]
+        dry_window = resolved["dry_window"]
+        if follow_days > 0 and follow_days < dry_window:
+            errors.append(
+                f"moron_robertson: follow_days ({follow_days}) < dry_window ({dry_window})"
+            )
+    return errors
+
+
+def onset_rule_errors(
+    name: str,
+    params: dict[str, Any],
+    settings: Mapping[str, Any] | None = None,
+) -> list[str]:
     rule = onset_rules().get(name)
     if rule is None:
         return [f"Unknown onset rule {name!r}; choose one of {sorted(onset_rules())}"]
@@ -158,11 +192,23 @@ def onset_rule_errors(name: str, params: dict[str, Any]) -> list[str]:
     unknown = sorted(set(params) - set(specs))
     if unknown:
         return [f"{name}: unknown parameter(s) {unknown}; valid: {sorted(specs)}"]
-    return [
+    errors = [
         error
         for key, value in params.items()
         if (error := _param_error(f"{name}.{key}", specs[key], value))
     ]
+    if name == "legacy" and settings:
+        for key in _LEGACY_SETTINGS:
+            if (
+                key not in params
+                and settings.get(key) is not None
+                and (error := _param_error(f"{name}.{key}", specs[key], settings[key]))
+            ):
+                errors.append(error)
+    if errors:
+        return errors
+    resolved = resolved_rule_params(name, params, settings or {})
+    return _cross_field_errors(name, resolved)
 
 
 def _param_error(label: str, spec: dict, value: Any) -> str | None:
@@ -173,6 +219,8 @@ def _param_error(label: str, spec: dict, value: Any) -> str | None:
         value, _ACCEPTED_TYPES[type_name]
     ):
         return f"{label} must be a {type_name}"
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{label} must be a finite number"
     if "choices" in spec and value not in spec["choices"]:
         return f"{label} must be one of {spec['choices']}"
     if "min" in spec and value < spec["min"]:

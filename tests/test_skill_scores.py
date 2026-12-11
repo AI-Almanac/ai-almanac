@@ -373,6 +373,28 @@ def test_compute_parses_reliability_and_run_metadata() -> None:
     assert result.windows[0].overall["brier_score_climatology"] == 0.16
 
 
+@pytest.mark.asyncio
+async def test_llm_tool_summarizes_reliability_and_updates_not_computed_note(
+    client, user_id: str
+) -> None:
+    from ai_almanac.server.services import benchmark_domain
+
+    job_id = str(uuid.uuid4())
+    await _insert_job(user_id, job_id)
+    _write_output(job_id, "overall_skill_scores_fuxi_1-15.csv", _OVERALL_WITH_CLIM_CSV)
+    _write_output(job_id, "binned_skill_scores_fuxi_1-15.csv", _BINNED_CSV)
+    _write_output(job_id, "reliability_fuxi_1-15.csv", _RELIABILITY_CSV)
+
+    result = await benchmark_domain.get_skill_scores(job_id, user_id, _scope())
+
+    win = result["windows"][0]
+    assert win["calibration_summary"]["total_forecasts"] == 200
+    assert win["calibration_summary"]["populated_bins"] == 2
+    assert win["calibration_summary"]["weighted_mean_abs_error"] == pytest.approx(0.025)
+    assert "Reliability" not in result["notes"]["not_computed"]
+    assert "reliability" in result["notes"]
+
+
 def test_probabilistic_stub_outputs_round_trip(tmp_path) -> None:
     from ai_almanac.server.services import metrics, stub_outputs
     from ai_almanac.server.services.storage import LocalStorage

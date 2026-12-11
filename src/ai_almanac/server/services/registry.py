@@ -24,6 +24,7 @@ def _registry_entry(source: dict) -> dict:
         "display_name": source["name"],
         "region": source.get("region") or "",
         "model_dir": source["path"],
+        "forecast_steps": source["metadata"].get("forecast_steps"),
     }
 
 

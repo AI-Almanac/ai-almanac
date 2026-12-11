@@ -20,17 +20,26 @@
 	import { onDestroy } from 'svelte';
 	import uPlot from 'uplot';
 	import 'uplot/dist/uPlot.min.css';
-	import { AXIS_STROKE, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
+	import { AXIS_STROKE, BASELINE_COLOR, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
 	import type { LeadBin, SkillCurveSeries } from '#lib/skill-series.js';
 	import { formatSkillValue } from '#lib/skill-series.js';
+
+	type ReferenceCurve = {
+		label: string;
+		values: (number | null)[];
+	};
 
 	type Props = {
 		title: string;
 		leads: LeadBin[];
 		series: SkillCurveSeries[];
-		/** Value at which the score indicates no skill. */
-		referenceValue: number;
-		referenceLabel: string;
+		/** Value at which the score indicates no skill (omit or null when only a reference curve applies). */
+		referenceValue?: number | null;
+		referenceLabel?: string;
+		/** Optional binned reference curve (e.g. climatology AUC_ref or Brier Score) drawn dashed. */
+		referenceSeries?: ReferenceCurve | null;
+		/** Whether lower values are better (controls tooltip sorting; default false). */
+		lowerIsBetter?: boolean;
 		caption: string;
 		/**
 		 * Prefixes the lead label in the tooltip heading. ROMP bins are bare day
@@ -56,8 +65,10 @@
 		title,
 		leads,
 		series,
-		referenceValue,
-		referenceLabel,
+		referenceValue = null,
+		referenceLabel = '',
+		referenceSeries = null,
+		lowerIsBetter = false,
 		caption,
 		axisPrefix = 'Days ',
 		showTitle = true,
@@ -74,12 +85,16 @@
 	let visibleSeries = $state<Record<string, boolean>>({});
 	let pointTooltip = $state<{
 		axis: string;
-		rows: { label: string; color: string; value: number }[];
+		rows: { label: string; color: string; value: number; dashed?: boolean }[];
 		x: number;
 		y: number;
 	} | null>(null);
 
 	const xValues = $derived(leads.map((l) => l.day));
+	const hasReferenceValue = $derived(referenceValue != null && Number.isFinite(referenceValue));
+	const hasReferenceCurve = $derived(
+		Boolean(referenceSeries && referenceSeries.values.some((v) => v != null))
+	);
 	/**
 	 * Read through `startsVisible` rather than off `visibleSeries` alone: the
 	 * seeding effect has not flushed on the first pass, and a bare lookup there
@@ -89,13 +104,17 @@
 	const hasVisibleSeries = $derived(series.some((s) => isVisible(s.key)));
 
 	function chartData(): uPlot.AlignedData {
-		return [
-			xValues,
+		const data: (number | null)[][] = [xValues];
+		if (hasReferenceValue) {
 			// The reference line is a real series so it participates in the y-range
 			// calculation and can never fall outside the visible plot.
-			xValues.map(() => referenceValue),
-			...series.map((s) => s.values)
-		] as uPlot.AlignedData;
+			data.push(xValues.map(() => referenceValue as number));
+		}
+		if (hasReferenceCurve && referenceSeries) {
+			data.push(referenceSeries.values);
+		}
+		for (const s of series) data.push(s.values);
+		return data as uPlot.AlignedData;
 	}
 
 	function hidePointTooltip() {
@@ -109,28 +128,43 @@
 			return;
 		}
 		const plotRect = plot.over.getBoundingClientRect();
-		const rows: { label: string; color: string; value: number }[] = [];
+		const rows: { label: string; color: string; value: number; dashed?: boolean }[] = [];
 		let anchorY = Number.POSITIVE_INFINITY;
-		// Series index 1 is the reference line; model series start at 2.
-		for (let s = 2; s < plot.data.length; s++) {
+		const refLineOffset = hasReferenceValue ? 1 : 0;
+		const refCurveIndex = hasReferenceCurve ? 1 + refLineOffset : -1;
+		const modelStart = 1 + refLineOffset + (hasReferenceCurve ? 1 : 0);
+
+		for (let s = modelStart; s < plot.data.length; s++) {
 			if (!plot.series[s]?.show) continue;
 			const value = plot.data[s][idx];
 			if (value == null) continue;
 			// Optional-chained because setCursor can fire from a pending mouse event
 			// after the series prop shrank but before the rebuild effect flushed.
-			const def = series[s - 2];
+			const def = series[s - modelStart];
 			if (!def) continue;
 			rows.push({ label: def.label, color: def.color, value });
 			anchorY = Math.min(anchorY, plot.valToPos(value, 'y'));
+		}
+		if (refCurveIndex >= 0 && referenceSeries) {
+			const refVal = plot.data[refCurveIndex]?.[idx];
+			if (refVal != null) {
+				rows.push({
+					label: referenceSeries.label,
+					color: BASELINE_COLOR,
+					value: refVal,
+					dashed: true
+				});
+				anchorY = Math.min(anchorY, plot.valToPos(refVal, 'y'));
+			}
 		}
 		if (rows.length === 0) {
 			hidePointTooltip();
 			return;
 		}
+		rows.sort((a, b) => (lowerIsBetter ? a.value - b.value : b.value - a.value));
 		pointTooltip = {
 			axis: `${axisPrefix}${leads[idx]?.label ?? ''}`,
-			// Higher is better for every score this chart draws, so best-first.
-			rows: rows.sort((a, b) => b.value - a.value),
+			rows,
 			x: plotRect.left + plot.valToPos(xValues[idx], 'x'),
 			y: plotRect.top + anchorY
 		};
@@ -163,12 +197,15 @@
 				},
 				y: {
 					// Deliberately unbounded: a skill score below zero means worse than
-					// climatology and must stay visible. The reference value is always
-					// included so the no-skill line never sits off-plot.
+					// climatology and must stay visible. The reference value (when set) is
+					// always included so the no-skill line never sits off-plot.
 					range: (_plot, min, max) => {
-						if (min === null || max === null) return [referenceValue - 0.5, referenceValue + 0.5];
-						const lo = Math.min(min, referenceValue);
-						const hi = Math.max(max, referenceValue);
+						if (min === null || max === null) {
+							const center = hasReferenceValue ? (referenceValue as number) : 0.5;
+							return [center - 0.5, center + 0.5];
+						}
+						const lo = hasReferenceValue ? Math.min(min, referenceValue as number) : min;
+						const hi = hasReferenceValue ? Math.max(max, referenceValue as number) : max;
 						const pad = Math.max((hi - lo) * 0.15, 0.02);
 						return [lo - pad, hi + pad];
 					}
@@ -195,13 +232,29 @@
 			],
 			series: [
 				{},
-				{
-					label: referenceLabel,
-					stroke: REFERENCE_STROKE,
-					width: 1,
-					dash: [4, 4],
-					points: { show: false }
-				},
+				...(hasReferenceValue
+					? [
+							{
+								label: referenceLabel,
+								stroke: REFERENCE_STROKE,
+								width: 1,
+								dash: [4, 4],
+								points: { show: false }
+							}
+						]
+					: []),
+				...(hasReferenceCurve && referenceSeries
+					? [
+							{
+								label: referenceSeries.label,
+								stroke: BASELINE_COLOR,
+								width: 1.5,
+								dash: [5, 4],
+								spanGaps: true,
+								points: { show: false }
+							}
+						]
+					: []),
 				...series.map((s) => ({
 					label: s.label,
 					stroke: s.color,
@@ -295,6 +348,12 @@
 	<div class="chart-topline">
 		{#if showTitle}<span>{title}</span>{/if}
 		<div class="series-toggles" aria-label="Toggle models">
+			{#if hasReferenceCurve && referenceSeries}
+				<span class="reference-chip">
+					<i class="dashed-swatch" style={`border-color: ${BASELINE_COLOR}`}></i>
+					{referenceSeries.label}
+				</span>
+			{/if}
 			{#each series as s (s.key)}
 				<button
 					type="button"
@@ -324,7 +383,11 @@
 					{#each pointTooltip.rows as row (row.label)}
 						<div class="tooltip-row">
 							<span class="tooltip-series">
-								<i style={`background: ${row.color}`}></i>
+								{#if row.dashed}
+									<i class="dashed-swatch" style={`border-color: ${row.color}`}></i>
+								{:else}
+									<i style={`background: ${row.color}`}></i>
+								{/if}
 								{row.label}
 							</span>
 							<span>{formatSkillValue(row.value)}</span>
@@ -389,6 +452,28 @@
 		width: 0.7rem;
 		height: 0.18rem;
 		border-radius: 999rem;
+	}
+
+	.reference-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		min-height: 1.45rem;
+		padding: 0.18rem 0.48rem;
+		border: 1px dashed var(--color-border);
+		border-radius: 999rem;
+		background: var(--color-surface-muted);
+		color: var(--color-text-muted);
+		font-size: 0.66rem;
+		font-weight: 700;
+	}
+
+	.dashed-swatch {
+		width: 0.8rem;
+		height: 0;
+		border-top: 2px dashed;
+		border-radius: 0;
+		background: transparent;
 	}
 
 	.chart-host {

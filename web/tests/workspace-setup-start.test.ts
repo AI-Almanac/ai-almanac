@@ -87,6 +87,14 @@ describe('what a new benchmark starts from', () => {
 	it('starts blank when there is no earlier benchmark to read', () => {
 		expect(benchmarkStart([])).toBeNull();
 	});
+
+	it('carries max_forecast_day as forecastWindowDays for 45-day and 28-day runs', () => {
+		const start45 = benchmarkStart([job({ params: { max_forecast_day: 45 } })]);
+		expect(start45?.forecastWindowDays).toBe(45);
+
+		const start28 = benchmarkStart([job({ params: { max_forecast_day: 28 } })]);
+		expect(start28?.forecastWindowDays).toBe(28);
+	});
 });
 
 describe('what a form starts from when it is given a draft', () => {

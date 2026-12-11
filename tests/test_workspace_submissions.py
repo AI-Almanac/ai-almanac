@@ -302,3 +302,22 @@ async def test_a_benchmark_is_put_to_the_user_over_the_workspaces_area_unless_it
 
     assert taken["advanced_params"]["focus_area"]["units"] == ["Kenya"]
     assert FocusBox(**kept["advanced_params"]["focus_area"]) == FocusBox(**HIGHLANDS)
+
+
+def test_benchmark_spec_accepts_28_and_15_day_windows_and_rejects_under_15() -> None:
+    from pydantic import ValidationError
+
+    assert (
+        runs.BenchmarkSpec(
+            dataset_id="d", model_ids=["m"], forecast_window_days=15
+        ).forecast_window_days
+        == 15
+    )
+    assert (
+        runs.BenchmarkSpec(
+            dataset_id="d", model_ids=["m"], forecast_window_days=28
+        ).forecast_window_days
+        == 28
+    )
+    with pytest.raises(ValidationError):
+        runs.BenchmarkSpec(dataset_id="d", model_ids=["m"], forecast_window_days=14)

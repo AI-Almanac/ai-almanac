@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import Response
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 
 from ai_almanac.server.auth import CurrentUser
 from ai_almanac.server.routers.feedback import feedback_enabled
-from ai_almanac.server.services import guardrails
+from ai_almanac.server.services import guardrails, onset_rules
 from ai_almanac.settings import get_metric_definitions, get_romp_defaults, settings
 
 router = APIRouter(prefix="/config", tags=["config"])
@@ -35,6 +36,45 @@ def list_metrics() -> list[dict]:
 @router.get("/romp-defaults")
 def romp_defaults() -> dict:
     return get_romp_defaults()
+
+
+class OnsetRuleParamSpec(BaseModel):
+    name: str
+    type: str
+    default: Any = None
+    min: float | None = None
+    max: float | None = None
+    unit: str | None = None
+    doc: str | None = None
+    choices: list[Any] | None = None
+    label: str
+    short_label: str
+
+
+class OnsetRuleSpec(BaseModel):
+    name: str
+    display_name: str
+    description: str | None = None
+    is_default: bool
+    uses_threshold: Literal["required", "optional", "ignored"]
+    params: list[OnsetRuleParamSpec]
+    settings: list[OnsetRuleParamSpec]
+
+
+@router.get("/onset-rules", response_model=list[OnsetRuleSpec])
+def list_onset_rules() -> list[OnsetRuleSpec]:
+    return [
+        OnsetRuleSpec(
+            name=name,
+            display_name=rule["display_name"],
+            description=rule.get("description"),
+            is_default=(name == onset_rules.DEFAULT_ONSET_RULE),
+            uses_threshold=rule["uses_threshold"],
+            params=[OnsetRuleParamSpec.model_validate(param) for param in rule["params"]],
+            settings=[OnsetRuleParamSpec.model_validate(setting) for setting in rule["settings"]],
+        )
+        for name, rule in onset_rules.onset_rules().items()
+    ]
 
 
 class GuardrailThresholds(BaseModel):
