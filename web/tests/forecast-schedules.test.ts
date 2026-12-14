@@ -32,9 +32,21 @@ function settings(overrides: Partial<ScheduleSettings> = {}): ScheduleSettings {
 		leadDay: 30,
 		endDate: '2026-07-01',
 		noEndDate: false,
+		modelIds: ['aifs2', 'fuxi'],
+		initSource: 'ifs',
+		coverage: 'global',
 		...overrides
 	};
 }
+
+const standalone = makeSchedule({
+	blend_id: null,
+	model_source_ids: ['fuxi', 'aifs2'],
+	init_source: 'ifs',
+	cadence_kind: 'weekdays',
+	params: { extent: 'global' }
+});
+const blendSchedule = makeSchedule({ init_source: 'ifs' });
 
 describe('schedule-helpers', () => {
 	it('shows waiting for data ahead of active', () => {
@@ -134,7 +146,7 @@ describe('schedule-helpers', () => {
 	});
 
 	it('changes a standalone schedule cadence and clears its end date', () => {
-		expect(buildScheduleUpdate(settings({ noEndDate: true }), false)).toEqual({
+		expect(buildScheduleUpdate(settings({ noEndDate: true }), standalone)).toEqual({
 			name: 'Daily AIFS',
 			cadence_kind: 'weekdays',
 			cadence_weekdays: [0, 4],
@@ -144,14 +156,37 @@ describe('schedule-helpers', () => {
 	});
 
 	it('keeps a blend schedule on its cadence and clears an emptied end date', () => {
-		expect(buildScheduleUpdate(settings({ endDate: '' }), true)).toEqual({
+		expect(buildScheduleUpdate(settings({ endDate: '' }), blendSchedule)).toEqual({
 			name: 'Daily AIFS',
 			end_date: null
 		});
-		expect(buildScheduleUpdate(settings({ noEndDate: true }), true)).toEqual({
+		expect(buildScheduleUpdate(settings({ noEndDate: true }), blendSchedule)).toEqual({
 			name: 'Daily AIFS',
 			end_date: '2026-07-01'
 		});
+	});
+
+	it('sends only the forecast settings that changed', () => {
+		const area = { lat_min: 5, lat_max: 15, lon_min: 30, lon_max: 40 };
+		const update = buildScheduleUpdate(
+			settings({ modelIds: ['fuxi'], initSource: 'gfs', coverage: 'study_area' }),
+			standalone,
+			area
+		);
+		expect(update).toMatchObject({ models: ['fuxi'], init_source: 'gfs', extent: area });
+
+		const unchanged = buildScheduleUpdate(settings(), standalone, area);
+		for (const key of ['models', 'init_source', 'extent']) {
+			expect(unchanged).not.toHaveProperty(key);
+		}
+	});
+
+	it('changes only the initialization source of a blend schedule', () => {
+		const update = buildScheduleUpdate(
+			settings({ modelIds: ['fuxi'], initSource: 'gfs', coverage: 'study_area' }),
+			blendSchedule
+		);
+		expect(update).toEqual({ name: 'Daily AIFS', end_date: '2026-07-01', init_source: 'gfs' });
 	});
 });
 

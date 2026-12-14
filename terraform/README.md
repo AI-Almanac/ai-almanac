@@ -58,3 +58,64 @@ unless the config itself changed, and never moves traffic.
   at the LB IP (`lb_ip` output) and are managed outside Terraform.
 - **PyPI Trusted Publisher** for `release.yml` is configured on pypi.org
   against this repo's owner/name.
+
+## Forecast scheduler tick
+
+Recurring forecast schedules fire when something calls the backend's
+`POST /internal/scheduler/tick`. Shared deploys have no in-process loop, so
+`modules/almanac-env` gives each env a Cloud Scheduler job that POSTs the tick
+every 5 minutes (UTC) to the env's `run.app` URL with a bearer token from
+Secret Manager:
+
+| | prod | staging |
+| --- | --- | --- |
+| Secret | `almanac-backend-scheduler-tick-token` | `almanac-backend-staging-scheduler-tick-token` |
+| Switch (`terraform.tfvars`) | `scheduler_tick_enabled` | `staging_scheduler_tick_enabled` |
+| Scheduler job | `almanac-backend-scheduler-tick` | `almanac-backend-staging-scheduler-tick` |
+
+The secrets are always created (empty). The Scheduler job and the Cloud Run
+`SCHEDULER_TICK_TOKEN` env var exist only while the env's switch is on; with it
+off the endpoint stays admin-only. Turn an env on only once its secret has a
+version (the apply reads it) and its image serves `/internal/scheduler/tick`.
+
+Turning a switch on and rotating the token both work by rolling a revision,
+which only takes traffic while the service follows the latest revision. After
+`scripts/rollback.sh` pins traffic to an older revision, a new revision lands
+at 0%, the pinned revision never sees the token, and every tick answers `401`.
+Check before you apply; if traffic is pinned, wait for the roll-forward deploy
+(which routes back to latest):
+
+```bash
+gcloud run services describe almanac-backend-staging --region us-central1 \
+  --format='value(spec.traffic)'   # pinned if it shows revisionName instead of latestRevision
+```
+
+First-time setup, per env (staging shown):
+
+```bash
+gcloud services enable cloudscheduler.googleapis.com --project ai-almanac
+tofu apply                                    # switch off: creates the empty secret + accessor IAM
+printf '%s' "$(openssl rand -hex 32)" | \
+  gcloud secrets versions add almanac-backend-staging-scheduler-tick-token --data-file=-
+# set staging_scheduler_tick_enabled = true in terraform.tfvars
+tofu apply                                    # rolls a revision with the env var, creates the job
+gcloud scheduler jobs run almanac-backend-staging-scheduler-tick --location us-central1
+```
+
+Confirm the forced run in the service's request logs: `POST
+/internal/scheduler/tick` should answer `200`. A `401` means the token and
+the env var disagree.
+
+**Rotate** by adding a new secret version the same way and running `tofu
+apply`. The apply rewrites the Scheduler header and bumps
+`SCHEDULER_TICK_TOKEN_VERSION`, which rolls a revision so instances pick up the
+new token (Cloud Run reads `latest` only when an instance starts). Older
+revisions also read `latest`, so a later rollback keeps working. Confirm with the
+same forced `gcloud scheduler jobs run` as setup, and disable the old version
+only once that run answers `200`. The token's plaintext is visible in
+the Scheduler job's config and in OpenTofu state; it can only trigger a tick,
+which is idempotent.
+
+Failed tick attempts (any non-2xx, such as a `401` after rolling back past the
+revision that first got the token) raise the env's "forecast scheduler tick
+failing" alert in `monitoring.tf`.

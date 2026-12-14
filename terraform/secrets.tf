@@ -12,6 +12,7 @@
 #   gcloud secrets versions add modal-token-id --data-file=<(echo -n "TOKEN_ID")
 #   gcloud secrets versions add modal-token-secret --data-file=<(echo -n "TOKEN_SECRET")
 #   gcloud secrets versions add feedback-github-token --data-file=<(echo -n "TOKEN")
+# Per-env scheduler tick tokens: see README.md, "Forecast scheduler tick".
 # ---------------------------------------------------------------------------
 
 resource "google_secret_manager_secret" "globus_client_id" {

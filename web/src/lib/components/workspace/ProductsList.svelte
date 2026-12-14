@@ -156,6 +156,7 @@
 								schedule={scheduleFor(product)}
 								selected={product.key === shownKey}
 								{onOpen}
+								onEditSchedule={onOpenSchedule}
 							/>
 						{/if}
 					{/each}

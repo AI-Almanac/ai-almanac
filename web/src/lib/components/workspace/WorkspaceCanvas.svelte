@@ -256,6 +256,7 @@
 			{#key openSchedule.id}
 				<ScheduleDetail
 					schedule={openSchedule}
+					area={workspace.settings.study_area ?? null}
 					onDeleted={() => onNavigate({ kind: 'overview' })}
 				/>
 			{/key}
@@ -278,6 +279,8 @@
 							workspaceId={workspace.id}
 							initialWindow={entry.window}
 							headerUpdateJobId={forecastUpdate?.jobId}
+							onEditSchedule={(schedule) =>
+								onNavigate({ kind: 'schedule', scheduleId: schedule.id })}
 							onOpenFile={(file) => showFile(file, run)}
 							onDownload={download}
 							{onRenameFile}

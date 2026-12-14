@@ -182,3 +182,10 @@ variable "enable_run_code" {
 variable "enable_run_code_sandbox" {
   type = bool
 }
+
+# --- Forecast scheduler tick ---
+
+variable "scheduler_tick_enabled" {
+  description = "Create the Cloud Scheduler tick job and SCHEDULER_TICK_TOKEN env var (terraform/README.md, \"Forecast scheduler tick\")"
+  type        = bool
+}
