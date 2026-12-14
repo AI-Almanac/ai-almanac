@@ -2,7 +2,9 @@
 
 Every scheduled run goes through one fire path (``_fire``): claim the schedule's
 lease, submit the issue date's forecast, record it and advance to the next slot.
-A finished run is settled (``_settle``) before the schedule fires again.
+A schedule whose first slot is ready fires as it is created. A finished run is
+settled (``_settle``) whenever schedules are read and before the schedule fires
+again, so neither waits on a scheduler tick.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from ai_almanac.server.services.job_manager import ACTIVE_STATUSES
 from ai_almanac.server.services.job_submission import (
     ForecastBasis,
     ForecastCreate,
+    ForecastExtent,
     ForecastOut,
     ForecastParams,
     forecast_row_to_out,
@@ -77,6 +80,14 @@ TickOutcome = Literal[
 # ---------------------------------------------------------------------------
 
 InitSource = Annotated[str, AfterValidator(parse_init_source)]
+
+
+def _distinct(models: list[str]) -> list[str]:
+    if len(set(models)) != len(models):
+        raise ValueError("models lists the same model twice")
+    return models
+
+
 ScheduleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -110,6 +121,13 @@ class ScheduleUpdateRequest(BaseModel):
     end_date: date | None = Field(
         default=None,
         description="Last issue date. An explicit null removes it (standalone schedules only).",
+    )
+    models: Annotated[list[str], Field(min_length=1), AfterValidator(_distinct)] | None = Field(
+        default=None, description="Models a standalone schedule runs from its next run on."
+    )
+    init_source: InitSource | None = None
+    extent: ForecastExtent | None = Field(
+        default=None, description="Area a standalone schedule covers from its next run on."
     )
 
 
@@ -539,11 +557,9 @@ def _plan_schedule(
     )
 
 
-async def _resolve_spec(
-    body: SchedulePreviewRequest, user_id: str, *, today: date
-) -> _ScheduleSpec:
-    body, last_run = await _with_source_forecast(body, user_id)
-    request = _forecast_request(body)
+async def _runnable_basis(request: ForecastCreate, user_id: str) -> ForecastBasis:
+    """The request's forecast basis; refused when its models can't run live or
+    can't start from its initialization data source."""
     basis = await job_submission.resolve_forecast_basis(request, user_id)
     if blockers := basis.blockers():
         raise HTTPException(
@@ -553,6 +569,15 @@ async def _resolve_spec(
     job_submission.refuse_init_source_the_models_cant_use(
         basis, request.params.init_source, get_packaged_forecast_models()
     )
+    return basis
+
+
+async def _resolve_spec(
+    body: SchedulePreviewRequest, user_id: str, *, today: date
+) -> _ScheduleSpec:
+    body, last_run = await _with_source_forecast(body, user_id)
+    request = _forecast_request(body)
+    basis = await _runnable_basis(request, user_id)
     try:
         return _plan_schedule(body, request, basis, last_run=last_run, today=today)
     except ScheduleValidationError as exc:
@@ -625,9 +650,40 @@ def _edited_values(row: dict, body: ScheduleUpdateRequest, today: date) -> dict:
             "waiting_since": None,
             "waiting_reason": None,
         }
+    forecast = _edited_forecast_values(row, body)
+    init_source = forecast.get("init_source", row["init_source"])
     if resuming or rescheduled:
         next_issue = _rescheduled_issue_date(row, cadence, end, today, resuming=resuming)
-        values |= _next_values(next_issue, row["init_source"])
+        values |= _next_values(next_issue, init_source)
+    elif "init_source" in forecast:
+        values |= _next_values(_optional_date(row["next_issue_date"]), init_source)
+    if "init_source" in forecast:
+        values |= {"waiting_since": None, "waiting_reason": None}
+    return values | forecast
+
+
+# The columns an edit to what later runs forecast writes.
+_FORECAST_COLUMNS = frozenset({"model_source_ids", "init_source", "params_json"})
+
+
+def _edited_forecast_values(row: dict, body: ScheduleUpdateRequest) -> dict:
+    """The columns that change what each later run forecasts. A blend schedule
+    runs its blend's models over the blend's area, so only its source changes."""
+    if row["blend_id"] and (body.models is not None or body.extent is not None):
+        raise ScheduleValidationError(
+            "A blend schedule runs the blend's models over the blend's area; "
+            "only its initialization data source can change."
+        )
+    if not row["blend_id"] and "extent" in body.model_fields_set and body.extent is None:
+        raise ScheduleValidationError("Choose your study area or Global for this schedule.")
+    values: dict = {}
+    if body.models is not None:
+        values["model_source_ids"] = body.models
+    if body.init_source is not None:
+        values["init_source"] = body.init_source
+    if body.extent is not None:
+        extent = body.model_dump(mode="json", include={"extent"})["extent"]
+        values["params_json"] = {**row["params_json"], "extent": extent}
     return values
 
 
@@ -850,12 +906,23 @@ async def create_schedule(
                 **spec.stored_values(),
             )
         )
+    await _start_first_run(schedule_id, clock)
     return _schedule_out(await _load_row(schedule_id), spec.resource_estimate)
+
+
+async def _start_first_run(schedule_id: str, now: datetime) -> None:
+    """Fire a new schedule whose first issue date is already due; the schedule is saved
+    either way, so a failure here is left for the next scheduler tick to retry."""
+    try:
+        await _process_due_schedule(await _load_row(schedule_id), now, {})
+    except Exception:  # noqa: BLE001 - the saved schedule must still be returned
+        logger.exception("Could not start the first run of schedule %s", schedule_id)
 
 
 async def list_schedules(
     user: AuthenticatedUser, *, workspace_id: str | None = None
 ) -> list[ScheduleOut]:
+    await settle_finished_runs(_now_utc(), user_id=user.id)
     query = sa.select(forecast_schedules).where(forecast_schedules.c.user_id == user.id)
     if workspace_id is not None:
         query = query.where(forecast_schedules.c.workspace_id == workspace_id)
@@ -891,6 +958,7 @@ async def _recent_runs(row: dict, limit: int = 20) -> list[ForecastOut]:
 
 
 async def get_schedule(schedule_id: str, user: AuthenticatedUser) -> ScheduleDetailOut:
+    await settle_finished_runs(_now_utc(), user_id=user.id)
     row = await _get_owned_schedule(schedule_id, user)
     return ScheduleDetailOut.model_validate(
         {**_schedule_fields(row), "recent_runs": await _recent_runs(row)}
@@ -915,6 +983,12 @@ async def update_schedule(
             status_code=409,
             detail="Schedule has no remaining issue dates before end_date; extend end_date to resume.",
         )
+    if _FORECAST_COLUMNS & values.keys():
+        try:
+            request = _forecast_request_from_row({**row, **values})
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors()[0]["msg"]) from exc
+        await _runnable_basis(request, row["user_id"])
     if values:
         await _update(schedule_id, {**values, "updated_at": clock.isoformat()})
     return _schedule_out(await _load_row(schedule_id))
@@ -1050,8 +1124,9 @@ async def _completed_run_for(schedule: dict, target: date) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-async def _finished_runs() -> list[tuple[dict, dict | None]]:
-    """Schedules whose in-flight run has finished (or vanished), with that run."""
+async def _finished_runs(user_id: str | None) -> list[tuple[dict, dict | None]]:
+    """Schedules (the user's, else everyone's) whose in-flight run has finished
+    (or vanished), with that run."""
     query = (
         sa.select(
             forecast_schedules,
@@ -1066,6 +1141,8 @@ async def _finished_runs() -> list[tuple[dict, dict | None]]:
             sa.or_(jobs.c.status.is_(None), jobs.c.status.not_in(ACTIVE_STATUSES)),
         )
     )
+    if user_id is not None:
+        query = query.where(forecast_schedules.c.user_id == user_id)
     async with get_db() as conn:
         rows = [dict(r) for r in (await conn.execute(query)).mappings().fetchall()]
     return [
@@ -1075,6 +1152,12 @@ async def _finished_runs() -> list[tuple[dict, dict | None]]:
         )
         for row in rows
     ]
+
+
+async def settle_finished_runs(now: datetime, *, user_id: str | None = None) -> list[TickOutcome]:
+    """Release every finished scheduled run, so a schedule never shows a run as
+    in flight after it ended, whether or not a scheduler tick has run since."""
+    return [await _settle(row, job, now) for row, job in await _finished_runs(user_id)]
 
 
 async def _due_rows(now: datetime) -> list[dict]:
@@ -1189,7 +1272,7 @@ async def run_scheduler_tick(*, now: datetime | None = None) -> SchedulerTickOut
     """Settle finished scheduled runs, then fire due schedules whose init data is ready."""
     async with _TICK_LOCK:
         clock = now or _now_utc()
-        outcomes = Counter([await _settle(row, job, clock) for row, job in await _finished_runs()])
+        outcomes = Counter(await settle_finished_runs(clock))
         due = await _due_rows(clock)
         availability: dict[tuple[str, date], bool] = {}
         outcomes.update([await _process_due_schedule(row, clock, availability) for row in due])

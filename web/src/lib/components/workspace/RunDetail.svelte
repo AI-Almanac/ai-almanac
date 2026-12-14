@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { failureMessage, getJob, type Job, type WorkspaceArtifact } from '#lib/api/index.js';
+	import {
+		failureMessage,
+		getJob,
+		type ForecastScheduleOut,
+		type Job,
+		type WorkspaceArtifact
+	} from '#lib/api/index.js';
 	import AllMetricsPanel from '#lib/components/AllMetricsPanel.svelte';
 	import EnableAutoUpdates from '#lib/components/forecast-setup/EnableAutoUpdates.svelte';
 	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
@@ -50,6 +56,8 @@
 		initialWindow?: string;
 		/** The forecast the stage header already offers to update, so its schedule card does not repeat it. */
 		headerUpdateJobId?: string;
+		/** Opens the settings of the schedule that keeps a forecast up to date. */
+		onEditSchedule?: (schedule: ForecastScheduleOut) => void;
 	}
 
 	let {
@@ -60,7 +68,8 @@
 		onRenameFile,
 		onRetryRun,
 		initialWindow,
-		headerUpdateJobId
+		headerUpdateJobId,
+		onEditSchedule
 	}: Props = $props();
 
 	const scheduling = useScheduling();
@@ -190,7 +199,11 @@
 				/>
 			</div>
 			{#if attachedSchedule}
-				<ScheduleCard schedule={attachedSchedule} showUpdate={job.id !== headerUpdateJobId} />
+				<ScheduleCard
+					schedule={attachedSchedule}
+					showUpdate={job.id !== headerUpdateJobId}
+					onEdit={onEditSchedule ? () => onEditSchedule(attachedSchedule) : undefined}
+				/>
 			{:else if scheduling.enabled}
 				<EnableAutoUpdates sourceForecastId={job.id} />
 			{/if}

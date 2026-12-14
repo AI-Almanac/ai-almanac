@@ -10,8 +10,11 @@ import type {
 } from '#lib/api/forecast-schedules.js';
 import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 import { formatDay } from '#lib/format/dates.js';
+import type { DataSource } from '#lib/api/data-sources.js';
+import type { ForecastModel } from '#lib/api/forecasts.js';
+import type { FocusAreaValue } from '#lib/api/jobs.js';
 import { crossesNewYear, seasonStartYearOn } from '#lib/workspace/season-form.js';
-import type { ForecastExtent } from './forecast-form';
+import { chosenExtent, type ForecastCoverage, type ForecastExtent } from './forecast-form';
 
 export type WeekdayOption = {
 	/** Python weekday: 0 = Mon .. 6 = Sun. */
@@ -221,8 +224,54 @@ export function buildScheduleCreateRequest(fields: ScheduleFormFields): Forecast
 	};
 }
 
+/** What each later run forecasts: its models, where it starts from, and the area it covers. */
+export type ScheduleForecast = {
+	modelIds: string[];
+	initSource: string;
+	/** Null for a schedule saved without an area: each model archive covers its own. */
+	coverage: ForecastCoverage | null;
+};
+
+/** A schedule model that is a registered archive, not a live model from the list. */
+export type RegisteredModel = {
+	id: string;
+	name: string;
+	/** The live model the archive is linked to, which decides where it can start from. */
+	modelId: string | null;
+};
+
+/** The schedule's models that the live model list doesn't name, so they can still be shown. */
+export function registeredModelsOf(
+	modelIds: readonly string[],
+	forecastModels: readonly ForecastModel[],
+	sources: readonly DataSource[]
+): RegisteredModel[] {
+	const live = new Set(forecastModels.map((model) => model.id));
+	return modelIds
+		.filter((id) => !live.has(id))
+		.map((id) => {
+			const source = sources.find((candidate) => candidate.id === id);
+			const linked = source?.metadata?.forecast_model_id;
+			return {
+				id,
+				name: source?.name ?? 'Registered model',
+				modelId: typeof linked === 'string' ? linked : null
+			};
+		});
+}
+
 /** What can be changed on an existing schedule. */
-export type ScheduleSettings = ScheduleCadence & { name: string };
+export type ScheduleSettings = ScheduleCadence & ScheduleForecast & { name: string };
+
+/** The area a schedule covers now; a blend schedule covers its blend's. */
+export function scheduleExtent(schedule: ForecastScheduleOut): ForecastExtent | null {
+	return (schedule.params.extent as ForecastExtent | undefined) ?? null;
+}
+
+function coverageOf(extent: ForecastExtent | null): ForecastCoverage | null {
+	if (extent === null) return null;
+	return extent === 'global' ? 'global' : 'study_area';
+}
 
 export function scheduleSettingsOf(schedule: ForecastScheduleOut): ScheduleSettings {
 	return {
@@ -231,22 +280,60 @@ export function scheduleSettingsOf(schedule: ForecastScheduleOut): ScheduleSetti
 		cadenceWeekdays: schedule.cadence_weekdays.length > 0 ? [...schedule.cadence_weekdays] : [0],
 		leadDay: schedule.lead_day,
 		endDate: schedule.end_date ?? '',
-		noEndDate: !schedule.end_date
+		noEndDate: !schedule.end_date,
+		modelIds: [...(schedule.model_source_ids ?? [])],
+		initSource: schedule.init_source,
+		coverage: coverageOf(scheduleExtent(schedule))
 	};
 }
 
+export function scheduleSettingsValid(
+	settings: ScheduleSettings,
+	startDate: string,
+	isBlend: boolean
+): boolean {
+	if (settings.name.trim() === '' || !cadenceValid(settings, startDate, isBlend)) return false;
+	return isBlend || settings.modelIds.length > 0;
+}
+
+function sameMembers(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((item) => b.includes(item));
+}
+
 /**
- * A blend schedule follows the blend's cadence, so only its name and end date change.
- * A null end date clears it.
+ * Only what changed, so saving a new name leaves the forecast as it was. Switching
+ * back to the study area takes the workspace's; keeping it keeps the schedule's own.
+ */
+function forecastChanges(
+	settings: ScheduleSettings,
+	schedule: ForecastScheduleOut,
+	area: FocusAreaValue | null
+): Partial<ForecastScheduleUpdate> {
+	const before = scheduleSettingsOf(schedule);
+	const changes: Partial<ForecastScheduleUpdate> = {};
+	if (settings.initSource !== before.initSource) changes.init_source = settings.initSource;
+	if (schedule.blend_id) return changes;
+	if (!sameMembers(settings.modelIds, before.modelIds)) changes.models = settings.modelIds;
+	const extent = settings.coverage ? chosenExtent(settings.coverage, area) : null;
+	if (settings.coverage !== before.coverage && extent) changes.extent = extent;
+	return changes;
+}
+
+/**
+ * A blend schedule follows the blend's cadence, models and area, so only its name,
+ * end date and initialization data source change. A null end date clears it.
  */
 export function buildScheduleUpdate(
 	settings: ScheduleSettings,
-	isBlend: boolean
+	schedule: ForecastScheduleOut,
+	area: FocusAreaValue | null = null
 ): ForecastScheduleUpdate {
+	const isBlend = Boolean(schedule.blend_id);
 	const endDate = chosenEndDate(settings, isBlend);
 	return {
 		name: settings.name.trim(),
 		...(isBlend ? {} : cadenceRequest(settings)),
-		end_date: endDate || null
+		end_date: endDate || null,
+		...forecastChanges(settings, schedule, area)
 	};
 }
