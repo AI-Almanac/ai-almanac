@@ -10,6 +10,7 @@
 	import type { JobSkillScores, ReliabilityBin } from '#lib/api/index.js';
 	import { AXIS_STROKE, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
 	import { windowLabel } from '#lib/metric-metadata.js';
+	import LeadWindowRail from './LeadWindowRail.svelte';
 
 	type ModelEntry = {
 		key: string;
@@ -210,33 +211,20 @@
 <section class="reliability" aria-label="Reliability calibration diagram">
 	<div class="topline">
 		<div class="title-group">
-			{#if isControlled}
-				<span class="title">
-					{effectiveWindow
-						? `Reliability · ${windowLabel(effectiveWindow)}`
-						: 'Reliability diagram'}
-				</span>
-			{:else}
-				<span class="title">Reliability diagram</span>
-				{#if availableWindows.length > 1}
-					<div class="window-pills" role="group" aria-label="Verification window">
-						{#each availableWindows as win (win)}
-							<button
-								type="button"
-								class:active={win === effectiveWindow}
-								aria-pressed={win === effectiveWindow}
-								onclick={() => {
-									selectedWindow = win;
-									onSelectWindow?.(win);
-								}}
-							>
-								{windowLabel(win)}
-							</button>
-						{/each}
-					</div>
-				{:else if effectiveWindow}
-					<span class="window-tag">{windowLabel(effectiveWindow)}</span>
-				{/if}
+			<span class="title">Reliability diagram</span>
+			{#if availableWindows.length > 1 && effectiveWindow}
+				<LeadWindowRail
+					windows={availableWindows}
+					activeWindow={effectiveWindow}
+					onSelect={(win) => {
+						if (!isControlled) selectedWindow = win;
+						onSelectWindow?.(win);
+					}}
+					showLabel={false}
+					ariaLabel="Reliability lead window"
+				/>
+			{:else if effectiveWindow}
+				<span class="window-tag">{windowLabel(effectiveWindow)}</span>
 			{/if}
 		</div>
 
@@ -580,30 +568,6 @@
 	.window-tag {
 		font-size: 0.68rem;
 		color: var(--color-text-muted);
-	}
-
-	.window-pills {
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
-	}
-
-	.window-pills button {
-		padding: 0.14rem 0.5rem;
-		border: 1px solid var(--color-border);
-		border-radius: 999rem;
-		background: var(--color-surface);
-		color: var(--color-text-muted);
-		font: inherit;
-		font-size: 0.68rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.window-pills button.active {
-		border-color: var(--color-accent);
-		color: var(--color-accent);
-		background: var(--color-accent-light);
 	}
 
 	.series-toggles {

@@ -11,9 +11,17 @@
 		windows: string[];
 		activeWindow: string;
 		onSelect: (window: string) => void;
+		showLabel?: boolean;
+		ariaLabel?: string;
 	};
 
-	let { windows, activeWindow, onSelect }: Props = $props();
+	let {
+		windows,
+		activeWindow,
+		onSelect,
+		showLabel = true,
+		ariaLabel = 'Lead window'
+	}: Props = $props();
 
 	let buttonRefs = $state<(HTMLButtonElement | null)[]>([]);
 
@@ -36,8 +44,10 @@
 </script>
 
 {#if windows.length > 1}
-	<div class="rail-bar" role="group" aria-label="Lead window">
-		<span class="rail-label">Lead window</span>
+	<div class="rail-bar" role="group" aria-label={ariaLabel}>
+		{#if showLabel}
+			<span class="rail-label">Lead window</span>
+		{/if}
 		<div class="rail-track">
 			{#each windows as win, index (win)}
 				{#if index > 0}
@@ -62,21 +72,17 @@
 
 <style>
 	.rail-bar {
-		display: flex;
+		display: inline-flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 0.5rem 0.75rem;
-		padding: 0.45rem 0.7rem;
-		border: 1px solid var(--color-border-subtle);
-		border-radius: 0.55rem;
-		background: var(--color-surface);
+		gap: 0.35rem 0.55rem;
 	}
 
 	.rail-label {
-		font-size: 0.66rem;
+		font-size: 0.64rem;
 		font-weight: 700;
 		text-transform: uppercase;
-		letter-spacing: 0.08em;
+		letter-spacing: 0.07em;
 		color: var(--color-text-dim);
 		flex: none;
 	}
@@ -89,7 +95,7 @@
 	}
 
 	.rail-connector {
-		width: 1.1rem;
+		width: 0.85rem;
 		height: 2px;
 		background: var(--color-border);
 		flex: none;
@@ -98,15 +104,15 @@
 	.rail-node {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.35rem;
-		padding: 0.24rem 0.65rem;
+		gap: 0.32rem;
+		padding: 0.2rem 0.56rem;
 		border: 1px solid var(--color-border);
 		border-radius: 999rem;
-		background: var(--color-surface-muted);
+		background: var(--color-surface);
 		color: var(--color-text-muted);
-		font-size: 0.74rem;
+		font-size: 0.72rem;
 		font-weight: 600;
-		line-height: 1.25;
+		line-height: 1.2;
 		cursor: pointer;
 		transition:
 			background-color 0.14s ease,

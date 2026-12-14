@@ -343,20 +343,32 @@ describe('AllMetricsPanel', () => {
 		expect(screen.getByText('Onset definition: Standard wet spell')).toBeTruthy();
 		expect(screen.queryByText(/Not computed by this benchmark:.*Reliability/)).toBeNull();
 
-		// Diagnostic Panel defaults to Reliability tab and shows controlled header
+		// Diagnostic Panel defaults to Reliability tab with a synchronized lead-window rail
 		const tablist = screen.getByRole('tablist', { name: 'Diagnostic charts' });
 		const relTab = within(tablist).getByRole('tab', { name: 'Reliability' });
 		const bssTab = within(tablist).getByRole('tab', { name: 'Brier Skill Score' });
 		const aucTab = within(tablist).getByRole('tab', { name: 'AUC' });
 		const bsTab = within(tablist).getByRole('tab', { name: 'Brier Score' });
 		expect(relTab.getAttribute('aria-selected')).toBe('true');
-		expect(screen.getByText('Reliability · Days 1–15')).toBeTruthy();
+		expect(screen.getByText('Reliability diagram')).toBeTruthy();
 		expect(screen.getByText('Forecast frequency (sharpness)')).toBeTruthy();
 
-		// Switching LeadWindowRail updates ReliabilityChart header
-		const rail = screen.getByRole('group', { name: 'Lead window' });
-		await fireEvent.click(within(rail).getByRole('button', { name: 'Days 16–30' }));
-		expect(screen.getByText('Reliability · Days 16–30')).toBeTruthy();
+		// Switching the table's LeadWindowRail updates ReliabilityChart's synchronized rail, and vice versa
+		const tableRail = screen.getByRole('group', { name: 'Lead window' });
+		const relRail = screen.getByRole('group', { name: 'Reliability lead window' });
+		expect(
+			within(relRail).getByRole('button', { name: 'Days 1–15' }).getAttribute('aria-pressed')
+		).toBe('true');
+
+		await fireEvent.click(within(tableRail).getByRole('button', { name: 'Days 16–30' }));
+		expect(
+			within(relRail).getByRole('button', { name: 'Days 16–30' }).getAttribute('aria-pressed')
+		).toBe('true');
+
+		await fireEvent.click(within(relRail).getByRole('button', { name: 'Days 1–15' }));
+		expect(
+			within(tableRail).getByRole('button', { name: 'Days 1–15' }).getAttribute('aria-pressed')
+		).toBe('true');
 
 		// Switching to AUC / BSS / Brier Score tabs swaps out ReliabilityChart
 		await fireEvent.click(aucTab);

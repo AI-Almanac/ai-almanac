@@ -21,6 +21,7 @@
 	import { buildRowSparkline } from '#lib/metric-sparkline.js';
 	import { formatSkillValue } from '#lib/skill-series.js';
 	import InfoTip from './InfoTip.svelte';
+	import LeadWindowRail from './LeadWindowRail.svelte';
 	import MetricSparkline from './MetricSparkline.svelte';
 
 	type ColoredModel = {
@@ -114,7 +115,14 @@
 	<div class="head">
 		<div class="head-title">
 			<h3>All metrics</h3>
-			{#if activeWindow}
+			{#if portrait.windows.length > 1}
+				<LeadWindowRail
+					windows={portrait.windows}
+					{activeWindow}
+					onSelect={onSelectWindow}
+					showLabel={false}
+				/>
+			{:else if activeWindow}
 				<span class="window-pill">{windowLabel(activeWindow)}</span>
 			{/if}
 		</div>
@@ -265,25 +273,29 @@
 	.portrait {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
-		padding: 0.85rem 1rem;
+		gap: 0.65rem;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: 0.65rem;
 		background: var(--color-surface);
+		overflow: hidden;
 	}
 
 	.head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem 0.75rem;
 		flex-wrap: wrap;
+		padding: 0.65rem 1rem;
+		background: var(--color-surface-muted);
+		border-bottom: 1px solid var(--color-border-subtle);
 	}
 
 	.head-title {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.45rem;
+		flex-wrap: wrap;
+		gap: 0.45rem 0.65rem;
 	}
 
 	h3 {
@@ -316,13 +328,14 @@
 
 	.empty {
 		margin: 0;
-		padding: 1rem 0;
+		padding: 1rem;
 		font-size: 0.85rem;
 		color: var(--color-text-dim);
 	}
 
 	.scroll {
 		overflow-x: auto;
+		padding: 0 1rem;
 	}
 
 	table {
@@ -478,7 +491,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
-		margin-top: 0.2rem;
+		padding: 0.2rem 1rem 0.85rem;
 	}
 
 	.scale {

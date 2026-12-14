@@ -24,7 +24,6 @@
 		type SkillMetricKey,
 		type SkillReferenceKey
 	} from '#lib/skill-series.js';
-	import LeadWindowRail from './LeadWindowRail.svelte';
 	import MetricPortrait from './MetricPortrait.svelte';
 	import ReliabilityChart from './ReliabilityChart.svelte';
 	import SkillCurveChart from './SkillCurveChart.svelte';
@@ -373,11 +372,6 @@
 
 		<div class="layout" class:has-diagnostics={diagnosticTabs.length > 0}>
 			<div class="primary-col">
-				<LeadWindowRail
-					{windows}
-					activeWindow={effectiveWindow}
-					onSelect={(win) => (activeWindow = win)}
-				/>
 				<MetricPortrait
 					{portrait}
 					activeWindow={effectiveWindow}
@@ -563,11 +557,10 @@
 	.diagnostic-card {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
-		padding: 0.85rem 1rem;
 		border: 1px solid var(--color-border-subtle);
 		border-radius: 0.65rem;
 		background: var(--color-surface);
+		overflow: hidden;
 		min-width: 0;
 	}
 
@@ -576,7 +569,8 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 0.25rem;
-		padding-bottom: 0.6rem;
+		padding: 0.65rem 1rem;
+		background: var(--color-surface-muted);
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
 
@@ -584,7 +578,7 @@
 		padding: 0.22rem 0.5rem;
 		border: 1px solid var(--color-border);
 		border-radius: 999rem;
-		background: var(--color-surface-muted);
+		background: var(--color-surface);
 		color: var(--color-text-muted);
 		font-size: 0.7rem;
 		font-weight: 600;
@@ -616,5 +610,6 @@
 
 	.diagnostic-body {
 		min-width: 0;
+		padding: 0.75rem 1rem 0.85rem;
 	}
 </style>
