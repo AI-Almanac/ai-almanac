@@ -19,7 +19,9 @@
 	} from '#lib/metric-metadata.js';
 	import { buildPortrait, portraitWindows } from '#lib/metric-portrait.js';
 	import { modelDisplayName } from '#lib/model-names.js';
-	import { summarizeOnsetProvenance } from '#lib/onset-rules.js';
+	import { onsetComparison, type MapTarget } from '#lib/benchmark-comparison.js';
+	import type { MeasureKey } from '#lib/workspace/skill-by-area.js';
+	import ComparisonWarning from './ComparisonWarning.svelte';
 	import {
 		collectLeadBins,
 		hasMetric,
@@ -37,15 +39,20 @@
 	type DiagnosticTabId = 'reliability' | 'brier_skill_score' | 'auc' | 'brier_score';
 	type DiagnosticTab = { id: DiagnosticTabId; label: string };
 
-	type Props = { jobs: Job[] };
-	let { jobs }: Props = $props();
+	type Props = {
+		jobs: Job[];
+		activeWindow?: string;
+		onMap?: (value: MapTarget) => void;
+		onZone?: (measure: MeasureKey) => void;
+	};
+	let { jobs, activeWindow = $bindable(''), onMap, onZone }: Props = $props();
 
 	let metricsByJob = $state<Record<string, JobMetrics>>({});
 	let skillByJob = $state<Record<string, JobSkillScores>>({});
 	let metricDefinitions = $state<MetricDefinition[]>([]);
 	let loading = $state(true);
 	let fetchError = $state<string | null>(null);
-	let activeWindow = $state<string>('');
+
 	let activeDiagnostic = $state<DiagnosticTabId | null>(null);
 
 	const definitionsById = $derived(metricMap(metricDefinitions));
@@ -82,22 +89,24 @@
 		models.map((model, index) => ({
 			key: model.key,
 			label: model.label,
-			color: modelColor(index)
+			color: modelColor(index),
+			kind:
+				stableJobs[index].params?.probabilistic || skillByJob[model.key]?.windows.length
+					? 'Ensemble'
+					: stableJobs[index].params?.probabilistic === false
+						? 'Deterministic'
+						: undefined
 		}))
 	);
 
 	const provenance = $derived(
-		summarizeOnsetProvenance([
-			...models.flatMap((model) => {
-				const refName = model.refModel?.trim() || 'climatology';
-				return (metricsByJob[model.key]?.windows ?? []).filter(
-					(w) => w.model === model.model || (w.model !== 'climatology' && w.model !== refName)
-				);
-			}),
-			...currentScores.filter((scores) => scores.windows.length > 0)
-		])
+		onsetComparison(
+			stableJobs,
+			stableJobs.flatMap((j) => metricsByJob[j.id] ?? []),
+			currentScores
+		)
 	);
-
+	let diagnostics = $state<HTMLElement>();
 	const hasReliability = $derived(
 		currentScores.some((scores) => scores.windows.some((win) => (win.reliability?.length ?? 0) > 0))
 	);
@@ -116,6 +125,7 @@
 			models,
 			metricsByJob,
 			skillByJob,
+			comparable: !provenance.mismatch,
 			definitions: definitionsById
 		})
 	);
@@ -341,12 +351,22 @@
 				activeWindow={effectiveWindow}
 				onSelect={(win) => (activeWindow = win)}
 			/>
+			{#if diagnosticTabs.length}<button
+					type="button"
+					class="jump"
+					onclick={() => {
+						if (!diagnostics) return;
+						diagnostics.scrollIntoView({ block: 'start' });
+						diagnostics
+							.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+							?.focus({ preventScroll: true });
+					}}
+				>
+					View diagnostic charts ↓
+				</button>{/if}
 			<div class="provenance-slot">
 				{#if provenance.mismatch}
-					<div class="provenance-warning" role="alert">
-						Runs in this comparison used different onset definitions — scores are not directly
-						comparable.
-					</div>
+					<ComparisonWarning comparison={provenance} />
 				{:else if provenance.partialProvenance}
 					<div class="provenance-warning" role="status">
 						Some runs in this comparison predate onset definition tracking (known rule:
@@ -367,6 +387,9 @@
 		<div class="layout" class:has-diagnostics={diagnosticTabs.length > 0}>
 			<div class="primary-col">
 				<MetricPortrait
+					{onMap}
+					{onZone}
+					comparable={!provenance.mismatch}
 					{portrait}
 					activeWindow={effectiveWindow}
 					{coloredModels}
@@ -376,7 +399,11 @@
 			</div>
 
 			{#if diagnosticTabs.length > 0}
-				<aside class="diagnostic-card" aria-label="Probabilistic diagnostics">
+				<aside
+					bind:this={diagnostics}
+					class="diagnostic-card"
+					aria-label="Probabilistic diagnostics"
+				>
 					<div class="diagnostic-tabs" role="tablist" aria-label="Diagnostic charts">
 						{#each diagnosticTabs as tab (tab.id)}
 							<button
@@ -492,9 +519,24 @@
 		align-items: start;
 	}
 
-	@container metrics-panel (min-width: 68rem) {
+	.jump {
+		background: none;
+		border: none;
+		color: var(--color-accent);
+		font: inherit;
+		font-size: 0.84rem;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.diagnostic-card {
+		scroll-margin-top: calc(var(--nav-height, 0rem) + 1rem);
+	}
+	@container metrics-panel (min-width: 59rem) {
+		.jump {
+			display: none;
+		}
 		.layout.has-diagnostics {
-			grid-template-columns: minmax(36rem, 1.25fr) minmax(28rem, 1fr);
+			grid-template-columns: minmax(33rem, 1.25fr) minmax(24rem, 1fr);
 		}
 
 		.diagnostic-card {

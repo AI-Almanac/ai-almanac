@@ -25,7 +25,7 @@ import type {
 	MetricDefinition,
 	ReliabilityBin
 } from '#lib/api/index.js';
-import { lowerIsBetter, parseLeadWindow } from '#lib/metric-metadata.js';
+import { isPercentageMetric, lowerIsBetter, parseLeadWindow } from '#lib/metric-metadata.js';
 import { modelDisplayName } from '#lib/model-names.js';
 
 /** Per-year MAE variables are a series, not a portrait row. */
@@ -112,6 +112,7 @@ export type PortraitModel = {
 };
 
 export type PortraitInput = {
+	comparable?: boolean;
 	windows: string[];
 	models: PortraitModel[];
 	metricsByJob: Record<string, JobMetrics | undefined>;
@@ -481,6 +482,13 @@ type RowReference = { byWindow: Record<string, number | null>; label: string | n
 const CALIBRATION_ERROR_DESCRIPTION =
 	'Weighted mean absolute difference between forecast probability and observed onset frequency across probability bins. 0.000 = perfect calibration; lower is better.';
 
+export function portraitNumber(metric: string, unit: string | null, value: number): string {
+	const percent = isPercentageMetric(metric, unit);
+	const decimals = percent || unit === 'days' ? 1 : unit === 'mm' || unit === 'mm/day' ? 2 : 3;
+	const text = (percent ? value * 100 : value).toFixed(decimals);
+	return Number(text) === 0 ? (0).toFixed(decimals) : text;
+}
+
 function buildRow(
 	metric: string,
 	group: 'spatial' | 'probabilistic',
@@ -502,10 +510,13 @@ function buildRow(
 		// Ranked within this window only. Rank no longer drives color — it only
 		// marks the leader in bold — but it is still what disagreement detection
 		// compares across rows.
-		const ranks = rankValues(values, lower);
+		const displayed = values.map((value) =>
+			value == null ? null : Number(portraitNumber(metric, definition?.unit ?? null, value))
+		);
+		const ranks = rankValues(displayed, input.comparable === false ? null : lower);
 		const windowReference = referenceByWindow[window] ?? null;
 		// With one model, or an all-tied group, "best" is not a claim worth making.
-		const comparable = new Set(values.filter((v): v is number => v != null)).size >= 2;
+		const comparable = new Set(displayed.filter((v): v is number => v != null)).size >= 2;
 		cellsByWindow[window] = input.models.map((model, index) => ({
 			key: model.key,
 			model: model.label,

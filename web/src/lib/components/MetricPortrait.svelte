@@ -1,13 +1,8 @@
 <script lang="ts">
-	/**
-	 * Single-active-window metrics × models portrait with inline cross-window sparklines.
-	 *
-	 * Displays all metric families together for the active lead window so cross-metric
-	 * disagreement stays immediately visible. Numeric cells are read-only; the
-	 * parent owns the lead-window rail, and clicking a window on any row's
-	 * sparkline switches it too.
-	 */
+	import type { MapTarget } from '#lib/benchmark-comparison.js';
+	import type { MeasureKey } from '#lib/workspace/skill-by-area.js';
 	import {
+		portraitNumber,
 		disagreeingMetricsForWindow,
 		onsetTradeOff,
 		sharedReferenceLabel,
@@ -21,7 +16,7 @@
 		windowLabel
 	} from '#lib/metric-metadata.js';
 	import { buildRowSparkline } from '#lib/metric-sparkline.js';
-	import { formatSkillValue } from '#lib/skill-series.js';
+
 	import InfoTip from './InfoTip.svelte';
 	import MetricSparkline from './MetricSparkline.svelte';
 
@@ -29,10 +24,14 @@
 		key: string;
 		label: string;
 		color: string;
+		kind?: string;
 	};
 
 	type Props = {
 		portrait: Portrait;
+		comparable?: boolean;
+		onMap?: (value: MapTarget) => void;
+		onZone?: (measure: MeasureKey) => void;
 		activeWindow: string;
 		coloredModels: ColoredModel[];
 		onSelectWindow: (window: string) => void;
@@ -41,12 +40,20 @@
 
 	let {
 		portrait,
+		comparable = true,
+		onMap,
+		onZone,
 		activeWindow,
 		coloredModels,
 		onSelectWindow,
 		ensembleConsensusNote = null
 	}: Props = $props();
 
+	function zoneMeasure(metric: string): MeasureKey | null {
+		if (metric === 'mean_mae') return 'onset_error_days';
+		if (metric === 'false_alarm_rate' || metric === 'miss_rate') return metric;
+		return null;
+	}
 	let hoveredColumn = $state<string | null>(null);
 
 	const GROUPS = $derived([
@@ -71,7 +78,13 @@
 		}
 	]);
 
-	const colorByModelKey = $derived(new Map(coloredModels.map((m) => [m.key, m.color])));
+	const modelByKey = $derived(new Map(coloredModels.map((m) => [m.key, m])));
+	function modelKind(key: string) {
+		const model = modelByKey.get(key);
+		return model?.kind && !model.label.toLowerCase().includes(model.kind.toLowerCase())
+			? model.kind
+			: null;
+	}
 	const showSparklines = $derived(portrait.windows.length > 1);
 	const activeWindowIndex = $derived(Math.max(0, portrait.windows.indexOf(activeWindow)));
 	const disagreeing = $derived(disagreeingMetricsForWindow(portrait.rows, activeWindow));
@@ -105,10 +118,8 @@
 
 	function formatValue(row: PortraitRow, value: number | null): string {
 		if (value == null) return '—';
-		if (isPercentageMetric(row.metric, row.unit)) return `${(value * 100).toFixed(1)}%`;
-		if (row.unit === 'days') return value.toFixed(1);
-		if (row.unit === 'mm' || row.unit === 'mm/day') return value.toFixed(2);
-		return formatSkillValue(value);
+		const text = portraitNumber(row.metric, row.unit, value);
+		return isPercentageMetric(row.metric, row.unit) ? text + '%' : text;
 	}
 
 	function dimmed(key: string): boolean {
@@ -152,7 +163,7 @@
 					<tr>
 						<th scope="col" class="mh">Metric</th>
 						{#each portrait.columns as column (column.key)}
-							{@const dotColor = colorByModelKey.get(column.key)}
+							{@const dotColor = modelByKey.get(column.key)?.color}
 							<th
 								scope="col"
 								class="ch"
@@ -166,6 +177,7 @@
 									{/if}
 									<span>{column.label}</span>
 								</span>
+								{#if modelKind(column.key)}<small>{modelKind(column.key)}</small>{/if}
 							</th>
 						{/each}
 						<th scope="col" class="ch refh">{referenceHeader}</th>
@@ -184,6 +196,7 @@
 								</td>
 							</tr>
 							{#each rows as row (row.metric)}
+								{@const measure = zoneMeasure(row.metric)}
 								{@const unitLabel = displayMetricUnit(row.metric, row.unit)}
 								{@const flagged = row.disagreeingWindows.includes(activeWindow)}
 								{@const cells = row.cellsByWindow[activeWindow] ?? []}
@@ -192,12 +205,25 @@
 									<th scope="row" class="mn">
 										<span class="mn-inner">
 											<span class="mlabel">{row.label}</span>
+											{#if row.lowerIsBetter != null}<span
+													title={row.lowerIsBetter ? 'Lower is better' : 'Higher is better'}
+												>
+													{row.lowerIsBetter ? '↓' : '↑'}
+												</span>{/if}
 											{#if unitLabel}
 												<span class="unit">{unitLabel}</span>
 											{/if}
 											{#if row.description}
 												<InfoTip text={row.description} />
 											{/if}
+											{#if measure && onZone}<button
+													class="zone"
+													type="button"
+													aria-label={'Compare ' + row.label + ' by zone'}
+													onclick={() => onZone?.(measure)}
+												>
+													By zone
+												</button>{/if}
 											{#if flagged}
 												<span
 													class="rowflag"
@@ -213,6 +239,9 @@
 									{#each cells as cell (cell.key)}
 										<td
 											class="c"
+											data-label={modelKind(cell.key)
+												? cell.model + ' · ' + modelKind(cell.key)
+												: cell.model}
 											class:dim={dimmed(cell.key)}
 											class:best={cell.isBest}
 											style={cellStyle(cell)}
@@ -220,10 +249,29 @@
 												? `Worse than ${row.referenceLabel}`
 												: undefined}
 										>
-											{formatValue(row, cell.value)}
+											{#if onMap && row.group === 'spatial' && cell.value != null}
+												<button
+													class="map-link"
+													type="button"
+													title="View on map"
+													aria-label={cell.model +
+														' ' +
+														row.label +
+														' ' +
+														formatValue(row, cell.value) +
+														' — View on map'}
+													onclick={() => onMap?.({ metric: row.metric, modelJobId: cell.key })}
+												>
+													{formatValue(row, cell.value)}
+												</button>
+											{:else}{formatValue(row, cell.value)}{/if}
 										</td>
 									{/each}
-									<td class="c ref" title={row.referenceLabel ?? undefined}>
+									<td
+										class="c ref"
+										data-label={row.referenceLabel ?? referenceHeader}
+										title={row.referenceLabel ?? undefined}
+									>
 										{formatValue(row, refVal)}
 									</td>
 									{#if showSparklines}
@@ -251,6 +299,9 @@
 		</div>
 
 		<div class="foot">
+			{#if onMap}<p class="spark-note">
+					Select an underlined value to view it on the map. ↓ Lower is better. ↑ Higher is better.
+				</p>{/if}
 			<div class="scale">
 				<span class="ramp" aria-hidden="true">
 					<span class="sw b3"></span><span class="sw b2"></span><span class="sw b1"></span>
@@ -263,7 +314,8 @@
 					{:else}
 						Teal = better than {referenceHeader} · Rust = worse than {referenceHeader}
 					{/if}
-					· Bold = best model in {windowLabel(activeWindow)} · Unshaded = no baseline or within 2%.
+					{#if comparable}· Bold = best model in {windowLabel(activeWindow)}{/if} · Unshaded = no baseline
+					or within 2%.
 				</span>
 			</div>
 			{#if showSparklines}
@@ -284,6 +336,8 @@
 
 <style>
 	.portrait {
+		container-type: inline-size;
+		container-name: portrait;
 		display: flex;
 		flex-direction: column;
 		gap: 0.65rem;
@@ -578,5 +632,91 @@
 		font-size: 0.76rem;
 		line-height: 1.45;
 		color: var(--color-text-dim);
+	}
+
+	small {
+		display: block;
+		font-weight: 400;
+		text-transform: none;
+		letter-spacing: normal;
+		font-size: 0.72rem;
+	}
+	.map-link,
+	.zone {
+		cursor: pointer;
+		color: inherit;
+		background: none;
+		font: inherit;
+		border: none;
+		padding: 0;
+		text-decoration: underline;
+		text-underline-offset: 0.17em;
+	}
+	.zone {
+		font-size: 0.75rem;
+		color: var(--color-accent);
+	}
+	.map-link:hover,
+	.zone:hover {
+		color: var(--color-accent);
+	}
+	@container portrait (min-width:31rem) and (max-width:36rem) {
+		.scroll {
+			padding: 0 0.4rem;
+		}
+		th.ch,
+		th.refh,
+		th.sparkh {
+			letter-spacing: normal;
+			font-size: 0.69rem;
+		}
+		th.mn {
+			min-width: 8rem;
+		}
+	}
+	@container portrait (max-width: 31rem) {
+		.scroll {
+			padding: 0 0.6rem;
+		}
+		table,
+		tbody,
+		tr,
+		td,
+		th {
+			display: block;
+		}
+		thead {
+			position: absolute;
+			clip-path: inset(50%);
+			height: 1rem;
+			overflow: hidden;
+		}
+		th.mn {
+			position: static;
+			font-weight: 700;
+			padding: 0.7rem 0.25rem 0.4rem;
+		}
+		td.c {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.4rem;
+			white-space: normal;
+			min-height: 2rem;
+		}
+		td.c::before {
+			content: attr(data-label);
+			font-family: var(--font-body);
+			font-weight: 500;
+			text-align: left;
+			overflow-wrap: anywhere;
+		}
+		.map-link,
+		.zone {
+			padding: 0.35rem;
+		}
+		td.spark-cell {
+			text-align: center;
+		}
 	}
 </style>

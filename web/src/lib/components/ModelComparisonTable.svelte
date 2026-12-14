@@ -20,6 +20,8 @@
 		definitions: MetricDefinition[];
 		/** The window to open on when the run has it. */
 		initialWindow?: string;
+		onWindowChange?: (value: string) => void;
+		comparable?: boolean;
 		/** Mark climatology when it is the best on a metric, as the by-zone table does. */
 		baselineCompetes?: boolean;
 	}
@@ -32,12 +34,20 @@
 
 	const DOMAIN_ORDER: MetricDomain[] = ['onset', 'rainfall'];
 
-	let { jobs, metrics, definitions, initialWindow, baselineCompetes = false }: Props = $props();
+	let {
+		jobs,
+		metrics,
+		definitions,
+		initialWindow,
+		onWindowChange,
+		comparable = true,
+		baselineCompetes = false
+	}: Props = $props();
 
 	const windows = $derived(comparisonWindows(metrics));
 	let chosen = $state<string | null>(null);
 	const window = $derived(
-		chosen && windows.includes(chosen)
+		!onWindowChange && chosen && windows.includes(chosen)
 			? chosen
 			: (windows.find((w) => w === initialWindow) ?? windows[0] ?? null)
 	);
@@ -65,7 +75,11 @@
 			{#if windows.length > 1}
 				<div class="windows" role="group" aria-label="Lead-time window">
 					{#each windows as w (w)}
-						<button type="button" class:active={w === window} onclick={() => (chosen = w)}>
+						<button
+							type="button"
+							class:active={w === window}
+							onclick={() => (onWindowChange ? onWindowChange(w) : (chosen = w))}
+						>
 							{windowLabel(w)}
 						</button>
 					{/each}
@@ -112,7 +126,7 @@
 									{@const cell = row.cells[cellIndex]}
 									<td
 										class="num"
-										class:best={cell.best}
+										class:best={comparable && cell.best}
 										class:group-start={groupIndex > 0 && colIndex === 0}
 									>
 										{cell.text}
@@ -126,7 +140,9 @@
 		</div>
 		<figcaption>
 			Region-wide means for {windowLabel(comparison.window).toLowerCase()}.
-			{#if baselineCompetes}
+			{#if !comparable}
+				Model rankings are hidden because the onset definitions differ.
+			{:else if baselineCompetes}
 				Bold marks the best value on each metric, climatology included; the last row is the
 				climatology baseline.
 			{:else}

@@ -131,7 +131,11 @@ export function compareModels(
 			return {
 				value,
 				text: formatMetricValue(value, column.unit),
-				best: markBest && value !== null && value === best[i]
+				best:
+					markBest &&
+					value !== null &&
+					best[i] !== null &&
+					formatMetricValue(value, column.unit) === formatMetricValue(best[i], column.unit)
 			};
 		});
 	return {

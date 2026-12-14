@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { JobMetrics, MetricDefinition } from '../src/lib/api';
 import MetricPortrait from '../src/lib/components/MetricPortrait.svelte';
@@ -74,6 +74,42 @@ function renderPortrait() {
 }
 
 describe('MetricPortrait', () => {
+	it.each([
+		{ reason: 'different onset definitions', comparable: false, a: 1, b: 2 },
+		{ reason: 'identical displayed scores', comparable: true, a: 0.01, b: 0.04 }
+	])('does not name a winner for $reason', async ({ comparable, a, b }) => {
+		const portrait = buildPortrait({
+			comparable,
+			windows: ['16-30'],
+			models: MODELS,
+			definitions: DEFINITIONS,
+			skillByJob: {},
+			metricsByJob: {
+				a: metrics('aifsens2', { '16-30': { mean_mae: a } }),
+				b: metrics('gencast', { '16-30': { mean_mae: b } })
+			}
+		});
+		const onMap = vi.fn(),
+			onZone = vi.fn();
+		render(MetricPortrait, {
+			props: {
+				portrait,
+				comparable,
+				activeWindow: '16-30',
+				coloredModels: COLORED,
+				onSelectWindow: vi.fn(),
+				onMap,
+				onZone
+			}
+		});
+		expect(screen.getByRole('table').querySelectorAll('.best')).toHaveLength(0);
+		await fireEvent.click(screen.getByRole('button', { name: /GenCast.*View on map/ }));
+		expect(onMap).toHaveBeenCalledWith({ modelJobId: 'b', metric: 'mean_mae' });
+		await fireEvent.click(
+			screen.getByRole('button', { name: /Compare Mean Absolute Error by zone/ })
+		);
+		expect(onZone).toHaveBeenCalledWith('onset_error_days');
+	});
 	it('names the false-alarm / miss trade-off instead of flagging it', () => {
 		renderPortrait();
 		expect(

@@ -156,6 +156,7 @@ describe('formatSkillValue', () => {
 	// render as "82.0%"; skill scores are conventionally plain decimals.
 	it.each([
 		{ case: 'renders AUC as a decimal, not a percentage', value: 0.82, text: '0.820' },
+		{ case: 'rounds tiny negative values to unsigned zero', value: -0.00001, text: '0.000' },
 		{ case: 'renders negative skill', value: -0.42, text: '-0.420' },
 		{ case: 'renders null as an em dash', value: null, text: '—' },
 		{ case: 'renders undefined as an em dash', value: undefined, text: '—' },

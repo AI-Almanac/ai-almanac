@@ -65,7 +65,7 @@ function measureCells(measure: ZoneMeasure, skills: (AreaSkill | null)[]): ZoneC
 	return values.map((value) => ({
 		value,
 		text: value === null ? '–' : measure.format(value),
-		best: value !== null && value === best
+		best: value !== null && best !== null && measure.format(value) === measure.format(best)
 	}));
 }
 
@@ -150,10 +150,10 @@ export function missingModelsNote(jobs: ZoneModelJob[], shownModels: string[]): 
 }
 
 /** What the rows are and what a value means, said once under the table. */
-export function zoneNote(data: SkillByArea): string {
+export function zoneNote(data: SkillByArea, comparable = true): string {
 	const areas =
 		data.areas_from === 'area_of_interest'
 			? 'These are the areas this run was scored on.'
 			: 'These are the administrative areas of the run’s region.';
-	return `${areas} Each value is the mean over the grid cells centred in the area; an area resting on few cells deserves less confidence. Bold marks the best value in each row, climatology included. Select a column heading to sort by it.`;
+	return `${areas} Each value is the mean over the grid cells centred in the area; an area resting on few cells deserves less confidence.${comparable ? ' Bold marks the best value in each row, climatology included.' : ''} Select a column heading to sort by it.`;
 }

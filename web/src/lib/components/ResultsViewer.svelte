@@ -1,4 +1,9 @@
 <script lang="ts">
+	import {
+		onsetComparison,
+		type MapTarget,
+		type OnsetComparison
+	} from '#lib/benchmark-comparison.js';
 	import { untrack } from 'svelte';
 	import type { Job, JobMetrics, MetricDefinition } from '#lib/api/index.js';
 	import { getCachedJobMetrics } from '#lib/benchmarks.svelte.js';
@@ -32,7 +37,9 @@
 	 */
 	type Props = {
 		jobs: Job[];
-		initialWindow?: string;
+		selectedWindow?: string;
+		target?: MapTarget;
+		onComparison?: (value: OnsetComparison) => void;
 		stage?: {
 			areaOfInterest: string[] | null;
 			/** The job of the model the run's headline names as its best, when it is known. */
@@ -45,7 +52,9 @@
 	};
 	let {
 		jobs,
-		initialWindow,
+		selectedWindow = $bindable(''),
+		target,
+		onComparison,
 		stage,
 		shown = true,
 		onShowAllMetrics = () => (activeTab = 'metrics')
@@ -68,6 +77,7 @@
 			hint: 'Every metric by model and lead time, with skill curves'
 		}
 	];
+	let standaloneTarget = $state<MapTarget>();
 	let activeTab = $state('map');
 
 	let metricsByJob = $state<Record<string, JobMetrics>>({});
@@ -192,6 +202,10 @@
 	// left the map as it opened.
 	let stageView = $state.raw<{ finishedModels: string; view: MapInitialView } | null>(null);
 	let mapChangedByHand = $state(false);
+	const comparison = $derived(onsetComparison(jobs, currentMetrics));
+	$effect(() => {
+		if (metricsSettled) onComparison?.(comparison);
+	});
 	const mapReady = $derived(!stage || stageView !== null);
 
 	$effect(() => {
@@ -202,7 +216,12 @@
 				return;
 			stageView = {
 				finishedModels,
-				view: stageMapView(spatialJobs, currentMetrics, initialWindow, stage.bestModelJobId)
+				view: stageMapView(
+					spatialJobs,
+					currentMetrics,
+					selectedWindow,
+					comparison.mismatch ? spatialJobs[0]?.id : stage.bestModelJobId
+				)
 			};
 		});
 	});
@@ -238,7 +257,9 @@
 				{jobs}
 				metrics={currentMetrics}
 				definitions={metricDefinitions}
-				{initialWindow}
+				initialWindow={selectedWindow}
+				onWindowChange={(w) => (selectedWindow = w)}
+				comparable={!comparison.mismatch}
 				baselineCompetes
 			/>
 		{/if}
@@ -247,9 +268,11 @@
 		{:else if spatialJobs.length > 0 && mapMetrics.length > 0 && windowOptions.length > 0}
 			{#key stageView?.finishedModels}
 				<MetricMap
+					target={stage ? target : standaloneTarget}
+					onWindowChange={(w) => (selectedWindow = w)}
 					jobs={spatialJobs}
 					jobMetrics={currentMetrics}
-					forecastWindow={windowOptions.find((option) => option.value === initialWindow)?.value ??
+					forecastWindow={windowOptions.find((option) => option.value === selectedWindow)?.value ??
 						windowOptions[0].value}
 					forecastWindows={windowOptions}
 					metrics={mapMetrics}
@@ -295,7 +318,14 @@
 			</div>
 		{/if}
 	{:else}
-		<AllMetricsPanel {jobs} />
+		<AllMetricsPanel
+			{jobs}
+			bind:activeWindow={selectedWindow}
+			onMap={(value) => {
+				standaloneTarget = value;
+				activeTab = 'map';
+			}}
+		/>
 	{/if}
 </div>
 

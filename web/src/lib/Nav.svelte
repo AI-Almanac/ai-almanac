@@ -7,6 +7,16 @@
 
 	let logoFailed = $state(false);
 	let navHeight = $state(0);
+	let links = $state<HTMLElement>();
+	$effect(() => {
+		void page.url.pathname;
+		void navHeight;
+		if (!links || links.scrollWidth <= links.clientWidth) return;
+		const active = links.querySelector<HTMLElement>('a.active');
+		if (active)
+			links.scrollLeft =
+				active.offsetLeft - links.offsetLeft - (links.clientWidth - active.offsetWidth) / 2;
+	});
 	// Inside a workspace the screen belongs to the stage, so the nav takes one row.
 	const compact = $derived(page.url.pathname.startsWith('/workspace/'));
 
@@ -17,7 +27,12 @@
 	});
 </script>
 
-<nav class="site-nav" class:compact bind:offsetHeight={navHeight}>
+<nav
+	class="site-nav"
+	class:benchmark={page.url.pathname === '/benchmarks'}
+	class:compact
+	bind:offsetHeight={navHeight}
+>
 	<div class="nav-inner">
 		<div class="logo-row">
 			<a href="/" class="brand">
@@ -43,7 +58,7 @@
 			</a>
 		</div>
 		<div class="nav-row">
-			<div class="links" aria-label="Primary navigation" data-tour="nav-links">
+			<div bind:this={links} class="links" aria-label="Primary navigation" data-tour="nav-links">
 				<a href="/" class:active={page.url.pathname === '/'}>Home</a>
 				<a href="/guide" class:active={page.url.pathname.startsWith('/guide')}>User guide</a>
 				<a href="/benchmarks" class:active={page.url.pathname === '/benchmarks'}>Benchmarks</a>
@@ -338,6 +353,33 @@
 		.links,
 		.nav-right {
 			grid-column: 1;
+		}
+	}
+
+	@media (max-width: 42.5rem) {
+		.compact .links,
+		.benchmark .links {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			min-width: 0;
+		}
+		.benchmark .nav-row {
+			display: flex;
+			gap: 0.5rem;
+			max-width: 100%;
+			min-width: 0;
+		}
+		.benchmark .nav-inner {
+			padding-block: var(--space-1);
+			gap: var(--space-1);
+		}
+		.benchmark .links a {
+			font-size: var(--text-size-label);
+			padding: var(--space-1) 0.45rem;
+		}
+		.benchmark .brand-logo,
+		.benchmark .uchicago-logo {
+			height: 1.5rem;
 		}
 	}
 </style>
