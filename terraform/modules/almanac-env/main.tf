@@ -165,6 +165,20 @@ resource "google_secret_manager_secret_iam_member" "backend_reads_db_password" {
   member    = "serviceAccount:${google_service_account.backend.email}"
 }
 
+resource "google_secret_manager_secret" "scheduler_tick_token" {
+  secret_id = "${var.service_name}-scheduler-tick-token"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "backend_reads_scheduler_tick_token" {
+  secret_id = google_secret_manager_secret.scheduler_tick_token.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.backend.email}"
+}
+
 resource "google_secret_manager_secret_iam_member" "reads" {
   for_each = var.shared_secrets
 
@@ -394,6 +408,30 @@ resource "google_cloud_run_v2_service" "backend" {
         }
       }
 
+      # Admits Cloud Scheduler's tick (see scheduler_tick below). Without it the
+      # tick endpoint stays admin-only. "latest" keeps every revision, rolled-back
+      # ones included, on the token Scheduler sends; the version marker only
+      # makes a rotation roll a revision, since instances read secrets at start.
+      dynamic "env" {
+        for_each = data.google_secret_manager_secret_version.scheduler_tick_token
+        content {
+          name = "SCHEDULER_TICK_TOKEN"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.scheduler_tick_token.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+      dynamic "env" {
+        for_each = data.google_secret_manager_secret_version.scheduler_tick_token
+        content {
+          name  = "SCHEDULER_TICK_TOKEN_VERSION"
+          value = env.value.version
+        }
+      }
+
       env {
         name  = "ROMP_IMAGE"
         value = var.romp_image
@@ -434,6 +472,7 @@ resource "google_cloud_run_v2_service" "backend" {
   depends_on = [
     google_secret_manager_secret_iam_member.reads,
     google_secret_manager_secret_iam_member.backend_reads_db_password,
+    google_secret_manager_secret_iam_member.backend_reads_scheduler_tick_token,
   ]
 }
 
@@ -507,4 +546,38 @@ resource "google_cloud_run_v2_job" "migrate" {
     google_secret_manager_secret_iam_member.backend_reads_db_password,
     google_project_iam_member.backend_sql_client,
   ]
+}
+
+# --- Forecast scheduler tick (see terraform/README.md) ---
+# The token is read at plan time because Cloud Scheduler can only send a
+# literal header.
+
+data "google_secret_manager_secret_version" "scheduler_tick_token" {
+  count  = var.scheduler_tick_enabled ? 1 : 0
+  secret = google_secret_manager_secret.scheduler_tick_token.id
+}
+
+resource "google_cloud_scheduler_job" "scheduler_tick" {
+  count = var.scheduler_tick_enabled ? 1 : 0
+
+  name        = "${var.service_name}-scheduler-tick"
+  description = "Fires due forecast schedules on ${var.service_name}"
+  region      = var.region
+  schedule    = "*/5 * * * *"
+  time_zone   = "Etc/UTC"
+
+  # A slow tick keeps running server-side past the deadline; the next tick
+  # picks up anything it missed, so retries would only stack calls.
+  attempt_deadline = "300s"
+  retry_config {
+    retry_count = 0
+  }
+
+  http_target {
+    http_method = "POST"
+    uri         = "${google_cloud_run_v2_service.backend.uri}/internal/scheduler/tick"
+    headers = {
+      Authorization = "Bearer ${trimspace(data.google_secret_manager_secret_version.scheduler_tick_token[0].secret_data)}"
+    }
+  }
 }

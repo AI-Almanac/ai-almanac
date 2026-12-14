@@ -322,9 +322,6 @@ async def _forecast_scheduler_loop() -> None:
     while True:
         interval = max(10, settings.forecast_scheduler_interval_seconds)
         await asyncio.sleep(interval)
-        # A personal install's operator is an admin, the one user it schedules for.
-        if not settings.forecast_scheduling_allowed(is_admin=True):
-            continue
         await _run_background_step("forecast_scheduler", run_scheduler_tick)
 
 

@@ -97,3 +97,8 @@ fast independent review.
 - If the failure was caught by users rather than the pipeline or the
   alerts in `terraform/monitoring.tf` (uptime on `/ready`, 5xx ratio,
   Cloud SQL up), add the missing signal there — or adopt Sentry.
+- Rolling back past the revision that first got `SCHEDULER_TICK_TOKEN`
+  (`terraform/README.md`, "Forecast scheduler tick") leaves Cloud Scheduler's
+  ticks answering `401` until you roll forward, and the "scheduler tick
+  failing" alert fires. Forecast schedules don't fire on their own meanwhile;
+  "Update now" still works.

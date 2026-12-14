@@ -1,7 +1,8 @@
 # ---------------------------------------------------------------------------
 # Monitoring — uptime checks and alert policies, emailed to var.alert_email.
 # Covers a dead backend (uptime on /ready, which checks DB, storage, runner,
-# and auth), a bad deploy (Cloud Run 5xx ratio), and a Cloud SQL outage
+# and auth), a bad deploy (Cloud Run 5xx ratio), failing forecast scheduler
+# ticks, and a Cloud SQL outage
 # (database/up, plus metric absence: a zonal outage can stop the metric
 # rather than report 0). Runbook: docs/sdlc/rollback.md.
 # ---------------------------------------------------------------------------
@@ -163,6 +164,40 @@ resource "google_monitoring_alert_policy" "sql_down" {
   }
 
   alert_strategy {
+    auto_close = "1800s"
+  }
+
+  notification_channels = [google_monitoring_notification_channel.email.id]
+}
+
+# The forecast scheduler tick (modules/almanac-env) answers 4xx when its token
+# and the serving revision disagree, which the 5xx ratio never sees. Cloud
+# Scheduler logs each failed attempt at ERROR.
+resource "google_monitoring_alert_policy" "scheduler_tick_failing" {
+  for_each = {
+    for env, cfg in local.env_config : env => module.env[env].scheduler_tick_job_name
+    if cfg.scheduler_tick_enabled
+  }
+
+  display_name = "almanac ${each.key}: forecast scheduler tick failing"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "${each.value} attempt failed"
+    condition_matched_log {
+      filter = "resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${each.value}\" AND severity>=ERROR"
+    }
+  }
+
+  documentation {
+    content   = "Cloud Scheduler's call to `/internal/scheduler/tick` on ${each.key} failed, so its recurring forecast schedules are not firing. A `401` usually means the serving revision predates `SCHEDULER_TICK_TOKEN` (a rollback); see terraform/README.md, \"Forecast scheduler tick\". ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+
+  alert_strategy {
+    notification_rate_limit {
+      period = "3600s"
+    }
     auto_close = "1800s"
   }
 

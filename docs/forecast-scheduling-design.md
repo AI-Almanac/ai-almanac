@@ -115,7 +115,7 @@ Executed every **5 minutes** (configurable via `forecast_scheduler_interval_seco
 
 ### Deployment Wiring
 - **Personal / DGX Spark**: An `asyncio` loop started in FastAPI's `lifespan` alongside `_job_reconciler_loop` (skipping ticks while `forecast_scheduling_audience` is `off` or forecasting is disabled).
-- **Shared / Cloud Run**: `POST /internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user (`require_scheduler_tick`), invoked by Cloud Scheduler (Terraform Cloud Scheduler wiring is a follow-up for shared deploys).
+- **Shared / Cloud Run**: `POST /internal/scheduler/tick` authenticated via a configured bearer token (`scheduler_tick_token`) or admin user (`require_scheduler_tick`). Cloud Run has no in-process loop (and staging scales to zero), so a per-env Cloud Scheduler job in `terraform/modules/almanac-env` POSTs the tick with the token from Secret Manager; names, cadence, setup and rotation are in `terraform/README.md` ("Forecast scheduler tick"). Without the token configured the endpoint stays admin-only. The token is a static bearer rather than a Cloud Scheduler OIDC token because the service is public (`allUsers` invoker) and authenticates in the app: an OIDC token would reach `require_scheduler_tick` as an unverified Google ID token, so accepting it would need app-side ID-token verification (issuer, audience, service-account email). The token's reach is one idempotent, leased tick. Its plaintext sits in the Scheduler job's config and in OpenTofu state.
 
 ---
 
