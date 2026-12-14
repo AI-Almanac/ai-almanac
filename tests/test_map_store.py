@@ -361,7 +361,19 @@ def test_a_season_file_builds_the_same_store_read_one_issue_at_a_time(tmp_path: 
     season_path = tmp_path / "season.nc"
     _season().to_netcdf(season_path, engine="h5netcdf")
 
-    assert season_store_objects(season_path) == store_objects(raw_forecast_fields(_season()))
+    actual = season_store_objects(season_path)
+    expected = store_objects(raw_forecast_fields(_season()))
+
+    assert actual.keys() == expected.keys()
+    for key, expected_bytes in expected.items():
+        actual_bytes = actual[key]
+        if "/c/" in key:
+            assert gzip.decompress(actual_bytes) == gzip.decompress(expected_bytes), key
+            # Only the gzip modification time (header bytes 4 through 7) may differ.
+            assert actual_bytes[:4] == expected_bytes[:4], key
+            assert actual_bytes[8:] == expected_bytes[8:], key
+        else:
+            assert actual_bytes == expected_bytes, key
 
 
 @pytest.mark.asyncio
