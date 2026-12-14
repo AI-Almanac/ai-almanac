@@ -22,18 +22,30 @@
 		runKey: string;
 		/** The lead window to open on when the run has it. */
 		initialWindow?: string;
+		onWindowChange?: (value: string) => void;
+		comparable?: boolean;
+		initialMeasure?: MeasureKey;
 		/** Changes when another model of the run finishes, so the table is read again. */
 		finishedKey?: string;
 		/** The run's jobs, so a model that has no column is accounted for. */
 		jobs?: ZoneModelJob[];
 	}
 
-	let { workspaceId, runKey, initialWindow, finishedKey = '', jobs = [] }: Props = $props();
+	let {
+		workspaceId,
+		runKey,
+		initialWindow,
+		onWindowChange,
+		comparable = true,
+		initialMeasure,
+		finishedKey = '',
+		jobs = []
+	}: Props = $props();
 
 	let level = $state<AreaLevel | ''>('');
 	let chosenWindow = $state<string | null>(null);
 	// Onset error first: where each model is good or bad at the date is the main question.
-	let measure = $state<MeasureKey>(ZONE_MEASURES[0].key);
+	let measure = $derived<MeasureKey>(initialMeasure ?? ZONE_MEASURES[0].key);
 	let sort = $state<ZoneSort>(null);
 	let data = $state<SkillByArea | null>(null);
 	let loading = $state(true);
@@ -99,7 +111,7 @@
 						type="button"
 						class:active={each === window}
 						aria-pressed={each === window}
-						onclick={() => (chosenWindow = each)}
+						onclick={() => (onWindowChange ? onWindowChange(each) : (chosenWindow = each))}
 					>
 						{windowLabel(each)}
 					</button>
@@ -142,8 +154,8 @@
 								</span>
 							</th>
 							{#each row.values as cell, i (i)}
-								<td class="num" class:best={cell.best}>
-									{cell.text}{#if cell.best}<span class="sr-only">, best</span>{/if}
+								<td class="num" class:best={comparable && cell.best}>
+									{cell.text}{#if comparable && cell.best}<span class="sr-only">, best</span>{/if}
 								</td>
 							{/each}
 						</tr>
@@ -158,7 +170,7 @@
 			</table>
 		</div>
 		<figcaption>
-			{measureLabel}, {windowLabel(window ?? '').toLowerCase()}. {zoneNote(data)}
+			{measureLabel}, {windowLabel(window ?? '').toLowerCase()}. {zoneNote(data, comparable)}
 			{#if table.notCovered.length > 0}
 				An area is not covered when no scored grid cell is centred in it.
 			{/if}

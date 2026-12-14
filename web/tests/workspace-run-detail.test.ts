@@ -168,6 +168,22 @@ describe('RunDetail for a finished benchmark', () => {
 		});
 	});
 
+	it('keeps the selected window when leaving and returning to the zone table', async () => {
+		skillApi.getSkillByArea.mockResolvedValue({
+			areas_from: 'area_of_interest',
+			level: 'adm2',
+			models: ['aifs'],
+			windows: ['1-15', '16-30'],
+			rows: [],
+			not_covered: ['West Gojjam']
+		});
+		renderRun(finished);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'By zone' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Days 16–30' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'All metrics' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'By zone' }));
+		expect(await screen.findByRole('button', { name: 'Days 16–30', pressed: true })).toBeTruthy();
+	});
 	it('opens the by-zone view for this run from the stage', async () => {
 		renderRun(finished);
 

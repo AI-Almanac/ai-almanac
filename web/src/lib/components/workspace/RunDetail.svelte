@@ -1,4 +1,7 @@
 <script lang="ts">
+	import type { MapTarget, OnsetComparison } from '#lib/benchmark-comparison.js';
+	import type { MeasureKey } from '#lib/workspace/skill-by-area.js';
+	import ComparisonWarning from '../ComparisonWarning.svelte';
 	import { untrack } from 'svelte';
 	import {
 		failureMessage,
@@ -74,6 +77,11 @@
 
 	const scheduling = useScheduling();
 
+	let selectedWindow = $derived(initialWindow ?? '');
+	let comparison = $state<OnsetComparison>();
+	let target = $state<MapTarget>();
+	let benchmarkPanel = $state<HTMLElement>();
+	let zoneMeasure = $state<MeasureKey>();
 	let benchmarkView = $state('models');
 	// Skill by zone is worked out for a workspace, so a run shown outside one has no such view.
 	const benchmarkViews = $derived(
@@ -112,6 +120,10 @@
 		const key = run.key;
 		untrack(() => {
 			if (shownRun !== null && shownRun !== key) {
+				selectedWindow = initialWindow ?? '';
+				target = undefined;
+				zoneMeasure = undefined;
+				comparison = undefined;
 				jobs = [];
 				loadError = null;
 				benchmarkView = 'models';
@@ -149,7 +161,7 @@
 		{#if loadError}
 			<p class="error">Could not load these results: {loadError}</p>
 		{:else if jobs.length > 0}
-			<div class="viewer">
+			<div class="viewer benchmark-panel" bind:this={benchmarkPanel}>
 				<SegmentedTabs
 					options={benchmarkViews}
 					value={benchmarkView}
@@ -157,15 +169,33 @@
 					ariaLabel="Benchmark view"
 				/>
 				{#if workspaceId && benchmarkView === 'zones'}
+					{#if comparison?.mismatch}<ComparisonWarning {comparison} />{/if}
 					<SkillByArea
+						comparable={comparison != null && !comparison.mismatch}
+						initialMeasure={zoneMeasure}
+						onWindowChange={(w) => (selectedWindow = w)}
 						{workspaceId}
 						runKey={run.key}
-						{initialWindow}
+						initialWindow={selectedWindow}
 						finishedKey={completeBenchmarkIds}
 						jobs={benchmarkJobs}
 					/>
 				{:else if benchmarkView === 'metrics'}
-					<AllMetricsPanel {jobs} />
+					<AllMetricsPanel
+						{jobs}
+						bind:activeWindow={selectedWindow}
+						onMap={(value) => {
+							target = value;
+							benchmarkView = 'models';
+						}}
+						onZone={workspaceId
+							? (value) => {
+									benchmarkPanel?.scrollIntoView?.({ block: 'start' });
+									zoneMeasure = value;
+									benchmarkView = 'zones';
+								}
+							: undefined}
+					/>
 				{/if}
 				<!-- Kept while another view is shown, so the map comes back as the reader left it. -->
 				<div
@@ -175,8 +205,10 @@
 					aria-hidden={mapOffstage}
 				>
 					<ResultsViewer
+						{target}
+						onComparison={(value) => (comparison = value)}
+						bind:selectedWindow
 						{jobs}
-						{initialWindow}
 						stage={{ areaOfInterest, bestModelJobId: headlineModelJobId(benchmarkJobs) }}
 						shown={!mapOffstage}
 						onShowAllMetrics={() => (benchmarkView = 'metrics')}
@@ -291,5 +323,8 @@
 		margin: 0;
 		color: var(--color-danger);
 		font-size: 0.86rem;
+	}
+	.benchmark-panel {
+		scroll-margin-top: calc(var(--nav-height, 0rem) + 1rem);
 	}
 </style>

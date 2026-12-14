@@ -65,6 +65,13 @@ describe('the model the stage map opens on', () => {
 		expect(stageMapView(jobs, metrics, '16-30', 'job-fuxi').modelJobId).toBe('job-aifs');
 	});
 
+	it.each([undefined, '16-30'])(
+		'is the first model on any lead window when the runs cannot be ranked (%s)',
+		(window) => {
+			expect(stageMapView(jobs, metrics, window, 'job-fuxi', false).modelJobId).toBe('job-aifs');
+		}
+	);
+
 	it('ignores a headline for a model the map cannot show', () => {
 		expect(stageMapView(jobs, metrics, undefined, 'job-elsewhere').modelJobId).toBe('job-fuxi');
 	});

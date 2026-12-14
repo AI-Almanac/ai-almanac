@@ -475,7 +475,7 @@
 					{/if}
 
 					{#if completeJobs.length > 0}
-						<ResultsViewer jobs={completeJobs} />
+						{#key group.key}<ResultsViewer jobs={completeJobs} />{/key}
 					{/if}
 				</section>
 

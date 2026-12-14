@@ -89,4 +89,16 @@
 	.dim {
 		color: var(--color-text-muted);
 	}
+	@media (max-width: 42.5rem) {
+		.item {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		.item.dim {
+			display: block;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+			overflow: hidden;
+		}
+	}
 </style>

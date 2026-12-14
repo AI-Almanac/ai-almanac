@@ -55,7 +55,7 @@
 		</a>
 	</div>
 	<div
-		class="mx-auto flex max-w-[1160px] items-center justify-between text-[0.75rem] tracking-[0.02em] text-[var(--color-text-dim)]"
+		class="mx-auto flex max-w-[1160px] items-center justify-between text-[0.75rem] tracking-[0.02em] text-[var(--color-text-dim)] max-sm:flex-col max-sm:gap-3"
 	>
 		<div class="flex items-center justify-around">
 			<span class="brand-text">AI Almanac</span>

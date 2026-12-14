@@ -112,7 +112,7 @@ export function referenceSeriesValues(
  */
 export function formatSkillValue(value: number | null | undefined): string {
 	if (value == null || Number.isNaN(value)) return '—';
-	return value.toFixed(3);
+	return value.toFixed(3).replace(/^-0\.000$/, '0.000');
 }
 
 /** Overall-score rows, in the order romp.yaml declares them. */

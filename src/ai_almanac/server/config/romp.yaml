@@ -67,6 +67,7 @@ metrics:
       unit: dimensionless
       range: [-inf, 1]
       lower_is_better: false
+      skill_score: true        # already relative to climatology; 0 = no skill
       description: >
         Skill of BS relative to a climatology reference forecast.
         BSS > 0 indicates better than climatology.
@@ -86,6 +87,7 @@ metrics:
       unit: dimensionless
       range: [-inf, 1]
       lower_is_better: false
+      skill_score: true        # already relative to climatology; 0 = no skill
       description: >
         Skill of RPS relative to a climatology reference forecast.
         RPSS > 0 indicates better than climatology.
@@ -96,6 +98,7 @@ metrics:
       unit: fraction
       range: [0, 1]
       lower_is_better: false
+      no_skill: 0.5            # a forecast that cannot tell onset from no onset
       description: >
         Area under the Receiver Operating Characteristic curve.
         AUC = 0.5 is no skill; AUC = 1.0 is perfect discrimination.

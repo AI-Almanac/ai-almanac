@@ -9,11 +9,12 @@
 	 * climatology could not be drawn as worse. Both come from
 	 * #lib/components/SkillCurveChart now, shared with the benchmarks page.
 	 */
-	import type { BlendModel } from '#lib/api/index.js';
+	import type { BlendModel, MetricDefinition } from '#lib/api/index.js';
 	import { BLEND_COLOR, DAY_BLEND_COLOR, modelColor } from '#lib/chart-colors.js';
 	import SegmentedTabs, { type SegmentedTabOption } from '#lib/components/SegmentedTabs.svelte';
 	import SkillCurveChart from '#lib/components/SkillCurveChart.svelte';
-	import { skillAgainstReference } from '#lib/metric-portrait.js';
+	import { loadMetricDefinitions } from '#lib/metric-metadata.js';
+	import { skillAgainstReference, skillScaleFor } from '#lib/metric-portrait.js';
 	import { formatSkillValue, type LeadBin, type SkillCurveSeries } from '#lib/skill-series.js';
 	import type { AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
 	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
@@ -110,6 +111,12 @@
 		}))
 	);
 
+	let metricDefinitions = $state<MetricDefinition[]>([]);
+
+	$effect(() => {
+		loadMetricDefinitions().then((definitions) => (metricDefinitions = definitions));
+	});
+
 	function rawValue(row: SkillRow, m: OverallMetric): number | null {
 		return row[m.key];
 	}
@@ -124,11 +131,12 @@
 	/** Skill on the shared scale: 0 matches Traditional Climatology, negative is worse. */
 	function cellSkill(row: SkillRow, m: OverallMetric): number | null {
 		if (m.skillMetric == null) return null;
-		const value = rawValue(row, m);
-		if (m.skillMetric === 'auc') {
-			return skillAgainstReference('auc', value, baseline?.auc ?? null, false);
-		}
-		return skillAgainstReference(m.skillMetric, value, null, null);
+		const reference = m.skillMetric === 'auc' ? (baseline?.auc ?? null) : null;
+		return skillAgainstReference(
+			rawValue(row, m),
+			reference,
+			skillScaleFor(m.skillMetric, metricDefinitions)
+		);
 	}
 
 	function cellStyle(row: SkillRow, m: OverallMetric): string {

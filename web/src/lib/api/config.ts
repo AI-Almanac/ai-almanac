@@ -13,6 +13,10 @@ export type MetricDefinition = {
 	range?: [number, number];
 	lower_is_better?: boolean;
 	tolerance_dependent?: boolean;
+	/** The value is already a skill score against climatology, so 0 is no skill. */
+	skill_score?: boolean;
+	/** The score of a forecast with no skill, when it is not 0 (0.5 for ROC area). */
+	no_skill?: number;
 	description: string;
 };
 

@@ -5,7 +5,8 @@
 	import '#lib/maplibre-worker.js';
 	import { type Job, type JobMetrics } from '#lib/api/index.js';
 	import { getCachedJobGrid, getCachedJobGridOptional } from '#lib/benchmarks.svelte.js';
-	import { summarizeOnsetProvenance } from '#lib/onset-rules.js';
+	import { onsetComparison, type MapTarget } from '#lib/benchmark-comparison.js';
+	import ComparisonWarning from './ComparisonWarning.svelte';
 	import GridCellInspector from '#lib/components/GridCellInspector.svelte';
 	import MetricMapControls from '#lib/components/metric-map/MetricMapControls.svelte';
 	import MetricMapLegend from '#lib/components/metric-map/MetricMapLegend.svelte';
@@ -60,6 +61,8 @@
 		jobs: Job[]; // complete jobs in the selected run group
 		jobMetrics?: JobMetrics[];
 		forecastWindow: string;
+		target?: MapTarget;
+		onWindowChange?: (value: string) => void;
 		metrics: MetricDef[];
 		forecastWindows?: WindowDef[];
 		metricWindowAvailability?: MetricWindowAvailability;
@@ -79,6 +82,8 @@
 	let {
 		jobs,
 		jobMetrics = [],
+		target,
+		onWindowChange,
 		forecastWindow,
 		metrics,
 		forecastWindows,
@@ -94,6 +99,7 @@
 
 	const opening: MapInitialView = untrack(() => initialView) ?? {};
 
+	let mapRoot = $state<HTMLElement>();
 	let mapContainer = $state<HTMLElement | null>(null);
 	let map = $state<maplibregl.Map | null>(null);
 	let mapReady = $state(false);
@@ -126,6 +132,8 @@
 		return (...args: Args) => {
 			onUserChange?.();
 			action(...args);
+			if (lens.selectedWindow && lens.selectedWindow !== forecastWindow)
+				onWindowChange?.(lens.selectedWindow);
 		};
 	}
 	const boundaryRegion = $derived(jobs[0]?.region_id ?? jobs[0]?.params?.region);
@@ -163,18 +171,7 @@
 		forecastWindows?.length ? forecastWindows : [{ value: forecastWindow, label: forecastWindow }]
 	);
 	const activeWindowKey = $derived(activeWindows.map((window) => window.value).join(','));
-	const provenance = $derived.by(() => {
-		const jobById = new Map(jobs.map((j) => [j.id, j]));
-		return summarizeOnsetProvenance(
-			jobMetrics.flatMap((m) => {
-				const job = jobById.get(m.job_id);
-				const refName = job?.params?.ref_model?.trim() || 'climatology';
-				return m.windows.filter(
-					(w) => w.model === job?.model_name || (w.model !== 'climatology' && w.model !== refName)
-				);
-			})
-		);
-	});
+	const provenance = $derived(onsetComparison(jobs, jobMetrics));
 	const effectiveMetrics = $derived(
 		hasClimatologyOnset && !metrics.some((m) => m.value === CLIMATOLOGY_ONSET_METRIC)
 			? [...metrics, { value: CLIMATOLOGY_ONSET_METRIC, label: 'Climatological Onset Day' }]
@@ -251,6 +248,24 @@
 		}
 	}
 
+	$effect(() => {
+		const focus = target;
+		if (!focus) return;
+		untrack(() => {
+			lens.selectedModelJobId = focus.modelJobId;
+			lens.viewMode = 'single';
+			lens.selectedMetric = focus.metric;
+			mapRoot?.scrollIntoView?.({ block: 'start' });
+			onUserChange?.();
+		});
+	});
+	$effect(() => {
+		const requested = forecastWindow;
+		if (requested)
+			untrack(() => {
+				if (lens.selectedWindow !== requested) selectWindow(requested);
+			});
+	});
 	function selectReferenceWindow(value: string) {
 		const availableWindows = windowsForMetric(lens.selectedMetric);
 		lens.selectedReferenceWindow = availableWindows.some((window) => window.value === value)
@@ -703,7 +718,7 @@
 	$effect(() => {
 		// Only trigger on job set or window changes — do NOT read jobs/metrics directly
 		// as that would re-run loadAll on every poll even when complete jobs are unchanged.
-		if (jobIds && forecastWindow && activeWindowKey && map && mapReady) untrack(loadAll);
+		if (jobIds && activeWindowKey && map && mapReady) untrack(loadAll);
 	});
 
 	$effect(() => {
@@ -749,11 +764,9 @@
 	});
 </script>
 
-<div class="map-root" class:fullscreen class:compact data-tour="metric-map">
+<div bind:this={mapRoot} class="map-root" class:fullscreen class:compact data-tour="metric-map">
 	{#if provenance.mismatch}
-		<div class="map-provenance-warning" role="alert">
-			Runs in this comparison used different onset definitions — scores are not directly comparable.
-		</div>
+		<ComparisonWarning comparison={provenance} />
 	{:else if provenance.partialProvenance}
 		<div class="map-provenance-warning" role="status">
 			Some runs in this comparison predate onset definition tracking (known rule:
@@ -876,6 +889,7 @@
 <style>
 	/* ---- Map root ---- */
 	.map-root {
+		scroll-margin-top: calc(var(--nav-height, 0rem) + 1rem);
 		position: relative;
 		display: flex;
 		flex-direction: column;

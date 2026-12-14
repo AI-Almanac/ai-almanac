@@ -4,11 +4,16 @@ import type { JobMetrics, JobSkillScores, MetricDefinition } from '../src/lib/ap
 import {
 	buildPortrait,
 	calibrationError,
+	disagreeingMetricsForWindow,
+	onsetTradeOff,
 	markDisagreements,
 	portraitWindows,
 	rankValues,
+	sharedReferenceLabel,
 	skillAgainstReference,
+	skillScaleFor,
 	type PortraitColumn,
+	type SkillScale,
 	type PortraitRow
 } from '../src/lib/metric-portrait';
 
@@ -22,9 +27,16 @@ const DEFINITIONS = [
 		id: 'brier_skill_score',
 		label: 'Brier Skill Score',
 		unit: 'dimensionless',
-		lower_is_better: false
+		lower_is_better: false,
+		skill_score: true
 	},
-	{ id: 'auc', label: 'Area Under ROC Curve', unit: 'fraction', lower_is_better: false },
+	{
+		id: 'auc',
+		label: 'Area Under ROC Curve',
+		unit: 'fraction',
+		lower_is_better: false,
+		no_skill: 0.5
+	},
 	{ id: 'bias', label: 'Bias', unit: 'mm', lower_is_better: null }
 ] as MetricDefinition[];
 
@@ -48,44 +60,79 @@ describe('rankValues', () => {
 	});
 });
 
+const SKILL_SCORE: SkillScale = { lowerIsBetter: false, isSkillScore: true, noSkill: 0 };
+const LOWER_IS_BETTER: SkillScale = { lowerIsBetter: true, isSkillScore: false, noSkill: 0 };
+const HIGHER_IS_BETTER: SkillScale = { lowerIsBetter: false, isSkillScore: false, noSkill: 0 };
+const ROC_AREA: SkillScale = { lowerIsBetter: false, isSkillScore: false, noSkill: 0.5 };
+
+describe('skillScaleFor', () => {
+	it('reads skill-score and no-skill traits from the metric definitions', () => {
+		expect(skillScaleFor('brier_skill_score', DEFINITIONS)).toEqual(SKILL_SCORE);
+		expect(skillScaleFor('auc', DEFINITIONS)).toEqual(ROC_AREA);
+		expect(skillScaleFor('mean_mae', DEFINITIONS)).toEqual(LOWER_IS_BETTER);
+	});
+});
+
 describe('skillAgainstReference', () => {
 	it('passes skill scores through, since they already are the quantity', () => {
-		expect(skillAgainstReference('brier_skill_score', -0.398, 0, false)).toBe(-0.398);
-		expect(skillAgainstReference('ranked_probability_skill_score', 0.21, 0, false)).toBe(0.21);
+		expect(skillAgainstReference(-0.398, 0, SKILL_SCORE)).toBe(-0.398);
+		expect(skillAgainstReference(0.21, 0, SKILL_SCORE)).toBe(0.21);
 	});
 
 	it('uses the standard skill-score form for lower-is-better metrics', () => {
 		// Brier 0.117 against climatology 0.084 → 1 - 0.117/0.084.
-		expect(skillAgainstReference('brier_score', 0.117, 0.084, true)).toBeCloseTo(-0.393, 3);
+		expect(skillAgainstReference(0.117, 0.084, LOWER_IS_BETTER)).toBeCloseTo(-0.393, 3);
 		// Matching the reference is exactly zero on the scale.
-		expect(skillAgainstReference('brier_score', 0.084, 0.084, true)).toBe(0);
-		// Beating it is positive.
-		expect(skillAgainstReference('brier_score', 0.042, 0.084, true)).toBeCloseTo(0.5, 6);
+		expect(skillAgainstReference(0.084, 0.084, LOWER_IS_BETTER)).toBe(0);
+		// Halving the error is halfway to perfect.
+		expect(skillAgainstReference(0.042, 0.084, LOWER_IS_BETTER)).toBeCloseTo(0.5, 6);
 	});
 
 	it('measures ROC shortfall against climatology headroom above chance', () => {
 		// (0.756 - 0.905) / (0.905 - 0.5). Dividing by (1 - reference) instead would
 		// give -1.57 and saturate the ramp on a modest shortfall.
-		expect(skillAgainstReference('auc', 0.756, 0.905, false)).toBeCloseTo(-0.368, 3);
-		expect(skillAgainstReference('auc', 0.905, 0.905, false)).toBe(0);
-		expect(skillAgainstReference('auc', 0.93, 0.905, false)).toBeCloseTo(0.062, 3);
+		expect(skillAgainstReference(0.756, 0.905, ROC_AREA)).toBeCloseTo(-0.368, 3);
+		expect(skillAgainstReference(0.905, 0.905, ROC_AREA)).toBe(0);
+	});
+
+	it('measures ROC gain against the room left below a perfect score', () => {
+		// (0.93 - 0.905) / (1 - 0.905).
+		expect(skillAgainstReference(0.93, 0.905, ROC_AREA)).toBeCloseTo(0.263, 3);
+	});
+
+	it('keeps ROC gains distinguishable when climatology sits near chance', () => {
+		const strong = skillAgainstReference(0.83, 0.52, ROC_AREA) as number;
+		const weak = skillAgainstReference(0.61, 0.52, ROC_AREA) as number;
+		expect(strong).toBeLessThan(1);
+		expect(weak).toBeLessThan(strong);
+	});
+
+	it('reads a correlation against a zero climatology as its own skill', () => {
+		expect(skillAgainstReference(0.62, 0, HIGHER_IS_BETTER)).toBe(0.62);
+	});
+
+	it('shades a correlation below a stronger reference model as worse', () => {
+		expect(skillAgainstReference(0.5, 0.55, HIGHER_IS_BETTER) as number).toBeLessThan(0);
+	});
+
+	it('takes the raw drop as the shortfall when the reference has no headroom above chance', () => {
+		expect(skillAgainstReference(-0.2, 0, HIGHER_IS_BETTER)).toBeCloseTo(-0.2, 6);
+		expect(skillAgainstReference(0.45, 0.5, ROC_AREA)).toBeCloseTo(-0.05, 6);
 	});
 
 	it('returns null when no reference exists, rather than inventing severity', () => {
 		// Ranked Probability Score has no reference on disk.
-		expect(skillAgainstReference('ranked_probability_score', 0.538, null, true)).toBeNull();
+		expect(skillAgainstReference(0.538, null, LOWER_IS_BETTER)).toBeNull();
 	});
 
-	it('returns null rather than dividing by a zero or degenerate reference', () => {
-		expect(skillAgainstReference('brier_score', 0.1, 0, true)).toBeNull();
-		// Climatology at or below chance leaves no headroom to measure against.
-		expect(skillAgainstReference('auc', 0.7, 0.5, false)).toBeNull();
-		expect(skillAgainstReference('auc', 0.7, 0.4, false)).toBeNull();
+	it('returns null rather than dividing by a zero reference', () => {
+		expect(skillAgainstReference(0.1, 0, LOWER_IS_BETTER)).toBeNull();
 	});
 
 	it('returns null for a missing value or unknown direction', () => {
-		expect(skillAgainstReference('brier_score', null, 0.084, true)).toBeNull();
-		expect(skillAgainstReference('bias', 0.3, 0.2, null)).toBeNull();
+		expect(skillAgainstReference(null, 0.084, LOWER_IS_BETTER)).toBeNull();
+		const unknown: SkillScale = { lowerIsBetter: null, isSkillScore: false, noSkill: 0 };
+		expect(skillAgainstReference(0.3, 0.2, unknown)).toBeNull();
 	});
 });
 
@@ -120,6 +167,8 @@ function row(
 		lowerIsBetter: false,
 		cellsByWindow,
 		referenceByWindow: Object.fromEntries(Object.keys(ranksByWindow).map((w) => [w, 0])),
+		referenceLabel: null,
+		description: null,
 		disagreeingWindows: [],
 		disagrees: false
 	};
@@ -174,6 +223,17 @@ describe('markDisagreements', () => {
 		expect(rows.every((r) => !r.disagrees)).toBe(true);
 	});
 
+	it('does not flag false alarms and misses for pulling against each other', () => {
+		const rows = [
+			row('m1', { '1-15': [1, 2, 3] }),
+			row('m2', { '1-15': [1, 2, 3] }),
+			row('false_alarm_rate', { '1-15': [3, 2, 1] }),
+			row('miss_rate', { '1-15': [1, 2, 3] })
+		];
+		markDisagreements(rows, ['1-15'], cols);
+		expect(rows.every((r) => !r.disagrees)).toBe(true);
+	});
+
 	it('ignores unrankable rows when finding the majority', () => {
 		const rows = [
 			row('m1', { '1-15': [1, 2, 3] }),
@@ -183,6 +243,24 @@ describe('markDisagreements', () => {
 		];
 		markDisagreements(rows, ['1-15'], cols);
 		expect(rows.map((r) => r.disagrees)).toEqual([false, false, false, true]);
+	});
+});
+
+describe('onsetTradeOff', () => {
+	it('names the leaders when different models lead on false alarms and misses', () => {
+		const rows = [
+			row('false_alarm_rate', { '1-15': [2, 1, 3] }),
+			row('miss_rate', { '1-15': [1, 2, 3] })
+		];
+		expect(onsetTradeOff(rows, '1-15')).toEqual({ fewestFalseAlarms: 'B', fewestMisses: 'A' });
+	});
+
+	it('names nothing when one model leads both', () => {
+		const rows = [
+			row('false_alarm_rate', { '1-15': [1, 2, 3] }),
+			row('miss_rate', { '1-15': [1, 2, 3] })
+		];
+		expect(onsetTradeOff(rows, '1-15')).toBeNull();
 	});
 });
 
@@ -232,7 +310,8 @@ function skillFor(
 	shortBss: number,
 	shortAuc: number,
 	longBss: number,
-	longAuc: number
+	longAuc: number,
+	longBrier = 0.13
 ): JobSkillScores {
 	const bin = (min: number, max: number, bss: number, auc: number, ref: number) => ({
 		bin: `Days ${min}-${max}`,
@@ -271,7 +350,7 @@ function skillFor(
 					brier_skill_score: longBss,
 					auc: longAuc,
 					auc_ref: 0.5,
-					brier_score: 0.13,
+					brier_score: longBrier,
 					ranked_probability_score: 0.12
 				},
 				bins: [bin(16, 20, longBss, longAuc, 0.5)]
@@ -287,7 +366,7 @@ describe('buildPortrait', () => {
 	];
 
 	// GraphCast leads everything at 1-15. At 16-30 it still leads Brier Skill
-	// Score but loses the ROC curve — the disagreement worth surfacing.
+	// Score and Brier Score but loses the ROC curve — the disagreement worth surfacing.
 	const input = {
 		windows: WINDOWS,
 		models,
@@ -296,8 +375,8 @@ describe('buildPortrait', () => {
 			'job-ai': metricsFor('aifsens2', 0.14, 0.24)
 		},
 		skillByJob: {
-			'job-gc': skillFor('graphcast', 0.24, 0.79, 0.11, 0.62),
-			'job-ai': skillFor('aifsens2', 0.19, 0.72, 0.06, 0.7)
+			'job-gc': skillFor('graphcast', 0.24, 0.79, 0.11, 0.62, 0.12),
+			'job-ai': skillFor('aifsens2', 0.19, 0.72, 0.06, 0.7, 0.13)
 		},
 		definitions: DEFINITIONS
 	};
@@ -574,11 +653,130 @@ describe('buildPortrait', () => {
 
 		const relRow = portrait.rows.find((r) => r.metric === 'reliability');
 		expect(relRow).toBeDefined();
+		expect(relRow!.label).toBe('Mean Calibration Error');
 		expect(relRow!.lowerIsBetter).toBe(true);
 		expect(relRow!.cellsByWindow['1-15'][0].value).toBeCloseTo(0.02);
 		expect(relRow!.cellsByWindow['1-15'][0].isBest).toBe(true);
 		expect(relRow!.cellsByWindow['1-15'][1].value).toBeCloseTo(0.2);
 		expect(portrait.notComputed).not.toContain('Reliability');
+	});
+
+	it('derives referenceLabel and mixedReferences from model refModel values', () => {
+		const clim = buildPortrait(input);
+		expect(clim.referenceLabel).toBe('Traditional Climatology');
+		expect(clim.mixedReferences).toBe(false);
+
+		const custom = buildPortrait({
+			...input,
+			models: [
+				{ key: 'job-gc', model: 'graphcast', label: 'GraphCast', refModel: 'aifs' },
+				{ key: 'job-ai', model: 'aifsens2', label: 'AIFSENS2', refModel: 'aifs' }
+			]
+		});
+		expect(custom.referenceLabel).toBe('AIFS');
+		expect(custom.mixedReferences).toBe(false);
+
+		const mixed = buildPortrait({
+			...input,
+			models: [
+				{ key: 'job-gc', model: 'graphcast', label: 'GraphCast', refModel: 'aifs' },
+				{ key: 'job-ai', model: 'aifsens2', label: 'AIFSENS2', refModel: 'climatology' }
+			]
+		});
+		expect(mixed.referenceLabel).toBe('Baseline');
+		expect(mixed.mixedReferences).toBe(true);
+	});
+
+	it('names climatology for probabilistic rows even when the runs use a reference model', () => {
+		const custom = buildPortrait({
+			...input,
+			models: models.map((model) => ({ ...model, refModel: 'aifs' }))
+		});
+		const auc = custom.rows.find((r) => r.metric === 'auc')!;
+		expect(auc.referenceLabel).toBe('Traditional Climatology');
+		// The spatial payloads have no AIFS rows, so the reference fell back to climatology.
+		const far = custom.rows.find((r) => r.metric === 'false_alarm_rate')!;
+		expect(far.referenceLabel).toBe('Traditional Climatology');
+		expect(sharedReferenceLabel(custom.rows)).toBe('Traditional Climatology');
+	});
+
+	it('names the reference model where its values were used', () => {
+		const withAifs: JobMetrics = {
+			...metricsFor('graphcast', 0.09, 0.19),
+			windows: [
+				...metricsFor('graphcast', 0.09, 0.19).windows,
+				{
+					window: '1-15',
+					model: 'aifs',
+					tolerance_days: 3,
+					metrics: { false_alarm_rate: stats(0.2) }
+				},
+				{
+					window: '16-30',
+					model: 'aifs',
+					tolerance_days: 5,
+					metrics: { false_alarm_rate: stats(0.3) }
+				}
+			]
+		};
+		const portrait = buildPortrait({
+			...input,
+			models: [{ ...models[0], refModel: 'aifs' }],
+			metricsByJob: { 'job-gc': withAifs }
+		});
+		const far = portrait.rows.find((r) => r.metric === 'false_alarm_rate')!;
+		expect(far.referenceLabel).toBe('AIFS');
+		expect(far.referenceByWindow['1-15']).toBeCloseTo(0.2);
+		expect(sharedReferenceLabel(portrait.rows)).toBe('Reference');
+	});
+
+	it('leaves spatial rows without a reference when runs used different reference models', () => {
+		const mixed = buildPortrait({
+			...input,
+			models: [
+				{ ...models[0], refModel: 'aifs' },
+				{ ...models[1], refModel: 'climatology' }
+			]
+		});
+		const far = mixed.rows.find((r) => r.metric === 'false_alarm_rate')!;
+		expect(far.referenceLabel).toBeNull();
+		expect(Object.values(far.referenceByWindow).every((value) => value == null)).toBe(true);
+		expect(far.cellsByWindow['1-15'].every((cell) => cell.skill == null)).toBe(true);
+		// Probabilistic rows are scored against climatology either way.
+		expect(mixed.rows.find((r) => r.metric === 'auc')!.referenceLabel).toBe(
+			'Traditional Climatology'
+		);
+	});
+
+	it('leaves every row unshaded and unranked when runs used different onset definitions', () => {
+		const portrait = buildPortrait({ ...input, comparable: false });
+		for (const row of portrait.rows) {
+			expect(row.referenceLabel).toBeNull();
+			for (const cells of Object.values(row.cellsByWindow)) {
+				expect(cells.every((cell) => cell.skill == null && !cell.isBest)).toBe(true);
+				expect(cells.every((cell) => !cell.worseThanReference)).toBe(true);
+			}
+		}
+	});
+
+	it('carries each metric description from its definition', () => {
+		const described = buildPortrait({
+			...input,
+			definitions: DEFINITIONS.map((d) =>
+				d.id === 'false_alarm_rate' ? { ...d, description: 'From the server.\n' } : d
+			)
+		});
+		expect(described.rows.find((r) => r.metric === 'false_alarm_rate')!.description).toBe(
+			'From the server.'
+		);
+	});
+
+	it('filters disagreeing metrics scoped to a single window', () => {
+		const portrait = buildPortrait(input);
+		expect(disagreeingMetricsForWindow(portrait.rows, '1-15')).toEqual([]);
+		expect(disagreeingMetricsForWindow(portrait.rows, '16-30').map((r) => r.metric)).toEqual([
+			'auc'
+		]);
 	});
 
 	it('picks the forecast model spatial window and custom refModel reference even when ref_model sorts before model', () => {

@@ -17,10 +17,16 @@
 	 * blend passes indices so its ordinal week bins — including the open-ended
 	 * "later" — sit evenly spaced without claiming to be lead days.
 	 */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import uPlot from 'uplot';
 	import 'uplot/dist/uPlot.min.css';
-	import { AXIS_STROKE, BASELINE_COLOR, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
+	import {
+		AXIS_STROKE,
+		BASELINE_COLOR,
+		GRID_STROKE,
+		HIGHLIGHT_FILL,
+		REFERENCE_STROKE
+	} from '#lib/chart-colors.js';
 	import type { LeadBin, SkillCurveSeries } from '#lib/skill-series.js';
 	import { formatSkillValue } from '#lib/skill-series.js';
 
@@ -59,6 +65,8 @@
 		 * passes a predicate so the interesting group is not compressed away.
 		 */
 		defaultVisible?: (key: string) => boolean;
+		/** A lead-day span to shade behind the curves, e.g. the lead window selected elsewhere. */
+		highlightSpan?: { from: number; to: number } | null;
 	};
 
 	let {
@@ -72,7 +80,8 @@
 		caption,
 		axisPrefix = 'Days ',
 		showTitle = true,
-		defaultVisible
+		defaultVisible,
+		highlightSpan = null
 	}: Props = $props();
 
 	function startsVisible(key: string): boolean {
@@ -88,6 +97,7 @@
 		rows: { label: string; color: string; value: number; dashed?: boolean }[];
 		x: number;
 		y: number;
+		flipLeft: boolean;
 	} | null>(null);
 
 	const xValues = $derived(leads.map((l) => l.day));
@@ -162,12 +172,34 @@
 			return;
 		}
 		rows.sort((a, b) => (lowerIsBetter ? a.value - b.value : b.value - a.value));
+		const x = plotRect.left + plot.valToPos(xValues[idx], 'x');
+		const flipLeft = typeof window !== 'undefined' && x > window.innerWidth - 260;
 		pointTooltip = {
 			axis: `${axisPrefix}${leads[idx]?.label ?? ''}`,
 			rows,
-			x: plotRect.left + plot.valToPos(xValues[idx], 'x'),
-			y: plotRect.top + anchorY
+			x,
+			y: plotRect.top + anchorY,
+			flipLeft
 		};
+	}
+
+	/**
+	 * Drawn on clear, so it sits beneath the grid and curves. Spans run half a day
+	 * past each end so bins sitting on the boundary are visibly inside.
+	 */
+	function drawHighlightSpan(plot: uPlot) {
+		if (!highlightSpan) return;
+		const { ctx, bbox } = plot;
+		const left = Math.max(bbox.left, plot.valToPos(highlightSpan.from - 0.5, 'x', true));
+		const right = Math.min(
+			bbox.left + bbox.width,
+			plot.valToPos(highlightSpan.to + 0.5, 'x', true)
+		);
+		if (right <= left) return;
+		ctx.save();
+		ctx.fillStyle = HIGHLIGHT_FILL;
+		ctx.fillRect(left, bbox.top, right - left, bbox.height);
+		ctx.restore();
 	}
 
 	function makeOptions(width: number, height: number): uPlot.Options {
@@ -179,6 +211,7 @@
 			cursor: { drag: { x: false, y: false } },
 			hooks: {
 				setCursor: [updatePointTooltip],
+				drawClear: [drawHighlightSpan],
 				ready: [(plot) => plot.over.addEventListener('mouseleave', hidePointTooltip)],
 				destroy: [(plot) => plot.over.removeEventListener('mouseleave', hidePointTooltip)]
 			} as Partial<uPlot.Hooks.Arrays> as uPlot.Hooks.Arrays,
@@ -324,6 +357,11 @@
 	});
 
 	$effect(() => {
+		void highlightSpan;
+		untrack(() => chart)?.redraw(false, false);
+	});
+
+	$effect(() => {
 		if (!hasVisibleSeries || !chartHost || leads.length === 0) {
 			chart?.destroy();
 			chart = null;
@@ -375,6 +413,7 @@
 		{#if pointTooltip}
 			<div
 				class="chart-point-tooltip"
+				class:flip-left={pointTooltip.flipLeft}
 				style={`left: ${pointTooltip.x}px; top: ${pointTooltip.y}px`}
 				role="tooltip"
 			>
@@ -504,6 +543,10 @@
 		font-size: 0.72rem;
 		line-height: 1.35;
 		pointer-events: none;
+	}
+
+	.chart-point-tooltip.flip-left {
+		transform: translate(calc(-100% - 0.65rem), calc(-100% - 0.65rem));
 	}
 
 	.chart-point-tooltip strong {

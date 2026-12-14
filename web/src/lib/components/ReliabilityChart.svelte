@@ -20,35 +20,29 @@
 	type Props = {
 		models: ModelEntry[];
 		skillByJob: Record<string, JobSkillScores | undefined>;
-		windows?: string[];
+		/** The lead window to draw. The caller owns the lead-window rail; the chart only labels it. */
+		activeWindow: string | null;
 	};
 
-	let { models, skillByJob, windows = [] }: Props = $props();
+	let { models, skillByJob, activeWindow }: Props = $props();
 
-	let selectedWindow = $state<string | null>(null);
 	let visibleModels = $state<Record<string, boolean>>({});
 	let hoveredBinRange = $state<string | null>(null);
+	let stackEl = $state<HTMLDivElement | null>(null);
+	let measuredWidth = $state(480);
 
-	const availableWindows = $derived.by(() => {
-		const found = new Set<string>();
-		for (const model of models) {
-			for (const win of skillByJob[model.key]?.windows ?? []) {
-				if ((win.reliability?.length ?? 0) > 0) found.add(win.window);
-			}
-		}
-		if (windows.length > 0) {
-			const ordered = windows.filter((w) => found.has(w));
-			const extras = [...found].filter((w) => !windows.includes(w));
-			return [...ordered, ...extras];
-		}
-		return [...found];
+	$effect(() => {
+		if (!stackEl || typeof ResizeObserver === 'undefined') return;
+		const update = () => {
+			if (!stackEl) return;
+			const width = Math.round(stackEl.getBoundingClientRect().width);
+			if (width >= 240) measuredWidth = Math.min(680, width);
+		};
+		update();
+		const observer = new ResizeObserver(update);
+		observer.observe(stackEl);
+		return () => observer.disconnect();
 	});
-
-	const activeWindow = $derived(
-		selectedWindow && availableWindows.includes(selectedWindow)
-			? selectedWindow
-			: (availableWindows[0] ?? null)
-	);
 
 	const isVisible = (key: string) => visibleModels[key] ?? true;
 
@@ -97,20 +91,21 @@
 		return Math.max(maxVal, 0.1);
 	});
 
-	// Shared SVG coordinate geometry so reliability points and sharpness bars align exactly.
-	const SVG_W = 600;
-	const PAD_L = 48;
-	const PAD_R = 18;
-	const PLOT_W = SVG_W - PAD_L - PAD_R;
+	// Responsive SVG coordinate geometry tied to the actual container width so axis
+	// labels stay at true readable CSS pixel sizes instead of shrinking on narrow screens.
+	const SVG_W = $derived(measuredWidth);
+	const PAD_L = 52;
+	const PAD_R = 16;
+	const PLOT_W = $derived(Math.max(180, SVG_W - PAD_L - PAD_R));
 
-	const MAIN_H = 264;
+	const MAIN_H = $derived(Math.round(Math.min(280, Math.max(210, SVG_W * 0.56))));
 	const MAIN_PAD_T = 16;
 	const MAIN_PAD_B = 18;
-	const MAIN_PLOT_H = MAIN_H - MAIN_PAD_T - MAIN_PAD_B;
+	const MAIN_PLOT_H = $derived(MAIN_H - MAIN_PAD_T - MAIN_PAD_B);
 
-	const SHARP_H = 88;
-	const SHARP_PAD_T = 16;
-	const SHARP_PAD_B = 26;
+	const SHARP_H = 98;
+	const SHARP_PAD_T = 18;
+	const SHARP_PAD_B = 30;
 	const SHARP_PLOT_H = SHARP_H - SHARP_PAD_T - SHARP_PAD_B;
 
 	const TICKS = [0, 0.2, 0.4, 0.6, 0.8, 1];
@@ -182,20 +177,7 @@
 	<div class="topline">
 		<div class="title-group">
 			<span class="title">Reliability diagram</span>
-			{#if availableWindows.length > 1}
-				<div class="window-pills" role="group" aria-label="Verification window">
-					{#each availableWindows as win (win)}
-						<button
-							type="button"
-							class:active={win === activeWindow}
-							aria-pressed={win === activeWindow}
-							onclick={() => (selectedWindow = win)}
-						>
-							{windowLabel(win)}
-						</button>
-					{/each}
-				</div>
-			{:else if activeWindow}
+			{#if activeWindow}
 				<span class="window-tag">{windowLabel(activeWindow)}</span>
 			{/if}
 		</div>
@@ -216,11 +198,13 @@
 	</div>
 
 	{#if series.length === 0}
-		<p class="empty">No reliability diagram data available for this run set.</p>
+		<p class="empty">
+			No reliability data for {activeWindow ? windowLabel(activeWindow) : 'this run set'}.
+		</p>
 	{:else if activeSeries.length === 0}
 		<p class="empty">Select at least one model to show the reliability diagram.</p>
 	{:else}
-		<div class="diagram-stack">
+		<div class="diagram-stack" bind:this={stackEl}>
 			<svg
 				class="reliability-svg"
 				viewBox={`0 0 ${SVG_W} ${MAIN_H}`}
@@ -249,10 +233,10 @@
 					/>
 					<text
 						x={PAD_L - 8}
-						y={y + 3}
+						y={y + 3.5}
 						text-anchor="end"
 						fill={AXIS_STROKE}
-						font-size="10"
+						font-size="11"
 						font-family="var(--font-mono)"
 					>
 						{tick.toFixed(1)}
@@ -261,12 +245,12 @@
 
 				<!-- Y-axis label -->
 				<text
-					x="12"
+					x="13"
 					y={MAIN_PAD_T + MAIN_PLOT_H / 2}
 					text-anchor="middle"
 					fill={AXIS_STROKE}
-					font-size="10"
-					transform={`rotate(-90 12 ${MAIN_PAD_T + MAIN_PLOT_H / 2})`}
+					font-size="11"
+					transform={`rotate(-90 13 ${MAIN_PAD_T + MAIN_PLOT_H / 2})`}
 				>
 					Observed frequency
 				</text>
@@ -282,10 +266,10 @@
 					stroke-dasharray="4 4"
 				/>
 				<text
-					x={xPos(0.78)}
-					y={yPos(0.82)}
+					x={xPos(0.74)}
+					y={yPos(0.84)}
 					fill={AXIS_STROKE}
-					font-size="9.5"
+					font-size="10.5"
 					font-style="italic"
 					text-anchor="middle"
 				>
@@ -363,7 +347,7 @@
 				role="img"
 				aria-label="Forecast frequency sharpness histogram"
 			>
-				<text x={PAD_L} y="10" fill={AXIS_STROKE} font-size="9.5" font-weight="600">
+				<text x={PAD_L} y="11" fill={AXIS_STROKE} font-size="11" font-weight="600">
 					Forecast frequency (sharpness)
 				</text>
 				<line
@@ -388,7 +372,7 @@
 					y={SHARP_PAD_T + 4}
 					text-anchor="end"
 					fill={AXIS_STROKE}
-					font-size="9"
+					font-size="10.5"
 					font-family="var(--font-mono)"
 				>
 					{Math.round(maxSharpness * 100)}%
@@ -398,7 +382,7 @@
 					y={SHARP_PAD_T + SHARP_PLOT_H}
 					text-anchor="end"
 					fill={AXIS_STROKE}
-					font-size="9"
+					font-size="10.5"
 					font-family="var(--font-mono)"
 				>
 					0%
@@ -448,10 +432,10 @@
 				{#each TICKS as tick}
 					<text
 						x={xPos(tick)}
-						y={SHARP_H - 12}
+						y={SHARP_H - 15}
 						text-anchor="middle"
 						fill={AXIS_STROKE}
-						font-size="10"
+						font-size="11"
 						font-family="var(--font-mono)"
 					>
 						{tick.toFixed(1)}
@@ -459,10 +443,10 @@
 				{/each}
 				<text
 					x={PAD_L + PLOT_W / 2}
-					y={SHARP_H - 1}
+					y={SHARP_H - 2}
 					text-anchor="middle"
 					fill={AXIS_STROKE}
-					font-size="10"
+					font-size="11"
 				>
 					Forecast probability
 				</text>
@@ -532,38 +516,14 @@
 	}
 
 	.title {
-		font-size: 0.72rem;
+		font-size: 0.78rem;
 		font-weight: 800;
 		color: var(--color-text);
 	}
 
 	.window-tag {
-		font-size: 0.68rem;
+		font-size: 0.74rem;
 		color: var(--color-text-muted);
-	}
-
-	.window-pills {
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 0.25rem;
-	}
-
-	.window-pills button {
-		padding: 0.14rem 0.5rem;
-		border: 1px solid var(--color-border);
-		border-radius: 999rem;
-		background: var(--color-surface);
-		color: var(--color-text-muted);
-		font: inherit;
-		font-size: 0.68rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.window-pills button.active {
-		border-color: var(--color-accent);
-		color: var(--color-accent);
-		background: var(--color-accent-light);
 	}
 
 	.series-toggles {
@@ -584,7 +544,7 @@
 		background: var(--color-surface);
 		color: var(--color-text-muted);
 		font: inherit;
-		font-size: 0.66rem;
+		font-size: 0.74rem;
 		font-weight: 700;
 		cursor: pointer;
 	}
@@ -605,7 +565,6 @@
 		flex-direction: column;
 		gap: 0.15rem;
 		width: 100%;
-		max-width: 44rem;
 	}
 
 	.reliability-svg,
@@ -681,7 +640,7 @@
 		border-radius: 999rem;
 		background: rgba(217, 119, 6, 0.14);
 		color: #92400e;
-		font-size: 0.66rem;
+		font-size: 0.74rem;
 		font-weight: 700;
 	}
 
