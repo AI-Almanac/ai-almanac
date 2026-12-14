@@ -1,4 +1,4 @@
-import type { ChatJobEvent, ChatMessage } from '$lib/api';
+import type { ChatJobEvent, ChatMessage } from '#lib/api/index.js';
 
 /** A suggested next message for a run that just changed. */
 export type JobFollowUp = { label: string; prompt: string };

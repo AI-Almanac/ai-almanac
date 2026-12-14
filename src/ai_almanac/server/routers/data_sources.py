@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, computed_field
 
 from ai_almanac.server.auth import CurrentUser, require_data_management
 from ai_almanac.server.services import data_sources as svc
@@ -57,16 +57,24 @@ class LiveForecastOut(BaseModel):
     model_id: str | None
 
 
-class DataSourceOut(BaseModel):
+class _ValidationResult(BaseModel):
+    validation_error: str | None
+
+    @computed_field
+    @property
+    def validation_problems(self) -> list[str]:
+        return svc.validation_problems(self.validation_error)
+
+
+class DataSourceOut(_ValidationResult):
     id: str
     kind: Literal["obs", "model"]
     name: str
     path: str
     region: str | None
     metadata: dict
-    location_type: Literal["local_directory", "gcs"]
+    location_type: svc.LocationType
     status: Literal["ready", "invalid"]
-    validation_error: str | None
     visibility: Literal["private", "shared"]
     live_forecast: LiveForecastOut | None
     is_owner: bool
@@ -74,13 +82,12 @@ class DataSourceOut(BaseModel):
     updated_at: str | None
 
 
-class DataSourceValidationOut(BaseModel):
+class DataSourceValidationOut(_ValidationResult):
     kind: Literal["obs", "model"]
     path: str
-    region: str
+    region: str | None
     metadata: dict
     status: Literal["ready", "invalid"]
-    validation_error: str | None
 
 
 def _live_forecast_out(kind: str, metadata: dict) -> LiveForecastOut | None:
@@ -108,7 +115,7 @@ def _to_out(row: dict, user) -> DataSourceOut:
         path=row["path"],
         region=row.get("region"),
         metadata=raw,
-        location_type=row.get("location_type") or "local_directory",
+        location_type=svc.location_type(row["path"]),
         status=row.get("status") or "invalid",
         validation_error=row.get("validation_error"),
         visibility=row.get("visibility") or "shared",
@@ -119,10 +126,12 @@ def _to_out(row: dict, user) -> DataSourceOut:
     )
 
 
-async def _parse_region(region: str | None) -> str:
+async def _parse_region(region: str | None) -> str | None:
+    """The region a source is filed under, which is a label and may be left out: what a
+    source can be scored with is decided by where it has data."""
     normalized = region.strip().lower() if region else ""
     if not normalized:
-        raise HTTPException(status_code=400, detail="region is required")
+        return None
     if await region_catalog.get_region(normalized) is None:
         raise HTTPException(
             status_code=400,

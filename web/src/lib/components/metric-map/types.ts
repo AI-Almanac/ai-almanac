@@ -1,5 +1,5 @@
 import type * as maplibregl from 'maplibre-gl';
-import type { JobGridResponse } from '$lib/api';
+import type { JobGridResponse } from '#lib/api/index.js';
 
 export type MetricDef = { value: string; label: string };
 export type WindowDef = { value: string; label: string };
@@ -45,6 +45,8 @@ export type LayerState = {
 	deltaMaxAbs?: number;
 	referenceData?: JobGridResponse;
 	referenceModelName?: string;
+	/** Ends of the colour scale that values lie beyond, drawn in the end colour. */
+	clipped?: { low: boolean; high: boolean };
 };
 
 export type BoundaryLevel = 'adm1' | 'adm2';

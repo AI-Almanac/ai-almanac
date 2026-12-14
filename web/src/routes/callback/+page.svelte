@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { getManager } from '$lib/auth';
-	import { account } from '$lib/account.svelte';
+	import { getManager } from '#lib/auth.js';
+	import { account } from '#lib/account.svelte.js';
 
 	let error = $state<string | null>(null);
 

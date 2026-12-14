@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { feedbackEnabled, submitFeedback, type FeedbackCategory } from '$lib/api';
-	import { addBreadcrumb, getBreadcrumbs } from '$lib/breadcrumbs';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { feedbackEnabled, submitFeedback, type FeedbackCategory } from '#lib/api/index.js';
+	import { addBreadcrumb, getBreadcrumbs } from '#lib/breadcrumbs.js';
 
 	let dialog = $state<HTMLDialogElement>();
 	let textareaEl = $state<HTMLTextAreaElement>();
@@ -31,9 +31,9 @@
 	function snapshot(): Record<string, unknown> {
 		const config = typeof window !== 'undefined' ? window.__ALMANAC_CONFIG__ : undefined;
 		return {
-			url: $page.url.href,
-			route: $page.route?.id ?? null,
-			params: $page.params,
+			url: page.url.href,
+			route: page.route?.id ?? null,
+			params: page.params,
 			version: config?.version ?? 'dev',
 			authMode: config?.authMode ?? null,
 			deploymentMode: account.account?.deployment_mode ?? null,
@@ -67,7 +67,7 @@
 			const result = await submitFeedback({
 				message: message.trim(),
 				category,
-				page: $page.url.pathname,
+				page: page.url.pathname,
 				snapshot: snapshot(),
 				breadcrumbs: getBreadcrumbs()
 			});

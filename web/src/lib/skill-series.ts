@@ -4,7 +4,7 @@
  * Kept out of the Svelte component so it can be unit tested — uPlot needs real
  * canvas measurement and doesn't run under jsdom.
  */
-import type { JobSkillScores, SkillBin } from '$lib/api';
+import type { JobSkillScores, SkillBin } from '#lib/api/index.js';
 
 export type LeadBin = {
 	/** Bin midpoint in forecast days — the x position on a shared lead axis. */
@@ -14,7 +14,10 @@ export type LeadBin = {
 };
 
 /** Which numeric field of a bin a curve plots. */
-export type SkillMetricKey = 'brier_skill_score' | 'auc';
+export type SkillMetricKey = 'brier_skill_score' | 'auc' | 'brier_score_forecast';
+
+/** Reference fields on a lead-time bin plotted as a dashed climatology curve. */
+export type SkillReferenceKey = 'auc_ref' | 'brier_score_climatology';
 
 /** One model's curve on a shared lead axis. */
 export type SkillCurveSeries = {
@@ -81,6 +84,26 @@ export function hasMetric(response: JobSkillScores, metric: SkillMetricKey): boo
 }
 
 /**
+ * Shared binned climatology reference values across the lead axis, taking the
+ * first non-null value per bin across responses. Returns null when absent.
+ */
+export function referenceSeriesValues(
+	responses: JobSkillScores[],
+	leads: LeadBin[],
+	field: SkillReferenceKey
+): (number | null)[] | null {
+	const lookups = responses.map((response) => binsByLabel(response));
+	const values = leads.map((lead) => {
+		for (const lookup of lookups) {
+			const val = lookup.get(lead.label)?.[field];
+			if (val != null) return val;
+		}
+		return null;
+	});
+	return values.some((value) => value != null) ? values : null;
+}
+
+/**
  * Skill scores are conventionally plain decimals — 0.82, not 82.0%.
  *
  * romp.yaml declares the Area Under ROC Curve's unit as `fraction`, which the shared
@@ -89,7 +112,7 @@ export function hasMetric(response: JobSkillScores, metric: SkillMetricKey): boo
  */
 export function formatSkillValue(value: number | null | undefined): string {
 	if (value == null || Number.isNaN(value)) return '—';
-	return value.toFixed(3);
+	return value.toFixed(3).replace(/^-0\.000$/, '0.000');
 }
 
 /** Overall-score rows, in the order romp.yaml declares them. */

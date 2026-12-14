@@ -110,10 +110,14 @@ def test_preflight_requires_outputs_bucket() -> None:
     [
         pytest.param(_GCS_CONFIG, id="all-gcs-paths"),
         pytest.param(
+            {**_GCS_CONFIG, "obs_dir": "s3://open-data/obs", "model_dir": "s3://open-data/model"},
+            id="benchmark-s3-paths",
+        ),
+        pytest.param(
             {
                 "obs_dir": "",
                 "model_dir": "gs://data/models/fuxi",
-                "dataset_config": {"provider": "earth2studio"},
+                "dataset_config": {"provider": "era5_arco"},
             },
             id="remote-obs-provider-needs-no-obs-dir",
         ),
@@ -126,6 +130,18 @@ def test_preflight_requires_outputs_bucket() -> None:
         # A forecast's own config has no obs_dir/model_files — only its
         # blend_config_snapshot does (live inference reads GFS directly).
         pytest.param(_FORECAST_CONFIG, id="forecast-checks-its-blend-snapshot"),
+        pytest.param(
+            {"job_type": "forecast", "blend_config_snapshot": None},
+            id="raw-forecast-stages-nothing",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": "gs://data/models/ecmwf"},
+            id="gcs-ref-model-dir",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": _GCS_CONFIG["obs_dir"]},
+            id="ref-model-dir-matching-obs-dir",
+        ),
     ],
 )
 def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
@@ -154,6 +170,30 @@ def test_preflight_accepts_configs_modal_can_stage(config: dict) -> None:
             {**_FORECAST_CONFIG, "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "/local"}},
             "obs_dir",
             id="forecast-snapshot-with-local-obs-dir",
+        ),
+        # Until the blending app that fetches s3:// has been live for a release.
+        pytest.param(
+            {**_BLEND_CONFIG, "model_files": {"aifs": ["s3://open-data/aifs/2019.nc"]}},
+            "s3://open-data/aifs/2019.nc",
+            id="blend-s3-model-file",
+        ),
+        pytest.param(
+            {
+                **_FORECAST_CONFIG,
+                "blend_config_snapshot": {**_BLEND_CONFIG, "obs_dir": "s3://open-data/obs"},
+            },
+            "obs_dir",
+            id="forecast-snapshot-with-s3-obs",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "ref_model_dir": "/mnt/ref_models"},
+            "ref_model_dir",
+            id="local-ref-model-dir",
+        ),
+        pytest.param(
+            {**_GCS_CONFIG, "romp_params": {"ref_model_dir": "/mnt/ref_models"}},
+            "ref_model_dir",
+            id="local-romp-params-ref-model-dir",
         ),
     ],
 )

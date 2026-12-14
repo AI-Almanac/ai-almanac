@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { page } from '$app/stores';
-	import AdminGuard from '$lib/components/AdminGuard.svelte';
-	import SettingsFields from '$lib/components/SettingsFields.svelte';
-	import type { ConfigSettingsState } from '$lib/settings/config.svelte';
-	import { sectionSlug } from '$lib/settings/sections';
+	import { page } from '$app/state';
+	import AdminGuard from '#lib/components/AdminGuard.svelte';
+	import SettingsFields from '#lib/components/SettingsFields.svelte';
+	import type { ConfigSettingsState } from '#lib/settings/config.svelte.js';
+	import { sectionSlug } from '#lib/settings/sections.js';
 
 	const settings = getContext<ConfigSettingsState>('settings');
 	const group = $derived(
-		settings.groups.find((g) => sectionSlug(g.name) === $page.params.section) ?? null
+		settings.groups.find((g) => sectionSlug(g.name) === page.params.section) ?? null
 	);
 </script>
 
@@ -20,7 +20,7 @@
 			<SettingsFields {settings} {group} />
 		{:else}
 			<p class="muted">
-				No settings section named <code>{$page.params.section}</code>. Pick one from the list on the
+				No settings section named <code>{page.params.section}</code>. Pick one from the list on the
 				left.
 			</p>
 		{/if}

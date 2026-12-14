@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authMocks = vi.hoisted(() => ({
@@ -13,10 +14,22 @@ import { request } from '../src/lib/api/core';
 
 describe('isAnonRoute', () => {
 	it('allows the public read-only pages', () => {
-		for (const path of ['/', '/almanac', '/benchmarks', '/blends', '/forecasts', '/privacy']) {
+		for (const path of ['/', '/benchmarks', '/blends', '/forecasts', '/privacy']) {
 			expect(isAnonRoute(path)).toBe(true);
 		}
 		expect(isAnonRoute('/benchmarks/')).toBe(true);
+	});
+
+	it('allows every user guide page, and the old almanac addresses that lead to it', () => {
+		for (const path of [
+			'/guide',
+			'/guide/add-data',
+			'/guide/models/graphcast',
+			'/almanac/glossary'
+		]) {
+			expect(isAnonRoute(path)).toBe(true);
+		}
+		expect(isAnonRoute('/guidebook')).toBe(false);
 	});
 
 	it('keeps everything else behind the sign-in prompt', () => {

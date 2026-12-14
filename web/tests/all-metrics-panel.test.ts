@@ -1,20 +1,14 @@
+// @vitest-environment jsdom
 /**
- * AllMetricsPanel and the ResultsViewer tab split.
+ * AllMetricsPanel Direction C1 layout, LeadWindowRail, sparkline switching,
+ * docked Diagnostic Panel tabs, deterministic-only layout, tooltips, and error states.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import AllMetricsPanel from '../src/lib/components/AllMetricsPanel.svelte';
-import ResultsViewer from '../src/lib/components/ResultsViewer.svelte';
 import type { Job, JobMetrics, JobSkillScores } from '../src/lib/api';
 
-// uPlot and MapLibre both need real layout/canvas, which jsdom doesn't provide.
-//
-// Mocked with a real component rather than `{ default: {} }`: an object throws
-// "default is not a function" on instantiation, and when that happens inside an
-// effect Vitest reports it as an unhandled error while the test still passes.
-// The factory must be inline: vi.mock calls are hoisted above const declarations,
-// so a shared `stub` reference would be read before initialization.
 vi.mock('../src/lib/components/SkillCurveChart.svelte', async () => ({
 	default: (await import('./fixtures/StubComponent.svelte')).default
 }));
@@ -55,6 +49,13 @@ const DEFINITIONS = [
 		abbreviation: 'AUC',
 		unit: 'fraction',
 		lower_is_better: false
+	},
+	{
+		id: 'brier_score',
+		label: 'Brier Score',
+		abbreviation: 'BS',
+		unit: 'dimensionless',
+		lower_is_better: true
 	}
 ];
 
@@ -75,18 +76,18 @@ const EMPTY_METRICS: JobMetrics = {
 	bbox: null
 } as JobMetrics;
 
-function skill(jobId: string, auc = 0.82): JobSkillScores {
-	const window = (name: string, min: number, max: number) => ({
+function skill(jobId: string, aucShort = 0.82, aucLong = 0.68): JobSkillScores {
+	const window = (name: string, min: number, max: number, auc: number, bss: number) => ({
 		model: 'aifsens2',
 		window: name,
-		overall: { brier_skill_score: 0.21, auc, auc_ref: 0.51 },
+		overall: { brier_skill_score: bss, auc, auc_ref: 0.51, brier_score: 0.09 },
 		bins: [
 			{
 				bin: `Days ${min}-${max}`,
 				label: `${min}-${max}`,
 				lead_day_min: min,
 				lead_day_max: max,
-				brier_skill_score: 0.31,
+				brier_skill_score: bss,
 				auc,
 				auc_ref: 0.52,
 				brier_score_forecast: 0.09,
@@ -94,115 +95,419 @@ function skill(jobId: string, auc = 0.82): JobSkillScores {
 			}
 		]
 	});
-	return { job_id: jobId, windows: [window('1-15', 1, 5), window('16-30', 16, 20)] };
+	return {
+		job_id: jobId,
+		windows: [window('1-15', 1, 5, aucShort, 0.21), window('16-30', 16, 20, aucLong, 0.08)]
+	};
 }
 
 describe('AllMetricsPanel', () => {
-	it('shows both lead-time windows at once', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
-		api.getJobSkillScores.mockResolvedValue(skill('p-1'));
-		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+	it('renders LeadWindowRail, single-window portrait with sparklines, FAR tooltip, consensus note, and switches windows via rail or sparkline', async () => {
+		const stat = (mean: number, unit: string) => ({
+			mean,
+			min: mean,
+			max: mean,
+			p25: mean,
+			p50: mean,
+			p75: mean,
+			p90: mean,
+			unit
+		});
+		api.getJobMetrics.mockResolvedValue({
+			job_id: 'p-1',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'aifsens2',
+					tolerance_days: 3,
+					metrics: {
+						false_alarm_rate: stat(0.328, 'fraction'),
+						miss_rate: stat(0.142, 'fraction'),
+						mean_mae: stat(6.0, 'days'),
+						rmse: stat(7.3, 'mm')
+					}
+				},
+				{
+					window: '16-30',
+					model: 'aifsens2',
+					tolerance_days: 5,
+					metrics: {
+						false_alarm_rate: stat(0.412, 'fraction'),
+						miss_rate: stat(0.205, 'fraction'),
+						mean_mae: stat(8.5, 'days'),
+						rmse: stat(9.1, 'mm')
+					}
+				}
+			]
+		} as JobMetrics);
+		api.getJobSkillScores.mockResolvedValue(skill('p-1', 0.82, 0.68));
+		api.getMetricDefinitions.mockResolvedValue([
+			...DEFINITIONS,
+			{
+				id: 'false_alarm_rate',
+				label: 'False Alarm Rate',
+				abbreviation: 'FAR',
+				unit: 'fraction',
+				lower_is_better: true,
+				description: 'Definition served by the metric registry.'
+			},
+			{
+				id: 'miss_rate',
+				label: 'Miss Rate',
+				abbreviation: 'MR',
+				unit: 'fraction',
+				lower_is_better: true
+			},
+			{
+				id: 'mean_mae',
+				label: 'Mean Absolute Error',
+				abbreviation: 'MAE',
+				unit: 'days',
+				lower_is_better: true
+			},
+			{
+				id: 'rmse',
+				label: 'Root Mean Squared Error',
+				abbreviation: 'RMSE',
+				unit: 'mm',
+				lower_is_better: true
+			}
+		]);
 
 		render(AllMetricsPanel, { props: { jobs: [job('p-1')] } });
 
-		// Both window headers are present without switching anything.
-		await waitFor(() => {
-			expect(screen.getByText('Days 1–15')).toBeTruthy();
-		});
-		expect(screen.getByText('Days 16–30')).toBeTruthy();
-	});
+		const rail = await screen.findByRole('radiogroup', { name: 'Lead window' });
+		const win1Btn = within(rail).getByRole('radio', { name: 'Days 1–15' });
+		const win2Btn = within(rail).getByRole('radio', { name: 'Days 16–30' });
+		expect(win1Btn.getAttribute('aria-checked')).toBe('true');
+		expect(win2Btn.getAttribute('aria-checked')).toBe('false');
+		expect(win2Btn.tabIndex).toBe(-1);
 
-	it('spells metric names out rather than abbreviating them', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
-		api.getJobSkillScores.mockResolvedValue(skill('p-2'));
-		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+		// Active window 1-15 values are shown; 16-30 values are not yet in numeric columns
+		expect(screen.getByText('32.8%')).toBeTruthy();
+		expect(screen.queryByText('41.2%')).toBeNull();
+		expect(screen.getByText('0.820')).toBeTruthy();
+		expect(screen.queryByText('0.680')).toBeNull();
 
-		render(AllMetricsPanel, { props: { jobs: [job('p-2')] } });
-
-		await waitFor(() => {
-			expect(screen.getByText('Brier Skill Score')).toBeTruthy();
-		});
+		// Spelled-out metric labels and group headers (with ensemble consensus note)
 		expect(screen.getByText('Area Under ROC Curve')).toBeTruthy();
 		expect(screen.queryByText('BSS')).toBeNull();
-		expect(screen.queryByText('AUC')).toBeNull();
-	});
+		expect(
+			screen.getByText(
+				'Onset timing — regional average · Ensemble models scored on consensus onset (≥50%)'
+			)
+		).toBeTruthy();
+		expect(screen.getByText('Daily rainfall — regional average')).toBeTruthy();
+		expect(screen.getByText('Across lead windows')).toBeTruthy();
 
-	it('renders scores as decimals, not percentages', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
-		api.getJobSkillScores.mockResolvedValue(skill('p-3', 0.82));
-		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+		// Metric tooltips come from the metric definitions, not a client copy
+		expect(screen.getByLabelText('Definition served by the metric registry.')).toBeTruthy();
 
-		render(AllMetricsPanel, { props: { jobs: [job('p-3')] } });
-
-		await waitFor(() => {
-			expect(screen.getAllByText('0.820').length).toBeGreaterThan(0);
-		});
-		expect(screen.queryByText('82.0%')).toBeNull();
-	});
-
-	it('names the metrics the benchmark does not compute', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
-		api.getJobSkillScores.mockResolvedValue(skill('p-4'));
-		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
-
-		render(AllMetricsPanel, { props: { jobs: [job('p-4')] } });
-
-		// Absence has to be visible, or users assume discrimination covers calibration.
-		await waitFor(() => expect(screen.getByText(/Reliability/)).toBeTruthy());
+		// Uncomputed metrics remain visible
 		for (const name of [
+			'Reliability',
 			'Continuous Ranked Probability Score',
 			'Ensemble spread–skill ratio',
 			'Rank histogram'
 		]) {
 			expect(screen.getByText(new RegExp(name))).toBeTruthy();
 		}
+
+		// Clicking a sparkline segment switches the active window across rail & table
+		const sparkBtn = screen.getByRole('button', { name: 'False Alarm Rate: Days 16–30' });
+		await fireEvent.click(sparkBtn);
+
+		expect(win2Btn.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByText('41.2%')).toBeTruthy();
+		expect(screen.queryByText('32.8%')).toBeNull();
+		expect(screen.getByText('0.680')).toBeTruthy();
+
+		// Clicking the rail switches back to Days 1–15
+		await fireEvent.keyDown(win2Btn, { key: 'ArrowLeft' });
+		expect(win1Btn.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByText('32.8%')).toBeTruthy();
 	});
 
-	it('explains an empty run set rather than rendering nothing', async () => {
+	it('distinguishes an empty run set from a fetch failure', async () => {
 		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
 		api.getJobSkillScores.mockResolvedValue({ job_id: 'e-1', windows: [] });
 		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
 
-		render(AllMetricsPanel, { props: { jobs: [job('e-1')] } });
-
+		const emptyView = render(AllMetricsPanel, { props: { jobs: [job('e-1')] } });
 		await waitFor(() => {
 			expect(screen.getByText(/No metrics found for this run set/)).toBeTruthy();
 		});
-	});
+		emptyView.unmount();
 
-	it('surfaces a fetch failure distinctly from an empty result', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
 		api.getJobSkillScores.mockRejectedValue(new Error('boom'));
-		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
-
 		render(AllMetricsPanel, { props: { jobs: [job('err-1')] } });
-
 		await waitFor(() => {
 			expect(screen.getByText(/Failed to load metrics: boom/)).toBeTruthy();
 		});
 	});
-});
 
-describe('ResultsViewer tabs', () => {
-	it('defaults to the map and switches to all metrics', async () => {
-		api.getJobMetrics.mockResolvedValue(EMPTY_METRICS);
-		api.getJobSkillScores.mockResolvedValue(skill('t-1'));
+	it('defaults Diagnostic Panel to Reliability, uses Mean Calibration Error label, syncs window with ReliabilityChart, and switches to curve tabs', async () => {
+		api.getJobMetrics.mockResolvedValue({ ...EMPTY_METRICS, job_id: 'rel-1' });
+		api.getJobSkillScores.mockResolvedValue({
+			job_id: 'rel-1',
+			onset_rule: 'legacy',
+			onset_rule_fingerprint: 'fp-a',
+			windows: [
+				{
+					model: 'aifsens2',
+					window: '1-15',
+					overall: { brier_skill_score: 0.2, auc: 0.82, auc_ref: 0.52, brier_score: 0.09 },
+					bins: [
+						{
+							bin: 'Days 1-5',
+							label: '1-5',
+							lead_day_min: 1,
+							lead_day_max: 5,
+							brier_skill_score: 0.25,
+							auc: 0.82,
+							auc_ref: 0.52,
+							brier_score_forecast: 0.09,
+							brier_score_climatology: 0.13
+						}
+					],
+					reliability: [
+						{
+							bin_range: '0.2-0.4',
+							bin_lower: 0.2,
+							bin_upper: 0.4,
+							n_forecasts: 25,
+							mean_forecast_prob: 0.3,
+							observed_frequency: 0.28,
+							frequency: 0.5,
+							error_bar: 0.04
+						},
+						{
+							bin_range: '0.6-0.8',
+							bin_lower: 0.6,
+							bin_upper: 0.8,
+							n_forecasts: 60,
+							mean_forecast_prob: 0.7,
+							observed_frequency: 0.72,
+							frequency: 0.5,
+							error_bar: 0.03
+						}
+					]
+				},
+				{
+					model: 'aifsens2',
+					window: '16-30',
+					overall: { brier_skill_score: 0.1, auc: 0.71, auc_ref: 0.51, brier_score: 0.12 },
+					bins: [
+						{
+							bin: 'Days 16-20',
+							label: '16-20',
+							lead_day_min: 16,
+							lead_day_max: 20,
+							brier_skill_score: 0.1,
+							auc: 0.71,
+							auc_ref: 0.51,
+							brier_score_forecast: 0.12,
+							brier_score_climatology: 0.14
+						}
+					],
+					reliability: [
+						{
+							bin_range: '0.2-0.4',
+							bin_lower: 0.2,
+							bin_upper: 0.4,
+							n_forecasts: 40,
+							mean_forecast_prob: 0.3,
+							observed_frequency: 0.25,
+							frequency: 1.0,
+							error_bar: 0.05
+						}
+					]
+				}
+			]
+		});
 		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
 
-		render(ResultsViewer, { props: { jobs: [job('t-1')] } });
+		render(AllMetricsPanel, { props: { jobs: [job('rel-1')] } });
 
-		const mapTab = screen.getByRole('tab', { name: 'Map' });
-		const metricsTab = screen.getByRole('tab', { name: 'All Metrics' });
+		// Row uses "Mean Calibration Error" (not "Reliability (calibration error)") with tooltip
+		await screen.findByText('Mean Calibration Error');
+		expect(
+			screen.getByLabelText(
+				'Weighted mean absolute difference between forecast probability and observed onset frequency across probability bins. 0.000 = perfect calibration; lower is better.'
+			)
+		).toBeTruthy();
+		expect(screen.getByText('Onset definition: Standard wet spell')).toBeTruthy();
+		expect(screen.queryByText(/Not computed by this benchmark:.*Reliability/)).toBeNull();
 
-		expect(mapTab.getAttribute('aria-selected')).toBe('true');
-		expect(screen.getByText(/No spatial data available/)).toBeTruthy();
+		// Diagnostic Panel defaults to Reliability tab with a synchronized lead-window rail
+		const tablist = screen.getByRole('tablist', { name: 'Diagnostic charts' });
+		const relTab = within(tablist).getByRole('tab', { name: 'Reliability' });
+		const bssTab = within(tablist).getByRole('tab', { name: 'Brier Skill Score' });
+		const aucTab = within(tablist).getByRole('tab', { name: 'AUC' });
+		const bsTab = within(tablist).getByRole('tab', { name: 'Brier Score' });
+		expect(relTab.getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByText('Reliability diagram')).toBeTruthy();
+		expect(screen.getByText('Forecast frequency (sharpness)')).toBeTruthy();
 
-		await fireEvent.click(metricsTab);
+		// One lead-window rail drives the table and the reliability diagram
+		expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+		const reliability = screen.getByRole('region', { name: 'Reliability calibration diagram' });
+		expect(within(reliability).getByText('Days 1–15')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Days 16–30' }));
+		expect(within(reliability).getByText('Days 16–30')).toBeTruthy();
 
-		expect(metricsTab.getAttribute('aria-selected')).toBe('true');
-		expect(screen.queryByText(/No spatial data available/)).toBeNull();
-		await waitFor(() => {
-			expect(screen.getByText('Brier Skill Score')).toBeTruthy();
+		// Switching to AUC / BSS / Brier Score tabs swaps out ReliabilityChart
+		await fireEvent.click(aucTab);
+		expect(aucTab.getAttribute('aria-selected')).toBe('true');
+		expect(relTab.getAttribute('aria-selected')).toBe('false');
+		expect(screen.queryByText('Forecast frequency (sharpness)')).toBeNull();
+
+		await fireEvent.click(bssTab);
+		expect(bssTab.getAttribute('aria-selected')).toBe('true');
+
+		await fireEvent.click(bsTab);
+		expect(bsTab.getAttribute('aria-selected')).toBe('true');
+	});
+
+	it('displays a warning banner when compared runs used different onset definitions', async () => {
+		api.getJobMetrics.mockImplementation(async (id: string) => ({
+			...EMPTY_METRICS,
+			job_id: id
+		}));
+		api.getJobSkillScores.mockImplementation(async (id: string) => ({
+			...skill(id),
+			onset_rule: id === 'm-1' ? 'legacy' : 'two_stage',
+			onset_rule_fingerprint: id === 'm-1' ? 'fp-legacy' : 'fp-two-stage'
+		}));
+		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('m-1', { model_name: 'aifs', model_display_name: 'AIFS' }),
+					job('m-2', { model_name: 'fuxi', model_display_name: 'FuXi' })
+				]
+			}
 		});
+
+		await waitFor(() => {
+			expect(
+				screen.getByText(
+					/Runs in this comparison used different onset definitions — scores are not directly comparable\./
+				)
+			).toBeTruthy();
+		});
+	});
+
+	it('displays a partial provenance note when an untracked run is compared with a non-default rule', async () => {
+		api.getJobMetrics.mockImplementation(async (id: string) => ({
+			...EMPTY_METRICS,
+			job_id: id
+		}));
+		api.getJobSkillScores.mockImplementation(async (id: string) => ({
+			...skill(id),
+			...(id === 'pp-2' ? { onset_rule: 'two_stage', onset_rule_fingerprint: 'fp-two-stage' } : {})
+		}));
+		api.getMetricDefinitions.mockResolvedValue(DEFINITIONS);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('pp-1', { model_name: 'aifs', model_display_name: 'AIFS' }),
+					job('pp-2', { model_name: 'fuxi', model_display_name: 'FuXi' })
+				]
+			}
+		});
+
+		await waitFor(() => {
+			expect(
+				screen.getByText(/Some runs in this comparison predate onset definition tracking/)
+			).toBeTruthy();
+		});
+	});
+
+	it('renders deterministic-only runs full-width with no diagnostic panel and custom referenceLabel', async () => {
+		const stat = (mean: number, unit: string) => ({
+			mean,
+			min: mean,
+			max: mean,
+			p25: mean,
+			p50: mean,
+			p75: mean,
+			p90: mean,
+			unit
+		});
+		api.getJobMetrics.mockResolvedValue({
+			job_id: 'ref-1',
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-15',
+					model: 'aifs',
+					tolerance_days: 3,
+					onset_rule: 'two_stage',
+					onset_rule_fingerprint: 'fp-ts',
+					metrics: { false_alarm_rate: stat(0.45, 'fraction') }
+				},
+				{
+					window: '1-15',
+					model: 'graphcast',
+					tolerance_days: 3,
+					onset_rule: 'two_stage',
+					onset_rule_fingerprint: 'fp-ts',
+					metrics: { false_alarm_rate: stat(0.123, 'fraction') }
+				}
+			]
+		} as JobMetrics);
+		api.getJobSkillScores.mockResolvedValue({ job_id: 'ref-1', windows: [] });
+		api.getMetricDefinitions.mockResolvedValue([
+			{
+				id: 'false_alarm_rate',
+				label: 'False Alarm Rate',
+				abbreviation: 'FAR',
+				unit: 'fraction',
+				lower_is_better: true
+			}
+		]);
+
+		render(AllMetricsPanel, {
+			props: {
+				jobs: [
+					job('ref-1', {
+						model_name: 'graphcast',
+						model_display_name: 'GraphCast',
+						params: { ref_model: 'aifs' }
+					})
+				]
+			}
+		});
+
+		await waitFor(() => {
+			expect(screen.getByText('12.3%')).toBeTruthy();
+		});
+
+		// Model cell displays graphcast's 12.3%; reference cell displays custom ref_model aifs's 45.0%.
+		const modelCell = screen.getByText('12.3%').closest('td');
+		const refCell = screen.getByText('45.0%').closest('td');
+		expect(modelCell?.classList.contains('ref')).toBe(false);
+		expect(refCell?.classList.contains('ref')).toBe(true);
+
+		// Reference column header uses custom baseline display name ("AIFS") rather than hardcoded climatology
+		expect(screen.getByRole('columnheader', { name: 'AIFS' })).toBeTruthy();
+
+		// No diagnostic panel, no tablist, no LeadWindowRail (single window), no sparkline column
+		expect(screen.queryByRole('complementary', { name: 'Probabilistic diagnostics' })).toBeNull();
+		expect(screen.queryByRole('tablist')).toBeNull();
+		expect(screen.queryByRole('radiogroup', { name: 'Lead window' })).toBeNull();
+		expect(screen.queryByText('Across lead windows')).toBeNull();
+
+		// Deterministic two_stage job with empty skill scores must not trigger partial provenance.
+		expect(screen.getByText('Onset definition: Two-stage')).toBeTruthy();
+		expect(
+			screen.queryByText(/Some runs in this comparison predate onset definition tracking/)
+		).toBeNull();
 	});
 });

@@ -1,0 +1,10 @@
+{
+	"name": "ai-almanac-api-types",
+	"private": true,
+	"description": "Generator for web/src/lib/api-types.gen.ts, installed apart from web/ because openapi-typescript only runs on TypeScript 5.",
+	"type": "module",
+	"devDependencies": {
+		"openapi-typescript": "7.13.0",
+		"typescript": "5.9.3"
+	}
+}

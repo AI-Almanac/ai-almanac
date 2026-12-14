@@ -9,8 +9,8 @@ import { page } from '$app/state';
  */
 export function takeSetupRequest(name: string): boolean {
 	if (page.url.searchParams.get(name) !== '1') return false;
-	const url = new URL(page.url);
+	const url = new URL(page.url.href);
 	url.searchParams.delete(name);
-	setTimeout(() => goto(url, { replaceState: true, noScroll: true, keepFocus: true }));
+	setTimeout(() => goto(url, { replace: true, reset: false }));
 	return true;
 }

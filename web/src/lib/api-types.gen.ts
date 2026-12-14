@@ -4,6 +4,108 @@
  */
 
 export interface paths {
+    "/api/setup/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get State */
+        get: operations["get_state_api_setup_state_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Storage */
+        post: operations["post_storage_api_setup_storage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Llm */
+        post: operations["post_llm_api_setup_llm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/envs/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Prepare */
+        post: operations["post_prepare_api_setup_envs_prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/envs/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Envs Events */
+        get: operations["get_envs_events_api_setup_envs_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Finish */
+        post: operations["post_finish_api_setup_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assistant/rulesets": {
         parameters: {
             query?: never;
@@ -434,25 +536,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit Session Benchmark */
+        /**
+         * Submit Session Benchmark
+         * @description Submit the session's draft as the user, from the setup form's own control.
+         */
         post: operations["submit_session_benchmark_chat_sessions__session_id__benchmark_submit_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/chat/sessions/{session_id}/benchmark/approval": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Deny Session Benchmark Approval */
-        post: operations["deny_session_benchmark_approval_chat_sessions__session_id__benchmark_approval_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -485,7 +573,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit Session Blend */
+        /**
+         * Submit Session Blend
+         * @description Submit the session's draft as the user, from the setup form's own control.
+         */
         post: operations["submit_session_blend_chat_sessions__session_id__blend_submit_post"];
         delete?: never;
         options?: never;
@@ -493,7 +584,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/chat/sessions/{session_id}/blend/approval": {
+    "/chat/sessions/{session_id}/tool-approval": {
         parameters: {
             query?: never;
             header?: never;
@@ -502,8 +593,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deny Session Blend Approval */
-        post: operations["deny_session_blend_approval_chat_sessions__session_id__blend_approval_post"];
+        /**
+         * Decide Tool Approval
+         * @description Approve or decline a step the assistant paused for, a run's submission included;
+         *     streams the rest of the turn as SSE, like a message.
+         */
+        post: operations["decide_tool_approval_chat_sessions__session_id__tool_approval_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -629,6 +724,23 @@ export interface paths {
         };
         /** Romp Defaults */
         get: operations["romp_defaults_config_romp_defaults_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/config/onset-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Onset Rules */
+        get: operations["list_onset_rules_config_onset_rules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -775,6 +887,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/forecast-schedules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Forecast Schedule */
+        post: operations["preview_forecast_schedule_forecast_schedules_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/forecast-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Forecast Schedules */
+        get: operations["list_forecast_schedules_forecast_schedules_get"];
+        put?: never;
+        /** Create Forecast Schedule */
+        post: operations["create_forecast_schedule_forecast_schedules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/forecast-schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Forecast Schedule */
+        get: operations["get_forecast_schedule_forecast_schedules__schedule_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Forecast Schedule */
+        delete: operations["delete_forecast_schedule_forecast_schedules__schedule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Forecast Schedule */
+        patch: operations["update_forecast_schedule_forecast_schedules__schedule_id__patch"];
+        trace?: never;
+    };
+    "/forecast-schedules/{schedule_id}/run-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Forecast Schedule Now */
+        post: operations["run_forecast_schedule_now_forecast_schedules__schedule_id__run_now_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/scheduler/tick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Scheduler Tick */
+        post: operations["trigger_scheduler_tick_internal_scheduler_tick_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/forecasts": {
         parameters: {
             query?: never;
@@ -787,6 +987,26 @@ export interface paths {
         put?: never;
         /** Create Forecast */
         post: operations["create_forecast_forecasts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/forecasts/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Forecast
+         * @description What a forecast would plan and cost, or why it can't run. Submits nothing.
+         */
+        post: operations["check_forecast_forecasts_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -913,7 +1133,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Models */
+        /**
+         * List Models
+         * @description Model sources: the ones that can be scored against an observation dataset when
+         *     one is named, else all of them.
+         */
         get: operations["list_models_jobs_models_get"];
         put?: never;
         post?: never;
@@ -1047,6 +1271,68 @@ export interface paths {
          *     beside the job's outputs, and served from there on later reads.
          */
         get: operations["get_blend_forecast_jobs__job_id__blend_forecast_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Map Sources
+         * @description List a job's map stores: daily and lead-week rainfall per model a raw forecast
+         *     ran, and onset chances per forecast view. Each store is a Zarr v3 group read
+         *     from ``{url}/zarr.json`` and its keys below it.
+         */
+        get: operations["get_map_sources_jobs__job_id__maps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/raw/{model_id}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Raw Map Object
+         * @description Serve one object of a model's rainfall map store.
+         */
+        get: operations["get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{job_id}/maps/v1/onset/{model}/{resolution}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Onset Map Object
+         * @description Serve one object of a forecast view's onset map store.
+         */
+        get: operations["get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1413,6 +1699,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/places/countries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Countries */
+        get: operations["list_countries_places_countries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/places/{iso}/boundaries/{level}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Boundary
+         * @description Simplified outlines of a country (adm0) or of the units inside it, fetched and
+         *     cached here because a browser cannot read them from their host directly.
+         */
+        get: operations["get_boundary_places__iso__boundaries__level__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/regions": {
         parameters: {
             query?: never;
@@ -1426,27 +1750,8 @@ export interface paths {
          */
         get: operations["list_regions_regions_get"];
         put?: never;
-        /** Create Region */
-        post: operations["create_region_regions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/regions/{region_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Update Region */
-        put: operations["update_region_regions__region_id__put"];
         post?: never;
-        /** Delete Region */
-        delete: operations["delete_region_regions__region_id__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1548,311 +1853,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/cog/info": {
+    "/workspaces": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Info
-         * @description Return dataset's basic info.
-         */
-        get: operations["getInfo"];
+        /** List Workspaces */
+        get: operations["list_workspaces_workspaces_get"];
         put?: never;
-        post?: never;
+        /** Create Workspace */
+        post: operations["create_workspace_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/cog/info.geojson": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Info Geojson
-         * @description Return dataset's basic info as a GeoJSON feature.
-         */
-        get: operations["getInfoGeoJSON"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/statistics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Statistics
-         * @description Get Dataset statistics.
-         */
-        get: operations["getStatistics"];
-        put?: never;
-        /**
-         * Geojson Statistics
-         * @description Get Statistics from a geojson feature or featureCollection.
-         */
-        post: operations["postStatisticsForGeoJSON"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/tiles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Retrieve a list of available raster tilesets for the specified dataset.
-         * @description Retrieve a list of available raster tilesets for the specified dataset.
-         */
-        get: operations["getTileSetList"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/tiles/{tileMatrixSetId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Retrieve the raster tileset metadata for the specified dataset and tiling scheme (tile matrix set).
-         * @description Retrieve the raster tileset metadata for the specified dataset and tiling scheme (tile matrix set).
-         */
-        get: operations["getTileSet"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/tiles/{tileMatrixSetId}/{z}/{x}/{y}.{format}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Tile
-         * @description Create map tile from a dataset.
-         */
-        get: operations["getTileWithFormat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/tiles/{tileMatrixSetId}/{z}/{x}/{y}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Tile
-         * @description Create map tile from a dataset.
-         */
-        get: operations["getTile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/{tileMatrixSetId}/map.html": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Map Viewer
-         * @description Return TileJSON document for a dataset.
-         */
-        get: operations["getMapViewer"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/{tileMatrixSetId}/tilejson.json": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Tilejson
-         * @description Return TileJSON document for a dataset.
-         */
-        get: operations["getTileJSON"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/point/{lon},{lat}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Point
-         * @description Get Point value for a dataset.
-         */
-        get: operations["getDataForPoint"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/preview/{width}x{height}.{format}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview
-         * @description Create preview of a dataset.
-         */
-        get: operations["getPreviewWithSizeAndFormat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/preview.{format}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview
-         * @description Create preview of a dataset.
-         */
-        get: operations["getPreviewWithFormat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview
-         * @description Create preview of a dataset.
-         */
-        get: operations["getPreview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/bbox/{minx},{miny},{maxx},{maxy}/{width}x{height}.{format}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Bbox Image
-         * @description Create image from a bbox.
-         */
-        get: operations["getDataForBoundingBoxWithSizesAndFormat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/bbox/{minx},{miny},{maxx},{maxy}.{format}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Bbox Image
-         * @description Create image from a bbox.
-         */
-        get: operations["getDataForBoundingBoxWithFormat"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/cog/feature/{width}x{height}.{format}": {
+    "/workspaces/blank": {
         parameters: {
             query?: never;
             header?: never;
@@ -1862,17 +1881,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Feature Image
-         * @description Create image from a geojson feature.
+         * Start Blank Workspace
+         * @description A workspace with nothing in it yet, made only when the user has no untouched one.
          */
-        post: operations["postDataForGeoJSONWithSizesAndFormat"];
+        post: operations["start_blank_workspace_workspaces_blank_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/cog/feature.{format}": {
+    "/workspaces/promote": {
         parameters: {
             query?: never;
             header?: never;
@@ -1881,18 +1900,76 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Feature Image
-         * @description Create image from a geojson feature.
-         */
-        post: operations["postDataForGeoJSONWithFormat"];
+        /** Promote Session */
+        post: operations["promote_session_workspaces_promote_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/cog/feature": {
+    "/workspaces/{workspace_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace */
+        get: operations["get_workspace_workspaces__workspace_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Workspace */
+        delete: operations["delete_workspace_workspaces__workspace_id__delete"];
+        options?: never;
+        head?: never;
+        /** Describe Workspace */
+        patch: operations["describe_workspace_workspaces__workspace_id__patch"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Summary
+         * @description The facts above a workspace's results: season state, setup, latest forecast, skill.
+         */
+        get: operations["get_workspace_summary_workspaces__workspace_id__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/runs/{run_id}/skill-by-area": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Skill By Area
+         * @description A benchmark run's skill per area, model and lead window. With no query the areas
+         *     are the run's own area of interest; ``level`` asks for another administrative
+         *     level, ``within`` for the areas inside one larger area, ``areas`` for named ones.
+         */
+        get: operations["get_run_skill_by_area_workspaces__workspace_id__runs__run_id__skill_by_area_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1901,12 +1978,233 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Feature Image
-         * @description Create image from a geojson feature.
-         */
-        post: operations["postDataForGeoJSON"];
+        post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename Artifact */
+        patch: operations["rename_artifact_workspaces__workspace_id__artifacts__artifact_id__patch"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/analyses/{turn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename Analysis
+         * @description Name an analysis; null clears the name, so it shows the question again.
+         */
+        patch: operations["rename_analysis_workspaces__workspace_id__analyses__turn_id__patch"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/analyses/{turn_id}/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hide Analysis
+         * @description Leave an analysis out of the products list; its files stay in the workspace.
+         */
+        put: operations["hide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_put"];
+        post?: never;
+        /**
+         * Unhide Analysis
+         * @description Show a hidden analysis in the products list again.
+         */
+        delete: operations["unhide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_workspaces__workspace_id__settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Settings */
+        patch: operations["update_settings_workspaces__workspace_id__settings_patch"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/settings/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effective Settings
+         * @description What a run here uses today: the settings with platform defaults for unset ones.
+         */
+        get: operations["get_effective_settings_workspaces__workspace_id__settings_effective_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Workspace Events */
+        get: operations["workspace_events_workspaces__workspace_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link Job */
+        post: operations["link_job_workspaces__workspace_id__jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink Job */
+        delete: operations["unlink_job_workspaces__workspace_id__jobs__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/addable-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Addable Jobs
+         * @description The user's own benchmarks, blends and forecasts that are not in the workspace.
+         */
+        get: operations["list_addable_jobs_workspaces__workspace_id__addable_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifacts */
+        get: operations["list_artifacts_workspaces__workspace_id__artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/artifacts/{artifact_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Artifact
+         * @description The file as stored, with its provenance chain stamped into this copy.
+         */
+        get: operations["download_artifact_workspaces__workspace_id__artifacts__artifact_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/artifacts/{artifact_id}/provenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifact Provenance */
+        get: operations["artifact_provenance_workspaces__workspace_id__artifacts__artifact_id__provenance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/follow-ups/{follow_up_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel Follow Up */
+        delete: operations["cancel_follow_up_workspaces__workspace_id__follow_ups__follow_up_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1950,73 +2248,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** ArtifactOut */
-        ArtifactOut: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Filename */
-            filename: string;
-            /** Media Type */
-            media_type: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /** Checksum */
-            checksum: string;
-            /** Created At */
-            created_at: string;
-            /** Url */
-            url: string;
+        /**
+         * AnalysisOut
+         * @description The name of the files one chat turn made.
+         */
+        AnalysisOut: {
+            /** Turn Id */
+            turn_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Named By
+             * @enum {string}
+             */
+            named_by: "assistant" | "user";
         };
         /**
-         * BandStatistics
-         * @description Band statistics
+         * AreaSkill
+         * @description Skill averaged over one area. Values are null when no scored cell is centred in it.
          */
-        BandStatistics: {
-            /** Min */
-            min: number;
-            /** Max */
-            max: number;
-            /** Mean */
-            mean: number;
-            /** Count */
-            count: number;
-            /** Sum */
-            sum: number;
-            /** Std */
-            std: number;
-            /** Median */
-            median: number;
-            /** Majority */
-            majority: number;
-            /** Minority */
-            minority: number;
-            /** Unique */
-            unique: number;
-            /** Histogram */
-            histogram: (number)[][];
-            /** Valid Percent */
-            valid_percent: number;
-            /** Masked Pixels */
-            masked_pixels: number;
-            /** Valid Pixels */
-            valid_pixels: number;
-            /** Description */
-            description: string;
-        } & {
-            [key: string]: unknown;
+        AreaSkill: {
+            /** Onset Error Days */
+            onset_error_days: number | null;
+            /** False Alarm Rate */
+            false_alarm_rate: number | null;
+            /** Miss Rate */
+            miss_rate: number | null;
+            /** Cells */
+            cells: number;
         };
-        /** BaseModel */
-        BaseModel: Record<string, never>;
-        /** BenchmarkApprovalIn */
-        BenchmarkApprovalIn: {
-            approval: components["schemas"]["SubmitBenchmarkApproval"];
+        /** AreaSkillRow */
+        AreaSkillRow: {
+            /** Onset Error Days */
+            onset_error_days: number | null;
+            /** False Alarm Rate */
+            false_alarm_rate: number | null;
+            /** Miss Rate */
+            miss_rate: number | null;
+            /** Cells */
+            cells: number;
+            /** Area */
+            area: string;
+            /** Parent */
+            parent: string | null;
+            /** Model */
+            model: string;
+            /** Window */
+            window: string;
+            climatology: components["schemas"]["AreaSkill"] | null;
+        };
+        /**
+         * BenchmarkApprovalRequest
+         * @description The assistant asking the user to approve a benchmark run, as it is streamed.
+         */
+        BenchmarkApprovalRequest: {
             /**
-             * Message
-             * @default The user declined to run the benchmark.
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
-            message: string;
+            type: "benchmark_approval_request";
+            /** Turn Id */
+            turn_id: string;
+            /** Tool Call Id */
+            tool_call_id: string;
+            config: components["schemas"]["BenchmarkRunSpec"];
+            validation?: components["schemas"]["BenchmarkValidation"] | null;
         };
         /** BenchmarkConfigOut */
         BenchmarkConfigOut: {
@@ -2088,9 +2384,27 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** BenchmarkSubmitIn */
-        BenchmarkSubmitIn: {
-            approval?: components["schemas"]["SubmitBenchmarkApproval"] | null;
+        /**
+         * BenchmarkSkill
+         * @description The best model of the newest benchmark run, by mean onset error.
+         */
+        BenchmarkSkill: {
+            /**
+             * Kind
+             * @default benchmark
+             * @constant
+             */
+            kind: "benchmark";
+            /** Job Id */
+            job_id: string;
+            /** Model */
+            model: string;
+            /** Mae Days */
+            mae_days: number;
+            /** Climatology Mae Days */
+            climatology_mae_days: number | null;
+            /** Window */
+            window: string;
         };
         /** BenchmarkSubmitOut */
         BenchmarkSubmitOut: {
@@ -2125,14 +2439,22 @@ export interface components {
             /** Finding Keys */
             finding_keys?: string[];
         };
-        /** BlendApprovalIn */
-        BlendApprovalIn: {
-            approval: components["schemas"]["SubmitBlendApproval"];
+        /**
+         * BlendApprovalRequest
+         * @description The assistant asking the user to approve training a blend, as it is streamed.
+         */
+        BlendApprovalRequest: {
             /**
-             * Message
-             * @default The user declined to train the blend.
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
              */
-            message: string;
+            type: "blend_approval_request";
+            /** Turn Id */
+            turn_id: string;
+            /** Tool Call Id */
+            tool_call_id: string;
+            config: components["schemas"]["BlendRunSpec"];
+            validation?: components["schemas"]["BlendValidation"] | null;
         };
         /**
          * BlendAreaMetric
@@ -2204,11 +2526,11 @@ export interface components {
              * Blend Model
              * @enum {string}
              */
-            blend_model: "blended_forest" | "blended_model";
+            blend_model: "blended_model" | "blended_forest";
             /** Baseline Model */
             baseline_model: string;
             /** Available Models */
-            available_models: ("blended_forest" | "blended_model")[];
+            available_models: ("blended_model" | "blended_forest")[];
             /** Cell Size Deg */
             cell_size_deg: number | null;
             /** Min Observations */
@@ -2270,6 +2592,8 @@ export interface components {
             params: components["schemas"]["BlendParams"];
             /** Run Id */
             run_id?: string | null;
+            /** Train Day Level Blend */
+            train_day_level_blend?: boolean | null;
         };
         /** BlendOut */
         BlendOut: {
@@ -2431,6 +2755,8 @@ export interface components {
              * @default
              */
             ref_onset_month_day: string;
+            /** Train Day Level Blend */
+            train_day_level_blend?: boolean | null;
             /**
              * Status
              * @default collecting
@@ -2442,9 +2768,27 @@ export interface components {
             /** Assumptions */
             assumptions?: string[];
         };
-        /** BlendSubmitIn */
-        BlendSubmitIn: {
-            approval?: components["schemas"]["SubmitBlendApproval"] | null;
+        /**
+         * BlendSkill
+         * @description The newest trained blend's pooled skill against Traditional Climatology.
+         */
+        BlendSkill: {
+            /**
+             * Kind
+             * @default blend
+             * @constant
+             */
+            kind: "blend";
+            /** Job Id */
+            job_id: string;
+            /** Name */
+            name: string;
+            /** Rps Skill */
+            rps_skill: number;
+            /** Brier Skill */
+            brier_skill: number;
+            /** Holdout Years */
+            holdout_years: string | null;
         };
         /** BlendSubmitOut */
         BlendSubmitOut: {
@@ -2498,77 +2842,6 @@ export interface components {
             source_session_id?: string | null;
             scope?: components["schemas"]["ChatScope"] | null;
         };
-        /**
-         * BoundingBox
-         * @description BoundingBox model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/2DBoundingBox.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        BoundingBox: {
-            /**
-             * Lowerleft
-             * @description A 2D Point in the CRS indicated elsewhere
-             */
-            lowerLeft: number[];
-            /**
-             * Upperright
-             * @description A 2D Point in the CRS indicated elsewhere
-             */
-            upperRight: number[];
-            /** CRS */
-            crs?: components["schemas"]["CRS"] | null;
-            /** Orderedaxes */
-            orderedAxes?: string[] | null;
-        };
-        /**
-         * CRS
-         * @description CRS model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/common-geodata/crs.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        CRS: string | components["schemas"]["CRSUri"] | components["schemas"]["CRSWKT"] | components["schemas"]["CRSRef"];
-        /**
-         * CRSRef
-         * @description CRS from referenceSystem.
-         */
-        CRSRef: {
-            /**
-             * Referencesystem
-             * @description A reference system data structure as defined in the MD_ReferenceSystem of the ISO 19115
-             */
-            referenceSystem: {
-                [key: string]: unknown;
-            };
-        };
-        /**
-         * CRSUri
-         * @description Coordinate Reference System (CRS) from URI.
-         */
-        CRSUri: {
-            /**
-             * Uri
-             * Format: uri
-             * @description Reference to one coordinate reference system (CRS) as URI
-             */
-            uri: string;
-        };
-        /**
-         * CRSWKT
-         * @description Coordinate Reference System (CRS) from WKT encoded as PROJJSON Object.
-         */
-        CRSWKT: {
-            /**
-             * Wkt
-             * @description An object defining the CRS using the JSON encoding for Well-known text representation of coordinate reference systems 2.0
-             */
-            wkt: {
-                [key: string]: unknown;
-            };
-        };
         /** CellMaePoint */
         CellMaePoint: {
             /** Year */
@@ -2614,6 +2887,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Workspace Artifact Id */
+            workspace_artifact_id?: string | null;
         };
         /** ChatJobActivity */
         ChatJobActivity: {
@@ -2632,7 +2907,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "canceled" | "complete" | "failed";
+            status: "complete" | "failed" | "canceled";
             /**
              * At
              * Format: date-time
@@ -2646,7 +2921,7 @@ export interface components {
              * @default benchmark_run_group
              * @enum {string}
              */
-            kind: "benchmark_run_group" | "benchmark_setup" | "blend_setup" | "general" | "job_set";
+            kind: "general" | "benchmark_setup" | "benchmark_run_group" | "blend_setup" | "job_set" | "workspace";
             /** Key */
             key: string;
             /** Title */
@@ -2665,7 +2940,7 @@ export interface components {
              * @default completed
              * @enum {string}
              */
-            status: "completed" | "failed" | "pending" | "running";
+            status: "pending" | "running" | "completed" | "failed";
             /** Input */
             input?: {
                 [key: string]: unknown;
@@ -2683,7 +2958,12 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "assistant" | "user";
+            role: "user" | "assistant";
+            /**
+             * Trigger
+             * @default user
+             */
+            trigger: string;
             /**
              * Content
              * @default
@@ -2699,7 +2979,7 @@ export interface components {
              * @default completed
              * @enum {string}
              */
-            status: "completed" | "failed" | "streaming";
+            status: "streaming" | "completed" | "failed";
             /** Error */
             error?: string | null;
             /** Tool Calls */
@@ -2708,8 +2988,12 @@ export interface components {
             artifacts?: components["schemas"]["ChatArtifact"][];
             /** Guardrails */
             guardrails?: components["schemas"]["GuardrailNotice"][];
+            /** Source Artifacts */
+            source_artifacts?: components["schemas"]["SourceArtifact"][];
             /** Blocks */
             blocks?: (components["schemas"]["TextBlock"] | components["schemas"]["ThinkingBlock"] | components["schemas"]["ToolBlock"])[];
+            /** Approval Requests */
+            approval_requests?: (components["schemas"]["BenchmarkApprovalRequest"] | components["schemas"]["BlendApprovalRequest"] | components["schemas"]["ToolApprovalRequest"])[];
         };
         /** CompareRequest */
         CompareRequest: {
@@ -2731,13 +3015,20 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** CountryOut */
+        CountryOut: {
+            /** Iso */
+            iso: string;
+            /** Name */
+            name: string;
+        };
         /** DataSourceIn */
         DataSourceIn: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Name */
             name: string;
             /** Path */
@@ -2751,13 +3042,15 @@ export interface components {
         };
         /** DataSourceOut */
         DataSourceOut: {
+            /** Validation Error */
+            validation_error: string | null;
             /** Id */
             id: string;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Name */
             name: string;
             /** Path */
@@ -2772,14 +3065,12 @@ export interface components {
              * Location Type
              * @enum {string}
              */
-            location_type: "gcs" | "local_directory";
+            location_type: "local_directory" | "gcs" | "s3";
             /**
              * Status
              * @enum {string}
              */
-            status: "invalid" | "ready";
-            /** Validation Error */
-            validation_error: string | null;
+            status: "ready" | "invalid";
             /**
              * Visibility
              * @enum {string}
@@ -2792,6 +3083,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string | null;
+            /** Validation Problems */
+            readonly validation_problems: string[];
         };
         /** DataSourceUpdate */
         DataSourceUpdate: {
@@ -2808,15 +3101,17 @@ export interface components {
         };
         /** DataSourceValidationOut */
         DataSourceValidationOut: {
+            /** Validation Error */
+            validation_error: string | null;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "model" | "obs";
+            kind: "obs" | "model";
             /** Path */
             path: string;
             /** Region */
-            region: string;
+            region: string | null;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;
@@ -2825,9 +3120,9 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "invalid" | "ready";
-            /** Validation Error */
-            validation_error: string | null;
+            status: "ready" | "invalid";
+            /** Validation Problems */
+            readonly validation_problems: string[];
         };
         /** DatasetOut */
         DatasetOut: {
@@ -2901,144 +3196,6 @@ export interface components {
              */
             max_samples?: number | null;
         };
-        /**
-         * Feature
-         * @description Feature Model
-         */
-        Feature: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * Type
-             * @constant
-             */
-            type: "Feature";
-            /** Geometry */
-            geometry: (components["schemas"]["Point-Input"] | components["schemas"]["MultiPoint"] | components["schemas"]["LineString"] | components["schemas"]["MultiLineString"] | components["schemas"]["Polygon"] | components["schemas"]["MultiPolygon"] | components["schemas"]["GeometryCollection-Input"]) | null;
-            /** Properties */
-            properties: {
-                [key: string]: unknown;
-            } | components["schemas"]["BaseModel"] | null;
-            /** Id */
-            id?: number | string | null;
-        };
-        /**
-         * FeatureCollection
-         * @description FeatureCollection Model
-         */
-        FeatureCollection: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * Type
-             * @constant
-             */
-            type: "FeatureCollection";
-            /** Features */
-            features: components["schemas"]["Feature"][];
-        };
-        /** FeatureCollection[Feature[Annotated[Union[Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon, GeometryCollection], FieldInfo(annotation=NoneType, required=True, discriminator='type')], StatisticsInGeoJSON]] */
-        FeatureCollection_Feature_Annotated_Union_Point__MultiPoint__LineString__MultiLineString__Polygon__MultiPolygon__GeometryCollection___FieldInfo_annotation_NoneType__required_True__discriminator__type_____StatisticsInGeoJSON__: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * Type
-             * @constant
-             */
-            type: "FeatureCollection";
-            /** Features */
-            features: components["schemas"]["Feature_Annotated_Union_Point__MultiPoint__LineString__MultiLineString__Polygon__MultiPolygon__GeometryCollection___FieldInfo_annotation_NoneType__required_True__discriminator__type____StatisticsInGeoJSON_"][];
-        };
-        /** Feature[Annotated[Union[Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon, GeometryCollection], FieldInfo(annotation=NoneType, required=True, discriminator='type')], StatisticsInGeoJSON] */
-        Feature_Annotated_Union_Point__MultiPoint__LineString__MultiLineString__Polygon__MultiPolygon__GeometryCollection___FieldInfo_annotation_NoneType__required_True__discriminator__type____StatisticsInGeoJSON_: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * Type
-             * @constant
-             */
-            type: "Feature";
-            /** Geometry */
-            geometry: (components["schemas"]["geojson_pydantic__geometries__Point"] | components["schemas"]["MultiPoint"] | components["schemas"]["LineString"] | components["schemas"]["MultiLineString"] | components["schemas"]["Polygon"] | components["schemas"]["MultiPolygon"] | components["schemas"]["GeometryCollection-Output"]) | null;
-            properties: components["schemas"]["StatisticsInGeoJSON"] | null;
-            /** Id */
-            id?: number | string | null;
-        };
-        /** Feature[Union[Polygon, MultiPolygon], Info] */
-        Feature_Union_Polygon__MultiPolygon__Info_: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * Type
-             * @constant
-             */
-            type: "Feature";
-            /** Geometry */
-            geometry: components["schemas"]["Polygon"] | components["schemas"]["MultiPolygon"] | null;
-            properties: components["schemas"]["Info"] | null;
-            /** Id */
-            id?: number | string | null;
-        };
         /** FeedbackResult */
         FeedbackResult: {
             /** Issue Url */
@@ -3068,6 +3225,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** FinishOut */
+        FinishOut: {
+            /** Ok */
+            ok: boolean;
+        };
         /** FocusBox */
         FocusBox: {
             /** Lat Min */
@@ -3085,19 +3247,51 @@ export interface components {
              * Level
              * @enum {string}
              */
-            level: "adm1" | "adm2";
+            level: "adm0" | "adm1" | "adm2";
             /** Units */
             units: string[];
+            /** Iso */
+            iso?: string | null;
             /** Geometry */
             geometry?: {
                 [key: string]: unknown;
             } | null;
         };
-        /** ForecastCreate */
+        /**
+         * ForecastCheckOut
+         * @description What check_forecast reports, as the REST route returns it.
+         */
+        ForecastCheckOut: {
+            season: components["schemas"]["SeasonState"];
+            /** Models */
+            models: components["schemas"]["ModelCheckOut"][];
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Scores Against Blend */
+            scores_against_blend?: boolean | null;
+            /** Needs Gpu */
+            needs_gpu?: boolean | null;
+            starts_for_init_data?: components["schemas"]["InitDataStart"] | null;
+        };
+        /**
+         * ForecastCreate
+         * @description A forecast request: a trained blend to score, or model archives to run raw.
+         *
+         *     A blended forecast scores its models' live season against the blend's
+         *     trained weights. A raw forecast (``models``) only rolls each model's season
+         *     out and publishes it, with no blended probabilities.
+         */
         ForecastCreate: {
             /** Blend Id */
-            blend_id: string;
-            /** Forecast Model Ids */
+            blend_id?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /**
+             * Forecast Model Ids
+             * @description Blend members to roll out; defaults to every member.
+             */
             forecast_model_ids?: string[] | null;
             /**
              * @default {
@@ -3105,6 +3299,13 @@ export interface components {
              *     }
              */
             params: components["schemas"]["ForecastParams"];
+            /**
+             * Season Year
+             * @description Season to forecast; defaults to this year's. A past year is a re-forecast.
+             */
+            season_year?: number | null;
+            /** @description Season to forecast over. A blend starts on the onset search start it was trained on and takes only this season's name and end. */
+            season?: components["schemas"]["SeasonWindow"] | null;
             /** Run Id */
             run_id?: string | null;
         };
@@ -3114,6 +3315,8 @@ export interface components {
             id: string;
             /** Blend Id */
             blend_id: string;
+            /** Blended */
+            blended: boolean;
             /** Status */
             status: string;
             /** Forecast Model Ids */
@@ -3163,14 +3366,45 @@ export interface components {
              * @default gfs
              */
             init_source: string;
+            /** First Issue Date */
+            first_issue_date?: string | null;
+            /** Last Issue Date */
+            last_issue_date?: string | null;
             /** Max Issue Dates */
             max_issue_dates?: number | null;
+            /** Extent */
+            extent?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | "global" | null;
         };
         /** ForecastRefreshOut */
         ForecastRefreshOut: {
             forecast: components["schemas"]["ForecastOut"];
             /** Up To Date */
             up_to_date: boolean;
+        };
+        /** ForecastSummary */
+        ForecastSummary: {
+            /**
+             * Kind
+             * @default forecast
+             * @constant
+             */
+            kind: "forecast";
+            /** Job Id */
+            job_id: string;
+            /** Status */
+            status: string;
+            /** Blended */
+            blended: boolean;
+            /** Blend Name */
+            blend_name: string | null;
+            /** First Issue Date */
+            first_issue_date: string | null;
+            /** Last Issue Date */
+            last_issue_date: string | null;
+            /** Issue Dates */
+            issue_dates: number;
+            /** Created At */
+            created_at: string;
         };
         /** FsEntry */
         FsEntry: {
@@ -3180,7 +3414,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "dir" | "file";
+            kind: "file" | "dir";
             /** Size */
             size: number | null;
             /** Is Hidden */
@@ -3194,183 +3428,6 @@ export interface components {
             parent: string | null;
             /** Entries */
             entries: components["schemas"]["FsEntry"][];
-        };
-        /**
-         * GeometryCollection
-         * @description GeometryCollection Model
-         */
-        "GeometryCollection-Input": {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "GeometryCollection";
-            /** Geometries */
-            geometries: (components["schemas"]["Point-Input"] | components["schemas"]["MultiPoint"] | components["schemas"]["LineString"] | components["schemas"]["MultiLineString"] | components["schemas"]["Polygon"] | components["schemas"]["MultiPolygon"] | components["schemas"]["GeometryCollection-Input"])[];
-        };
-        /**
-         * GeometryCollection
-         * @description GeometryCollection Model
-         */
-        "GeometryCollection-Output": {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "GeometryCollection";
-            /** Geometries */
-            geometries: (components["schemas"]["geojson_pydantic__geometries__Point"] | components["schemas"]["MultiPoint"] | components["schemas"]["LineString"] | components["schemas"]["MultiLineString"] | components["schemas"]["Polygon"] | components["schemas"]["MultiPolygon"] | components["schemas"]["GeometryCollection-Output"])[];
-        };
-        /**
-         * GeospatialData
-         * @description Geospatial model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/geospatialData.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        GeospatialData: {
-            /**
-             * Title
-             * @description Title of this tile matrix set, normally used for display to a human
-             */
-            title?: string | null;
-            /**
-             * Description
-             * @description Brief narrative description of this tile matrix set, normally available for display to a human
-             */
-            description?: string | null;
-            /**
-             * Keywords
-             * @description Unordered list of one or more commonly used or formalized word(s) or phrase(s) used to describe this layer
-             */
-            keywords?: string | null;
-            /**
-             * Id
-             * @description Unique identifier of the Layer. Implementation of 'identifier'
-             */
-            id: string;
-            /**
-             * Datatype
-             * @description Type of data represented in the tileset
-             * @enum {string}
-             */
-            dataType: "coverage" | "map" | "vector";
-            /**
-             * Geometrydimension
-             * @description The geometry dimension of the features shown in this layer (0: points, 1: curves, 2: surfaces, 3: solids), unspecified: mixed or unknown
-             */
-            geometryDimension?: number | null;
-            /**
-             * Featuretype
-             * @description Feature type identifier. Only applicable to layers of datatype 'geometries'
-             */
-            featureType?: string | null;
-            /**
-             * Attribution
-             * @description Short reference to recognize the author or provider
-             */
-            attribution?: string | null;
-            /**
-             * License
-             * @description License applicable to the tiles
-             */
-            license?: string | null;
-            /**
-             * Pointofcontact
-             * @description Useful information to contact the authors or custodians for the layer (e.g. e-mail address, a physical address,  phone numbers, etc)
-             */
-            pointOfContact?: string | null;
-            /**
-             * Publisher
-             * @description Organization or individual responsible for making the layer available
-             */
-            publisher?: string | null;
-            /**
-             * Theme
-             * @description Category where the layer can be grouped
-             */
-            theme?: string | null;
-            /** CRS */
-            crs?: components["schemas"]["CRS"] | null;
-            /**
-             * Epoch
-             * @description Epoch of the Coordinate Reference System (CRS)
-             */
-            epoch?: number | null;
-            /**
-             * Minscaledenominator
-             * @description Minimum scale denominator for usage of the layer
-             */
-            minScaleDenominator?: number | null;
-            /**
-             * Maxscaledenominator
-             * @description Maximum scale denominator for usage of the layer
-             */
-            maxScaleDenominator?: number | null;
-            /**
-             * Mincellsize
-             * @description Minimum cell size for usage of the layer
-             */
-            minCellSize?: number | null;
-            /**
-             * Maxcellsize
-             * @description Maximum cell size for usage of the layer
-             */
-            maxCellSize?: number | null;
-            /**
-             * Maxtilematrix
-             * @description TileMatrix identifier associated with the minScaleDenominator
-             */
-            maxTileMatrix?: string | null;
-            /**
-             * Mintilematrix
-             * @description TileMatrix identifier associated with the maxScaleDenominator
-             */
-            minTileMatrix?: string | null;
-            boundingBox?: components["schemas"]["BoundingBox"] | null;
-            created?: components["schemas"]["TimeStamp"] | null;
-            updated?: components["schemas"]["TimeStamp"] | null;
-            style?: components["schemas"]["Style"] | null;
-            /**
-             * Geodataclasses
-             * @description URI identifying a class of data contained in this layer (useful to determine compatibility with styles or processes)
-             */
-            geoDataClasses?: string[] | null;
-            propertiesSchema?: components["schemas"]["PropertiesSchema"] | null;
-            /**
-             * Links
-             * @description Links related to this layer. Possible link 'rel' values are: 'geodata' for a URL pointing to the collection of geospatial data.
-             */
-            links?: components["schemas"]["Link"][] | null;
         };
         /** GridInfo */
         GridInfo: {
@@ -3390,6 +3447,8 @@ export interface components {
         GuardrailNotice: {
             /** Tool Call Id */
             tool_call_id?: string | null;
+            /** Config Kind */
+            config_kind?: ("benchmark" | "blend") | null;
             /** Errors */
             errors?: string[];
             /** Warnings */
@@ -3424,61 +3483,17 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
-         * ImageType
-         * @description Available Output image type.
-         * @enum {string}
+         * InitDataStart
+         * @description The first issue date a model's init source carries every field it reads.
          */
-        ImageType: "jp2" | "jpeg" | "jpg" | "npy" | "png" | "pngraw" | "tif" | "tiff" | "webp";
-        /**
-         * Info
-         * @description Dataset Info.
-         */
-        Info: {
-            /** Bounds */
-            bounds: [
-                number,
-                number,
-                number,
-                number
-            ];
-            /** Crs */
-            crs: string;
-            /** Band Metadata */
-            band_metadata: [
-                string,
-                {
-                    [key: string]: unknown;
-                }
-            ][];
-            /** Band Descriptions */
-            band_descriptions: [
-                string,
-                string
-            ][];
-            /** Dtype */
-            dtype: string;
+        InitDataStart: {
+            /** Model */
+            model: string;
             /**
-             * Nodata Type
-             * @enum {string}
+             * Date
+             * Format: date
              */
-            nodata_type: "Alpha" | "Internal" | "Mask" | "Nodata" | "None";
-            /** Colorinterp */
-            colorinterp?: string[] | null;
-            /** Scales */
-            scales?: number[] | null;
-            /** Offsets */
-            offsets?: number[] | null;
-            /** Colormap */
-            colormap?: {
-                [key: string]: [
-                    number,
-                    number,
-                    number,
-                    number
-                ];
-            } | null;
-        } & {
-            [key: string]: unknown;
+            date: string;
         };
         /** JobCellResponse */
         JobCellResponse: {
@@ -3502,6 +3517,8 @@ export interface components {
             };
             /** Mae Series */
             mae_series: components["schemas"]["CellMaePoint"][];
+            /** Climatology Onset Doy */
+            climatology_onset_doy?: number | null;
         };
         /** JobCreate */
         JobCreate: {
@@ -3563,6 +3580,11 @@ export interface components {
         JobOut: {
             /** Id */
             id: string;
+            /**
+             * Job Type
+             * @default benchmark
+             */
+            job_type: string;
             /** Dataset Id */
             dataset_id: string;
             /** Status */
@@ -3581,6 +3603,22 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Blend Name */
+            blend_name?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            /** Blend Params */
+            blend_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Season Year */
+            season_year?: number | null;
             /** Region Id */
             region_id?: string | null;
             /** Region Name */
@@ -3614,105 +3652,29 @@ export interface components {
             job_id: string;
             /** Windows */
             windows: components["schemas"]["WindowSkillScores"][];
-        };
-        /**
-         * LayerJSON
-         * @description https://github.com/mapbox/tilejson-spec/tree/master/3.0.0#33-vector_layers
-         */
-        LayerJSON: {
-            /** Id */
-            id: string;
-            /** Fields */
-            fields?: {
+            /** Onset Rule */
+            onset_rule?: string | null;
+            /** Onset Rule Params */
+            onset_rule_params?: {
                 [key: string]: unknown;
-            };
-            /** Description */
-            description?: string | null;
-            /** Minzoom */
-            minzoom?: number | null;
-            /** Maxzoom */
-            maxzoom?: number | null;
+            } | null;
+            /** Onset Rule Fingerprint */
+            onset_rule_fingerprint?: string | null;
+            /** Momp Version */
+            momp_version?: string | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
         };
-        /**
-         * LineString
-         * @description LineString Model
-         */
-        LineString: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
+        /** LinkJobIn */
+        LinkJobIn: {
+            /** Job Id */
+            job_id: string;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Origin
+             * @default added
              * @enum {string}
              */
-            type: "LineString";
-            /** Coordinates */
-            coordinates: (components["schemas"]["Position2D"] | components["schemas"]["Position3D"])[];
-        };
-        /**
-         * Link
-         * @description Link model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/common-core/link.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        Link: {
-            /**
-             * Href
-             * Format: uri
-             * @description Supplies the URI to a remote resource (or resource fragment).
-             * @example http://data.example.com/buildings/123
-             */
-            href: string;
-            /**
-             * Rel
-             * @description The type or semantics of the relation.
-             * @example alternate
-             */
-            rel: string;
-            /**
-             * Type
-             * @description A hint indicating what the media type of the result of dereferencing the link should be.
-             * @example application/geo+json
-             */
-            type?: string | null;
-            /**
-             * Templated
-             * @description This flag set to true if the link is a URL template.
-             */
-            templated?: boolean | null;
-            /**
-             * Varbase
-             * @description A base path to retrieve semantic information about the variables used in URL template.
-             * @example /ogcapi/vars/
-             */
-            varBase?: string | null;
-            /**
-             * Hreflang
-             * @description A hint indicating what the language of the result of dereferencing the link should be.
-             * @example en
-             */
-            hreflang?: string | null;
-            /**
-             * Title
-             * @description Used to label the destination of a link such that it can be used as a human-readable identifier.
-             * @example Trierer Strasse 70, 53115 Bonn
-             */
-            title?: string | null;
-            /** Length */
-            length?: number | null;
+            origin: "added" | "started";
         };
         /** LiveForecastOut */
         LiveForecastOut: {
@@ -3720,11 +3682,69 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "grid_mismatch" | "ready" | "unavailable";
+            status: "ready" | "grid_mismatch" | "unavailable";
             /** Detail */
             detail: string | null;
             /** Model Id */
             model_id: string | null;
+        };
+        /** LlmInput */
+        LlmInput: {
+            /**
+             * Engine
+             * @default external
+             * @enum {string}
+             */
+            engine: "external" | "managed";
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
+            /** Model */
+            model: string;
+            /** Api Key */
+            api_key?: string | null;
+            /**
+             * Test Only
+             * @default false
+             */
+            test_only: boolean;
+        };
+        /** LlmTestOut */
+        LlmTestOut: {
+            /** Ok */
+            ok: boolean;
+            /** Models Ok */
+            models_ok: boolean;
+            /** Completion Ok */
+            completion_ok: boolean;
+            /** Models */
+            models: string[];
+            /** Error */
+            error: string | null;
+        };
+        /** LocalLlmModelOut */
+        LocalLlmModelOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /** Weights Gb */
+            weights_gb: number;
+            /** Verified */
+            verified: boolean;
+            /** Downloaded */
+            downloaded: boolean;
+        };
+        /** MapSourcesOut */
+        MapSourcesOut: {
+            /** Raw */
+            raw: components["schemas"]["RawMapSourceOut"][];
+            /** Onset */
+            onset: components["schemas"]["OnsetMapSourceOut"][];
         };
         /** MessageIn */
         MessageIn: {
@@ -3751,154 +3771,143 @@ export interface components {
             /** Unit */
             unit: string;
         };
-        /**
-         * MultiLineString
-         * @description MultiLineString Model
-         */
-        MultiLineString: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
+        /** ModelCheckOut */
+        ModelCheckOut: {
+            /** Model */
+            model: string;
+            /** Live Model */
+            live_model?: string | null;
+            /** Cannot Run Live */
+            cannot_run_live?: string | null;
+            /** Season Cache Ready */
+            season_cache_ready?: boolean | null;
+            /** Issue Dates Planned */
+            issue_dates_planned?: number | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Issue Dates Missing
+             * @default []
              */
-            type: "MultiLineString";
-            /** Coordinates */
-            coordinates: (components["schemas"]["Position2D"] | components["schemas"]["Position3D"])[][];
+            issue_dates_missing: string[];
+            gpu_estimate?: components["schemas"]["RolloutEstimate"] | null;
         };
         /**
-         * MultiPoint
-         * @description MultiPoint Model
+         * ModelNotShown
+         * @description A model of the run that the table has no rows for, and why.
          */
-        MultiPoint: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "MultiPoint";
-            /** Coordinates */
-            coordinates: (components["schemas"]["Position2D"] | components["schemas"]["Position3D"])[];
+        ModelNotShown: {
+            /** Model */
+            model: string;
+            /** Reason */
+            reason: string;
         };
         /**
-         * MultiPolygon
-         * @description MultiPolygon Model
+         * OnsetDefinition
+         * @description An onset definition in words: its name and whichever settings are not its defaults.
          */
-        MultiPolygon: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
+        OnsetDefinition: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Is Default */
+            is_default: boolean;
+            /** Changes */
+            changes: components["schemas"]["OnsetParameter"][];
+        };
+        /** OnsetMapSourceOut */
+        OnsetMapSourceOut: {
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Model
              * @enum {string}
              */
-            type: "MultiPolygon";
-            /** Coordinates */
-            coordinates: (components["schemas"]["Position2D"] | components["schemas"]["Position3D"])[][][];
-        };
-        /**
-         * Point
-         * @description Point Model
-         */
-        "Point-Input": {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
+            model: "weekly_model" | "daily_model";
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Resolution
              * @enum {string}
              */
-            type: "Point";
-            /** Coordinates */
-            coordinates: components["schemas"]["Position2D"] | components["schemas"]["Position3D"];
+            resolution: "weekly" | "daily";
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
         };
-        /**
-         * Polygon
-         * @description Polygon Model
-         */
-        Polygon: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
+        /** OnsetParameter */
+        OnsetParameter: {
+            /** Label */
+            label: string;
+            /** Short Label */
+            short_label: string;
+            /** Value */
+            value: boolean | number | null;
+            /** Unit */
+            unit: string | null;
+            /** Default */
+            default: boolean | number | null;
+        };
+        /** OnsetRuleParamSpec */
+        OnsetRuleParamSpec: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Default */
+            default?: unknown;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Unit */
+            unit?: string | null;
+            /** Doc */
+            doc?: string | null;
+            /** Choices */
+            choices?: unknown[] | null;
+            /** Label */
+            label: string;
+            /** Short Label */
+            short_label: string;
+        };
+        /** OnsetRuleSpec */
+        OnsetRuleSpec: {
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Description */
+            description?: string | null;
+            /** Is Default */
+            is_default: boolean;
             /**
-             * @description discriminator enum property added by openapi-typescript
+             * Uses Threshold
              * @enum {string}
              */
-            type: "Polygon";
-            /** Coordinates */
-            coordinates: (components["schemas"]["Position2D"] | components["schemas"]["Position3D"])[][];
+            uses_threshold: "required" | "optional" | "ignored";
+            /** Params */
+            params: components["schemas"]["OnsetRuleParamSpec"][];
+            /** Settings */
+            settings: components["schemas"]["OnsetRuleParamSpec"][];
         };
-        Position2D: [
-            number,
-            number
-        ];
-        Position3D: [
-            number,
-            number,
-            number
-        ];
         /** PreferenceIn */
         PreferenceIn: {
             /** Preference */
             preference: string;
+        };
+        /** PrepareInput */
+        PrepareInput: {
+            /**
+             * Include Forecast
+             * @default true
+             */
+            include_forecast: boolean;
+            /** Include Llm */
+            include_llm?: boolean | null;
+        };
+        /** PrepareStatus */
+        PrepareStatus: {
+            /** Status */
+            status: string;
+            /** Started */
+            started: boolean;
         };
         /** PreviewRequest */
         PreviewRequest: {
@@ -3960,6 +3969,11 @@ export interface components {
             /** Api Key */
             api_key?: string | null;
         };
+        /** PromoteIn */
+        PromoteIn: {
+            /** Session Id */
+            session_id: string;
+        };
         /**
          * PromptSection
          * @description One toggleable block of the system prompt.
@@ -3989,104 +4003,97 @@ export interface components {
             /** Requires Tools */
             requires_tools?: string[];
         };
-        /**
-         * Properties
-         * @description Properties model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/propertiesSchema.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        Properties: {
-            /** Title */
-            title?: string | null;
-            /**
-             * Description
-             * @description Implements 'description'
-             */
-            description?: string | null;
-            /** Type */
-            type?: ("array" | "boolean" | "integer" | "null" | "number" | "object" | "string") | null;
-            /**
-             * Enum
-             * @description Implements 'acceptedValues'
-             */
-            enum?: unknown[] | null;
-            /**
-             * Format
-             * @description Complements implementation of 'type'
-             */
-            format?: string | null;
-            /**
-             * Contentmediatype
-             * @description Implements 'mediaType'
-             */
-            contentMediaType?: string | null;
-            /**
-             * Maximum
-             * @description Implements 'range'
-             */
-            maximum?: number | null;
-            /**
-             * Exclusivemaximum
-             * @description Implements 'range'
-             */
-            exclusiveMaximum?: number | null;
-            /**
-             * Minimum
-             * @description Implements 'range'
-             */
-            minimum?: number | null;
-            /**
-             * Exclusiveminimum
-             * @description Implements 'range'
-             */
-            exclusiveMinimum?: number | null;
-            /** Pattern */
-            pattern?: string | null;
-            /**
-             * Maxitems
-             * @description Implements 'upperMultiplicity'
-             */
-            maxItems?: number | null;
-            /**
-             * Minitems
-             * @description Implements 'lowerMultiplicity'
-             * @default 0
-             */
-            minItems: number | null;
-            /** Observedproperty */
-            observedProperty?: string | null;
-            /** Observedpropertyuri */
-            observedPropertyURI?: string | null;
-            /** Uom */
-            uom?: string | null;
-            /** Uomuri */
-            uomURI?: string | null;
+        /** ProvenanceArtifactOut */
+        ProvenanceArtifactOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Filename */
+            filename: string;
+            /** Kind */
+            kind: string;
+            /** Format */
+            format: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Provenance Step Id */
+            provenance_step_id: string;
         };
-        /**
-         * PropertiesSchema
-         * @description PropertiesSchema model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/propertiesSchema.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        PropertiesSchema: {
-            /**
-             * Type
-             * @constant
-             */
-            type: "object";
-            /**
-             * Required
-             * @description Implements 'multiplicity' by citing property 'name' defined as 'additionalProperties'
-             */
-            required?: string[] | null;
-            /** Properties */
-            properties: {
-                [key: string]: components["schemas"]["Properties"];
+        /** ProvenanceOut */
+        ProvenanceOut: {
+            artifact: components["schemas"]["ProvenanceArtifactOut"];
+            /** Steps */
+            steps: components["schemas"]["ProvenanceStepOut"][];
+            /** Artifacts */
+            artifacts: components["schemas"]["ProvenanceArtifactOut"][];
+            /** Producers */
+            producers: string[];
+            /** Lineage */
+            lineage: string;
+        };
+        /** ProvenanceStepOut */
+        ProvenanceStepOut: {
+            /** Id */
+            id: string;
+            /** Created At */
+            created_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /** Actor Kind */
+            actor_kind: string;
+            /** Primitive */
+            primitive: string;
+            /** Primitive Version */
+            primitive_version: string;
+            /** Description */
+            description: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
             };
+            /** Display Params */
+            display_params: {
+                [key: string]: unknown;
+            };
+            /** Inputs */
+            inputs: {
+                [key: string]: unknown;
+            }[];
+            /** Outputs */
+            outputs: string[];
+            /** Runtime */
+            runtime: {
+                [key: string]: unknown;
+            };
+            /** Job Id */
+            job_id: string | null;
+            /** Code Hash */
+            code_hash: string | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** Ruleset Id */
+            ruleset_id: string | null;
+            /** Ruleset Version */
+            ruleset_version: number | null;
+            /** Model Name */
+            model_name: string | null;
+            /** Approval Id */
+            approval_id: string | null;
+            /** Approved At */
+            approved_at: string | null;
+            /** Added At */
+            added_at?: string | null;
+            /** Added By */
+            added_by?: ("user" | "assistant") | null;
+            /** Parent Step Ids */
+            parent_step_ids: string[];
+            /** Step Hash */
+            step_hash: string;
+            /** Verification */
+            verification: string | null;
         };
         /** ProviderIn */
         ProviderIn: {
@@ -4143,28 +4150,67 @@ export interface components {
             /** Path */
             path: string;
         };
-        /** RegionWrite */
-        RegionWrite: {
-            /** Display Name */
-            display_name: string;
+        /** RawMapSourceOut */
+        RawMapSourceOut: {
+            /** Model Id */
+            model_id: string;
+            /** Url */
+            url: string;
+            /** Variables */
+            variables: string[];
+        };
+        /**
+         * ReliabilityBin
+         * @description One probability bin of a reliability diagram, from reliability_*.csv.
+         */
+        ReliabilityBin: {
+            /** Bin Range */
+            bin_range: string;
+            /** Bin Lower */
+            bin_lower: number;
+            /** Bin Upper */
+            bin_upper: number;
+            /** N Forecasts */
+            n_forecasts: number;
+            /** Mean Forecast Prob */
+            mean_forecast_prob: number | null;
+            /** Observed Frequency */
+            observed_frequency: number | null;
+            /** Frequency */
+            frequency: number;
+            /** Error Bar */
+            error_bar: number | null;
+        };
+        /** RenameIn */
+        RenameIn: {
             /**
-             * Description
-             * @default
+             * Title
+             * @description The new name; null goes back to the default
              */
-            description: string;
-            /** Lat Min */
-            lat_min: number;
-            /** Lat Max */
-            lat_max: number;
-            /** Lon Min */
-            lon_min: number;
-            /** Lon Max */
-            lon_max: number;
+            title: string | null;
+        };
+        /**
+         * ResourceEstimate
+         * @description Upfront GPU resource estimate and warning for a schedule.
+         */
+        ResourceEstimate: {
+            /** Gpu Minutes Per Run */
+            gpu_minutes_per_run: number;
+            /** Runs Per Week */
+            runs_per_week: number;
+            /** Gpu Hours Per Week */
+            gpu_hours_per_week: number;
+            /** Remaining Runs */
+            remaining_runs?: number | null;
+            /** Total Gpu Hours */
+            total_gpu_hours?: number | null;
             /**
-             * Land Only
+             * Is Heavy
              * @default false
              */
-            land_only: boolean;
+            is_heavy: boolean;
+            /** Warning */
+            warning?: string | null;
         };
         /** ResultFile */
         ResultFile: {
@@ -4189,6 +4235,20 @@ export interface components {
             ruleset_name?: string | null;
             /** Ruleset Version */
             ruleset_version?: number | null;
+        };
+        /**
+         * RolloutEstimate
+         * @description Rough cost of rolling out one model's missing issue dates.
+         */
+        RolloutEstimate: {
+            /** Issue Dates */
+            issue_dates: number;
+            /** Containers */
+            containers: number;
+            /** Gpu Minutes */
+            gpu_minutes: number;
+            /** Wall Minutes */
+            wall_minutes: number;
         };
         /** RompParams */
         RompParams: {
@@ -4256,8 +4316,36 @@ export interface components {
             focus_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
             /** Ref Model Dir */
             ref_model_dir?: string | null;
+            /** Ref Model Source Id */
+            ref_model_source_id?: string | null;
             /** Thresh File */
             thresh_file?: string | null;
+            /** Thresh Var */
+            thresh_var?: string | null;
+            /** Onset Rule */
+            onset_rule?: string | null;
+            /** Onset Rule Params */
+            onset_rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
+            /** Verification Window List */
+            verification_window_list?: [
+                number,
+                number
+            ][] | null;
+            /** Tolerance Days List */
+            tolerance_days_list?: number[] | null;
+            /** Day Bins */
+            day_bins?: [
+                number,
+                number
+            ][] | null;
+            /** Mok */
+            mok?: string | null;
+            /** Fallback Date */
+            fallback_date?: string | null;
         };
         /** RulesetDetail */
         RulesetDetail: {
@@ -4400,6 +4488,422 @@ export interface components {
             /** Model */
             model: string | null;
         };
+        /** RunNowOut */
+        RunNowOut: {
+            schedule: components["schemas"]["ScheduleOut"];
+            forecast: components["schemas"]["ForecastOut"];
+        };
+        /** RunNowRequest */
+        RunNowRequest: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /**
+         * RunScope
+         * @description What tells a run from its neighbours; each part is null when its settings do not say.
+         */
+        RunScope: {
+            /** Place */
+            place: string | null;
+            years: components["schemas"]["Span"] | null;
+            lead_days: components["schemas"]["Span"] | null;
+        };
+        /** ScheduleCreateRequest */
+        ScheduleCreateRequest: {
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            params?: components["schemas"]["ForecastParams"] | null;
+            /** Name */
+            name?: string | null;
+            /** Workspace Id */
+            workspace_id?: string | null;
+        };
+        /** ScheduleDetailOut */
+        ScheduleDetailOut: {
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Id */
+            id: string;
+            /** User Id */
+            user_id: string;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "paused" | "completed";
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            season_window?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Next Issue Date */
+            next_issue_date?: string | null;
+            /** Next Due At */
+            next_due_at?: string | null;
+            /** Active Job Id */
+            active_job_id?: string | null;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            /** Last Run Issue Date */
+            last_run_issue_date?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Waiting Reason */
+            waiting_reason?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            resource_estimate?: components["schemas"]["ResourceEstimate"] | null;
+            /**
+             * Recent Runs
+             * @default []
+             */
+            recent_runs: components["schemas"]["ForecastOut"][];
+        };
+        /** ScheduleOut */
+        ScheduleOut: {
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Id */
+            id: string;
+            /** User Id */
+            user_id: string;
+            /** Workspace Id */
+            workspace_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "paused" | "completed";
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Model Source Ids */
+            model_source_ids?: string[] | null;
+            season_window?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Next Issue Date */
+            next_issue_date?: string | null;
+            /** Next Due At */
+            next_due_at?: string | null;
+            /** Active Job Id */
+            active_job_id?: string | null;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            /** Last Run Issue Date */
+            last_run_issue_date?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Waiting Since */
+            waiting_since?: string | null;
+            /** Waiting Reason */
+            waiting_reason?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            resource_estimate?: components["schemas"]["ResourceEstimate"] | null;
+        };
+        /** SchedulePreviewOut */
+        SchedulePreviewOut: {
+            /**
+             * Cadence Kind
+             * @enum {string}
+             */
+            cadence_kind: "blend" | "daily" | "weekly" | "weekdays";
+            /** Cadence Weekdays */
+            cadence_weekdays: number[];
+            /** Cadence Description */
+            cadence_description: string;
+            /** Lead Day */
+            lead_day: number;
+            /** Init Source */
+            init_source: string;
+            /** Start Date */
+            start_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Is Blend */
+            is_blend: boolean;
+            /** First Issue Date */
+            first_issue_date?: string | null;
+            /** First Due At */
+            first_due_at?: string | null;
+            resource_estimate: components["schemas"]["ResourceEstimate"];
+        };
+        /** SchedulePreviewRequest */
+        SchedulePreviewRequest: {
+            /** Source Forecast Id */
+            source_forecast_id?: string | null;
+            /** Blend Id */
+            blend_id?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Forecast Model Ids */
+            forecast_model_ids?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            params?: components["schemas"]["ForecastParams"] | null;
+        };
+        /** ScheduleUpdateRequest */
+        ScheduleUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Status */
+            status?: ("active" | "paused") | null;
+            /** Cadence Kind */
+            cadence_kind?: ("blend" | "daily" | "weekly" | "weekdays") | null;
+            /** Cadence Weekdays */
+            cadence_weekdays?: number[] | null;
+            /** Lead Day */
+            lead_day?: number | null;
+            /**
+             * End Date
+             * @description Last issue date. An explicit null removes it (standalone schedules only).
+             */
+            end_date?: string | null;
+            /**
+             * Models
+             * @description Models a standalone schedule runs from its next run on.
+             */
+            models?: string[] | null;
+            /** Init Source */
+            init_source?: string | null;
+            /**
+             * Extent
+             * @description Area a standalone schedule covers from its next run on.
+             */
+            extent?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | "global" | null;
+        };
+        /** SchedulerTickOut */
+        SchedulerTickOut: {
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Triggered
+             * @default 0
+             */
+            triggered: number;
+            /**
+             * Waiting
+             * @default 0
+             */
+            waiting: number;
+            /**
+             * Completed
+             * @default 0
+             */
+            completed: number;
+            /**
+             * Paused
+             * @default 0
+             */
+            paused: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+        };
+        /**
+         * SeasonState
+         * @description Where one season stands on a given day: the season a forecast plans.
+         */
+        SeasonState: {
+            window: components["schemas"]["SeasonWindow"];
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "in_season" | "ended";
+            /** Year */
+            year: number;
+            /**
+             * First Issue Date
+             * Format: date
+             */
+            first_issue_date: string;
+            /**
+             * Last Issue Date
+             * Format: date
+             */
+            last_issue_date: string;
+            /** Issued Through */
+            issued_through: string | null;
+            /** Days Until Start */
+            days_until_start?: number | null;
+            /** Next Season Start */
+            next_season_start?: string | null;
+            /**
+             * Re Forecast
+             * @default false
+             */
+            re_forecast: boolean;
+            /** Label */
+            readonly label: string;
+            /** Summary */
+            readonly summary: string;
+        };
+        /** SeasonSummary */
+        SeasonSummary: {
+            /** Name */
+            name: string;
+            /** Year */
+            year: number;
+            /** Label */
+            label: string;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "in_season" | "ended";
+            /**
+             * First Issue Date
+             * Format: date
+             */
+            first_issue_date: string;
+            /** Starts Label */
+            starts_label: string;
+            /**
+             * Last Issue Date
+             * Format: date
+             */
+            last_issue_date: string;
+            /** Issued Through */
+            issued_through: string | null;
+            /** Days Until Start */
+            days_until_start: number | null;
+            /** Is Default */
+            is_default: boolean;
+        };
+        /**
+         * SeasonWindow
+         * @description A named period of the year that forecasts issue on.
+         */
+        SeasonWindow: {
+            /**
+             * Name
+             * @default Rainy season
+             */
+            name: string;
+            /**
+             * Starts
+             * @default 05-01
+             */
+            starts: string;
+            /**
+             * Ends
+             * @default 07-31
+             */
+            ends: string;
+        };
         /** SessionCreate */
         SessionCreate: {
             /** Title */
@@ -4437,6 +4941,8 @@ export interface components {
             ruleset_id?: string | null;
             /** Transcript */
             transcript: components["schemas"]["ChatTurn"][];
+            /** Pending Approval */
+            pending_approval?: (components["schemas"]["BenchmarkApprovalRequest"] | components["schemas"]["BlendApprovalRequest"] | components["schemas"]["ToolApprovalRequest"]) | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -4500,6 +5006,65 @@ export interface components {
                 [key: string]: boolean;
             };
         };
+        /** SetupState */
+        SetupState: {
+            /** Platform */
+            platform: {
+                [key: string]: unknown;
+            };
+            /** Gpu */
+            gpu: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Dir */
+            data_dir: string;
+            /** Config Yaml Path */
+            config_yaml_path: string;
+            /** Dataset Mount Roots */
+            dataset_mount_roots: string[];
+            /** Llm */
+            llm: {
+                [key: string]: unknown;
+            };
+            /** Local Models */
+            local_models: components["schemas"]["LocalLlmModelOut"][];
+            /** Envs */
+            envs: {
+                [key: string]: unknown;
+            };
+            /** Prepare */
+            prepare: {
+                [key: string]: unknown;
+            };
+        };
+        /** SetupSummary */
+        SetupSummary: {
+            /** Region */
+            region: string | null;
+            /** Observations */
+            observations: string | null;
+            /** Models */
+            models: string[];
+        };
+        /**
+         * ShownSettings
+         * @description The settings as the API shows them, with what new runs here take from them.
+         */
+        ShownSettings: {
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Study Area */
+            study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
+            /** Reference Onset */
+            reference_onset?: string | null;
+            /**
+             * Blend Search Start
+             * @description Where a new blend here searches for onset when it names no date; None leaves
+             *     it to the blend default.
+             */
+            readonly blend_search_start: string | null;
+        };
         /**
          * SkillBin
          * @description One lead-time bin's scores, from binned_skill_scores_*.csv.
@@ -4525,63 +5090,57 @@ export interface components {
             brier_score_climatology: number | null;
         };
         /**
-         * StatisticsInGeoJSON
-         * @description Statistics model in geojson response.
+         * SkillByArea
+         * @description A benchmark run's skill per area, model and lead window.
          */
-        StatisticsInGeoJSON: {
-            /** Statistics */
-            statistics: {
-                [key: string]: components["schemas"]["BandStatistics"];
-            };
-        } & {
-            [key: string]: unknown;
+        SkillByArea: {
+            /**
+             * Areas From
+             * @enum {string}
+             */
+            areas_from: "area_of_interest" | "boundaries";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "adm1" | "adm2" | "adm3";
+            /** Models */
+            models: string[];
+            /** Windows */
+            windows: string[];
+            /** Rows */
+            rows: components["schemas"]["AreaSkillRow"][];
+            /** Not Covered */
+            not_covered: string[];
+            /**
+             * Not Shown
+             * @default []
+             */
+            not_shown: components["schemas"]["ModelNotShown"][];
         };
         /**
-         * Style
-         * @description Style model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/style.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
+         * SourceArtifact
+         * @description A workspace artifact a turn's tools read, as the workspace labels it.
          */
-        Style: {
-            /**
-             * Id
-             * @description An identifier for this style. Implementation of 'identifier'
-             */
+        SourceArtifact: {
+            /** Id */
             id: string;
-            /**
-             * Title
-             * @description A title for this style
-             */
-            title?: string | null;
-            /**
-             * Description
-             * @description Brief narrative description of this style
-             */
-            description?: string | null;
-            /**
-             * Keywords
-             * @description keywords about this style
-             */
-            keywords?: string[] | null;
-            /**
-             * Links
-             * @description Links to style related resources. Possible link 'rel' values are: 'style' for a URL pointing to the style description, 'styleSpec' for a URL pointing to the specification or standard used to define the style.
-             */
-            links?: components["schemas"]["Link"][] | null;
+            /** Label */
+            label: string;
         };
-        /** SubmitBenchmarkApproval */
-        SubmitBenchmarkApproval: {
-            /** Tool Call Id */
-            tool_call_id: string;
-            approved_config?: components["schemas"]["BenchmarkRunSpec"] | null;
+        /** Span */
+        Span: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         };
-        /** SubmitBlendApproval */
-        SubmitBlendApproval: {
-            /** Tool Call Id */
-            tool_call_id: string;
-            approved_config?: components["schemas"]["BlendRunSpec"] | null;
+        /** StorageInput */
+        StorageInput: {
+            /** Output Dir */
+            output_dir?: string | null;
+            /** Dataset Mount Roots */
+            dataset_mount_roots?: string[] | null;
         };
         /**
          * SuggestedYears
@@ -4625,230 +5184,40 @@ export interface components {
              */
             text: string;
         };
+        /** ToolApprovalIn */
+        ToolApprovalIn: {
+            /** Tool Call Id */
+            tool_call_id: string;
+            /** Approved */
+            approved: boolean;
+            /**
+             * Message
+             * @default The user declined this step.
+             */
+            message: string;
+        };
         /**
-         * TileJSON
-         * @description TileJSON model.
+         * ToolApprovalRequest
+         * @description The assistant asking the user to approve a workspace step, as it is streamed.
          *
-         *     Based on https://github.com/mapbox/tilejson-spec/tree/master/3.0.0
+         *     ``metadata`` carries the step's ``params`` and the ``display`` facts its card shows.
          */
-        TileJSON: {
+        ToolApprovalRequest: {
             /**
-             * Tilejson
-             * @default 3.0.0
-             */
-            tilejson: string;
-            /** Name */
-            name?: string | null;
-            /** Description */
-            description?: string | null;
-            /**
-             * Version
-             * @default 1.0.0
-             */
-            version: string;
-            /** Attribution */
-            attribution?: string | null;
-            /** Template */
-            template?: string | null;
-            /** Legend */
-            legend?: string | null;
-            /**
-             * Scheme
-             * @default xyz
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            scheme: "tms" | "xyz";
-            /** Tiles */
-            tiles: string[];
-            /** Vector Layers */
-            vector_layers?: components["schemas"]["LayerJSON"][] | null;
-            /** Grids */
-            grids?: string[] | null;
-            /** Data */
-            data?: string[] | null;
-            /**
-             * Minzoom
-             * @default 0
-             */
-            minzoom: number;
-            /**
-             * Maxzoom
-             * @default 30
-             */
-            maxzoom: number;
-            /** Fillzoom */
-            fillzoom?: number | null;
-            /**
-             * Bounds
-             * @default [
-             *       -180,
-             *       -85.0511287798066,
-             *       180,
-             *       85.0511287798066
-             *     ]
-             */
-            bounds: number[];
-            /** Center */
-            center?: [
-                number,
-                number,
-                number
-            ] | null;
-        } & {
-            [key: string]: unknown;
+            type: "tool_approval_request";
+            /** Turn Id */
+            turn_id: string;
+            /** Tool Call Id */
+            tool_call_id: string;
+            tool_call: components["schemas"]["ChatToolCall"];
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
         };
-        /**
-         * TileMatrixLimits
-         * @description The limits for an individual tile matrix of a TileSet's TileMatrixSet, as defined in the OGC 2D TileMatrixSet and TileSet Metadata Standard
-         *
-         *     Based on https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/tileMatrixLimits.yaml
-         */
-        TileMatrixLimits: {
-            /** Tilematrix */
-            tileMatrix: string;
-            /** Mintilerow */
-            minTileRow: number;
-            /** Maxtilerow */
-            maxTileRow: number;
-            /** Mintilecol */
-            minTileCol: number;
-            /** Maxtilecol */
-            maxTileCol: number;
-        };
-        /**
-         * TilePoint
-         * @description TilePoint model.
-         *
-         *     Ref: https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/tilePoint.yaml
-         *
-         *     Code generated using https://github.com/koxudaxi/datamodel-code-generator/
-         */
-        TilePoint: {
-            /** Coordinates */
-            coordinates: number[];
-            /** CRS */
-            crs: components["schemas"]["CRS"] | null;
-            /**
-             * Tilematrix
-             * @description TileMatrix identifier associated with the scaleDenominator
-             */
-            tileMatrix?: string | null;
-            /**
-             * Scaledenominator
-             * @description Scale denominator of the tile matrix selected
-             */
-            scaleDenominator?: number | null;
-            /**
-             * Cellsize
-             * @description Cell size of the tile matrix selected
-             */
-            cellSize?: number | null;
-        };
-        /**
-         * TileSet
-         * @description TileSet model.
-         *
-         *     Based on https://github.com/opengeospatial/ogcapi-tiles/blob/master/openapi/schemas/tms/tileSet.yaml
-         */
-        TileSet: {
-            /**
-             * Title
-             * @description A title for this tileset
-             */
-            title?: string | null;
-            /**
-             * Description
-             * @description Brief narrative description of this tile set
-             */
-            description?: string | null;
-            /**
-             * Datatype
-             * @description Type of data represented in the tileset
-             * @enum {string}
-             */
-            dataType: "coverage" | "map" | "vector";
-            crs: components["schemas"]["CRS"];
-            /**
-             * Tilematrixseturi
-             * @description Reference to a Tile Matrix Set on an official source for Tile Matrix Sets
-             */
-            tileMatrixSetURI?: string | null;
-            /**
-             * Links
-             * @description Links to related resources
-             */
-            links: components["schemas"]["Link"][];
-            /**
-             * Tilematrixsetlimits
-             * @description Limits for the TileRow and TileCol values for each TileMatrix in the tileMatrixSet. If missing, there are no limits other that the ones imposed by the TileMatrixSet. If present the TileMatrices listed are limited and the rest not available at all
-             */
-            tileMatrixSetLimits?: components["schemas"]["TileMatrixLimits"][] | null;
-            /**
-             * Epoch
-             * @description Epoch of the Coordinate Reference System (CRS)
-             */
-            epoch?: number | null;
-            /** Layers */
-            layers?: components["schemas"]["GeospatialData"][] | null;
-            boundingBox?: components["schemas"]["BoundingBox"] | null;
-            centerPoint?: components["schemas"]["TilePoint"] | null;
-            style?: components["schemas"]["Style"] | null;
-            /**
-             * Attribution
-             * @description Short reference to recognize the author or provider
-             */
-            attribution?: string | null;
-            /**
-             * License
-             * @description License applicable to the tiles
-             */
-            license?: string | null;
-            /**
-             * Accessconstraints
-             * @description Restrictions on the availability of the Tile Set that the user needs to be aware of before using or redistributing the Tile Set
-             * @default unclassified
-             */
-            accessConstraints: ("confidential" | "restricted" | "secret" | "topSecret" | "unclassified") | null;
-            /**
-             * Keywords
-             * @description keywords about this tileset
-             */
-            keywords?: string[] | null;
-            /**
-             * Version
-             * @description Version of the Tile Set. Changes if the data behind the tiles has been changed
-             */
-            version?: string | null;
-            created?: components["schemas"]["TimeStamp"] | null;
-            updated?: components["schemas"]["TimeStamp"] | null;
-            /**
-             * Pointofcontact
-             * @description Useful information to contact the authors or custodians for the Tile Set
-             */
-            pointOfContact?: string | null;
-            /**
-             * Mediatypes
-             * @description Media types available for the tiles
-             */
-            mediaTypes?: string[] | null;
-        };
-        /**
-         * TileSetList
-         * @description TileSetList model.
-         *
-         *     Based on https://docs.ogc.org/is/20-057/20-057.html#toc34
-         */
-        TileSetList: {
-            /** Tilesets */
-            tilesets: components["schemas"]["TileSet"][];
-        };
-        /**
-         * TimeStamp
-         * Format: date-time
-         * @description This property indicates the time and date when the response was generated using RFC 3339 notation.
-         * @example 2017-08-17T08:05:32Z
-         */
-        TimeStamp: string;
         /** ToolBlock */
         ToolBlock: {
             /**
@@ -4938,6 +5307,18 @@ export interface components {
             metrics: {
                 [key: string]: components["schemas"]["MetricStats"];
             };
+            /** Onset Rule */
+            onset_rule?: string | null;
+            /** Onset Rule Params */
+            onset_rule_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Onset Rule Fingerprint */
+            onset_rule_fingerprint?: string | null;
+            /** Momp Version */
+            momp_version?: string | null;
+            /** Onset Percentage Threshold */
+            onset_percentage_threshold?: number | null;
         };
         /** WindowSkillScores */
         WindowSkillScores: {
@@ -4951,49 +5332,220 @@ export interface components {
             };
             /** Bins */
             bins: components["schemas"]["SkillBin"][];
-        };
-        /**
-         * Point
-         * @description Point Model
-         */
-        geojson_pydantic__geometries__Point: {
-            /** Bbox */
-            bbox?: [
-                number,
-                number,
-                number,
-                number
-            ] | [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ] | null;
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Reliability
+             * @default []
              */
-            type: "Point";
-            /** Coordinates */
-            coordinates: components["schemas"]["Position2D"] | components["schemas"]["Position3D"];
+            reliability: components["schemas"]["ReliabilityBin"][];
         };
         /**
-         * Point
-         * @description Point model.
-         *
-         *     response model for `/point` endpoints
+         * WorkspaceDescriptionIn
+         * @description A new name or description for a workspace; a field left out keeps its value.
          */
-        titiler__core__models__responses__Point: {
-            /** Coordinates */
-            coordinates: number[];
-            /** Values */
-            values: (number | null)[];
-            /** Band Names */
-            band_names: string[];
-            /** Band Descriptions */
-            band_descriptions?: string[] | null;
+        WorkspaceDescriptionIn: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+        };
+        /** WorkspaceDetail */
+        WorkspaceDetail: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Untitled */
+            untitled: boolean;
+            settings: components["schemas"]["ShownSettings"];
+            /** Jobs */
+            jobs: components["schemas"]["WorkspaceJobOut"][];
+            /** Artifacts */
+            artifacts: components["schemas"]["ai_almanac__server__routers__workspaces__ArtifactOut"][];
+            /** Analyses */
+            analyses: components["schemas"]["AnalysisOut"][];
+            /**
+             * Hidden Analyses
+             * @description Turn ids of the analyses the user hid from the products list
+             */
+            hidden_analyses: string[];
+        };
+        /** WorkspaceIn */
+        WorkspaceIn: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            settings?: components["schemas"]["WorkspaceSettings"] | null;
+        };
+        /** WorkspaceJobOut */
+        WorkspaceJobOut: {
+            /** Id */
+            id: string;
+            /** Job Type */
+            job_type: string;
+            /** Status */
+            status: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Model Name */
+            model_name: string | null;
+            /** Models */
+            models: string[];
+            scope: components["schemas"]["RunScope"];
+            /** Created At */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Completed At */
+            completed_at: string | null;
+            /** Error */
+            error: string | null;
+            /** Deletable */
+            deletable: boolean;
+            /** Region Id */
+            region_id: string | null;
+            /** Blended */
+            blended: boolean;
+            /** Area Of Interest */
+            area_of_interest: string[] | null;
+            onset_definition: components["schemas"]["OnsetDefinition"] | null;
+            /** Expected Seconds */
+            expected_seconds: number | null;
+            /** Headline */
+            headline?: components["schemas"]["BlendSkill"] | components["schemas"]["BenchmarkSkill"] | components["schemas"]["ForecastSummary"] | null;
+        };
+        /**
+         * WorkspaceListItem
+         * @description A workspace row in the directory/switcher, enriched with operational triage fields.
+         */
+        WorkspaceListItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Untitled */
+            untitled: boolean;
+            /** Study Area */
+            study_area?: string | null;
+            /** Season Badge */
+            season_badge?: string | null;
+            /** Season Phase */
+            season_phase?: ("upcoming" | "in_season" | "ended") | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /**
+             * Failed Run Count
+             * @default 0
+             */
+            failed_run_count: number;
+        };
+        /** WorkspaceOut */
+        WorkspaceOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Untitled */
+            untitled: boolean;
+        };
+        /**
+         * WorkspaceSettings
+         * @description Every field is optional; one left unset falls back to the platform default.
+         */
+        WorkspaceSettings: {
+            season?: components["schemas"]["SeasonWindow"] | null;
+            /** Season Year */
+            season_year?: number | null;
+            /** Study Area */
+            study_area?: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"] | null;
+            /** Reference Onset */
+            reference_onset?: string | null;
+        };
+        /** WorkspaceSummary */
+        WorkspaceSummary: {
+            season: components["schemas"]["SeasonSummary"];
+            setup: components["schemas"]["SetupSummary"];
+            latest_forecast: components["schemas"]["ForecastSummary"] | null;
+            /** Skill */
+            skill: components["schemas"]["BlendSkill"] | components["schemas"]["BenchmarkSkill"] | null;
+        };
+        /** ArtifactOut */
+        ai_almanac__server__routers__jobs__ArtifactOut: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Filename */
+            filename: string;
+            /** Media Type */
+            media_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Checksum */
+            checksum: string;
+            /** Created At */
+            created_at: string;
+            /** Url */
+            url: string;
+        };
+        /** ArtifactOut */
+        ai_almanac__server__routers__workspaces__ArtifactOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Title */
+            title: string;
+            /** Group */
+            group: string;
+            /** Kind */
+            kind: string;
+            /** Format */
+            format: string;
+            /** Created At */
+            created_at: string;
+            /** Job Id */
+            job_id: string | null;
+            /** Step Id */
+            step_id: string | null;
+            /** Turn Id */
+            turn_id: string | null;
+            /** Run Job Ids */
+            run_job_ids: string[];
+            /** Breadcrumb */
+            breadcrumb: string[];
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
+            /** Supporting */
+            supporting: boolean;
         };
     };
     responses: never;
@@ -5004,6 +5556,174 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_state_api_setup_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupState"];
+                };
+            };
+        };
+    };
+    post_storage_api_setup_storage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_llm_api_setup_llm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmTestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_prepare_api_setup_envs_prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepareStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_envs_events_api_setup_envs_events_get: {
+        parameters: {
+            query?: {
+                after?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_finish_api_setup_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinishOut"];
+                };
+            };
+        };
+    };
     list_rulesets_assistant_rulesets_get: {
         parameters: {
             query?: never;
@@ -5790,11 +6510,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["BenchmarkSubmitIn"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -5804,39 +6520,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BenchmarkSubmitOut"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    deny_session_benchmark_approval_chat_sessions__session_id__benchmark_approval_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BenchmarkApprovalIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -5893,11 +6576,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["BlendSubmitIn"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -5919,7 +6598,7 @@ export interface operations {
             };
         };
     };
-    deny_session_blend_approval_chat_sessions__session_id__blend_approval_post: {
+    decide_tool_approval_chat_sessions__session_id__tool_approval_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5930,16 +6609,18 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BlendApprovalIn"];
+                "application/json": components["schemas"]["ToolApprovalIn"];
             };
         };
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -6165,6 +6846,26 @@ export interface operations {
             };
         };
     };
+    list_onset_rules_config_onset_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnsetRuleSpec"][];
+                };
+            };
+        };
+    };
     guardrail_thresholds_config_guardrails_get: {
         parameters: {
             query?: never;
@@ -6210,7 +6911,7 @@ export interface operations {
     list_data_sources_data_sources_get: {
         parameters: {
             query?: {
-                kind?: ("model" | "obs") | null;
+                kind?: ("obs" | "model") | null;
             };
             header?: never;
             path?: never;
@@ -6452,6 +7153,253 @@ export interface operations {
             };
         };
     };
+    preview_forecast_schedule_forecast_schedules_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_forecast_schedules_forecast_schedules_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_forecast_schedule_forecast_schedules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_forecast_schedule_forecast_schedules__schedule_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_forecast_schedule_forecast_schedules__schedule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_forecast_schedule_forecast_schedules__schedule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_forecast_schedule_now_forecast_schedules__schedule_id__run_now_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunNowRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunNowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_scheduler_tick_internal_scheduler_tick_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulerTickOut"];
+                };
+            };
+        };
+    };
     list_forecasts_forecasts_get: {
         parameters: {
             query?: never;
@@ -6492,6 +7440,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_forecast_forecasts_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForecastCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastCheckOut"];
                 };
             };
             /** @description Validation Error */
@@ -6653,7 +7634,7 @@ export interface operations {
     list_models_jobs_models_get: {
         parameters: {
             query?: {
-                region?: string | null;
+                dataset_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -6906,7 +7887,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ArtifactOut"][];
+                    "application/json": components["schemas"]["ai_almanac__server__routers__jobs__ArtifactOut"][];
                 };
             };
             /** @description Validation Error */
@@ -6923,8 +7904,8 @@ export interface operations {
     get_blend_forecast_jobs__job_id__blend_forecast_get: {
         parameters: {
             query?: {
-                model?: "daily_model" | "weekly_model";
-                resolution?: "daily" | "weekly";
+                model?: "weekly_model" | "daily_model";
+                resolution?: "weekly" | "daily";
             };
             header?: never;
             path: {
@@ -6943,6 +7924,104 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_map_sources_jobs__job_id__maps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSourcesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_raw_map_object_jobs__job_id__maps_v1_raw__model_id___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_onset_map_object_jobs__job_id__maps_v1_onset__model___resolution___key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                model: string;
+                resolution: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -6994,7 +8073,7 @@ export interface operations {
     get_blend_cell_metrics_jobs__job_id__blend_cell_metrics_get: {
         parameters: {
             query?: {
-                model?: "blended_forest" | "blended_model";
+                model?: "blended_model" | "blended_forest";
             };
             header?: never;
             path: {
@@ -7610,6 +8689,60 @@ export interface operations {
             };
         };
     };
+    list_countries_places_countries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountryOut"][];
+                };
+            };
+        };
+    };
+    get_boundary_places__iso__boundaries__level__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                iso: string;
+                level: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_regions_regions_get: {
         parameters: {
             query?: never;
@@ -7628,107 +8761,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
-                };
-            };
-        };
-    };
-    create_region_regions_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RegionWrite"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_region_regions__region_id__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                region_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RegionWrite"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_region_regions__region_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                region_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7862,267 +8894,9 @@ export interface operations {
             };
         };
     };
-    getInfo: {
+    list_workspaces_workspaces_get: {
         parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return dataset's basic info. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Info"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getInfoGeoJSON: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Coordinate Reference System. */
-                crs?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return dataset's basic info as a GeoJSON feature. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/geo+json": components["schemas"]["Feature_Union_Polygon__MultiPolygon__Info_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getStatistics: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number;
-                height?: number | null;
-                width?: number | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Return statistics for categorical dataset. Defaults to `False` */
-                categorical?: boolean | null;
-                /** @description List of values for which to report counts. */
-                c?: (number)[] | null;
-                /** @description List of percentile values (default to [2, 98]). */
-                p?: number[] | null;
-                /**
-                 * @description Defines the number of equal-width bins in the given range (10, by default).
-                 *
-                 *     If bins is a sequence (comma `,` delimited values), it defines a monotonically increasing array of bin edges, including the rightmost edge, allowing for non-uniform bin widths.
-                 *
-                 *     link: https://numpy.org/doc/stable/reference/generated/numpy.histogram.html
-                 */
-                histogram_bins?: string | null;
-                /**
-                 * @description Comma `,` delimited range of the bins.
-                 *
-                 *     The lower and upper range of the bins. If not provided, range is simply (a.min(), a.max()).
-                 *
-                 *     Values outside the range are ignored. The first element of the range must be less than or equal to the second.
-                 *     range affects the automatic bin computation as well.
-                 *
-                 *     link: https://numpy.org/doc/stable/reference/generated/numpy.histogram.html
-                 */
-                histogram_range?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return dataset's statistics. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["BandStatistics"];
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    postStatisticsForGeoJSON: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                height?: number | null;
-                width?: number | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /**
-                 * @description Scale used when generating coverage estimates of each
-                 *                     raster cell by vector feature. Coverage is generated by
-                 *                     rasterizing the feature at a finer resolution than the raster then using a summation to aggregate
-                 *                     to the raster resolution and dividing by the square of cover_scale
-                 *                     to get coverage value for each cell. Increasing cover_scale
-                 *                     will increase the accuracy of coverage values; three orders
-                 *                     magnitude finer resolution (cover_scale=1000) is usually enough to
-                 *                     get coverage estimates with <1% error in individual edge cells coverage
-                 *                     estimates, though much smaller values (e.g., cover_scale=10) are often
-                 *                     sufficient (<10% error) and require less memory. Defaults to `10`.
-                 */
-                cover_scale?: number | null;
-                /** @description Return statistics for categorical dataset. Defaults to `False` */
-                categorical?: boolean | null;
-                /** @description List of values for which to report counts. */
-                c?: (number)[] | null;
-                /** @description List of percentile values (default to [2, 98]). */
-                p?: number[] | null;
-                /**
-                 * @description Defines the number of equal-width bins in the given range (10, by default).
-                 *
-                 *     If bins is a sequence (comma `,` delimited values), it defines a monotonically increasing array of bin edges, including the rightmost edge, allowing for non-uniform bin widths.
-                 *
-                 *     link: https://numpy.org/doc/stable/reference/generated/numpy.histogram.html
-                 */
-                histogram_bins?: string | null;
-                /**
-                 * @description Comma `,` delimited range of the bins.
-                 *
-                 *     The lower and upper range of the bins. If not provided, range is simply (a.min(), a.max()).
-                 *
-                 *     Values outside the range are ignored. The first element of the range must be less than or equal to the second.
-                 *     range affects the automatic bin computation as well.
-                 *
-                 *     link: https://numpy.org/doc/stable/reference/generated/numpy.histogram.html
-                 */
-                histogram_range?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FeatureCollection"] | components["schemas"]["Feature"];
-            };
-        };
-        responses: {
-            /** @description Return dataset's statistics from feature or featureCollection. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/geo+json": components["schemas"]["FeatureCollection_Feature_Annotated_Union_Point__MultiPoint__LineString__MultiLineString__Polygon__MultiPolygon__GeometryCollection___FieldInfo_annotation_NoneType__required_True__discriminator__type_____StatisticsInGeoJSON__"] | components["schemas"]["Feature_Annotated_Union_Point__MultiPoint__LineString__MultiLineString__Polygon__MultiPolygon__GeometryCollection___FieldInfo_annotation_NoneType__required_True__discriminator__type____StatisticsInGeoJSON_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getTileSetList: {
-        parameters: {
-            query: {
-                /** @description Response MediaType. Defaults to endpoint's default or value defined in `accept` header. */
-                f?: ("html" | "json") | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Coordinate Reference System. */
-                crs?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -8135,8 +8909,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TileSetList"];
-                    "text/html": unknown;
+                    "application/json": components["schemas"]["WorkspaceListItem"][];
+                };
+            };
+        };
+    };
+    create_workspace_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
             /** @description Validation Error */
@@ -8150,20 +8947,65 @@ export interface operations {
             };
         };
     };
-    getTileSet: {
+    start_blank_workspace_workspaces_blank_post: {
         parameters: {
-            query: {
-                /** @description Response MediaType. Defaults to endpoint's default or value defined in `accept` header. */
-                f?: ("html" | "json") | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
+                };
             };
+        };
+    };
+    promote_session_workspaces_promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_workspaces__workspace_id__get: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
-                /** @description Identifier selecting one of the TileMatrixSetId supported. */
-                tileMatrixSetId: "CDB1GlobalGrid" | "CanadianNAD83_LCC" | "EuropeanETRS89_LAEAQuad" | "GNOSISGlobalGrid" | "LINZAntarticaMapTilegrid" | "NZTM2000Quad" | "UPSAntarcticWGS84Quad" | "UPSArcticWGS84Quad" | "UTM31WGS84Quad" | "WGS1984Quad" | "WebMercatorQuad" | "WorldCRS84Quad" | "WorldMercatorWGS84Quad";
+                workspace_id: string;
             };
             cookie?: never;
         };
@@ -8175,8 +9017,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TileSet"];
-                    "text/html": unknown;
+                    "application/json": components["schemas"]["WorkspaceDetail"];
                 };
             };
             /** @description Validation Error */
@@ -8190,76 +9031,23 @@ export interface operations {
             };
         };
     };
-    getTileWithFormat: {
+    delete_workspace_workspaces__workspace_id__delete: {
         parameters: {
-            query: {
-                /** @description Tilesize in pixels. */
-                tilesize?: number | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Buffer on each side of the given tile. It must be a multiple of `0.5`. Output **tilesize** will be expanded to `tilesize + 2 * buffer` (e.g 0.5 = 257x257, 1.0 = 258x258). */
-                buffer?: number | null;
-                /** @description Padding to apply to each tile edge. Helps reduce resampling artefacts along edges. Defaults to `0`. */
-                padding?: number | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
+            query?: never;
             header?: never;
             path: {
-                /** @description Identifier (Z) selecting one of the scales defined in the TileMatrixSet and representing the scaleDenominator the tile. */
-                z: number;
-                /** @description Column (X) index of the tile on the selected TileMatrix. It cannot exceed the MatrixHeight-1 for the selected TileMatrix. */
-                x: number;
-                /** @description Row (Y) index of the tile on the selected TileMatrix. It cannot exceed the MatrixWidth-1 for the selected TileMatrix. */
-                y: number;
-                /** @description Identifier selecting one of the TileMatrixSetId supported. */
-                tileMatrixSetId: "CDB1GlobalGrid" | "CanadianNAD83_LCC" | "EuropeanETRS89_LAEAQuad" | "GNOSISGlobalGrid" | "LINZAntarticaMapTilegrid" | "NZTM2000Quad" | "UPSAntarcticWGS84Quad" | "UPSArcticWGS84Quad" | "UTM31WGS84Quad" | "WGS1984Quad" | "WebMercatorQuad" | "WorldCRS84Quad" | "WorldMercatorWGS84Quad";
-                format: components["schemas"]["ImageType"] | null;
+                workspace_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Return an image. */
-            200: {
+            /** @description Successful Response */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -8272,75 +9060,28 @@ export interface operations {
             };
         };
     };
-    getTile: {
+    describe_workspace_workspaces__workspace_id__patch: {
         parameters: {
-            query: {
-                format?: components["schemas"]["ImageType"] | null;
-                /** @description Tilesize in pixels. */
-                tilesize?: number | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Buffer on each side of the given tile. It must be a multiple of `0.5`. Output **tilesize** will be expanded to `tilesize + 2 * buffer` (e.g 0.5 = 257x257, 1.0 = 258x258). */
-                buffer?: number | null;
-                /** @description Padding to apply to each tile edge. Helps reduce resampling artefacts along edges. Defaults to `0`. */
-                padding?: number | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
+            query?: never;
             header?: never;
             path: {
-                /** @description Identifier (Z) selecting one of the scales defined in the TileMatrixSet and representing the scaleDenominator the tile. */
-                z: number;
-                /** @description Column (X) index of the tile on the selected TileMatrix. It cannot exceed the MatrixHeight-1 for the selected TileMatrix. */
-                x: number;
-                /** @description Row (Y) index of the tile on the selected TileMatrix. It cannot exceed the MatrixWidth-1 for the selected TileMatrix. */
-                y: number;
-                /** @description Identifier selecting one of the TileMatrixSetId supported. */
-                tileMatrixSetId: "CDB1GlobalGrid" | "CanadianNAD83_LCC" | "EuropeanETRS89_LAEAQuad" | "GNOSISGlobalGrid" | "LINZAntarticaMapTilegrid" | "NZTM2000Quad" | "UPSAntarcticWGS84Quad" | "UPSArcticWGS84Quad" | "UTM31WGS84Quad" | "WGS1984Quad" | "WebMercatorQuad" | "WorldCRS84Quad" | "WorldMercatorWGS84Quad";
+                workspace_id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceDescriptionIn"];
+            };
+        };
         responses: {
-            /** @description Return an image. */
+            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
+                    "application/json": components["schemas"]["WorkspaceOut"];
                 };
             };
             /** @description Validation Error */
@@ -8354,56 +9095,12 @@ export interface operations {
             };
         };
     };
-    getMapViewer: {
+    get_workspace_summary_workspaces__workspace_id__summary_get: {
         parameters: {
-            query: {
-                /** @description Default will be automatically defined if the output image needs a mask (png) or not (jpeg). */
-                tile_format?: components["schemas"]["ImageType"] | null;
-                /** @description Tilesize in pixels. Default to 256. */
-                tilesize?: number;
-                /** @description Overwrite default minzoom. */
-                minzoom?: number | null;
-                /** @description Overwrite default maxzoom. */
-                maxzoom?: number | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Buffer on each side of the given tile. It must be a multiple of `0.5`. Output **tilesize** will be expanded to `tilesize + 2 * buffer` (e.g 0.5 = 257x257, 1.0 = 258x258). */
-                buffer?: number | null;
-                /** @description Padding to apply to each tile edge. Helps reduce resampling artefacts along edges. Defaults to `0`. */
-                padding?: number | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
+            query?: never;
             header?: never;
             path: {
-                /** @description Identifier selecting one of the TileMatrixSetId supported. */
-                tileMatrixSetId: "CDB1GlobalGrid" | "CanadianNAD83_LCC" | "EuropeanETRS89_LAEAQuad" | "GNOSISGlobalGrid" | "LINZAntarticaMapTilegrid" | "NZTM2000Quad" | "UPSAntarcticWGS84Quad" | "UPSArcticWGS84Quad" | "UTM31WGS84Quad" | "WGS1984Quad" | "WebMercatorQuad" | "WorldCRS84Quad" | "WorldMercatorWGS84Quad";
+                workspace_id: string;
             };
             cookie?: never;
         };
@@ -8415,7 +9112,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": components["schemas"]["WorkspaceSummary"];
                 };
             };
             /** @description Validation Error */
@@ -8429,68 +9126,29 @@ export interface operations {
             };
         };
     };
-    getTileJSON: {
+    get_run_skill_by_area_workspaces__workspace_id__runs__run_id__skill_by_area_get: {
         parameters: {
-            query: {
-                /** @description Tilesize in pixels. Default to 512. */
-                tilesize?: number | null;
-                /** @description Default will be automatically defined if the output image needs a mask (png) or not (jpeg). */
-                tile_format?: components["schemas"]["ImageType"] | null;
-                /** @description Overwrite default minzoom. */
-                minzoom?: number | null;
-                /** @description Overwrite default maxzoom. */
-                maxzoom?: number | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Buffer on each side of the given tile. It must be a multiple of `0.5`. Output **tilesize** will be expanded to `tilesize + 2 * buffer` (e.g 0.5 = 257x257, 1.0 = 258x258). */
-                buffer?: number | null;
-                /** @description Padding to apply to each tile edge. Helps reduce resampling artefacts along edges. Defaults to `0`. */
-                padding?: number | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
+            query?: {
+                level?: ("adm1" | "adm2" | "adm3") | null;
+                within?: string | null;
+                areas?: string[] | null;
             };
             header?: never;
             path: {
-                /** @description Identifier selecting one of the TileMatrixSetId supported. */
-                tileMatrixSetId: "CDB1GlobalGrid" | "CanadianNAD83_LCC" | "EuropeanETRS89_LAEAQuad" | "GNOSISGlobalGrid" | "LINZAntarticaMapTilegrid" | "NZTM2000Quad" | "UPSAntarcticWGS84Quad" | "UPSArcticWGS84Quad" | "UTM31WGS84Quad" | "WGS1984Quad" | "WebMercatorQuad" | "WorldCRS84Quad" | "WorldMercatorWGS84Quad";
+                run_id: string;
+                workspace_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Return a tilejson */
+            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TileJSON"];
+                    "application/json": components["schemas"]["SkillByArea"];
                 };
             };
             /** @description Validation Error */
@@ -8504,509 +9162,29 @@ export interface operations {
             };
         };
     };
-    getDataForPoint: {
+    rename_artifact_workspaces__workspace_id__artifacts__artifact_id__patch: {
         parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-            };
+            query?: never;
             header?: never;
             path: {
-                /** @description Longitude */
-                lon: number;
-                /** @description Latitude */
-                lat: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return a value for a point */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["titiler__core__models__responses__Point"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getPreviewWithSizeAndFormat: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path: {
-                format: components["schemas"]["ImageType"] | null;
-                height: number | null;
-                width: number | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return an image. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getPreviewWithFormat: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number;
-                height?: number | null;
-                width?: number | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path: {
-                format: components["schemas"]["ImageType"] | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return an image. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getPreview: {
-        parameters: {
-            query: {
-                format?: components["schemas"]["ImageType"] | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number;
-                height?: number | null;
-                width?: number | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return an image. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getDataForBoundingBoxWithSizesAndFormat: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path: {
-                /** @description Bounding box min X */
-                minx: number;
-                /** @description Bounding box min Y */
-                miny: number;
-                /** @description Bounding box max X */
-                maxx: number;
-                /** @description Bounding box max Y */
-                maxy: number;
-                format: components["schemas"]["ImageType"] | null;
-                height: number | null;
-                width: number | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return an image. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    getDataForBoundingBoxWithFormat: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                height?: number | null;
-                width?: number | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path: {
-                /** @description Bounding box min X */
-                minx: number;
-                /** @description Bounding box min Y */
-                miny: number;
-                /** @description Bounding box max X */
-                maxx: number;
-                /** @description Bounding box max Y */
-                maxy: number;
-                format: components["schemas"]["ImageType"] | null;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Return an image. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    postDataForGeoJSONWithSizesAndFormat: {
-        parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
-            header?: never;
-            path: {
-                format: components["schemas"]["ImageType"] | null;
-                height: number | null;
-                width: number | null;
+                artifact_id: string;
+                workspace_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Feature"];
+                "application/json": components["schemas"]["RenameIn"];
             };
         };
         responses: {
-            /** @description Return an image. */
+            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
+                    "application/json": components["schemas"]["ai_almanac__server__routers__workspaces__ArtifactOut"];
                 };
             };
             /** @description Validation Error */
@@ -9020,72 +9198,220 @@ export interface operations {
             };
         };
     };
-    postDataForGeoJSONWithFormat: {
+    rename_analysis_workspaces__workspace_id__analyses__turn_id__patch: {
         parameters: {
-            query: {
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                height?: number | null;
-                width?: number | null;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unhide_analysis_workspaces__workspace_id__analyses__turn_id__hidden_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_workspaces__workspace_id__settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShownSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_settings_workspaces__workspace_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShownSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effective_settings_workspaces__workspace_id__settings_effective_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShownSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_events_workspaces__workspace_id__events_get: {
+        parameters: {
+            query?: {
+                /** @description Newest artifact created_at held */
+                since?: string | null;
             };
             header?: never;
             path: {
-                format: components["schemas"]["ImageType"] | null;
+                workspace_id: string;
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Feature"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Return an image. */
+            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -9099,72 +9425,219 @@ export interface operations {
             };
         };
     };
-    postDataForGeoJSON: {
+    link_job_workspaces__workspace_id__jobs_post: {
         parameters: {
-            query: {
-                format?: components["schemas"]["ImageType"] | null;
-                /** @description Job that produced this COG */
-                job_id: string;
-                /** @description Relative path under the job's output dir, e.g. aifs/rasters/t2m/24.tif */
-                path: string;
-                /** @description Dataset band indexes */
-                bidx?: number[] | null;
-                /** @description rio-tiler's band math expression */
-                expression?: string | null;
-                /** @description Overwrite internal Nodata value; nan or valid float values only. */
-                nodata?: ("-inf" | "inf" | "nan") | number | null;
-                /** @description Apply internal Scale/Offset. Defaults to `False`. */
-                unscale?: boolean | null;
-                /** @description RasterIO resampling algorithm. Defaults to `nearest`. */
-                resampling?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "gauss" | "lanczos" | "mode" | "nearest" | "rms") | null;
-                /** @description WarpKernel resampling algorithm (only used when doing re-projection). Defaults to `nearest`. */
-                reproject?: ("average" | "bilinear" | "cubic" | "cubic_spline" | "lanczos" | "max" | "med" | "min" | "mode" | "nearest" | "q1" | "q3" | "rms" | "sum") | null;
-                max_size?: number | null;
-                height?: number | null;
-                width?: number | null;
-                /** @description Coordinate Reference System of the input coords. Default to `epsg:4326`. */
-                coord_crs?: string | null;
-                /** @description Output Coordinate Reference System. */
-                dst_crs?: string | null;
-                /** @description Algorithm name */
-                algorithm?: "bitonal" | "cast" | "ceil" | "contours" | "floor" | "grayscale" | "hillshade" | "max" | "mean" | "median" | "min" | "normalizedIndex" | "slope" | "std" | "sum" | "terrainrgb" | "terrarium" | "var";
-                /** @description Algorithm parameter */
-                algorithm_params?: string | null;
-                /** @description Colormap name */
-                colormap_name?: "accent" | "accent_r" | "afmhot" | "afmhot_r" | "algae" | "algae_r" | "almanac" | "amp" | "amp_r" | "autumn" | "autumn_r" | "balance" | "balance_r" | "binary" | "binary_r" | "blues" | "blues_r" | "bone" | "bone_r" | "brbg" | "brbg_r" | "brg" | "brg_r" | "bugn" | "bugn_r" | "bupu" | "bupu_r" | "bwr" | "bwr_r" | "cfastie" | "cividis" | "cividis_r" | "cmrmap" | "cmrmap_r" | "cool" | "cool_r" | "coolwarm" | "coolwarm_r" | "copper" | "copper_r" | "cubehelix" | "cubehelix_r" | "curl" | "curl_r" | "dark2" | "dark2_r" | "deep" | "deep_r" | "delta" | "delta_r" | "dense" | "dense_r" | "diff" | "diff_r" | "flag" | "flag_r" | "gist_earth" | "gist_earth_r" | "gist_gray" | "gist_gray_r" | "gist_heat" | "gist_heat_r" | "gist_ncar" | "gist_ncar_r" | "gist_rainbow" | "gist_rainbow_r" | "gist_stern" | "gist_stern_r" | "gist_yarg" | "gist_yarg_r" | "gnbu" | "gnbu_r" | "gnuplot" | "gnuplot2" | "gnuplot2_r" | "gnuplot_r" | "gray" | "gray_r" | "greens" | "greens_r" | "greys" | "greys_r" | "haline" | "haline_r" | "hot" | "hot_r" | "hsv" | "hsv_r" | "ice" | "ice_r" | "inferno" | "inferno_r" | "jet" | "jet_r" | "magma" | "magma_r" | "matter" | "matter_r" | "nipy_spectral" | "nipy_spectral_r" | "ocean" | "ocean_r" | "oranges" | "oranges_r" | "orrd" | "orrd_r" | "oxy" | "oxy_r" | "paired" | "paired_r" | "pastel1" | "pastel1_r" | "pastel2" | "pastel2_r" | "phase" | "phase_r" | "pink" | "pink_r" | "piyg" | "piyg_r" | "plasma" | "plasma_r" | "prgn" | "prgn_r" | "prism" | "prism_r" | "pubu" | "pubu_r" | "pubugn" | "pubugn_r" | "puor" | "puor_r" | "purd" | "purd_r" | "purples" | "purples_r" | "rain" | "rain_r" | "rainbow" | "rainbow_r" | "rdbu" | "rdbu_r" | "rdgy" | "rdgy_r" | "rdpu" | "rdpu_r" | "rdylbu" | "rdylbu_r" | "rdylgn" | "rdylgn_r" | "reds" | "reds_r" | "rplumbo" | "schwarzwald" | "seismic" | "seismic_r" | "set1" | "set1_r" | "set2" | "set2_r" | "set3" | "set3_r" | "solar" | "solar_r" | "spectral" | "spectral_r" | "speed" | "speed_r" | "spring" | "spring_r" | "summer" | "summer_r" | "tab10" | "tab10_r" | "tab20" | "tab20_r" | "tab20b" | "tab20b_r" | "tab20c" | "tab20c_r" | "tarn" | "tarn_r" | "tempo" | "tempo_r" | "terrain" | "terrain_r" | "thermal" | "thermal_r" | "topo" | "topo_r" | "turbid" | "turbid_r" | "turbo" | "turbo_r" | "twilight" | "twilight_r" | "twilight_shifted" | "twilight_shifted_r" | "viridis" | "viridis_r" | "winter" | "winter_r" | "wistia" | "wistia_r" | "ylgn" | "ylgn_r" | "ylgnbu" | "ylgnbu_r" | "ylorbr" | "ylorbr_r" | "ylorrd" | "ylorrd_r";
-                /** @description JSON encoded custom Colormap */
-                colormap?: string | null;
-                /** @description comma (',') delimited Min,Max range. Can set multiple time for multiple bands. */
-                rescale?: string[] | null;
-                /** @description rio-color formula (info: https://github.com/mapbox/rio-color) */
-                color_formula?: string | null;
-                /** @description Add mask to the output data. Defaults to `True` */
-                return_mask?: boolean | null;
-            };
+            query?: never;
             header?: never;
-            path?: never;
+            path: {
+                workspace_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Feature"];
+                "application/json": components["schemas"]["LinkJobIn"];
             };
         };
         responses: {
-            /** @description Return an image. */
+            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/png": unknown;
-                    "image/jpeg": unknown;
-                    "image/jpg": unknown;
-                    "image/webp": unknown;
-                    "image/jp2": unknown;
-                    "image/tiff; application=geotiff": unknown;
-                    "application/x-binary": unknown;
+                    "application/json": components["schemas"]["WorkspaceJobOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_job_workspaces__workspace_id__jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceJobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_addable_jobs_workspaces__workspace_id__addable_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceJobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifacts_workspaces__workspace_id__artifacts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ai_almanac__server__routers__workspaces__ArtifactOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_artifact_workspaces__workspace_id__artifacts__artifact_id__download_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_provenance_workspaces__workspace_id__artifacts__artifact_id__provenance_get: {
+        parameters: {
+            query?: {
+                verify?: boolean;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvenanceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_follow_up_workspaces__workspace_id__follow_ups__follow_up_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

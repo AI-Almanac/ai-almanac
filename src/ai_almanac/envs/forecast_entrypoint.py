@@ -11,7 +11,8 @@ different environments:
   - ``score``: assemble the staged season files and score against the trained
     blend. Runs in the *blending* environment — scoring only needs blending's
     stack (numpy/pandas/sklearn), which conflicts with earth2studio's pins, so
-    it must not live in a forecast env.
+    it must not live in a forecast env. A forecast without a blend skips this
+    phase; the server publishes its staged seasons directly.
 
 forecast_pipeline is a plain module with no Modal dependency, imported normally
 here. The scoring step reuses blend_entrypoint's Modal-stubbing loader for
@@ -27,10 +28,14 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from ai_almanac.envs.blend_entrypoint import _forecast_files, _load_workflow, _netcdf_files
+from ai_almanac.envs.blend_entrypoint import _forecast_files, _load_workflow, _observation_files
 from ai_almanac.paths import cache_dir
 from ai_almanac.server.services import forecast_pipeline
-from ai_almanac.server.services.forecast_pipeline import SeasonPlan
+from ai_almanac.server.services.forecast_pipeline import (
+    SeasonPlan,
+    refuse_init_sources_the_registry_rules_out,
+)
+from ai_almanac.settings import get_packaged_forecast_models
 
 
 def _run_season_bundle(plan: SeasonPlan, member: str) -> Path:
@@ -72,7 +77,7 @@ def _score_live(
         blend_config,
         {name: workflow._bundle_files([path]) for name, path in live_forecast_paths.items()},
         live_year,
-        obs_bundle=workflow._bundle_files(_netcdf_files(blend_config["obs_dir"])),
+        obs_bundle=workflow._bundle_files(_observation_files(blend_config)),
         load_historical=lambda name: workflow._bundle_files(_forecast_files(blend_config, name)),
         read_artifact=lambda filename: _local_blend_artifact(blend_output_uri, filename),
         cache_dir=str(cache_dir() / "blend-intermediates"),
@@ -80,6 +85,18 @@ def _score_live(
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     workflow._write_live_scores(scores, output_dir)
+
+
+def _release_gpu_memory() -> None:
+    """Hand the previous model's cached CUDA blocks back before the next loads,
+    so the caching allocator doesn't hold two models' worth of memory."""
+    import gc
+
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def run_inference(plan: SeasonPlan, members: list[str], staging_dir: Path) -> None:
@@ -97,6 +114,7 @@ def run_inference(plan: SeasonPlan, members: list[str], staging_dir: Path) -> No
         except Exception as exc:  # noqa: BLE001
             failures[f"{member} (season)"] = str(exc)
             traceback.print_exc()
+        _release_gpu_memory()
 
     if failures:
         raise RuntimeError(f"Forecast inference failed for {sorted(failures)}: {failures}")
@@ -116,7 +134,16 @@ def run_scoring(config: dict, plan: SeasonPlan, staging_dir: Path, output_dir: P
         raise RuntimeError(f"Cannot score; missing staged season data for {missing}")
 
     _score_live(config, plan.season, live_forecast_paths, output_dir)
+    forecast_pipeline.publish_season_files(list(live_forecast_paths), staging_dir, output_dir)
     print("==> Forecast generation complete", flush=True)
+
+
+def _season_plan(config: dict) -> SeasonPlan:
+    """The job's season plan, held to the packaged registry's init sources: a
+    plan queued before models listed them parses as allowing any source."""
+    plan = SeasonPlan.parse(config.get("season_plan"))
+    refuse_init_sources_the_registry_rules_out(plan, get_packaged_forecast_models())
+    return plan
 
 
 def main() -> None:
@@ -128,7 +155,7 @@ def main() -> None:
     parser.add_argument("--models", help="Comma-separated model ids for the inference phase.")
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    plan = SeasonPlan.parse(config.get("season_plan"))
+    plan = _season_plan(config)
 
     if args.phase == "inference":
         members = [m for m in (args.models or "").split(",") if m]

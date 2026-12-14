@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { SetupHandoff } from '$lib/chat/handoff';
+	import type { SetupHandoff } from '#lib/chat/handoff.js';
 
 	const { handoff }: { handoff: SetupHandoff } = $props();
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChatJobEvent, ChatMessage } from '../src/lib/api';
+import type { ChatJobEvent, ChatMessage, FollowUp } from '../src/lib/api';
 import { conversationItems } from '../src/lib/chat/conversation';
+import { sessionGainedTurn, settledIds } from '../src/lib/chat/follow-ups';
 
 function turn(id: string, role: 'user' | 'assistant', createdAt: string): ChatMessage {
 	return { id, role, content: id, created_at: createdAt };
@@ -66,5 +67,28 @@ describe('job events in the conversation', () => {
 
 		expect(busy?.kind === 'job_event' && busy.followUp).toBe(null);
 		expect(canceled?.kind === 'job_event' && canceled.followUp).toBe(null);
+	});
+});
+
+describe('sessionGainedTurn', () => {
+	const followUp = (id: string, status: FollowUp['status'], session_id = 's1'): FollowUp => ({
+		id,
+		session_id,
+		job_ids: ['j1'],
+		instruction: 'compare the blends',
+		status,
+		created_at: '2026-09-24T00:00:00Z'
+	});
+
+	it('fires once when a follow-up in the open session finishes', () => {
+		const before = [followUp('f1', 'running')];
+		const after = [followUp('f1', 'done')];
+		expect(sessionGainedTurn(settledIds(before), after, 's1')).toBe(true);
+		expect(sessionGainedTurn(settledIds(after), after, 's1')).toBe(false);
+	});
+
+	it('ignores other sessions and follow-ups still waiting', () => {
+		expect(sessionGainedTurn(new Set(), [followUp('f1', 'done', 's2')], 's1')).toBe(false);
+		expect(sessionGainedTurn(new Set(), [followUp('f1', 'waiting')], 's1')).toBe(false);
 	});
 });

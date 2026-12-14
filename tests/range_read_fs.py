@@ -1,4 +1,4 @@
-"""A stand-in for gcsfs that serves local files as GCS objects.
+"""A stand-in for gcsfs and s3fs that serves local files as cloud objects.
 
 Reads go through fsspec's `AbstractBufferedFile`, the same ranged, block-cached
 machinery `gcsfs.GCSFile` uses, so tests see the access pattern production
@@ -9,6 +9,7 @@ object a read actually pulled.
 from __future__ import annotations
 
 import fnmatch
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fsspec.spec import AbstractBufferedFile, AbstractFileSystem
@@ -24,9 +25,19 @@ class RangeReadFileSystem(AbstractFileSystem):
         self.objects = objects
         self.bytes_fetched = 0
         self.requests = 0
+        self.downloads: list[str] = []
 
     def glob(self, path, **kwargs):
         return sorted(fnmatch.filter(self.objects, path))
+
+    def ls(self, path, detail=True, **kwargs):
+        children = [key for key in self.objects if key.rpartition("/")[0] == path.rstrip("/")]
+        if not children:
+            raise FileNotFoundError(path)
+        return [{"name": key, "type": "file"} for key in sorted(children)] if detail else children
+
+    def modified(self, path):
+        return datetime.fromtimestamp(self.objects[path].stat().st_mtime, tz=UTC)
 
     def size(self, path):
         return self.objects[path].stat().st_size
@@ -41,6 +52,11 @@ class RangeReadFileSystem(AbstractFileSystem):
         self.bytes_fetched += len(data)
         self.requests += 1
         return data
+
+    def get_file(self, rpath, lpath, **kwargs):
+        data = self.fetch(rpath, 0, self.size(rpath))
+        Path(lpath).write_bytes(data)
+        self.downloads.append(rpath)
 
     def _open(self, path, mode="rb", block_size=None, autocommit=True, cache_options=None, **kw):
         return _RangeReadFile(
@@ -59,10 +75,24 @@ class _RangeReadFile(AbstractBufferedFile):
         return self.fs.fetch(self.path, start, end)
 
 
+def cloud_objects_over(local_dir: Path, prefix: str) -> RangeReadFileSystem:
+    """A filesystem whose objects under `prefix` (gs:// or s3://) are the files in `local_dir`."""
+    base = prefix.partition("://")[2].rstrip("/")
+    return RangeReadFileSystem({f"{base}/{p.name}": p for p in local_dir.iterdir() if p.is_file()})
+
+
+def serve_cloud_objects(monkeypatch, local_dir: Path, prefix: str) -> RangeReadFileSystem:
+    """Make data source reads of `prefix` return the files in `local_dir`."""
+    from ai_almanac.server.services import object_store
+
+    fs = cloud_objects_over(local_dir, prefix)
+    monkeypatch.setattr(object_store, "filesystem", lambda scheme: fs)
+    return fs
+
+
 def gcs_storage_over(local_dir: Path, gcs_prefix: str) -> tuple[GCSStorage, RangeReadFileSystem]:
     """A real `GCSStorage` whose bucket objects are the files in `local_dir`."""
-    base = gcs_prefix.removeprefix("gs://").rstrip("/")
-    fs = RangeReadFileSystem({f"{base}/{p.name}": p for p in local_dir.iterdir() if p.is_file()})
+    fs = cloud_objects_over(local_dir, gcs_prefix)
     storage = GCSStorage("uploads", "outputs", "data", client=object())
     storage._fs = lambda: fs
     return storage, fs

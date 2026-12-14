@@ -1,5 +1,5 @@
 import { goto } from '$app/navigation';
-import type { ChatScope } from '$lib/api';
+import type { ChatScope } from '#lib/api/index.js';
 
 /**
  * Navigate to the Blends page for a just-launched blend, carrying the chat

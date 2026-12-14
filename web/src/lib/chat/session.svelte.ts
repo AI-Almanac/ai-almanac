@@ -1,3 +1,4 @@
+import { failureMessage } from '#lib/api/core.js';
 import {
 	createChatSession,
 	getChatSessions,
@@ -6,23 +7,29 @@ import {
 	deleteChatSession,
 	getChatJobActivity,
 	sendChatMessage,
-	submitChatBenchmark,
-	denyChatBenchmarkApproval,
-	submitChatBlend,
-	denyChatBlendApproval,
+	decideChatToolApproval,
 	type BenchmarkRunSpec,
 	type BenchmarkValidation,
 	type Blend,
 	type BlendRunSpec,
 	type BlendValidation,
+	type ChatApprovalRequest,
 	type ChatEvent,
 	type ChatJobActivity,
 	type ChatMessage,
 	type ChatScope,
 	type ChatSession,
 	type Job
-} from '$lib/api';
-import { emptyAssistantTurn, foldTurnEvent, startsTurn } from '$lib/chat/turn';
+} from '#lib/api/index.js';
+import {
+	NOT_APPROVED,
+	approvalFromRequest,
+	isApprovalRequest,
+	withAwaitingApproval,
+	type PendingApproval
+} from '#lib/chat/approval.js';
+import { actionFromToolCall, type InterfaceAction } from '#lib/interface-actions/actions.js';
+import { emptyAssistantTurn, foldTurnEvent, startsTurn, withToolResult } from '#lib/chat/turn.js';
 
 export interface ChatSessionCallbacks {
 	onSessionReady?: (sessionId: string) => void;
@@ -31,7 +38,16 @@ export interface ChatSessionCallbacks {
 	onBenchmarkSubmitted?: (runId: string, jobs: Job[], sessionId: string | null) => void;
 	onBlendConfig?: (config: BlendRunSpec, validation?: BlendValidation | null) => void;
 	onBlendSubmitted?: (runId: string, jobs: Blend[], sessionId: string | null) => void;
+	/** The assistant asked the interface to act, in a reply that is streaming now. */
+	onInterfaceAction?: (action: InterfaceAction) => void;
 }
+
+/** What the assistant is told when the user declines its card, by what the card proposed. */
+const DECLINED: Record<PendingApproval['kind'], string> = {
+	step: 'The user declined this step.',
+	benchmark: 'The user wants to revise the benchmark before running it.',
+	blend: 'The user wants to revise the blend before training it.'
+};
 
 function scopeToken(scope: ChatScope): string {
 	const jobIds = [...scope.job_ids].sort().join(',');
@@ -58,9 +74,19 @@ function jobFromToolResult(result: unknown): Job | null {
 
 function chatErrorMessage(event: Extract<ChatEvent, { type: 'error' }>): string {
 	if (event.error_type === 'provider_error') return 'The chat provider failed. Please try again.';
-	if (event.error_type === 'tool_error') return 'A benchmark data lookup failed. Please try again.';
+	if (event.error_type === 'tool_error') {
+		return 'A step the assistant ran failed. Please try again.';
+	}
+	// The approved step ran; the server's message says so, and asking again would repeat it.
+	if (event.error_type === 'step_ran_reply_failed') return event.message;
+	// The locally run model is paused for a forecast or still loading; the
+	// server's message says which.
+	if (event.error_type === 'assistant_unavailable') return event.message;
 	if (event.error_type === 'scope_mismatch') {
 		return 'This chat belongs to a different benchmark view. Start a new chat for this benchmark.';
+	}
+	if (event.error_type === 'session_busy') {
+		return 'The assistant is still replying in this chat. Wait for it to finish, then send again.';
 	}
 	return event.message || 'Chat request failed.';
 }
@@ -75,6 +101,8 @@ export class ChatSessionState {
 	sessionId = $state<string | null>(null);
 	messages = $state<ChatMessage[]>([]);
 	streamingTurn = $state<ChatMessage | null>(null);
+	// Set while a locally run model reloads its weights before answering.
+	assistantWaking = $state(false);
 	jobActivity = $state<ChatJobActivity>({ events: [], active: 0 });
 	sending = $state(false);
 	error = $state<string | null>(null);
@@ -84,24 +112,13 @@ export class ChatSessionState {
 		| { kind: 'blend'; runId: string; jobs: Blend[] }
 		| null
 	>(null);
-	pendingApproval = $state<
-		| {
-				kind: 'benchmark';
-				toolCallId: string;
-				config: BenchmarkRunSpec;
-				validation: BenchmarkValidation | null;
-		  }
-		| {
-				kind: 'blend';
-				toolCallId: string;
-				config: BlendRunSpec;
-				validation: BlendValidation | null;
-		  }
-		| null
-	>(null);
+	pendingApproval = $state<PendingApproval | null>(null);
 
 	readonly visibleTurns = $derived(
-		this.streamingTurn ? [...this.messages, this.streamingTurn] : this.messages
+		withAwaitingApproval(
+			this.streamingTurn ? [...this.messages, this.streamingTurn] : this.messages,
+			this.pendingApproval?.toolCallId
+		)
 	);
 	readonly currentSession = $derived(this.sessions.find((s) => s.id === this.sessionId));
 
@@ -175,6 +192,8 @@ export class ChatSessionState {
 			if (detail.blend_config) {
 				this.callbacks.onBlendConfig?.(detail.blend_config, detail.blend_validation ?? null);
 			}
+			this.pendingApproval = null;
+			if (detail.pending_approval) this.askForApproval(detail.pending_approval);
 			this.sessions = this.sessions.map((session) =>
 				session.id === id ? { ...session, scope: detail.scope } : session
 			);
@@ -208,6 +227,7 @@ export class ChatSessionState {
 			this.sessionId = session.id;
 			this.callbacks.onSessionReady?.(session.id);
 			this.messages = [];
+			this.pendingApproval = null;
 			this.jobActivity = { events: [], active: 0 };
 			this.loadedScopeToken = scopeToken(scope);
 			return session.id;
@@ -270,9 +290,10 @@ export class ChatSessionState {
 			return;
 		}
 		this.sending = true;
+		this.assistantWaking = false;
 		this.error = null;
 		this.pendingSubmission = null;
-		this.pendingApproval = null;
+		this.leaveApprovalUnanswered();
 
 		this.messages = [
 			...this.messages,
@@ -291,7 +312,7 @@ export class ChatSessionState {
 				this.applyStreamEvent(event, activeSessionId, scope);
 			}
 		} catch (e) {
-			const message = (e as Error).message ?? 'An error occurred.';
+			const message = failureMessage(e);
 			this.streamingTurn = null;
 			await this.loadSession(activeSessionId);
 			this.error = message;
@@ -315,7 +336,37 @@ export class ChatSessionState {
 		}
 	};
 
-	private applyStreamEvent(event: ChatEvent, activeSessionId: string, scope: ChatScope) {
+	/** Show the card for a run the assistant wants to start, live or on a reloaded conversation. */
+	private askForApproval(request: ChatApprovalRequest) {
+		if (request.type === 'benchmark_approval_request') {
+			this.callbacks.onBenchmarkConfig?.(request.config, request.validation ?? null);
+		} else if (request.type === 'blend_approval_request') {
+			this.callbacks.onBlendConfig?.(request.config, request.validation ?? null);
+		}
+		this.pendingApproval = approvalFromRequest(request);
+	}
+
+	private markNotRun(toolCallId: string) {
+		this.messages = withToolResult(this.messages, toolCallId, NOT_APPROVED, 'failed');
+	}
+
+	/** Writing a new message instead of answering the card leaves its step not run. */
+	private leaveApprovalUnanswered() {
+		if (this.pendingApproval) this.markNotRun(this.pendingApproval.toolCallId);
+		this.pendingApproval = null;
+	}
+
+	private applyStreamEvent(
+		event: ChatEvent,
+		activeSessionId: string,
+		scope: ChatScope,
+		addedTurns = 2
+	) {
+		if (event.type === 'assistant_status') {
+			this.assistantWaking = event.status === 'waking';
+			return;
+		}
+		this.assistantWaking = false;
 		if (startsTurn(event) && this.streamingTurn?.id !== event.turn_id) {
 			this.streamingTurn = emptyAssistantTurn(event.turn_id);
 		}
@@ -325,31 +376,33 @@ export class ChatSessionState {
 		if (event.type === 'tool_result') {
 			const createdJob = jobFromToolResult(event.result);
 			if (createdJob) this.callbacks.onJobsCreated?.([createdJob]);
+			// Only here, as the reply streams: a reloaded conversation leaves its actions as buttons.
+			const call = this.streamingTurn?.tool_calls?.find((tc) => tc.id === event.tool_call_id);
+			const action = call ? actionFromToolCall({ name: call.name, result: event.result }) : null;
+			if (action) this.callbacks.onInterfaceAction?.(action);
+			const inStreamingTurn = this.streamingTurn?.tool_calls?.some(
+				(tc) => tc.id === event.tool_call_id
+			);
+			// An approved step reports back in the turn that continues after it.
+			if (!inStreamingTurn) {
+				this.messages = withToolResult(
+					this.messages,
+					event.tool_call_id,
+					event.result,
+					event.status
+				);
+			}
 		}
 
 		if (event.type === 'error') {
 			throw new Error(chatErrorMessage(event));
-		} else if (event.type === 'benchmark_approval_request') {
-			this.callbacks.onBenchmarkConfig?.(event.config, event.validation ?? null);
-			this.pendingApproval = {
-				kind: 'benchmark',
-				toolCallId: event.tool_call_id,
-				config: event.config,
-				validation: event.validation ?? null
-			};
+		} else if (isApprovalRequest(event)) {
+			this.askForApproval(event);
 		} else if (event.type === 'benchmark_config') {
 			this.callbacks.onBenchmarkConfig?.(event.config, event.validation ?? null);
 			if (event.run_id && event.jobs?.length) {
 				this.pendingSubmission = { kind: 'benchmark', runId: event.run_id, jobs: event.jobs };
 			}
-		} else if (event.type === 'blend_approval_request') {
-			this.callbacks.onBlendConfig?.(event.config, event.validation ?? null);
-			this.pendingApproval = {
-				kind: 'blend',
-				toolCallId: event.tool_call_id,
-				config: event.config,
-				validation: event.validation ?? null
-			};
 		} else if (event.type === 'blend_config') {
 			this.callbacks.onBlendConfig?.(event.config, event.validation ?? null);
 			if (event.run_id && event.jobs?.length) {
@@ -379,7 +432,7 @@ export class ChatSessionState {
 					s.id === activeSessionId
 						? {
 								...s,
-								message_count: s.message_count + 2,
+								message_count: s.message_count + addedTurns,
 								updated_at: new Date().toISOString(),
 								scope
 							}
@@ -389,56 +442,46 @@ export class ChatSessionState {
 		}
 	}
 
-	approveSubmit = async () => {
-		if (!this.sessionId || !this.pendingApproval) return;
-		const approval = this.pendingApproval;
-		this.pendingApproval = null;
-		try {
-			if (approval.kind === 'benchmark') {
-				const response = await submitChatBenchmark(this.sessionId, {
-					tool_call_id: approval.toolCallId,
-					approved_config: approval.config
-				});
-				this.callbacks.onBenchmarkConfig?.(
-					response.benchmark_config,
-					response.benchmark_validation
-				);
-				this.callbacks.onBenchmarkSubmitted?.(response.run_id, response.jobs, this.sessionId);
-				void this.refreshJobActivity();
-			} else {
-				const response = await submitChatBlend(this.sessionId, {
-					tool_call_id: approval.toolCallId,
-					approved_config: approval.config
-				});
-				this.callbacks.onBlendConfig?.(response.blend_config, response.blend_validation);
-				this.callbacks.onBlendSubmitted?.(response.run_id, response.jobs, this.sessionId);
-				void this.refreshJobActivity();
-			}
-		} catch (e) {
-			this.error = (e as Error).message ?? 'Submit failed.';
-		}
-	};
+	approveSubmit = () => this.answerApproval(true);
+	declineSubmit = () => this.answerApproval(false);
 
-	declineSubmit = async () => {
+	/** Answer the card on show; the assistant carries on from the decision as a turn of its own. */
+	private async answerApproval(approved: boolean) {
 		if (!this.sessionId || !this.pendingApproval) return;
 		const approval = this.pendingApproval;
 		this.pendingApproval = null;
+		if (!approved) this.markNotRun(approval.toolCallId);
 		try {
-			if (approval.kind === 'benchmark') {
-				await denyChatBenchmarkApproval(this.sessionId, {
-					tool_call_id: approval.toolCallId,
-					approved_config: approval.config,
-					message: 'The user wants to revise the benchmark before running it.'
-				});
-			} else {
-				await denyChatBlendApproval(this.sessionId, {
-					tool_call_id: approval.toolCallId,
-					approved_config: approval.config,
-					message: 'The user wants to revise the blend before training it.'
-				});
+			const message = approved ? undefined : DECLINED[approval.kind];
+			await this.decideStep(approval.toolCallId, approved, message);
+		} catch (e) {
+			this.error = failureMessage(e);
+		}
+	}
+
+	/** Decide a paused step, then stream the assistant carrying on from it as its own turn. */
+	private async decideStep(toolCallId: string, approved: boolean, message?: string) {
+		const sessionId = this.sessionId!;
+		const scope = this.getScope();
+		this.sending = true;
+		this.sendLocked = true;
+		try {
+			for await (const event of decideChatToolApproval(sessionId, {
+				tool_call_id: toolCallId,
+				approved,
+				message
+			})) {
+				this.applyStreamEvent(event, sessionId, scope, 1);
 			}
 		} catch (e) {
-			this.error = (e as Error).message ?? 'Approval update failed.';
+			this.streamingTurn = null;
+			await this.loadSession(sessionId);
+			throw e;
+		} finally {
+			this.sending = false;
+			this.sendLocked = false;
+			// An approved step can start a run.
+			void this.refreshJobActivity();
 		}
-	};
+	}
 }

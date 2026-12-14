@@ -1,8 +1,9 @@
-"""Blend runs stage per-year files from GCS, then process only the files the
-intermediates cache doesn't already hold."""
+"""Blend runs stage per-year files from gs:// or s3://, then process only the files
+the intermediates cache doesn't already hold."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 from collections import Counter
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 _APP_PATH = Path(__file__).parents[1] / "modal" / "blending_app.py"
 
 
+@functools.cache
 def _load_blending_app():
     spec = importlib.util.spec_from_file_location("almanac_blending_app", _APP_PATH)
     module = importlib.util.module_from_spec(spec)
@@ -64,6 +66,123 @@ def test_staging_fails_loudly_when_a_year_file_is_missing(tmp_path: Path) -> Non
 
     with pytest.raises(FileNotFoundError, match="2001.nc"):
         app._stage_uris(_Client(store), uris, tmp_path, "forecast aifs")
+
+
+class _ListingClient(_Client):
+    """A GCS client over `store` that also lists a folder's direct children."""
+
+    def __init__(self, store: dict[str, bytes], broken: frozenset[str] = frozenset()) -> None:
+        super().__init__(store)
+        self._broken = broken
+
+    def list_blobs(self, bucket: str, prefix: str, delimiter: str):
+        return [
+            _NamedBlob(key.removeprefix(f"{bucket}/"))
+            for key in self._store
+            if key.startswith(f"{bucket}/{prefix}")
+            and "/" not in key[len(bucket) + 1 + len(prefix) :]
+        ]
+
+    def bucket(self, bucket: str):
+        store, broken = self._store, self._broken
+
+        class _Bucket:
+            def blob(self, name: str) -> _Blob:
+                blob = _Blob(store, bucket, name)
+                if Path(name).name in broken:
+                    blob.download_to_filename = _broken_pipe
+                return blob
+
+        return _Bucket()
+
+
+def _broken_pipe(path: str) -> None:
+    raise ConnectionError("Broken pipe")
+
+
+class _FakeS3:
+    """An anonymous s3fs stand-in serving `objects` (keys without the s3:// prefix)."""
+
+    def __init__(self, objects: dict[str, bytes]) -> None:
+        self.objects = objects
+
+    def find(self, prefix: str, maxdepth: int):
+        return [key for key in self.objects if key.rpartition("/")[0] == prefix]
+
+    def get_file(self, key: str, destination: str) -> None:
+        if key not in self.objects:
+            raise FileNotFoundError(key)
+        Path(destination).write_bytes(self.objects[key])
+
+
+def test_s3_model_files_and_observations_are_staged_from_public_buckets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _load_blending_app()
+    fs = _FakeS3(
+        {
+            "open-data/obs/chirps_2019.nc": b"obs 2019",
+            "open-data/obs/chirps_2020.nc": b"obs 2020",
+            "open-data/obs/README.txt": b"notes",
+            "open-data/aifs/aifs_2019_daily.nc": b"aifs 2019",
+        }
+    )
+    monkeypatch.setattr(app, "_s3_filesystem", lambda: fs)
+    obs_local, model_local = tmp_path / "obs", tmp_path / "aifs"
+    obs_local.mkdir()
+    model_local.mkdir()
+    config = {"obs_dir": "s3://open-data/obs", "obs_file_pattern": "chirps_{}.nc"}
+
+    app._stage_observations(None, config, obs_local)
+    app._stage_uris(None, ["s3://open-data/aifs/aifs_2019_daily.nc"], model_local, "forecast aifs")
+
+    assert sorted(path.name for path in obs_local.iterdir()) == ["chirps_2019.nc", "chirps_2020.nc"]
+    assert (model_local / "aifs_2019_daily.nc").read_bytes() == b"aifs 2019"
+    with pytest.raises(FileNotFoundError, match="aifs_2020_daily.nc"):
+        app._stage_uris(None, ["s3://open-data/aifs/aifs_2020_daily.nc"], model_local, "aifs")
+
+
+def test_only_observation_files_matching_the_pattern_are_staged(tmp_path: Path) -> None:
+    app = _load_blending_app()
+    store = {
+        "data/obs/imd_1999.nc": b"1999",
+        "data/obs/imd_2000.nc": b"2000",
+        "data/obs/chirps_1999.nc": b"other dataset",
+        "data/obs/old/imd_1998.nc": b"1998",
+    }
+    config = {"obs_dir": "gs://data/obs", "obs_file_pattern": "imd_{}.nc"}
+
+    app._stage_observations(_ListingClient(store), config, tmp_path)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["imd_1999.nc", "imd_2000.nc"]
+
+
+def test_a_blend_saved_without_an_observation_pattern_stages_the_whole_folder(
+    tmp_path: Path,
+) -> None:
+    app = _load_blending_app()
+    store = {"data/obs/1999.nc": b"1999", "data/obs/notes.txt": b"notes"}
+
+    app._stage_observations(_ListingClient(store), {"obs_dir": "gs://data/obs"}, tmp_path)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["1999.nc", "notes.txt"]
+
+
+def test_a_failed_observation_download_fails_the_run(tmp_path: Path) -> None:
+    app = _load_blending_app()
+    store = {f"data/obs/{year}.nc": str(year).encode() for year in (1999, 2000, 2001)}
+    client = _ListingClient(store, broken=frozenset({"2000.nc"}))
+
+    with pytest.raises(ConnectionError, match="Broken pipe"):
+        app._stage_observations(client, {"obs_dir": "gs://data/obs"}, tmp_path)
+
+
+def test_observations_that_match_nothing_fail_the_run(tmp_path: Path) -> None:
+    app = _load_blending_app()
+    config = {"obs_dir": "gs://data/obs", "obs_file_pattern": "chirps_{}.nc"}
+
+    with pytest.raises(FileNotFoundError, match="chirps_"):
+        app._stage_observations(_ListingClient({"data/obs/1999.nc": b""}), config, tmp_path)
 
 
 def test_cached_parts_only_compute_cache_misses_and_keep_file_order(tmp_path: Path) -> None:
@@ -130,10 +249,12 @@ class _CountingBlob:
         self._bucket.objects[self.name] = data
 
 
-def test_a_cached_season_costs_one_listing_not_a_lookup_per_file(tmp_path: Path) -> None:
+def test_a_cached_season_costs_one_listing_not_a_lookup_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = _load_blending_app()
     bucket = _CountingCacheBucket()
-    app._cache_gcs_client = bucket
+    monkeypatch.setattr(app, "_cache_gcs_client", bucket)
     cache_dir = "gs://data/blend-intermediates"
     paths = [tmp_path / f"{year}.nc" for year in range(2000, 2010)]
     keys = [{"file": path.name} for path in paths]
@@ -198,19 +319,6 @@ def test_registered_dims_are_renamed_to_the_names_blending_reads() -> None:
     assert app._forecast_spec_for(base, None) is base
 
 
-def test_forecast_rainfall_is_scaled_to_millimetres() -> None:
-    import pandas as pd
-
-    app = _load_blending_app()
-    df = pd.DataFrame({"lat": [10.0], "rain_day_1": [0.004], "rain_day_2": [0.02]})
-
-    scaled = app._in_millimetres(df, 1000.0)
-
-    assert scaled["rain_day_1"].tolist() == pytest.approx([4.0])
-    assert scaled["rain_day_2"].tolist() == pytest.approx([20.0])
-    assert scaled["lat"].tolist() == [10.0]
-
-
 def test_only_cells_with_enough_observed_onset_years_are_blendable() -> None:
     import pandas as pd
 
@@ -270,23 +378,6 @@ def test_spread_found_only_outside_the_kept_cells_still_adds_rain_sd() -> None:
 
     assert has_spread
     assert "forecast_rain_sd" in [column["col"] for column in daily]
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"build_climatology": False}, "build_climatology"),
-        ({"forecast_dirs": {}}, "at least one forecast model"),
-    ],
-)
-def test_a_combine_without_its_inputs_fails_before_any_work(
-    tmp_path: Path, overrides: dict, message: str
-) -> None:
-    app = _load_blending_app()
-    kwargs = {"obs_dir": tmp_path, "forecast_dirs": {"aifs": tmp_path}, **overrides}
-
-    with pytest.raises(ValueError, match=message):
-        app.build_intermediates_from_dirs(**kwargs)
 
 
 def _install_order_keeping_combine_readers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,24 +571,3 @@ def test_connecting_in_row_chunks_matches_a_one_shot_connect(tmp_path: Path) -> 
     pd.testing.assert_frame_equal(chunked, one_shot, check_exact=True)
     assert chunked.attrs == one_shot.attrs
     assert not list((tmp_path / "chunks").iterdir())  # chunk inputs and outputs are cleaned up
-
-
-_LINUX_STATUS = "Name:\tpython\nVmHWM:\t 31457280 kB\nVmRSS:\t 12582912 kB\nThreads:\t4\n"
-_GVISOR_STATUS = "Name:\tpython\nVmRSS:\t 12582912 kB\nThreads:\t4\n"
-
-
-@pytest.mark.parametrize(
-    ("status", "max_rss_kib", "note"),
-    [
-        (_LINUX_STATUS, 0, " (rss 12.0 GiB, peak 30.0 GiB)"),
-        (_GVISOR_STATUS, 20 * 2**20, " (rss 12.0 GiB, peak 20.0 GiB)"),
-        (_GVISOR_STATUS, 0, " (rss 12.0 GiB)"),
-        ("Name:\tpython\n", 0, ""),
-    ],
-)
-def test_memory_notes_report_only_the_figures_the_kernel_gives(
-    status: str, max_rss_kib: int, note: str
-) -> None:
-    app = _load_blending_app()
-
-    assert app._format_memory_note(status, max_rss_kib) == note

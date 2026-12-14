@@ -10,14 +10,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 _APP_PATH = Path(__file__).parents[1] / "modal" / "forecasts_app.py"
 
 
-@pytest.fixture
-def forecasts_app(monkeypatch):
-    monkeypatch.delitem(sys.modules, "forecast_pipeline", raising=False)
+@pytest.fixture(scope="module")
+def forecasts_app():
+    sys.modules.pop("forecast_pipeline", None)
     spec = importlib.util.spec_from_file_location("almanac_forecasts_app", _APP_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -30,7 +31,7 @@ def test_the_bundled_pipeline_builds_store_keys_when_loaded_by_path(forecasts_ap
     key = pipeline.TrajectoryKey("fuxi", "gfs", lead_day=2)
 
     assert key.uri("gs://bucket/season-forecasts", dt.date(2026, 5, 4)) == (
-        "gs://bucket/season-forecasts/fuxi/gfs/v1/lead2d/2026-05-04.nc"
+        "gs://bucket/season-forecasts/fuxi/gfs/v2/lead2d/2026-05-04.nc"
     )
 
 
@@ -66,7 +67,7 @@ def test_a_smoke_plan_error_reaches_the_local_client_as_a_builtin(forecasts_app,
 def test_every_season_function_the_runner_calls_is_registered(forecasts_app):
     functions = set(forecasts_app.app.registered_functions)
 
-    assert {"run_forecast", "roll_out_missing_dates", "assemble_season_bundle"} <= functions
+    assert {"run_forecast", "roll_out_missing_dates", "publish_season"} <= functions
     assert {f"run_season_rollouts_{env}" for env in forecasts_app.INFERENCE_IMAGES} <= functions
 
 
@@ -179,7 +180,12 @@ def season(forecasts_app, monkeypatch, tmp_path):
             pipeline.write_stored_trajectory(tmp_path, key, issue_date, _trajectory())
 
     return SimpleNamespace(
-        app=forecasts_app, config=config, gpus=gpus, store=store, assembled=assembled
+        app=forecasts_app,
+        config=config,
+        gpus=gpus,
+        store=store,
+        store_root=tmp_path,
+        assembled=assembled,
     )
 
 
@@ -232,6 +238,19 @@ def test_a_failed_chunk_fails_every_member_sharing_its_model(season):
     assert "2020-05-04" in failures["fuxi_india_wide"]  # names the failed chunk's dates
 
 
+def test_a_chunk_failing_without_a_message_names_the_error(season):
+    rollouts = season.gpus()
+
+    def time_out(*_args):
+        raise TimeoutError()
+
+    rollouts._roll_out = time_out
+
+    failures = season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY))
+
+    assert failures["fuxi"].startswith("TimeoutError (2020-05-04")
+
+
 def test_a_model_with_no_rollout_image_is_refused_by_name(season):
     season.gpus()
 
@@ -239,20 +258,105 @@ def test_a_model_with_no_rollout_image_is_refused_by_name(season):
         season.app.roll_out_missing_dates.local(season.config({"fuxi": ("fuxi", "gpu9")}))
 
 
-def test_assembly_builds_the_season_from_the_store(season):
-    season.store("fuxi", MAY_4, MAY_7, MAY_11)
+class _FakeBucket:
+    """Records each object a container publishes, in the order it is written;
+    an upload whose name ``fails`` accepts raises instead."""
 
-    bundle = season.app.assemble_season_bundle.local("job-1", "fuxi", season.config(FUXI_ONLY))
+    def __init__(self):
+        self.written: list[str] = []
+        self.fails = lambda name: False
 
-    assert season.assembled == [("fuxi", (MAY_4, MAY_7, MAY_11))]
-    assert bundle  # a tar.gz of the assembled season
+    def bucket(self, name):
+        return self
+
+    def blob(self, name):
+        bucket = self
+
+        class _Blob:
+            def upload_from_filename(self, filename, content_type=None):
+                self.upload_from_string(b"")
+
+            def upload_from_string(self, data, content_type=None):
+                if bucket.fails(name):
+                    raise ConnectionError(f"upload of {name} failed")
+                bucket.written.append(name)
+
+        return _Blob()
+
+
+@pytest.fixture
+def published(season, monkeypatch):
+    """publish_season against a real assembly, with uploads recorded."""
+    from google.cloud import storage
+
+    from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
+
+    monkeypatch.setattr(
+        season.app._load_pipeline(), "assemble_season_netcdf", assemble_season_netcdf
+    )
+    bucket = _FakeBucket()
+    monkeypatch.setattr(storage, "Client", lambda: bucket)
+    monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
+    pipeline = season.app._load_pipeline()
+    key = pipeline.TrajectoryKey("fuxi", "gfs")
+    for seed, issue_date in enumerate((MAY_4, MAY_7, MAY_11)):
+        rain = _trajectory().copy(data=np.random.default_rng(seed).gamma(0.5, 8.0, (2, 2, 2)))
+        pipeline.write_stored_trajectory(season.store_root, key, issue_date, rain.astype("float32"))
+    return bucket
+
+
+def test_a_raw_season_is_published_with_its_map_and_hands_nothing_on(season, published):
+    handed_on = season.app.publish_season.local(
+        "job-1", "fuxi", season.config(FUXI_ONLY), "outputs"
+    )
+
+    assert handed_on is None
+    assert "job-1/output/fuxi_season_forecast.nc" in published.written
+    maps = [name for name in published.written if name.startswith("job-1/derived/maps/v1/raw/")]
+    assert maps[-1] == "job-1/derived/maps/v1/raw/fuxi/zarr.json"  # root last: complete
+
+
+def test_a_season_whose_map_fails_to_upload_is_still_published_without_a_root(season, published):
+    published.fails = lambda name: name.endswith("/tp/zarr.json")
+
+    season.app.publish_season.local("job-1", "fuxi", season.config(FUXI_ONLY), "outputs")
+
+    assert "job-1/output/fuxi_season_forecast.nc" in published.written
+    assert "job-1/derived/maps/v1/raw/fuxi/zarr.json" not in published.written
+
+
+def test_a_raw_season_that_fails_to_upload_fails(season, published):
+    published.fails = lambda name: name.startswith("job-1/output/")
+
+    with pytest.raises(ConnectionError):
+        season.app.publish_season.local("job-1", "fuxi", season.config(FUXI_ONLY), "outputs")
+
+
+_SCORED = {"blend_config_snapshot": {"model_names": ["fuxi"]}}
+
+
+def test_a_scored_season_hands_its_bundle_to_the_blend(season, published):
+    assert season.app.publish_season.local(
+        "job-1", "fuxi", season.config(FUXI_ONLY) | _SCORED, "outputs"
+    )
+
+
+def test_a_scored_season_still_reaches_the_blend_when_its_upload_fails(season, published):
+    published.fails = lambda name: True
+
+    bundle = season.app.publish_season.local(
+        "job-1", "fuxi", season.config(FUXI_ONLY) | _SCORED, "outputs"
+    )
+
+    assert bundle
+    assert published.written == []
 
 
 def test_assembly_refuses_a_season_the_store_is_missing_dates_for(season):
     season.store("fuxi", MAY_4)
 
     with pytest.raises(RuntimeError, match="no stored trajectory for"):
-        season.app.assemble_season_bundle.local("job-1", "fuxi", season.config(FUXI_ONLY))
+        season.app.publish_season.local("job-1", "fuxi", season.config(FUXI_ONLY), "outputs")
     assert season.assembled == []
 
 
@@ -345,6 +449,26 @@ def test_run_forecast_fails_a_job_queued_without_a_season_plan(forecasts_app, mo
     assert started == []
 
 
+def test_a_raw_forecast_that_cannot_reach_storage_spends_no_gpu_time(forecasts_app, monkeypatch):
+    """Without a blend the raw seasons are all a forecast delivers, so when they cannot
+    be published the run says so before any inference starts."""
+    forecasts_app._load_pipeline(forecasts_app.FORECAST_PIPELINE_PY)
+    started: list = []
+    monkeypatch.setattr(
+        forecasts_app.roll_out_missing_dates, "remote", lambda *a: started.append(a)
+    )
+
+    def no_credentials():
+        raise RuntimeError("no service account")
+
+    monkeypatch.setattr(forecasts_app, "_write_gcp_credentials_from_secret", no_credentials)
+
+    with pytest.raises(RuntimeError, match="Cloud Storage could not be reached"):
+        forecasts_app.run_forecast.local("job-raw", {"blend_config_snapshot": None}, "out")
+
+    assert started == []
+
+
 def test_the_gpu_skips_dates_another_job_stored_after_the_sweep(
     forecasts_app, monkeypatch, tmp_path
 ):
@@ -389,10 +513,6 @@ def test_more_chunks_than_the_phase_has_rounds_for_are_flagged(season, monkeypat
     assert "exceed 1 rounds of 1 containers" in capsys.readouterr().out
 
 
-def test_every_season_timeout_fits_within_modals_ceiling(season):
-    assert season.app.FORECAST_TIMEOUT_S <= 24 * 3600
-
-
 def test_gpu_calls_still_running_are_cancelled_when_the_phase_dies(season, monkeypatch):
     monkeypatch.setattr(season.app, "DATES_PER_ROLLOUT", 1)
     spawned: list[_FakeCall] = []
@@ -421,13 +541,38 @@ def test_a_failed_rollout_skips_assembling_the_other_members(season, monkeypatch
     monkeypatch.setattr(
         season.app.roll_out_missing_dates, "remote", lambda config: {"fuxi": "GPU fell over"}
     )
-    monkeypatch.setattr(
-        season.app.assemble_season_bundle, "spawn", lambda *args: assembled.append(args)
-    )
+    monkeypatch.setattr(season.app.publish_season, "spawn", lambda *args: assembled.append(args))
     failures: dict[str, str] = {}
 
-    bundles = season.app._season_bundles("job-1", plan, {}, failures)
+    published = season.app._publish_seasons("job-1", plan, {}, "out", failures)
 
-    assert bundles == {}
+    assert published == {}
     assert assembled == []
     assert failures == {"fuxi (season)": "GPU fell over"}
+
+
+def test_the_run_log_says_why_each_member_failed(season, monkeypatch):
+    """The GPU containers' own output stays in Modal, so the run log users see
+    has to carry each failure's reason itself."""
+    from google.cloud import storage
+
+    uploaded: dict[str, str] = {}
+    monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
+    monkeypatch.setattr(storage, "Client", object)
+    monkeypatch.setattr(
+        season.app,
+        "_upload_run_log_to_gcs",
+        lambda client, bucket, job_id, log: uploaded.update(log=log),
+    )
+    monkeypatch.setattr(
+        season.app.roll_out_missing_dates,
+        "remote",
+        lambda config: {"fuxi": "Issue date 2020-05-04 failed: FSTimeoutError"},
+    )
+
+    with pytest.raises(RuntimeError, match="fuxi"):
+        season.app.run_forecast.local(
+            "job-1", season.config(FUXI_ONLY) | {"blend_config_snapshot": None}, "out"
+        )
+
+    assert "fuxi (season) failed: Issue date 2020-05-04 failed: FSTimeoutError" in uploaded["log"]

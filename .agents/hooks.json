@@ -1,0 +1,30 @@
+{
+  "protect-files": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/protect_files.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "format-edited": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/format_edited.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { overlay } from '#lib/workspace/overlay.js';
 	import { fsList, fsQuickPaths, type FsEntry, type QuickPath } from './api';
 
 	interface Props {
@@ -29,6 +30,7 @@
 	let error = $state<string | null>(null);
 	let focusedIndex = $state(-1);
 	let listEl = $state<HTMLUListElement | null>(null);
+	let modal = $state<HTMLElement | null>(null);
 
 	$effect(() => {
 		if (open) {
@@ -63,6 +65,12 @@
 		}
 	}
 
+	// Navigating replaces the clicked entry, so focus would fall to the page and the keys stop working.
+	$effect(() => {
+		void loading;
+		if (modal && !modal.contains(document.activeElement)) modal.focus();
+	});
+
 	function pathSegments(p: string): { label: string; path: string }[] {
 		const parts = p.split('/').filter(Boolean);
 		const segs: { label: string; path: string }[] = [{ label: '/', path: '/' }];
@@ -91,11 +99,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open) return;
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			onclose();
-		} else if (e.key === 'ArrowDown') {
+		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			focusedIndex = Math.min(focusedIndex + 1, entries.length - 1);
 		} else if (e.key === 'ArrowUp') {
@@ -123,11 +127,18 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} />
-
 {#if open}
 	<button class="backdrop" type="button" onclick={onclose} aria-label="Close"></button>
-	<div class="modal" role="dialog" aria-modal="true" aria-label={title}>
+	<div
+		class="modal"
+		role="dialog"
+		aria-modal="true"
+		aria-label={title}
+		tabindex="-1"
+		bind:this={modal}
+		onkeydown={onKey}
+		use:overlay={{ onClose: onclose }}
+	>
 		<header>
 			<h2>{title}</h2>
 			<button class="close" onclick={onclose} aria-label="Close">×</button>

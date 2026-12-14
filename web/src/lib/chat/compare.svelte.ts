@@ -1,4 +1,10 @@
-import { discardComparison, voteOnComparison, type CompareEvent, type RevealedArm } from '$lib/api';
+import { failureMessage } from '#lib/api/core.js';
+import {
+	discardComparison,
+	voteOnComparison,
+	type CompareEvent,
+	type RevealedArm
+} from '#lib/api/index.js';
 
 /**
  * Why the A/B button is unavailable, or null when it will run.
@@ -76,7 +82,7 @@ export class ComparisonState {
 		try {
 			for await (const event of events) this.apply(event);
 		} catch (e) {
-			this.error = (e as Error).message;
+			this.error = failureMessage(e);
 		} finally {
 			this.running = false;
 		}
@@ -128,7 +134,7 @@ export class ComparisonState {
 			this.revealedArms = result.arms ?? [];
 			return true;
 		} catch (e) {
-			this.error = (e as Error).message;
+			this.error = failureMessage(e);
 			return false;
 		}
 	}

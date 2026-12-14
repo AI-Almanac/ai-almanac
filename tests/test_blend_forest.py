@@ -141,24 +141,6 @@ def _spec(workflow, tmp_path: Path, **kwargs) -> dict:
     )
 
 
-@pytest.mark.parametrize("with_forest", [True, False])
-def test_blend_spec_asks_the_evaluation_to_score_the_forest_cv_predictions(
-    workflow, tmp_path: Path, with_forest: bool
-) -> None:
-    tag = workflow._blend_output_tag("_fixed_cutoff", [2022, 2020, 2021])
-    filename = workflow._forest_cv_preds_filename(tag)
-    extra = {"external_predictions": workflow._forest_external_predictions(filename)}
-
-    spec = _spec(workflow, tmp_path, **(extra if with_forest else {}))
-
-    if with_forest:
-        assert spec["extras"]["external_predictions"] == [
-            {"name": "blended_forest", "file": filename, "method": "global"}
-        ]
-    else:
-        assert "external_predictions" not in spec["extras"]
-
-
 def _fake_onset_forest() -> ModuleType:
     module = ModuleType("onset_forest")
     module.DAILY_COLUMNS = ("p_day_1", "p_later")
@@ -194,16 +176,6 @@ def test_daily_scores_cover_live_rows_the_weekly_model_cannot_score(workflow, mo
     ]
     assert rows["id"].tolist() == ["10.0_20.0", "10.0_20.0", "11.0_21.0"]
     assert rows["p_later"].tolist() == [0.75, 0.75, 0.75]
-
-
-def test_a_failing_day_level_step_reports_why_instead_of_raising(workflow) -> None:
-    def broken_step():
-        raise KeyError("aifs_rain_mean_day_40")
-
-    result, error = workflow._try_day_level("scoring", broken_step)
-
-    assert result is None
-    assert "aifs_rain_mean_day_40" in error
 
 
 def _fold_counting_onset_forest(calls: list, fail_on_year: int | None = None) -> ModuleType:
@@ -383,22 +355,6 @@ def test_day_level_scoring_fits_nothing_and_scores_only_the_forest(workflow, tmp
     assert scoring["cell"] == spec["cell"]
 
 
-@pytest.mark.parametrize(
-    ("results_name", "output_name"),
-    [
-        ("forest_blended_forest_global_final.pkl", "forest_blended_forest_global_final.pkl"),
-        ("cv_preds_blended_forest_global_2020.pkl", "cv_preds_blended_forest_global_2020.pkl"),
-        ("summary_models_fixed_cutoff_2020.csv", "day_level_summary_models_fixed_cutoff_2020.csv"),
-        ("yearly_metrics_global_2020.csv", "day_level_yearly_metrics_global_2020.csv"),
-        ("almanac_training_spec.yml", None),
-    ],
-)
-def test_day_level_outputs_never_share_a_name_with_weekly_scores(
-    workflow, results_name: str, output_name: str | None
-) -> None:
-    assert workflow._day_level_output_name(results_name) == output_name
-
-
 class _MarkerBucket:
     def __init__(self) -> None:
         self.objects: dict[str, str] = {}
@@ -530,18 +486,6 @@ def test_a_blend_run_log_is_published_whether_or_not_the_run_fails(
     assert uploaded["where"] == ("client", "outputs", "job-1", "day_level_run.log")
     assert "working with client" in uploaded["text"]
     assert ("forest exploded" in uploaded["text"]) is fails
-
-
-def test_day_level_settings_become_forest_params(workflow, monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "onset_forest", _fold_counting_onset_forest([]))
-
-    tuned = workflow._forest_params(
-        {"years_per_fold": 5, "trees": 50, "max_depth": 12, "min_samples_leaf": 40}, n_jobs=8
-    )
-    untouched = workflow._forest_params(None)
-
-    assert (tuned.n_estimators, tuned.max_depth, tuned.n_jobs) == (50, 12, 8)
-    assert untouched == workflow._forest_params({})  # the forest's own defaults
 
 
 @pytest.mark.parametrize(

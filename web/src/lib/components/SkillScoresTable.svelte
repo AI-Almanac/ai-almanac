@@ -1,8 +1,17 @@
 <script lang="ts">
-	import type { JobSkillScores, MetricDefinition } from '$lib/api';
-	import { getCachedJobSkillScores } from '$lib/benchmarks.svelte';
-	import { loadMetricDefinitions, metricLabel, metricMap, windowLabel } from '$lib/metric-metadata';
-	import { EXTRA_METRIC_LABELS, OVERALL_METRIC_ORDER, formatSkillValue } from '$lib/skill-series';
+	import type { JobSkillScores, MetricDefinition } from '#lib/api/index.js';
+	import { getCachedJobSkillScores } from '#lib/benchmarks.svelte.js';
+	import {
+		loadMetricDefinitions,
+		metricLabel,
+		metricMap,
+		windowLabel
+	} from '#lib/metric-metadata.js';
+	import {
+		EXTRA_METRIC_LABELS,
+		OVERALL_METRIC_ORDER,
+		formatSkillValue
+	} from '#lib/skill-series.js';
 
 	type Props = { jobId: string };
 	let { jobId }: Props = $props();

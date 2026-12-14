@@ -1,4 +1,5 @@
 // ---- Jobs: submission, streaming, results, metrics ----------------------------
+import type { components } from '../api-types.gen';
 import { authHeaders } from '../auth';
 import { addBreadcrumb } from '../breadcrumbs';
 import { BASE_URL, request } from './core';
@@ -6,8 +7,22 @@ import { BASE_URL, request } from './core';
 export type JobStatus =
 	'queued' | 'starting' | 'running' | 'canceling' | 'canceled' | 'complete' | 'failed';
 
+export type JobBlendParams = {
+	forecast_years?: string | null;
+	obs_years?: string | null;
+	training_years?: string;
+	cv_holdout_years?: string;
+	true_holdout_years?: string | null;
+	formula_text?: string | null;
+	threshold_mm?: number | null;
+	cutoff_month_day?: string | null;
+	ref_onset_month_day?: string | null;
+	focus_area?: FocusAreaValue | null;
+};
+
 export type Job = {
 	id: string;
+	job_type?: 'benchmark' | 'blend' | 'forecast' | string;
 	status: JobStatus;
 	dataset_id: string;
 	model_name: string;
@@ -16,6 +31,13 @@ export type Job = {
 	model_dir?: string;
 	obs_dir?: string;
 	params?: JobParams;
+	blend_name?: string | null;
+	model_source_ids?: string[] | null;
+	blend_params?: JobBlendParams | null;
+	blend_id?: string | null;
+	forecast_model_ids?: string[] | null;
+	init_source?: string | null;
+	season_year?: number | null;
 	region_id?: string | null;
 	region_name?: string | null;
 	romp_region?: string | null;
@@ -47,22 +69,33 @@ export type JobParams = {
 	obs_var?: string;
 	model_var?: string;
 	file_pattern?: string;
-	// Advanced — wet/dry spell thresholds
+	// Advanced — wet/dry spell thresholds & onset rule
 	wet_threshold?: number;
 	wet_init?: number;
 	wet_spell?: number;
 	dry_spell?: number;
 	dry_extent?: number;
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	mok?: string | null;
+	fallback_date?: string | null;
+	// Advanced — verification schedule
+	verification_window_list?: [number, number][] | null;
+	tolerance_days_list?: number[] | null;
+	day_bins?: [number, number][] | null;
 	// Advanced — probabilistic
 	probabilistic?: boolean;
 	members?: string;
+	onset_percentage_threshold?: number | null;
 	// Advanced — reference model
 	ref_model?: string;
 	ref_model_dir?: string;
+	ref_model_source_id?: string | null;
 	// Advanced — masks/thresholds
 	nc_mask?: string;
 	focus_area?: FocusAreaValue | null;
 	thresh_file?: string;
+	thresh_var?: string | null;
 };
 
 export type SubmitJobParams = {
@@ -95,6 +128,8 @@ export type ModelConfig = {
 	forecast_model_id?: string | null;
 	// Absent for sources registered before grid steps were recorded.
 	grid_step_deg?: number | null;
+	// Forecast lead-day horizon recorded at registration, when available.
+	forecast_steps?: number | null;
 };
 
 export type JobResult = {
@@ -114,9 +149,9 @@ export type JobArtifact = {
 	url: string;
 };
 
-export async function getModels(region?: string) {
-	const qs = region ? `?region=${encodeURIComponent(region)}` : '';
-	return request<ModelConfig[]>(`/jobs/models${qs}`);
+/** The models that have data where an observation dataset does. */
+export async function getModelsScoredWith(datasetId: string) {
+	return request<ModelConfig[]>(`/jobs/models?dataset_id=${encodeURIComponent(datasetId)}`);
 }
 
 export async function getJobs() {
@@ -148,10 +183,6 @@ export async function deleteJob(id: string): Promise<void> {
 
 export async function cancelJob(id: string): Promise<Job> {
 	return request<Job>(`/jobs/${id}/cancel`, { method: 'POST' });
-}
-
-export async function shareJob(id: string): Promise<Job> {
-	return request<Job>(`/jobs/${id}/share`, { method: 'POST' });
 }
 
 export async function unshareJob(id: string): Promise<Job> {
@@ -237,6 +268,14 @@ export async function fetchResultBlob(resultUrl: string): Promise<string> {
 	return objectUrl;
 }
 
+/** Save one of a run's files to the user's downloads, under its own name. */
+export async function downloadJobArtifact(artifact: JobArtifact): Promise<void> {
+	const link = document.createElement('a');
+	link.href = await fetchResultBlob(artifact.url);
+	link.download = artifact.filename;
+	link.click();
+}
+
 // ---- Job metrics / grid / cell -------------------------------------------------
 
 export type MetricStats = {
@@ -255,6 +294,11 @@ export type WindowMetrics = {
 	model: string;
 	tolerance_days: number | null;
 	metrics: Record<string, MetricStats>;
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	onset_rule_fingerprint?: string | null;
+	momp_version?: string | null;
+	onset_percentage_threshold?: number | null;
 };
 
 export type BboxExtent = {
@@ -264,13 +308,15 @@ export type BboxExtent = {
 	lon_max: number;
 };
 
-/** Named administrative units picked on the map; outlines are attached at submission. */
-/** States or regions, and the districts or zones inside them. */
-export type FocusUnitLevel = 'adm1' | 'adm2';
+/** A country, its states or regions, and the districts or zones inside those. */
+export type FocusUnitLevel = 'adm0' | 'adm1' | 'adm2';
 
+/** Named places picked on the map; outlines are attached at submission. */
 export type FocusUnits = {
 	level: FocusUnitLevel;
 	units: string[];
+	/** The country the places are in. Without it the run's region supplies the country. */
+	iso?: string | null;
 };
 
 export type FocusAreaValue = BboxExtent | FocusUnits;
@@ -340,6 +386,7 @@ export type JobCellResponse = {
 	lon: number;
 	metrics: Record<string, CellMetricComparison>;
 	mae_series: CellMaePoint[];
+	climatology_onset_doy?: number | null;
 };
 
 export type JobGrids = {
@@ -377,17 +424,25 @@ export type SkillBin = {
 	brier_score_climatology: number | null;
 };
 
+export type ReliabilityBin = components['schemas']['ReliabilityBin'];
+
 export type WindowSkillScores = {
 	model: string;
 	window: string;
-	/** Keyed by romp.yaml metric id, plus `auc_ref` for the climatology baseline. */
+	/** Keyed by romp.yaml metric id, plus reference keys like `auc_ref`, `brier_score_climatology`, `ranked_probability_score_climatology`. */
 	overall: Record<string, number | null>;
 	bins: SkillBin[];
+	reliability?: ReliabilityBin[];
 };
 
 export type JobSkillScores = {
 	job_id: string;
 	windows: WindowSkillScores[];
+	onset_rule?: string | null;
+	onset_rule_params?: Record<string, unknown> | null;
+	onset_rule_fingerprint?: string | null;
+	momp_version?: string | null;
+	onset_percentage_threshold?: number | null;
 };
 
 /**

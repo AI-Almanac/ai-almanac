@@ -1,0 +1,186 @@
+<script lang="ts">
+	import {
+		ROLLOUT_DAY_OPTIONS,
+		toggleWeekday,
+		WEEKDAY_OPTIONS,
+		weekdaysForCadence,
+		type StandaloneCadence
+	} from './schedule-helpers';
+
+	interface Props {
+		cadenceKind: StandaloneCadence;
+		cadenceWeekdays: number[];
+		leadDay: number;
+		endDate: string;
+		noEndDate: boolean;
+		/** The first issue date; the end date cannot come before it. */
+		startDate?: string;
+		/** Whether the start date is chosen here or is already fixed. */
+		startEditable?: boolean;
+		/** A blend schedule follows the blend's trained cadence, so only its end date can change. */
+		locked?: boolean;
+	}
+
+	let {
+		cadenceKind = $bindable(),
+		cadenceWeekdays = $bindable(),
+		leadDay = $bindable(),
+		endDate = $bindable(),
+		noEndDate = $bindable(),
+		startDate = $bindable(''),
+		startEditable = false,
+		locked = false
+	}: Props = $props();
+
+	const picksWeekdays = $derived(
+		!locked && (cadenceKind === 'weekly' || cadenceKind === 'weekdays')
+	);
+
+	function chooseCadence(next: StandaloneCadence) {
+		cadenceKind = next;
+		cadenceWeekdays = weekdaysForCadence(next, cadenceWeekdays);
+	}
+</script>
+
+{#if locked}
+	<p class="locked-notice">
+		<strong>Blend cadence locked:</strong> follows trained issue-date cadence (45-day rollout).
+	</p>
+{/if}
+
+<div class="row">
+	{#if !locked}
+		<label class="field">
+			<span>Cadence</span>
+			<select
+				value={cadenceKind}
+				onchange={(e) => chooseCadence(e.currentTarget.value as StandaloneCadence)}
+			>
+				<option value="daily">Daily</option>
+				<option value="weekly">Weekly</option>
+				<option value="weekdays">Custom weekdays</option>
+			</select>
+		</label>
+
+		<label class="field narrow">
+			<span>Rollout</span>
+			<select bind:value={leadDay}>
+				{#each ROLLOUT_DAY_OPTIONS as days (days)}
+					<option value={days}>{days} days</option>
+				{/each}
+			</select>
+		</label>
+	{/if}
+
+	{#if startEditable}
+		<label class="field">
+			<span>Start date</span>
+			<input type="date" bind:value={startDate} required />
+		</label>
+	{/if}
+
+	{#if locked || !noEndDate}
+		<label class="field">
+			<span>End date</span>
+			<input type="date" bind:value={endDate} min={startDate || undefined} />
+		</label>
+	{/if}
+
+	{#if !locked}
+		<label class="checkbox">
+			<input type="checkbox" bind:checked={noEndDate} />
+			<span>No end date (run until paused)</span>
+		</label>
+	{/if}
+</div>
+
+{#if picksWeekdays}
+	<div class="weekdays">
+		<span class="label">{cadenceKind === 'weekly' ? 'Day:' : 'Days:'}</span>
+		{#each WEEKDAY_OPTIONS as day (day.value)}
+			<button
+				type="button"
+				class="weekday-pill"
+				class:selected={cadenceWeekdays.includes(day.value)}
+				aria-pressed={cadenceWeekdays.includes(day.value)}
+				title={day.label}
+				onclick={() => (cadenceWeekdays = toggleWeekday(cadenceKind, cadenceWeekdays, day.value))}
+			>
+				{day.short}
+			</button>
+		{/each}
+	</div>
+{/if}
+
+<style>
+	.locked-notice {
+		margin: 0;
+		font-size: var(--text-size-caption);
+		color: var(--color-text-muted);
+	}
+	.locked-notice strong {
+		color: var(--color-text);
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--space-2);
+	}
+	.field {
+		display: flex;
+		flex: 1 1 8rem;
+		flex-direction: column;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+	.field.narrow {
+		flex: 0 1 6rem;
+	}
+	.field > span,
+	.label {
+		font-size: var(--text-size-caption);
+		font-weight: 700;
+		color: var(--color-text);
+	}
+	.field input,
+	.field select {
+		padding: var(--space-1) var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 0.35rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: var(--text-size-label);
+	}
+	.checkbox {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		padding-bottom: var(--space-1);
+		font-size: var(--text-size-label);
+		color: var(--color-text);
+		white-space: nowrap;
+	}
+	.weekdays {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.weekday-pill {
+		padding: 0.2rem var(--space-2);
+		border: 1px solid var(--color-border);
+		border-radius: 0.3rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.weekday-pill.selected {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: white;
+	}
+</style>

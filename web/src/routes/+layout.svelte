@@ -1,18 +1,18 @@
 <script lang="ts">
 	import './layout.css';
-	import favicon from '$lib/assets/favicon.svg';
-	import Nav from '$lib/Nav.svelte';
-	import Footer from '$lib/Footer.svelte';
-	import ViewAsUserBanner from '$lib/components/ViewAsUserBanner.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
-	import { browser } from '$app/environment';
-	import { afterNavigate } from '$app/navigation';
-	import { page } from '$app/stores';
-	import { isAnonRoute } from '$lib/anon-routes';
-	import { account } from '$lib/account.svelte';
-	import { addBreadcrumb } from '$lib/breadcrumbs';
-	import { isAuthenticated } from '$lib/auth-store';
-	import { USE_BEARER_AUTH } from '$lib/api/core';
+	import favicon from '#lib/assets/favicon.svg';
+	import Nav from '#lib/Nav.svelte';
+	import Footer from '#lib/Footer.svelte';
+	import ViewAsUserBanner from '#lib/components/ViewAsUserBanner.svelte';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
+	import { browser } from '$app/env';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { isAnonRoute } from '#lib/anon-routes.js';
+	import { account } from '#lib/account.svelte.js';
+	import { addBreadcrumb } from '#lib/breadcrumbs.js';
+	import { isAuthenticated } from '#lib/auth-store.js';
+	import { USE_BEARER_AUTH } from '#lib/api/core.js';
 
 	let { children } = $props();
 
@@ -29,17 +29,30 @@
 		});
 	});
 
-	if (browser && !isCallback) {
-		account.load();
+	if (browser) {
+		const path = window.location.pathname;
+		const setupRequired = window.__ALMANAC_CONFIG__?.setupRequired;
+		if (setupRequired && !path.startsWith('/setup')) {
+			// Setup is required — redirect to wizard; skip nav/footer/account load
+			goto('/setup');
+		} else if (!isCallback && !path.startsWith('/setup')) {
+			account.load();
+		}
 	}
+
+	const isSetupPage = $derived(page.url.pathname.startsWith('/setup'));
 </script>
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
-<ViewAsUserBanner />
-<Nav />
-{#if browser && USE_BEARER_AUTH && !isCallback && !$isAuthenticated && !isAnonRoute($page.url.pathname)}
+{#if !isSetupPage}
+	<ViewAsUserBanner />
+	<Nav />
+{/if}
+{#if browser && USE_BEARER_AUTH && !isCallback && !isSetupPage && !$isAuthenticated && !isAnonRoute(page.url.pathname)}
 	<LoginPrompt />
 {:else}
 	{@render children()}
 {/if}
-<Footer />
+{#if !isSetupPage}
+	<Footer inWorkspace={page.url.pathname.startsWith('/workspace/')} />
+{/if}

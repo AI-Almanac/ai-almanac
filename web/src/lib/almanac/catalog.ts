@@ -15,28 +15,28 @@ export const almanacSections: AlmanacSection[] = [
 		slug: 'models',
 		title: 'Model families',
 		description: 'Forecast model lineages, checkpoints, training data, and benchmark caveats.',
-		href: '/almanac/models',
+		href: '/guide/models',
 		count: modelFamilies.length
 	},
 	{
 		slug: 'datasets',
 		title: 'Datasets',
 		description: 'Training, validation, reanalysis, satellite, and benchmark observation datasets.',
-		href: '/almanac/datasets',
+		href: '/guide/datasets',
 		count: datasets.length
 	},
 	{
 		slug: 'architectures',
 		title: 'Architectures',
 		description: 'Implementation-neutral summaries of the modeling approaches represented here.',
-		href: '/almanac/architectures',
+		href: '/guide/architectures',
 		count: architectures.length
 	},
 	{
 		slug: 'glossary',
 		title: 'Glossary',
 		description: 'Climate, forecasting, data, evaluation, and AI weather prediction terminology.',
-		href: '/almanac/glossary',
+		href: '/guide/glossary',
 		count: glossaryTerms.length
 	}
 ];

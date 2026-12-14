@@ -34,6 +34,9 @@ export const DAY_BLEND_COLOR = '#be185d';
 export const AXIS_STROKE = '#6a7779';
 export const GRID_STROKE = 'rgba(31, 43, 52, 0.1)';
 
+/** A highlighted span behind the curves; mirrors --color-accent-glow, which canvas cannot read. */
+export const HIGHLIGHT_FILL = 'rgba(47, 111, 99, 0.08)';
+
 /** No-skill / parity reference lines (BSS = 0, AUC = 0.5). */
 export const REFERENCE_STROKE = 'rgba(31, 43, 52, 0.35)';
 

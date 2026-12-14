@@ -1,5 +1,5 @@
 import type { DriveStep } from 'driver.js';
-import { queueTour } from '$lib/tour.svelte';
+import { queueTour } from '#lib/tour.svelte.js';
 
 export function blendResultsSteps(onNewBlend: () => void): DriveStep[] {
 	return [

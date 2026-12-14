@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { fetchResultBlob } from '$lib/benchmarks.svelte';
-	import type { ParsedFigure } from '$lib/result-parser';
+	import { fetchResultBlob } from '#lib/benchmarks.svelte.js';
+	import type { ParsedFigure } from '#lib/result-parser.js';
 
 	type Props = {
 		figure: ParsedFigure;
@@ -143,6 +143,7 @@
 		gap: 0.3rem;
 		opacity: 0;
 		transition: opacity 0.15s;
+		pointer-events: none;
 	}
 
 	.img-wrap:hover .hover-actions {

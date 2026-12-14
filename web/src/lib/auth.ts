@@ -1,4 +1,4 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { authorization } from '@globus/sdk';
 import type { AuthorizationManager } from '@globus/sdk/core/authorization/AuthorizationManager';
 import type { StoredToken } from '@globus/sdk/core/authorization/TokenManager';

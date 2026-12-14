@@ -2,42 +2,65 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
-	import type { FeatureCollection, Position } from 'geojson';
-	import { BASEMAP_STYLES } from '$lib/basemaps';
+	import '#lib/maplibre-worker.js';
+	import type { FeatureCollection } from 'geojson';
+	import { BASEMAP_STYLES } from '#lib/basemaps.js';
 	import {
 		isFocusUnits,
 		type BboxExtent,
 		type FocusAreaValue,
 		type FocusUnitLevel
-	} from '$lib/api/jobs';
-	import { getRegionBoundary } from '$lib/api/regions';
+	} from '#lib/api/jobs.js';
+	import { getCountries, getPlaceBoundary, type Country } from '#lib/api/places.js';
+	import {
+		boxBetween,
+		boxOutline,
+		boxToFields,
+		isDegenerate,
+		parseBoxFields,
+		shapeBounds,
+		type BoxFields
+	} from '#lib/geo/bbox.js';
+	import {
+		afterToggling,
+		countryNamed,
+		countryOfSelection,
+		matchingNames,
+		pickedAt,
+		wholeCountry
+	} from '#lib/places.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
 
 	interface Props {
 		value: FocusAreaValue | null;
-		/** Bounding box to frame when nothing is drawn yet. */
+		/** Bounding box to frame when nothing is chosen yet. */
 		extent?: BboxExtent | null;
-		/** Region whose border is highlighted and whose areas can be picked. */
-		regionId?: string | null;
+		/** The country the data is about, offered as the first choice, by its three-letter code. */
+		country?: string | null;
+		/** What choosing no area means here. */
+		unsetLabel?: string;
 		onchange: (value: FocusAreaValue | null) => void;
 	}
 
-	const { value, extent = null, regionId = null, onchange }: Props = $props();
+	const {
+		value,
+		extent = null,
+		country: suggestedIso = null,
+		unsetLabel = 'Everywhere the chosen data covers',
+		onchange
+	}: Props = $props();
 
-	type Mode = 'region' | 'box' | 'units';
-	const MODES: { id: Mode; label: string }[] = [
-		{ id: 'region', label: 'Whole region' },
-		{ id: 'box', label: 'Draw a box' },
-		{ id: 'units', label: 'Pick areas' }
-	];
-	// Larger units first: a broad area is a handful of states, not hundreds of districts.
-	const UNIT_LEVELS: { id: FocusUnitLevel; label: string }[] = [
+	type View = 'place' | 'box';
+	// Larger places first: a broad area is a handful of states, not hundreds of districts.
+	const LEVELS: { id: FocusUnitLevel; label: string }[] = [
+		{ id: 'adm0', label: 'Whole country' },
 		{ id: 'adm1', label: 'States & regions' },
 		{ id: 'adm2', label: 'Districts & zones' }
 	];
+	const COUNTRY_LIST_ID = `focus-countries-${Math.random().toString(36).slice(2)}`;
 
 	const SOURCE = 'focus-area';
-	const REGION = 'focus-region';
+	const COUNTRY = 'focus-country';
 	const ZONES = 'focus-zones';
 	const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 	let container = $state<HTMLDivElement | null>(null);
@@ -45,60 +68,39 @@
 	let mapReady = $state(false);
 	let drawing = $state(false);
 	let anchor: maplibregl.LngLat | null = null;
-	let regionShape = $state<FeatureCollection | null>(null);
+	let countryShape = $state<FeatureCollection | null>(null);
 	let zones = $state<FeatureCollection | null>(null);
 	let zonesFailed = $state(false);
-	let mode = $state<Mode>('region');
-	let unitLevel = $state<FocusUnitLevel>('adm1');
+	let view = $state<View>('place');
+	let level = $state<FocusUnitLevel>('adm0');
+	let countries = $state<Country[]>([]);
+	let countryText = $state('');
+	let placeQuery = $state('');
+	let boxFields = $state<BoxFields>(boxToFields(null));
+	let boxError = $state<string | null>(null);
 
 	const box = $derived(value && !isFocusUnits(value) ? value : null);
-	const picked = $derived(isFocusUnits(value) ? value.units : []);
+	const chosenIso = $derived(isFocusUnits(value) ? (value.iso ?? suggestedIso) : null);
+	/** The country chosen, else the one the data is about, which the map shows as context. */
+	const shownIso = $derived(chosenIso ?? suggestedIso);
+	// The last whole country seen, so narrowing it down keeps it even without the country list.
+	let lastWhole = $state<Country | null>(null);
+	const chosenCountry = $derived(
+		countryOf(chosenIso) ?? (lastWhole?.iso === chosenIso ? lastWhole : null)
+	);
+	const suggested = $derived(value ? null : countryOf(suggestedIso));
+	const picked = $derived(pickedAt(value, level));
+	const placeNames = $derived(zoneNames(zones));
+	const shownPlaces = $derived(matchingNames(placeNames, placeQuery));
+	const narrowing = $derived(view === 'place' && chosenIso !== null && level !== 'adm0');
 
-	function boxFrom(a: maplibregl.LngLat, b: maplibregl.LngLat): BboxExtent {
-		const round = (n: number) => Math.round(n * 100) / 100;
-		return {
-			lat_min: round(Math.min(a.lat, b.lat)),
-			lat_max: round(Math.max(a.lat, b.lat)),
-			lon_min: round(Math.min(a.lng, b.lng)),
-			lon_max: round(Math.max(a.lng, b.lng))
-		};
+	function countryOf(iso: string | null): Country | null {
+		return countries.find((candidate) => candidate.iso === iso) ?? null;
 	}
 
-	function polygon(area: BboxExtent | null): FeatureCollection {
-		if (!area) return EMPTY;
-		const { lat_min, lat_max, lon_min, lon_max } = area;
-		const ring = [
-			[lon_min, lat_min],
-			[lon_max, lat_min],
-			[lon_max, lat_max],
-			[lon_min, lat_max],
-			[lon_min, lat_min]
-		];
-		return {
-			type: 'FeatureCollection',
-			features: [
-				{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }
-			]
-		};
-	}
-
-	function shapeExtent(shape: FeatureCollection): BboxExtent | null {
-		let bounds: BboxExtent | null = null;
-		const visit = (p: Position) => {
-			bounds = bounds
-				? {
-						lat_min: Math.min(bounds.lat_min, p[1]),
-						lat_max: Math.max(bounds.lat_max, p[1]),
-						lon_min: Math.min(bounds.lon_min, p[0]),
-						lon_max: Math.max(bounds.lon_max, p[0])
-					}
-				: { lat_min: p[1], lat_max: p[1], lon_min: p[0], lon_max: p[0] };
-		};
-		for (const { geometry } of shape.features) {
-			if (geometry.type === 'Polygon') geometry.coordinates.flat().forEach(visit);
-			else if (geometry.type === 'MultiPolygon') geometry.coordinates.flat(2).forEach(visit);
-		}
-		return bounds;
+	function zoneNames(shapes: FeatureCollection | null): string[] {
+		const names = (shapes?.features ?? []).map((feature) => feature.properties?.shapeName);
+		return [...new Set(names.filter((name): name is string => typeof name === 'string' && !!name))];
 	}
 
 	function setData(source: string, data: FeatureCollection) {
@@ -117,7 +119,8 @@
 	}
 
 	function frame() {
-		fitTo(box ?? extent ?? (regionShape ? shapeExtent(regionShape) : null));
+		const countryExtent = countryShape ? shapeBounds(countryShape) : null;
+		fitTo(box ?? (chosenIso ? countryExtent : null) ?? extent ?? countryExtent);
 	}
 
 	function startDrawing() {
@@ -133,42 +136,81 @@
 		map?.getCanvas().style.removeProperty('cursor');
 	}
 
-	function setMode(next: Mode) {
+	/** A box and places are different kinds of area, so moving between them starts over. */
+	function showView(next: View) {
 		stopDrawing();
-		mode = next;
-		// The three choices are exclusive: leaving a mode discards its selection.
-		if (next === 'region' || (next === 'box') === isFocusUnits(value)) {
-			if (value) onchange(null);
+		boxError = null;
+		view = next;
+		if (value) onchange(null);
+	}
+
+	function applyBoxFields() {
+		const parsed = parseBoxFields(boxFields);
+		if (parsed.error !== null) {
+			boxError = parsed.error;
+			return;
+		}
+		boxError = null;
+		stopDrawing();
+		onchange(parsed.box);
+		fitTo(parsed.box);
+	}
+
+	function onCoordKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Enter') return;
+		event.preventDefault();
+		applyBoxFields();
+	}
+
+	function chooseCountry(country: Country) {
+		level = 'adm0';
+		placeQuery = '';
+		onchange(wholeCountry(country));
+	}
+
+	/**
+	 * A country is taken once the entry is finished (picked from the list, Enter, or
+	 * leaving the box), so "Niger" is not chosen on the way to typing "Nigeria".
+	 */
+	function countryEntered(typed: string) {
+		if (!typed.trim()) return clearCountry();
+		const named = countryNamed(countries, typed);
+		if (!named) countryText = chosenCountry?.name ?? '';
+		else if (named.iso !== chosenIso) chooseCountry(named);
+	}
+
+	/** Picking from the suggestions arrives as a whole replacement, not as typing. */
+	function countryInput(event: Event & { currentTarget: HTMLInputElement }) {
+		countryText = event.currentTarget.value;
+		const fromList = !(event instanceof InputEvent) || event.inputType === 'insertReplacementText';
+		if (fromList) countryEntered(countryText);
+	}
+
+	function clearCountry() {
+		countryText = '';
+		level = 'adm0';
+		onchange(null);
+	}
+
+	// Places are one level's, so moving to another level goes back to the whole country.
+	function showLevel(next: FocusUnitLevel) {
+		if (next === level) return;
+		level = next;
+		zones = null;
+		zonesFailed = false;
+		placeQuery = '';
+		if (chosenCountry && isFocusUnits(value) && value.level !== 'adm0') {
+			onchange(wholeCountry(chosenCountry));
 		}
 	}
 
-	// Each level has its own areas to load, so switching drops the loaded ones.
-	function showLevel(next: FocusUnitLevel) {
-		if (next === unitLevel) return;
-		unitLevel = next;
-		zones = null;
-		zonesFailed = false;
-	}
-
-	// A selection is one level's areas, so changing level starts it over.
-	function setUnitLevel(next: FocusUnitLevel) {
-		if (next === unitLevel) return;
-		showLevel(next);
-		if (isFocusUnits(value)) onchange(null);
+	function togglePlace(name: string) {
+		onchange(afterToggling(value, level, name, chosenCountry));
 	}
 
 	function zoneName(feature: maplibregl.MapGeoJSONFeature): string | null {
 		const name = feature.id ?? feature.properties?.shapeName;
 		return typeof name === 'string' && name ? name : null;
-	}
-
-	function togglePicked(name: string) {
-		const next = picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name];
-		onchange(next.length ? { level: unitLevel, units: next } : null);
-	}
-
-	function clearSelection() {
-		onchange(null);
 	}
 
 	/** Fill the viewport; the map keeps its instance and just re-measures. */
@@ -177,7 +219,7 @@
 		expanded = next;
 		await tick();
 		map?.resize();
-		if (!value) frame();
+		frame();
 	}
 
 	onMount(() => {
@@ -192,18 +234,18 @@
 		map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 		map.on('load', () => {
 			if (!map) return;
-			// Region first, then pickable areas, then the box, so each paints above the last.
-			map.addSource(REGION, { type: 'geojson', data: regionShape ?? EMPTY });
+			// Country first, then pickable areas, then the box, so each paints above the last.
+			map.addSource(COUNTRY, { type: 'geojson', data: countryShape ?? EMPTY });
 			map.addLayer({
-				id: `${REGION}-fill`,
+				id: `${COUNTRY}-fill`,
 				type: 'fill',
-				source: REGION,
+				source: COUNTRY,
 				paint: { 'fill-color': '#0f766e', 'fill-opacity': 0.12 }
 			});
 			map.addLayer({
-				id: `${REGION}-line`,
+				id: `${COUNTRY}-line`,
 				type: 'line',
-				source: REGION,
+				source: COUNTRY,
 				paint: { 'line-color': '#0f766e', 'line-width': 1.5, 'line-opacity': 0.8 }
 			});
 			// Feature state needs an id per area; the name doubles as one.
@@ -223,7 +265,7 @@
 				source: ZONES,
 				paint: { 'line-color': '#2f6fed', 'line-width': 0.8, 'line-opacity': 0.7 }
 			});
-			map.addSource(SOURCE, { type: 'geojson', data: polygon(box) });
+			map.addSource(SOURCE, { type: 'geojson', data: boxOutline(box) });
 			map.addLayer({
 				id: `${SOURCE}-fill`,
 				type: 'fill',
@@ -237,15 +279,15 @@
 				paint: { 'line-color': '#2f6fed', 'line-width': 2 }
 			});
 			map.on('click', `${ZONES}-fill`, (e) => {
-				if (mode !== 'units') return;
+				if (!narrowing) return;
 				const name = e.features?.[0] ? zoneName(e.features[0]) : null;
-				if (name) togglePicked(name);
+				if (name) togglePlace(name);
 			});
 			map.on('mouseenter', `${ZONES}-fill`, () => {
-				if (mode === 'units') map?.getCanvas().style.setProperty('cursor', 'pointer');
+				if (narrowing) map?.getCanvas().style.setProperty('cursor', 'pointer');
 			});
 			map.on('mouseleave', `${ZONES}-fill`, () => {
-				if (mode === 'units') map?.getCanvas().style.removeProperty('cursor');
+				if (narrowing) map?.getCanvas().style.removeProperty('cursor');
 			});
 			mapReady = true;
 			frame();
@@ -260,14 +302,14 @@
 			anchor = e.lngLat;
 		});
 		map.on('mousemove', (e) => {
-			if (anchor) setData(SOURCE, polygon(boxFrom(anchor, e.lngLat)));
+			if (anchor) setData(SOURCE, boxOutline(boxBetween(anchor, e.lngLat)));
 		});
 		map.on('mouseup', (e) => {
 			if (!anchor) return;
-			const drawn = boxFrom(anchor, e.lngLat);
+			const drawn = boxBetween(anchor, e.lngLat);
 			stopDrawing();
-			if (drawn.lat_min === drawn.lat_max || drawn.lon_min === drawn.lon_max) {
-				setData(SOURCE, polygon(box));
+			if (isDegenerate(drawn)) {
+				setData(SOURCE, boxOutline(box));
 				return;
 			}
 			onchange(drawn);
@@ -276,27 +318,51 @@
 
 	onDestroy(() => map?.remove());
 
-	// A value set from outside (chat, a reloaded config) decides the mode.
+	// A value set from outside (chat, a reloaded config) decides the view and the level.
 	$effect(() => {
 		if (isFocusUnits(value)) {
-			mode = 'units';
-			const level = value.level;
-			untrack(() => showLevel(level));
-		} else if (value) mode = 'box';
+			const next = value.level;
+			untrack(() => {
+				view = 'place';
+				if (next !== 'adm0' && next !== level) {
+					level = next;
+					zones = null;
+					zonesFailed = false;
+				}
+			});
+		} else if (value) view = 'box';
 	});
 
-	// The region's border, when the boundary service knows it. A miss just leaves
-	// the basemap, so the map stays usable for regions without boundary data.
 	$effect(() => {
-		const id = regionId;
-		regionShape = null;
+		const whole = countryOfSelection(value);
+		if (whole) untrack(() => (lastWhole = whole));
+	});
+
+	// The box shows its country's name once the country list is in.
+	$effect(() => {
+		const name = chosenCountry?.name ?? '';
+		untrack(() => (countryText = name));
+	});
+
+	// The list is only missed by the country search; a country already chosen still shows.
+	onMount(() => {
+		getCountries()
+			.then((listed) => (countries = listed))
+			.catch(() => {});
+	});
+
+	// The country's border, when the boundary service knows it. A miss just leaves
+	// the basemap, so the map stays usable without boundary data.
+	$effect(() => {
+		const iso = shownIso;
+		countryShape = null;
 		zones = null;
 		zonesFailed = false;
-		if (!id) return;
+		if (!iso) return;
 		let stale = false;
-		getRegionBoundary(id, 'adm0')
+		getPlaceBoundary(iso, 'adm0')
 			.then(({ geojson }) => {
-				if (!stale && isFeatureCollection(geojson)) regionShape = geojson;
+				if (!stale && isFeatureCollection(geojson)) countryShape = geojson;
 			})
 			.catch(() => {});
 		return () => {
@@ -304,15 +370,17 @@
 		};
 	});
 
-	// Pickable areas load on demand, the first time the mode calls for them.
+	// A level's places load the first time the country is narrowed to it.
 	$effect(() => {
-		const level = unitLevel;
-		const id = regionId;
-		if (mode !== 'units' || !id || zones || zonesFailed) return;
+		const atLevel = level;
+		const iso = chosenIso;
+		if (!narrowing || !iso || zones || zonesFailed) return;
 		let stale = false;
-		getRegionBoundary(id, level)
+		getPlaceBoundary(iso, atLevel)
 			.then(({ geojson }) => {
-				if (!stale && isFeatureCollection(geojson)) zones = geojson;
+				if (stale || !isFeatureCollection(geojson)) return;
+				zones = geojson;
+				fitTo(shapeBounds(geojson));
 			})
 			.catch(() => {
 				if (!stale) zonesFailed = true;
@@ -332,21 +400,28 @@
 	}
 
 	$effect(() => {
-		if (mapReady) setData(SOURCE, polygon(box));
+		const next = boxToFields(box);
+		untrack(() => {
+			boxFields = next;
+			boxError = null;
+		});
 	});
 
-	// The region highlight means "this is what gets scored", so it yields to any
-	// selection and returns when the selection is cleared.
+	$effect(() => {
+		if (mapReady) setData(SOURCE, boxOutline(box));
+	});
+
+	// The country outline shows what is chosen, or what the data is about while nothing is.
 	$effect(() => {
 		if (!mapReady) return;
-		setData(REGION, value ? EMPTY : (regionShape ?? EMPTY));
-		if (!value) frame();
+		setData(COUNTRY, view === 'place' ? (countryShape ?? EMPTY) : EMPTY);
+		untrack(frame);
 	});
 
 	$effect(() => {
 		if (!mapReady || !map) return;
 		setData(ZONES, zones ?? EMPTY);
-		const visibility = mode === 'units' ? 'visible' : 'none';
+		const visibility = narrowing ? 'visible' : 'none';
 		map.setLayoutProperty(`${ZONES}-fill`, 'visibility', visibility);
 		map.setLayoutProperty(`${ZONES}-line`, 'visibility', visibility);
 		map.removeFeatureState({ source: ZONES });
@@ -362,31 +437,33 @@
 
 <div class="focus-area" class:expanded>
 	<div class="toolbar">
-		<div class="modes" role="group" aria-label="Area of interest">
-			{#each MODES as option (option.id)}
-				<button
-					type="button"
-					class:active={mode === option.id}
-					aria-pressed={mode === option.id}
-					onclick={() => setMode(option.id)}
-				>
-					{option.label}
-				</button>
-			{/each}
-		</div>
-		{#if mode === 'units'}
-			<div class="modes" role="group" aria-label="Kind of area to pick">
-				{#each UNIT_LEVELS as option (option.id)}
-					<button
-						type="button"
-						class:active={unitLevel === option.id}
-						aria-pressed={unitLevel === option.id}
-						onclick={() => setUnitLevel(option.id)}
-					>
-						{option.label}
+		{#if view === 'place'}
+			<div class="country-field">
+				<input
+					class="country"
+					type="search"
+					list={COUNTRY_LIST_ID}
+					aria-label="Country"
+					placeholder="Type a country"
+					value={countryText}
+					oninput={countryInput}
+					onchange={(event) => countryEntered(event.currentTarget.value)}
+				/>
+				<datalist id={COUNTRY_LIST_ID}>
+					{#each countries as listed (listed.iso)}
+						<option value={listed.name}></option>
+					{/each}
+				</datalist>
+				{#if chosenIso}
+					<button type="button" class="quiet" onclick={clearCountry}>Clear</button>
+				{:else if suggested}
+					<button type="button" class="suggest" onclick={() => chooseCountry(suggested)}>
+						Use {suggested.name}
 					</button>
-				{/each}
+				{/if}
 			</div>
+		{:else}
+			<span class="box-title">Draw or enter a box</span>
 		{/if}
 		<button
 			type="button"
@@ -397,23 +474,124 @@
 			{expanded ? 'Close' : 'Expand'}
 		</button>
 	</div>
-	<div class="map-frame">
-		<div class="map" bind:this={container}></div>
-		{#if drawing}
-			<p class="map-hint">Click and drag to draw the box</p>
-		{:else if mode === 'units' && picked.length === 0}
-			<p class="map-hint">
+
+	{#if view === 'place' && chosenIso}
+		<div class="levels" role="group" aria-label="Narrow down">
+			{#each LEVELS as option (option.id)}
+				<button
+					type="button"
+					class:active={level === option.id}
+					aria-pressed={level === option.id}
+					onclick={() => showLevel(option.id)}
+				>
+					{option.label}
+				</button>
+			{/each}
+		</div>
+	{/if}
+
+	<div class="body">
+		{#if narrowing}
+			<div class="places">
+				<input
+					type="search"
+					class="place-filter"
+					aria-label="Find a place"
+					placeholder="Find a place"
+					bind:value={placeQuery}
+				/>
 				{#if zonesFailed}
-					Couldn't load areas.
-					<button type="button" class="retry" onclick={() => (zonesFailed = false)}> Retry </button>
+					<p class="hint">
+						Couldn't load places.
+						<button type="button" class="quiet" onclick={() => (zonesFailed = false)}>Retry</button>
+					</p>
+				{:else if !zones}
+					<p class="hint">Loading places…</p>
 				{:else}
-					{zones ? 'Click areas to add them' : 'Loading areas…'}
+					<ul class="place-list" aria-label="Places">
+						{#each shownPlaces as name (name)}
+							<li>
+								<label>
+									<input
+										type="checkbox"
+										checked={picked.includes(name)}
+										onchange={() => togglePlace(name)}
+									/>
+									{name}
+								</label>
+							</li>
+						{:else}
+							<li class="hint">No place matches.</li>
+						{/each}
+					</ul>
 				{/if}
-			</p>
+			</div>
 		{/if}
+		<div class="map-frame">
+			<div class="map" bind:this={container}></div>
+			{#if drawing}
+				<p class="map-hint">Click and drag to draw the box</p>
+			{/if}
+		</div>
 	</div>
+
+	{#if view === 'box'}
+		<div class="box-coords">
+			<div class="coord-grid">
+				<label class="coord-field">
+					<span>South (°N)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-90..90"
+						bind:value={boxFields.latMin}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>North (°N)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-90..90"
+						bind:value={boxFields.latMax}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>West (°E)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-180..360"
+						bind:value={boxFields.lonMin}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+				<label class="coord-field">
+					<span>East (°E)</span>
+					<input
+						type="text"
+						inputmode="decimal"
+						placeholder="-180..360"
+						bind:value={boxFields.lonMax}
+						oninput={() => (boxError = null)}
+						onkeydown={onCoordKeydown}
+					/>
+				</label>
+			</div>
+			<button type="button" class="coord-apply" onclick={applyBoxFields}>Apply</button>
+		</div>
+		{#if boxError}
+			<p class="coord-error" role="alert">{boxError}</p>
+		{/if}
+	{/if}
+
 	<div class="controls">
-		{#if mode === 'box'}
+		{#if view === 'box'}
 			<button
 				type="button"
 				class="draw"
@@ -423,28 +601,24 @@
 			>
 				{drawing ? 'Cancel' : box ? 'Redraw box' : 'Draw box'}
 			</button>
-			{#if box}
-				<button type="button" class="clear" title="Remove the box" onclick={clearSelection}>
-					Clear
-				</button>
-				<small>
-					{box.lat_min}° to {box.lat_max}° lat, {box.lon_min}° to {box.lon_max}° lon
-				</small>
-			{:else if !drawing}
-				<small>No box yet, so the whole region is scored</small>
-			{/if}
-		{:else if mode === 'units'}
-			{#if picked.length}
-				<button type="button" class="clear" title="Deselect every area" onclick={clearSelection}>
-					Clear
-				</button>
-				<small>{picked.length} selected: {picked.join(', ')}</small>
-			{:else}
-				<small>Click an area on the map to add it; click again to remove it</small>
-			{/if}
-		{:else}
-			<small>Whole region is scored</small>
 		{/if}
+		<small class="summary">
+			{#if narrowing && picked.length === 0}
+				All of {studyAreaWords(value)}; pick places to narrow it down
+			{:else}
+				{studyAreaWords(value, unsetLabel)}
+			{/if}
+		</small>
+		{#if box}
+			<button type="button" class="quiet" onclick={() => onchange(null)}>Clear</button>
+		{/if}
+		<button
+			type="button"
+			class="quiet switch"
+			onclick={() => showView(view === 'place' ? 'box' : 'place')}
+		>
+			{view === 'place' ? 'Not a country or region? Draw a box' : 'Pick a country instead'}
+		</button>
 	</div>
 </div>
 
@@ -463,15 +637,44 @@
 		background: var(--color-surface);
 	}
 
-	.toolbar {
+	.toolbar,
+	.country-field,
+	.controls {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: center;
 		gap: 0.5rem;
 	}
 
-	.expand {
+	.toolbar {
+		justify-content: space-between;
+	}
+
+	.country-field {
+		flex: 1 1 16rem;
+		min-inline-size: 0;
+	}
+
+	.country,
+	.place-filter {
+		flex: 1 1 12rem;
+		min-inline-size: 0;
+		border: 1px solid var(--color-border);
+		border-radius: 0.5rem;
+		padding: 0.4rem 0.6rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.9rem;
+	}
+
+	.box-title {
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+
+	.expand,
+	.suggest {
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
 		padding: 0.3rem 0.7rem;
@@ -483,19 +686,9 @@
 		cursor: pointer;
 	}
 
-	.expanded .map-frame {
+	.levels {
 		display: flex;
-		flex: 1;
-		min-block-size: 0;
-	}
-
-	.expanded .map {
-		aspect-ratio: auto;
-		block-size: 100%;
-	}
-
-	.modes {
-		display: flex;
+		flex-wrap: wrap;
 		gap: 0.25rem;
 		padding: 0.2rem;
 		border: 1px solid var(--color-border);
@@ -504,7 +697,7 @@
 		inline-size: fit-content;
 	}
 
-	.modes button {
+	.levels button {
 		border: 0;
 		border-radius: 0.35rem;
 		padding: 0.3rem 0.7rem;
@@ -516,14 +709,66 @@
 		cursor: pointer;
 	}
 
-	.modes button.active {
+	.levels button.active {
 		background: var(--color-surface-raised);
 		color: var(--color-text);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 	}
 
+	.body {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.expanded .body {
+		flex: 1;
+		min-block-size: 0;
+	}
+
+	.place-filter {
+		flex: none;
+	}
+
+	.places {
+		display: flex;
+		flex: 1 1 12rem;
+		flex-direction: column;
+		gap: 0.4rem;
+		min-inline-size: 0;
+	}
+
+	.place-list {
+		display: flex;
+		flex-direction: column;
+		max-block-size: 16rem;
+		margin: 0;
+		padding: 0;
+		overflow-y: auto;
+		list-style: none;
+		font-size: 0.9rem;
+	}
+
+	.expanded .place-list {
+		max-block-size: none;
+	}
+
+	.place-list label {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.15rem 0.2rem;
+		cursor: pointer;
+	}
+
 	.map-frame {
 		position: relative;
+		flex: 2 1 20rem;
+		min-inline-size: 0;
+	}
+
+	.expanded .map-frame {
+		display: flex;
 	}
 
 	.map {
@@ -532,6 +777,11 @@
 		min-block-size: 12rem;
 		border-radius: 0.375rem;
 		overflow: hidden;
+	}
+
+	.expanded .map {
+		aspect-ratio: auto;
+		block-size: 100%;
 	}
 
 	.map-hint {
@@ -549,52 +799,113 @@
 		pointer-events: none;
 	}
 
-	.retry {
-		padding: 0;
-		border: none;
-		background: none;
-		color: var(--color-accent);
-		font: inherit;
-		text-decoration: underline;
-		cursor: pointer;
-		pointer-events: auto;
+	.hint {
+		margin: 0;
+		color: var(--color-text-muted);
+		font-size: 0.85rem;
 	}
 
 	.controls {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem;
 		min-block-size: 1.8rem;
 	}
 
-	.controls button {
+	.summary {
+		color: var(--color-text-muted);
+	}
+
+	.switch {
+		margin-inline-start: auto;
+	}
+
+	.quiet {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--color-accent);
+		font: inherit;
+		font-size: 0.85rem;
+		cursor: pointer;
+	}
+
+	.draw {
+		border: 0;
 		border-radius: 0.4rem;
 		padding: 0.3rem 0.7rem;
+		background: var(--color-accent);
+		color: white;
 		font: inherit;
 		font-size: 0.85rem;
 		font-weight: 600;
 		cursor: pointer;
 	}
 
-	.draw {
-		border: 0;
-		background: var(--color-accent);
-		color: white;
-	}
-
 	.draw:hover {
 		background: var(--color-accent-hover);
 	}
 
-	.draw.cancel,
-	.clear {
+	.draw.cancel {
 		border: 1px solid var(--color-border);
 		background: var(--color-bg);
 		color: var(--color-text);
 	}
 
-	.controls small {
+	.box-coords {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 0.45rem;
+	}
+
+	.coord-grid {
+		display: grid;
+		flex: 1 1 20rem;
+		grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+		gap: 0.45rem;
+		min-inline-size: 0;
+	}
+
+	.coord-field {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-inline-size: 0;
+		font-size: 0.78rem;
 		color: var(--color-text-muted);
+	}
+
+	.coord-field input {
+		inline-size: 100%;
+		min-inline-size: 0;
+		box-sizing: border-box;
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		padding: 0.3rem 0.5rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.85rem;
+	}
+
+	.coord-apply {
+		border: 1px solid var(--color-border);
+		border-radius: 0.4rem;
+		padding: 0.3rem 0.75rem;
+		background: var(--color-bg);
+		color: var(--color-text);
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.coord-apply:hover {
+		border-color: var(--color-accent);
+		color: var(--color-accent);
+	}
+
+	.coord-error {
+		margin: 0;
+		color: var(--color-danger);
+		font-size: 0.82rem;
 	}
 </style>

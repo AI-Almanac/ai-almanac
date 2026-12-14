@@ -2,37 +2,52 @@
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import '$lib/maplibre-worker';
-	import { type Job } from '$lib/api';
-	import { getCachedJobGrid } from '$lib/benchmarks.svelte';
-	import GridCellInspector from '$lib/components/GridCellInspector.svelte';
-	import MetricMapControls from '$lib/components/metric-map/MetricMapControls.svelte';
-	import MetricMapLegend from '$lib/components/metric-map/MetricMapLegend.svelte';
-	import SwipeComparisonOverlay from '$lib/components/metric-map/SwipeComparisonOverlay.svelte';
-	import { BASEMAP_STYLES, type BasemapStyleId } from '$lib/components/metric-map/constants';
-	import { BoundaryLayers } from '$lib/components/metric-map/boundaries.svelte';
-	import { CellInspector } from '$lib/components/metric-map/cellInspector.svelte';
+	import '#lib/maplibre-worker.js';
+	import { type Job, type JobMetrics } from '#lib/api/index.js';
+	import { getCachedJobGrid, getCachedJobGridOptional } from '#lib/benchmarks.svelte.js';
+	import { onsetComparison, type MapTarget } from '#lib/benchmark-comparison.js';
+	import ComparisonWarning from './ComparisonWarning.svelte';
+	import GridCellInspector from '#lib/components/GridCellInspector.svelte';
+	import MetricMapControls from '#lib/components/metric-map/MetricMapControls.svelte';
+	import MetricMapLegend from '#lib/components/metric-map/MetricMapLegend.svelte';
+	import SwipeComparisonOverlay from '#lib/components/metric-map/SwipeComparisonOverlay.svelte';
+	import { BASEMAP_STYLES, type BasemapStyleId } from '#lib/components/metric-map/constants.js';
+	import { BoundaryLayers } from '#lib/components/metric-map/boundaries.svelte.js';
+	import { CellInspector } from '#lib/components/metric-map/cellInspector.svelte.js';
+	import { COMMON_BASEMAPS, mapCredit } from '#lib/basemaps.js';
+	import { legendSpec, type MapImageText } from '#lib/components/metric-map/exportImage.js';
+	import MapExportButton from '#lib/components/metric-map/MapExportButton.svelte';
+	import { scoredBounds, type MapInitialView } from '#lib/components/metric-map/initialView.js';
+	import {
+		mapTitle,
+		type MapExportContext,
+		type MapTitle
+	} from '#lib/components/metric-map/exportTitle.js';
 	import {
 		availableModelRuns as getAvailableModelRuns,
+		CLIMATOLOGY_ONSET_METRIC,
 		currentLensKey as getCurrentLensKey,
 		currentLensKeys as getCurrentLensKeys,
 		lensSelectionsEqual,
 		normalizeLensSelection as getNormalizedLensSelection,
+		selectedModelRun,
+		selectedReferenceRun,
 		swipeRuns as getSwipeRuns,
 		type LensSelection
-	} from '$lib/components/metric-map/lensSelection';
+	} from '#lib/components/metric-map/lensSelection.js';
 	import {
 		allRawLayerKeys,
 		buildClimatologyRun,
 		buildDeltaLayerEntries,
 		buildModelRuns,
 		buildRawLayerEntries,
+		computeRobustRanges,
 		computeSharedRanges,
 		fetchGridResults,
 		indexGridResults
-	} from '$lib/components/metric-map/layerPipeline';
-	import { modelDisplayName } from '$lib/components/metric-map/mapUi';
-	import { buildTooltipContent as formatTooltipContent } from '$lib/components/metric-map/tooltip';
+	} from '#lib/components/metric-map/layerPipeline.js';
+	import { modelRunLabel } from '#lib/components/metric-map/mapUi.js';
+	import { buildTooltipContent as formatTooltipContent } from '#lib/components/metric-map/tooltip.js';
 	import type {
 		LayerState,
 		MetricDef,
@@ -40,11 +55,14 @@
 		MetricWindowAvailabilityByJob,
 		RunDef,
 		WindowDef
-	} from '$lib/components/metric-map/types';
+	} from '#lib/components/metric-map/types.js';
 
 	type Props = {
 		jobs: Job[]; // complete jobs in the selected run group
+		jobMetrics?: JobMetrics[];
 		forecastWindow: string;
+		target?: MapTarget;
+		onWindowChange?: (value: string) => void;
 		metrics: MetricDef[];
 		forecastWindows?: WindowDef[];
 		metricWindowAvailability?: MetricWindowAvailability;
@@ -52,22 +70,41 @@
 		/** Jobs that wrote climatology output; the baseline comes from the first of these. */
 		climatologyJobIds?: string[];
 		compact?: boolean;
+		/** How the map opens; read once. Left out, the map opens as it always has. */
+		initialView?: MapInitialView;
+		/** Offers "Export map", and says what area and years the picture covers. */
+		exportContext?: MapExportContext;
+		/** Told the first time, and every time, the reader changes the view by hand. */
+		onUserChange?: () => void;
+		/** False while a host keeps the map out of sight; it re-measures itself on return. */
+		shown?: boolean;
 	};
 	let {
 		jobs,
+		jobMetrics = [],
+		target,
+		onWindowChange,
 		forecastWindow,
 		metrics,
 		forecastWindows,
 		metricWindowAvailability,
 		metricWindowAvailabilityByJob,
 		climatologyJobIds,
-		compact = false
+		compact = false,
+		initialView,
+		exportContext,
+		onUserChange,
+		shown = true
 	}: Props = $props();
 
+	const opening: MapInitialView = untrack(() => initialView) ?? {};
+
+	let mapRoot = $state<HTMLElement>();
 	let mapContainer = $state<HTMLElement | null>(null);
 	let map = $state<maplibregl.Map | null>(null);
 	let mapReady = $state(false);
-	let selectedBasemap = $state<BasemapStyleId>('carto-dark');
+	let selectedBasemap = $state<BasemapStyleId>(opening.basemap ?? 'carto-dark');
+	let appliedBasemap: BasemapStyleId = opening.basemap ?? 'carto-dark';
 
 	let layers = $state<Record<string, LayerState>>({});
 	let loading = $state<Set<string>>(new Set());
@@ -76,10 +113,11 @@
 	let visibleKeys = $state<Set<string>>(new Set());
 	let opacities = $state<Record<string, number>>({});
 	let activeRuns = $state<RunDef[]>([]);
+	let hasClimatologyOnset = $state(false);
 	let lens = $state<LensSelection>({
-		viewMode: 'baseline',
-		selectedMetric: '',
-		selectedModelJobId: '',
+		viewMode: opening.viewMode ?? 'baseline',
+		selectedMetric: opening.metric ?? '',
+		selectedModelJobId: opening.modelJobId ?? '',
 		selectedReferenceJobId: 'climatology',
 		selectedWindow: '',
 		selectedReferenceWindow: ''
@@ -87,12 +125,24 @@
 	let swipePosition = $state(50);
 	let draggingSwipe = $state(false);
 	let loadRequestId = 0;
+	/** The reader has panned or zoomed, so the camera is theirs to keep. */
+	let userMoved = false;
+
+	function byHand<Args extends unknown[]>(action: (...args: Args) => void) {
+		return (...args: Args) => {
+			onUserChange?.();
+			action(...args);
+			if (lens.selectedWindow && lens.selectedWindow !== forecastWindow)
+				onWindowChange?.(lens.selectedWindow);
+		};
+	}
 	const boundaryRegion = $derived(jobs[0]?.region_id ?? jobs[0]?.params?.region);
 
 	const boundaries = new BoundaryLayers(
 		() => map,
 		() => boundaryRegion
 	);
+	if (opening.boundaries) boundaries.visibleLevels = new Set(opening.boundaries);
 	const cellInspector = new CellInspector();
 
 	let panelCollapsed = $state(false);
@@ -121,9 +171,15 @@
 		forecastWindows?.length ? forecastWindows : [{ value: forecastWindow, label: forecastWindow }]
 	);
 	const activeWindowKey = $derived(activeWindows.map((window) => window.value).join(','));
+	const provenance = $derived(onsetComparison(jobs, jobMetrics));
+	const effectiveMetrics = $derived(
+		hasClimatologyOnset && !metrics.some((m) => m.value === CLIMATOLOGY_ONSET_METRIC)
+			? [...metrics, { value: CLIMATOLOGY_ONSET_METRIC, label: 'Climatological Onset Day' }]
+			: metrics
+	);
 
 	function metricLabel(metricValue: string) {
-		return metrics.find((m) => m.value === metricValue)?.label ?? metricValue;
+		return effectiveMetrics.find((m) => m.value === metricValue)?.label ?? metricValue;
 	}
 
 	function selectedBasemapStyle() {
@@ -148,13 +204,17 @@
 
 	function metricsForWindow(window: string, jobId = lens.selectedModelJobId) {
 		const availability = metricAvailabilityForJob(jobId);
-		return metrics.filter(
-			(metric) => !availability || availability[metric.value]?.includes(window)
+		return effectiveMetrics.filter(
+			(metric) =>
+				metric.value === CLIMATOLOGY_ONSET_METRIC ||
+				!availability ||
+				availability[metric.value]?.includes(window)
 		);
 	}
 
 	function selectMetric(value: string) {
 		lens.selectedMetric = value;
+		if (value === CLIMATOLOGY_ONSET_METRIC) return;
 		const availableWindows = windowsForMetric(value);
 		if (
 			availableWindows.length > 0 &&
@@ -188,6 +248,24 @@
 		}
 	}
 
+	$effect(() => {
+		const focus = target;
+		if (!focus) return;
+		untrack(() => {
+			lens.selectedModelJobId = focus.modelJobId;
+			lens.viewMode = 'single';
+			lens.selectedMetric = focus.metric;
+			mapRoot?.scrollIntoView?.({ block: 'start' });
+			onUserChange?.();
+		});
+	});
+	$effect(() => {
+		const requested = forecastWindow;
+		if (requested)
+			untrack(() => {
+				if (lens.selectedWindow !== requested) selectWindow(requested);
+			});
+	});
 	function selectReferenceWindow(value: string) {
 		const availableWindows = windowsForMetric(lens.selectedMetric);
 		lens.selectedReferenceWindow = availableWindows.some((window) => window.value === value)
@@ -209,7 +287,7 @@
 			activeRuns,
 			activeWindows,
 			forecastWindow,
-			metrics,
+			metrics: effectiveMetrics,
 			metricWindowAvailability,
 			metricWindowAvailabilityByJob
 		});
@@ -322,7 +400,46 @@
 	// ---- Layer management --------------------------------------------------------
 
 	function fitToLayer(state: LayerState) {
-		if (map && state.bounds) map.fitBounds(state.bounds, { padding: 28, duration: 300 });
+		if (opening.holdUserView && userMoved) return;
+		const bounds = opening.fitToScoredCells
+			? (scoredBounds(state.data) ?? state.bounds)
+			: state.bounds;
+		if (map && bounds) map.fitBounds(bounds, { padding: 28, duration: 300 });
+	}
+
+	// ---- Export ------------------------------------------------------------------
+
+	/** The run the picture compares the model with; none when it shows plain values. */
+	function comparedWith(selection: LensSelection) {
+		if (selection.viewMode === 'swipe') return swipeRuns()?.right ?? null;
+		if (!visibleLayers[0]?.isDelta) return null;
+		return selection.viewMode === 'baseline'
+			? activeRuns.find((run) => run.modelName === 'climatology')
+			: selectedReferenceRun(selection, activeRuns);
+	}
+
+	function exportTitle(context: MapExportContext): MapTitle {
+		const selection = normalizeLensSelection();
+		const model = selectedModelRun(selection, activeRuns);
+		const reference = comparedWith(selection);
+		return mapTitle({
+			metric: selection.selectedMetric,
+			metricLabel: metricLabel(selection.selectedMetric),
+			model: model ? modelRunLabel(model) : '',
+			window: windowLabelFor(selection.selectedWindow),
+			reference: reference ? modelRunLabel(reference) : null,
+			area: context.area,
+			years: context.years
+		});
+	}
+
+	function exportText(context: MapExportContext): MapImageText {
+		const shown = visibleLayers[0];
+		return {
+			...exportTitle(context),
+			legend: shown ? legendSpec(shown, lens.selectedMetric) : null,
+			credit: mapCredit(selectedBasemap, boundaries.visibleLayers.length > 0)
+		};
 	}
 
 	function addLayerState(key: string, state: LayerState) {
@@ -374,10 +491,12 @@
 
 		if (jobs.length === 0 || metrics.length === 0) {
 			activeRuns = [];
+			hasClimatologyOnset = false;
 			visibleKeys = new Set();
 			opacities = {};
 			return;
 		}
+		hasClimatologyOnset = false;
 
 		const modelRuns = buildModelRuns(jobs);
 		const climRun = buildClimatologyRun(
@@ -420,7 +539,8 @@
 		const { dataByRunMetric, hasClimatology } = indexGridResults(results);
 		activeRuns = hasClimatology ? fetchRuns : modelRuns;
 
-		const sharedRangeByMetric = computeSharedRanges(
+		const computeRanges = opening.robustColourRange ? computeRobustRanges : computeSharedRanges;
+		const sharedRangeByMetric = computeRanges(
 			activeRuns,
 			activeWindows,
 			metrics,
@@ -438,12 +558,51 @@
 			metrics,
 			dataByRunMetric,
 			metricWindowAvailability,
-			metricWindowAvailabilityByJob
+			metricWindowAvailabilityByJob,
+			opening.robustColourRange
 		);
 		for (const { key, state } of deltaLayers) {
 			addLayerState(key, state);
 			opacities = { ...opacities, [key]: previousOpacities[key] ?? 1 };
 		}
+
+		// Optional climatological onset DOY grid (emitted when climatology_onset_doy_*.nc exists).
+		const climCandidateIds = climRun
+			? [climRun.jobId, ...jobs.map((j) => j.id).filter((id) => id !== climRun.jobId)]
+			: jobs.map((j) => j.id);
+		for (const candidateId of climCandidateIds) {
+			try {
+				const doyGrid = await getCachedJobGridOptional(
+					candidateId,
+					'climatology',
+					'climatology',
+					CLIMATOLOGY_ONSET_METRIC
+				);
+				if (requestId !== loadRequestId) return;
+				if (doyGrid) {
+					hasClimatologyOnset = true;
+					const doyEntries = buildRawLayerEntries(
+						[
+							{
+								run: { jobId: candidateId, modelName: 'climatology', colorIndex: jobs.length },
+								windowValue: 'climatology',
+								metricValue: CLIMATOLOGY_ONSET_METRIC,
+								data: doyGrid
+							}
+						],
+						{}
+					);
+					for (const { key, state } of doyEntries.entries) {
+						addLayerState(key, state);
+						opacities = { ...opacities, [key]: previousOpacities[key] ?? 1 };
+					}
+					break;
+				}
+			} catch {
+				// Optional grid; ignore missing/unreadable climatology onset files.
+			}
+		}
+
 		errors = rawLayers.errors;
 		loading = new Set();
 
@@ -469,7 +628,10 @@
 		});
 		map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
-		map.on('load', () => {
+		// Ready once the style is in, which is all the data layers need. `load` also
+		// waits for every basemap tile in view and a settled frame, and in a workspace
+		// run view it never fired, which left the map without data.
+		map.once('style.load', () => {
 			mapReady = true;
 			const attrib = mapContainer?.querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
 			if (attrib) {
@@ -479,6 +641,12 @@
 		});
 		map.on('move', () => {
 			if (lens.viewMode === 'swipe') updateSwipeFilters();
+		});
+		// Only a gesture carries the event that caused it; fitting to data does not.
+		map.on('movestart', (event) => {
+			if (!('originalEvent' in event) || !event.originalEvent) return;
+			userMoved = true;
+			onUserChange?.();
 		});
 
 		const onPointerMove = (event: PointerEvent) => {
@@ -550,12 +718,13 @@
 	$effect(() => {
 		// Only trigger on job set or window changes — do NOT read jobs/metrics directly
 		// as that would re-run loadAll on every poll even when complete jobs are unchanged.
-		if (jobIds && forecastWindow && activeWindowKey && map && mapReady) untrack(loadAll);
+		if (jobIds && activeWindowKey && map && mapReady) untrack(loadAll);
 	});
 
 	$effect(() => {
 		const style = selectedBasemapStyle();
-		if (!map || !mapReady) return;
+		if (!map || !mapReady || style.id === appliedBasemap) return;
+		appliedBasemap = style.id;
 		map.once('style.load', () => {
 			untrack(loadAll);
 		});
@@ -589,9 +758,25 @@
 		fullscreen;
 		setTimeout(() => map?.resize(), 300);
 	});
+
+	$effect(() => {
+		if (shown) map?.resize();
+	});
 </script>
 
-<div class="map-root" class:fullscreen class:compact data-tour="metric-map">
+<div bind:this={mapRoot} class="map-root" class:fullscreen class:compact data-tour="metric-map">
+	{#if provenance.mismatch}
+		<ComparisonWarning comparison={provenance} />
+	{:else if provenance.partialProvenance}
+		<div class="map-provenance-warning" role="status">
+			Some runs in this comparison predate onset definition tracking (known rule:
+			{provenance.ruleLabel}) — verify that all runs used the same onset definition.
+		</div>
+	{:else if provenance.ruleLabel}
+		<div class="map-provenance-bar">
+			<span class="map-provenance-badge">Onset definition: {provenance.ruleLabel}</span>
+		</div>
+	{/if}
 	<div class="map-stage" class:grid-cell-hover={gridCellHover}>
 		{#if anyLoading}
 			<div class="status-overlay">Loading…</div>
@@ -606,6 +791,17 @@
 		>
 			{#if fullscreen}⤡{:else}⤢{/if}
 		</button>
+
+		{#if exportContext}
+			{@const context = exportContext}
+			<div class="export">
+				<MapExportButton
+					map={() => map}
+					text={() => exportText(context)}
+					disabled={anyLoading || visibleLayers.length === 0}
+				/>
+			</div>
+		{/if}
 
 		<div bind:this={mapContainer} class="map-instance"></div>
 
@@ -657,7 +853,7 @@
 
 	<MetricMapControls
 		{panelCollapsed}
-		{metrics}
+		metrics={effectiveMetrics}
 		{activeWindows}
 		{metricWindowAvailability}
 		{metricWindowAvailabilityByJob}
@@ -669,28 +865,31 @@
 		selectedReferenceJobId={lens.selectedReferenceJobId}
 		selectedReferenceWindow={lens.selectedReferenceWindow}
 		{selectedBasemap}
+		basemapChoices={opening.shortBasemapList ? COMMON_BASEMAPS : undefined}
+		boundaryLabels={opening.boundaryLabels}
 		viewMode={lens.viewMode}
 		visibleBoundaryLevels={boundaries.visibleLevels}
 		boundaryLoading={boundaries.loading}
 		boundaryErrors={boundaries.errors}
 		onTogglePanel={() => (panelCollapsed = !panelCollapsed)}
-		onSelectMetric={selectMetric}
-		onSelectWindow={selectWindow}
-		onSelectModel={(value) => (lens.selectedModelJobId = value)}
-		onSelectViewMode={(value) => {
+		onSelectMetric={byHand(selectMetric)}
+		onSelectWindow={byHand(selectWindow)}
+		onSelectModel={byHand((value) => (lens.selectedModelJobId = value))}
+		onSelectViewMode={byHand((value) => {
 			lens.viewMode = value;
 			if (value === 'baseline') lens.selectedReferenceJobId = 'climatology';
-		}}
-		onSelectReferenceJob={(value) => (lens.selectedReferenceJobId = value)}
-		onSelectReferenceWindow={selectReferenceWindow}
-		onSelectBasemap={(value) => (selectedBasemap = value)}
-		onToggleBoundary={(level) => boundaries.toggle(level)}
+		})}
+		onSelectReferenceJob={byHand((value) => (lens.selectedReferenceJobId = value))}
+		onSelectReferenceWindow={byHand(selectReferenceWindow)}
+		onSelectBasemap={byHand((value) => (selectedBasemap = value))}
+		onToggleBoundary={byHand((level) => boundaries.toggle(level))}
 	/>
 </div>
 
 <style>
 	/* ---- Map root ---- */
 	.map-root {
+		scroll-margin-top: calc(var(--nav-height, 0rem) + 1rem);
 		position: relative;
 		display: flex;
 		flex-direction: column;
@@ -811,6 +1010,31 @@
 		color: #111;
 	}
 
+	/* ---- Export ---- */
+	.export {
+		position: absolute;
+		top: 0.75rem;
+		right: 0.75rem;
+		z-index: 20;
+		max-width: 60%;
+	}
+	/* Over the map tiles, so on a near-opaque light card whatever the basemap. */
+	.export :global(button),
+	.export :global([role='alert']) {
+		background: rgba(255, 255, 255, 0.95);
+		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+		color: #333;
+	}
+	.export :global([role='alert']) {
+		padding: 0.3rem 0.5rem;
+		border-radius: 0.3rem;
+		color: var(--color-danger);
+	}
+	:global(body.figure-lightbox-open .map-root) .export,
+	:global(.map-root.fullscreen.obscured-by-lightbox) .export {
+		display: none;
+	}
+
 	/* ---- Tooltip ---- */
 	.tooltip {
 		position: absolute;
@@ -882,5 +1106,35 @@
 		font-size: 0.58rem;
 		line-height: 1.25;
 		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+	}
+
+	.map-provenance-bar {
+		display: flex;
+		align-items: center;
+		padding: 0.35rem 0.7rem;
+		border-bottom: 1px solid var(--color-border-subtle);
+		background: var(--color-surface-muted);
+	}
+
+	.map-provenance-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.14rem 0.5rem;
+		border: 1px solid var(--color-border);
+		border-radius: 999rem;
+		background: var(--color-surface);
+		color: var(--color-text-muted);
+		font-size: 0.7rem;
+		font-weight: 600;
+	}
+
+	.map-provenance-warning {
+		padding: 0.5rem 0.75rem;
+		border-bottom: 1px solid rgba(180, 83, 9, 0.35);
+		background: rgba(217, 119, 6, 0.12);
+		color: #92400e;
+		font-size: 0.78rem;
+		font-weight: 600;
+		line-height: 1.35;
 	}
 </style>

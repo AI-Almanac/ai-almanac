@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { eventTypeName } from '$lib/data/event-types';
+	import { eventTypeName } from '#lib/data/event-types.js';
 	import RunSidebar, {
 		type RunListItem,
 		type RunSection,
 		type RunStatus
-	} from '$lib/components/RunSidebar.svelte';
-	import type { BenchmarkStore } from '$lib/benchmarks.svelte';
+	} from '#lib/components/RunSidebar.svelte';
+	import type { BenchmarkStore } from '#lib/benchmarks.svelte.js';
+	import { isActiveStatus } from '#lib/run-status.js';
 
 	interface Props {
 		store: BenchmarkStore;
@@ -27,10 +28,7 @@
 	}
 
 	function groupStatus(group: (typeof store.runGroups)[number]): RunStatus {
-		if (
-			group.jobs.some((job) => ['queued', 'starting', 'running', 'canceling'].includes(job.status))
-		)
-			return 'running';
+		if (group.jobs.some((job) => isActiveStatus(job.status))) return 'running';
 		if (group.jobs.every((job) => job.status === 'complete')) return 'complete';
 		if (group.jobs.every((job) => job.status === 'canceled')) return 'canceled';
 		if (group.jobs.every((job) => job.status === 'failed')) return 'failed';

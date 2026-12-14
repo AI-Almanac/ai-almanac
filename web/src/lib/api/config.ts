@@ -1,5 +1,9 @@
 // ---- App config: capabilities, metric definitions, ROMP defaults -------------
+import type { components } from '../api-types.gen';
 import { request } from './core';
+
+export type OnsetRuleSpec = components['schemas']['OnsetRuleSpec'];
+export type OnsetRuleParamSpec = components['schemas']['OnsetRuleParamSpec'];
 
 export type MetricDefinition = {
 	id: string;
@@ -9,6 +13,10 @@ export type MetricDefinition = {
 	range?: [number, number];
 	lower_is_better?: boolean;
 	tolerance_dependent?: boolean;
+	/** The value is already a skill score against climatology, so 0 is no skill. */
+	skill_score?: boolean;
+	/** The score of a forecast with no skill, when it is not 0 (0.5 for ROC area). */
+	no_skill?: number;
 	description: string;
 };
 
@@ -44,6 +52,8 @@ export type AppCapabilities = {
 	chat: boolean;
 	// Whether new blends train the day-level blend alongside the week-level one.
 	day_level_blend?: boolean;
+	// Whether the current user can create and manage automatic forecast schedules.
+	forecast_scheduling?: boolean;
 };
 
 export async function getMetricDefinitions() {
@@ -52,6 +62,10 @@ export async function getMetricDefinitions() {
 
 export async function getRompDefaults() {
 	return request<RompDefaults>('/config/romp-defaults');
+}
+
+export async function getOnsetRules(): Promise<OnsetRuleSpec[]> {
+	return request<OnsetRuleSpec[]>('/config/onset-rules');
 }
 
 export async function getCapabilities(): Promise<AppCapabilities> {

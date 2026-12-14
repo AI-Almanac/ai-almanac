@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
+import ai_almanac_tools
 import sqlalchemy as sa
 
 from ai_almanac.envs.manager import run as pixi_run
@@ -15,6 +17,7 @@ from ai_almanac.envs.manager import run_forecast as forecast_pixi_run
 from ai_almanac.paths import blending_env_dir, cache_dir
 from ai_almanac.server.services import stub_outputs
 from ai_almanac.server.services.bundle import build_job_env
+from ai_almanac.server.services.cloud_inputs import with_local_blend_copies, with_local_copies
 from ai_almanac.server.services.focus_area import materialize_focus_mask
 from ai_almanac.server.services.romp import write_romp_config
 from ai_almanac.server.services.storage import get_storage
@@ -44,7 +47,7 @@ def _run_pixi(job_id: str, config: dict) -> None:
     output_dir_raw, figure_dir_raw = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     figure_dir = Path(figure_dir_raw)
-    config = materialize_focus_mask(config, output_dir.parent)
+    config = materialize_focus_mask(with_local_copies(config), output_dir.parent)
     config_path = write_romp_config(job_id, config, output_dir, figure_dir)
     env = build_job_env(config, output_dir_raw, figure_dir_raw)
     process_env = os.environ.copy()
@@ -57,10 +60,10 @@ def _run_pixi(job_id: str, config: dict) -> None:
 
     if config.get("compute_e2s_metrics"):
         print("==> Starting rainfall verification metrics...", flush=True)
-        e2s_script = Path(__file__).with_name("e2s.py")
-        e2s_process = pixi_run(["python", str(e2s_script)], env=process_env)
+        metrics_script = Path(__file__).with_name("extended_metrics.py")
+        metrics_process = pixi_run(["python", str(metrics_script)], env=process_env)
         try:
-            _stream_process(e2s_process)
+            _stream_process(metrics_process)
         except subprocess.CalledProcessError as exc:
             print(
                 f"WARNING: Rainfall verification metrics exited with code {exc.returncode}; "
@@ -76,7 +79,10 @@ def _run_blend(job_id: str, config: dict) -> None:
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "blend-config.json"
-    config = {**config, "cache_dir": str(cache_dir() / "blend-intermediates")}
+    config = {
+        **with_local_blend_copies(config),
+        "cache_dir": str(cache_dir() / "blend-intermediates"),
+    }
     config_path.write_text(json.dumps(config))
     entrypoint = Path(__file__).parents[2] / "envs" / "blend_entrypoint.py"
     process_env = os.environ.copy()
@@ -111,16 +117,30 @@ def _group_forecast_models_by_env(config: dict) -> dict[str, list[str]]:
 
 
 def _run_forecast(job_id: str, config: dict) -> None:
+    from ai_almanac.server.services import forecast_pipeline
+
     storage = get_storage()
     if not storage.is_local:
         raise RuntimeError("Local forecast execution requires local storage")
     output_dir_raw, _ = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "forecast-config.json"
+    if forecast_pipeline.scores_against_blend(config):
+        config = {
+            **config,
+            "blend_config_snapshot": with_local_blend_copies(config["blend_config_snapshot"]),
+        }
     config_path.write_text(json.dumps(config))
     staging_dir = output_dir.parent / "season-staging"
     entrypoint = Path(__file__).parents[2] / "envs" / "forecast_entrypoint.py"
     process_env = os.environ.copy()
+    process_env["PYTHONPATH"] = os.pathsep.join(
+        [*_forecast_package_roots(), *filter(None, [process_env.get("PYTHONPATH")])]
+    )
+    # Let the caching allocator return freed blocks instead of fragmenting;
+    # on unified-memory hosts the chat model wakes into what is left over.
+    # Matches the Modal inference images (modal/forecasts_app.py).
+    process_env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     print(f"==> Forecast config: {config_path}", flush=True)
 
@@ -147,10 +167,57 @@ def _run_forecast(job_id: str, config: dict) -> None:
         )
         _stream_process(process)
 
-    # Scoring runs once, in the blending env — it only needs blending's stack,
-    # which conflicts with earth2studio's pins and so can't live in a forecast env.
+    if forecast_pipeline.scores_against_blend(config):
+        _score_in_blending_env(entrypoint, config_path, staging_dir, output_dir, process_env)
+    else:
+        print("==> No blend to score against; publishing each model's season", flush=True)
+        forecast_pipeline.publish_season_files(
+            [member for members in groups.values() for member in members], staging_dir, output_dir
+        )
+    _publish_season_maps(job_id, [m for members in groups.values() for m in members], output_dir)
+    # The rollout populated the shared trajectory store; record coverage so
+    # later runs score against it GPU-free. Bookkeeping only — never fail an
+    # otherwise-successful forecast over it.
+    try:
+        _mark_trajectory_coverage(config)
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: failed to record trajectory coverage: {exc}", flush=True)
+
+
+def _publish_season_maps(job_id: str, members: list[str], output_dir: Path) -> None:
+    """Build each published season's rainfall map store beside the job's outputs,
+    as the Modal containers do, so the server never builds a large one itself. The
+    map is derived from the published season, so failing to build it never fails
+    the job: the server builds (or declines) a store without a root on first read."""
+    from ai_almanac_tools.maps.store import publish_season_store
+
+    from ai_almanac.server.services import forecast_pipeline
+
+    write = partial(get_storage().write_derived, job_id)
+    for member in members:
+        season = output_dir / forecast_pipeline.season_output_name(member)
+        try:
+            publish_season_store(season, member, write)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: no map store for {member}: {exc}", flush=True)
+
+
+def _forecast_package_roots() -> list[str]:
+    """Where the forecast subprocess finds ai_almanac and ai_almanac_tools. The
+    forecast envs install neither, and in a checkout the two live in different
+    source trees, so both directories go on its path."""
+    roots = [Path(__file__).parents[3], Path(ai_almanac_tools.__file__).parents[1]]
+    return list(dict.fromkeys(str(root) for root in roots))
+
+
+def _score_in_blending_env(
+    entrypoint: Path, config_path: Path, staging_dir: Path, output_dir: Path, process_env: dict
+) -> None:
+    """Score the staged seasons against the trained blend and publish them. Runs
+    once, in the blending env: it only needs blending's stack, which conflicts
+    with earth2studio's pins and so can't live in a forecast env."""
     print("==> Scoring against trained blend...", flush=True)
-    score_env = os.environ.copy()
+    score_env = process_env.copy()
     score_env["ALMANAC_BLENDING_ROOT"] = str(blending_env_dir() / "onset-blending")
     process = blending_pixi_run(
         [
@@ -168,13 +235,6 @@ def _run_forecast(job_id: str, config: dict) -> None:
         env=score_env,
     )
     _stream_process(process)
-    # The rollout populated the shared trajectory store; record coverage so
-    # later runs score against it GPU-free. Bookkeeping only — never fail an
-    # otherwise-successful forecast over it.
-    try:
-        _mark_trajectory_coverage(config)
-    except Exception as exc:  # noqa: BLE001
-        print(f"WARNING: failed to record trajectory coverage: {exc}", flush=True)
 
 
 def _mark_trajectory_coverage(config: dict) -> None:
@@ -246,20 +306,30 @@ def _run_stub(job_id: str, config: dict) -> None:
     figure_dir = Path(figure_dir_raw)
     model_name = config.get("model_name", "model")
     lat, lon = stub_outputs.resolve_grid(config)
-    # ROMP's two output paths are mutually exclusive: a probabilistic run emits
-    # skill-score CSVs and no spatial NetCDF, a deterministic run the reverse.
-    probabilistic = bool((config.get("romp_params") or {}).get("probabilistic"))
+    romp_params = config.get("romp_params") or {}
+    probabilistic = bool(romp_params.get("probabilistic"))
+    start_clim = romp_params.get("start_year_clim") or 1998
+    end_clim = romp_params.get("end_year_clim") or 2024
 
     print("==> [STUB RUNNER] producing synthetic ROMP-shaped outputs", flush=True)
     for window in stub_outputs.WINDOWS:
         time.sleep(0.4)
+        model_nc = output_dir / f"spatial_metrics_{model_name}_{window}.nc"
+        stub_outputs.write_metric_nc(model_nc, lat, lon, model_name, window, config=config)
+        print(f"    wrote {model_nc.name}", flush=True)
+        clim_nc = output_dir / f"spatial_metrics_climatology_{window}.nc"
+        stub_outputs.write_metric_nc(clim_nc, lat, lon, "climatology", window, config=config)
+        print(f"    wrote {clim_nc.name}", flush=True)
         if probabilistic:
             for path in stub_outputs.write_skill_score_csvs(output_dir, model_name, window):
                 print(f"    wrote {path.name}", flush=True)
-        else:
-            path = output_dir / f"spatial_metrics_{model_name}_{window}.nc"
-            stub_outputs.write_metric_nc(path, lat, lon, model_name, window)
-            print(f"    wrote {path.name}", flush=True)
+    clim_doy_path = stub_outputs.write_climatology_onset_nc(
+        output_dir, lat, lon, years_label=f"{start_clim}-{end_clim}"
+    )
+    print(f"    wrote {clim_doy_path.name}", flush=True)
+    if probabilistic:
+        meta_path = stub_outputs.write_run_metadata(output_dir, model_name, config=config)
+        print(f"    wrote {meta_path.name}", flush=True)
     for figure_name in ("portrait", "panel_heatmap_skill"):
         path = figure_dir / f"{figure_name}_{model_name}.png"
         stub_outputs.write_placeholder_figure(path, model_name, figure_name)

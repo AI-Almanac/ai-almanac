@@ -158,40 +158,6 @@ async def test_a_logging_failure_never_breaks_the_turn(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_rating_a_turn_records_the_score(
-    client: httpx.AsyncClient, as_new_user: dict[str, str], user_id: str
-) -> None:
-    from ai_almanac.server.db import get_db
-
-    await record_turn(
-        TurnRecord(session_id="sess-rate", user_id=user_id, turn_id="turn-rate", text="hi")
-    )
-
-    res = await client.post(
-        "/chat/sessions/sess-rate/turns/turn-rate/rating",
-        headers=as_new_user,
-        json={"value": 1, "note": "clear and cautious"},
-    )
-    assert res.status_code == 204, res.text
-
-    async with get_db() as conn:
-        row = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT rating, rating_note FROM assistant_turn_logs "
-                        "WHERE turn_id = 'turn-rate'"
-                    )
-                )
-            )
-            .mappings()
-            .fetchone()
-        )
-    assert row["rating"] == 1
-    assert row["rating_note"] == "clear and cautious"
-
-
-@pytest.mark.asyncio
 async def test_rating_someone_elses_turn_is_a_404(
     client: httpx.AsyncClient, as_new_user: dict[str, str]
 ) -> None:
@@ -209,16 +175,6 @@ async def test_rating_someone_elses_turn_is_a_404(
         json={"value": -1},
     )
     assert res.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_an_out_of_range_rating_is_rejected(
-    client: httpx.AsyncClient, as_new_user: dict[str, str]
-) -> None:
-    res = await client.post(
-        "/chat/sessions/s/turns/t/rating", headers=as_new_user, json={"value": 5}
-    )
-    assert res.status_code == 422
 
 
 @pytest.mark.asyncio

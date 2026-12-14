@@ -2,8 +2,8 @@
 
 A forecast is a `job_type='forecast'` job that runs a completed blend's
 models forward against live GFS conditions and scores them against the
-blend's trained weights. Status, logs, and output artifacts (per-model COGs,
-the blended probability output) are served by the shared `/jobs/{id}`
+blend's trained weights. Status, logs, and output artifacts (the blended
+probability output) are served by the shared `/jobs/{id}`
 endpoints; this router only handles submission, listing, and the model
 registry.
 """
@@ -20,7 +20,12 @@ from ai_almanac.server.auth import (
     require_forecasting,
 )
 from ai_almanac.server.db import get_db
-from ai_almanac.server.services import job_access, trajectory_sets
+from ai_almanac.server.services import (
+    forecast_checks,
+    forecast_schedules,
+    job_access,
+    trajectory_sets,
+)
 from ai_almanac.server.services.forecast_models import (
     load_forecast_model_registry,
     load_init_sources,
@@ -31,8 +36,8 @@ from ai_almanac.server.services.job_submission import (
     ForecastRefreshOut,
     create_forecast_for_user,
     forecast_row_to_out,
-    refresh_forecast_for_user,
 )
+from ai_almanac.server.services.ledger import Attribution
 from ai_almanac.server.tables import jobs
 
 # The whole router is gated on the forecasting feature flag (on by default).
@@ -45,7 +50,13 @@ router = APIRouter(
 
 @router.post("", response_model=ForecastOut, status_code=status.HTTP_201_CREATED)
 async def create_forecast(body: ForecastCreate, user: CurrentUser):
-    return await create_forecast_for_user(body, user.id)
+    return await create_forecast_for_user(body, user.id, attribution=Attribution.by_user(user.id))
+
+
+@router.post("/check", response_model=forecast_checks.ForecastCheckOut)
+async def check_forecast(body: ForecastCreate, user: CurrentUser):
+    """What a forecast would plan and cost, or why it can't run. Submits nothing."""
+    return await forecast_checks.check_forecast(body, user.id)
 
 
 @router.post(
@@ -59,7 +70,9 @@ async def refresh_forecast(
     """Re-run a forecast with its original spec so it reuses the cached season.
     An up-to-date forecast starts no run and answers 200 with itself, unless
     `force` asks for a run anyway."""
-    refreshed = await refresh_forecast_for_user(forecast_id, user.id, force=force)
+    refreshed = await forecast_schedules.update_forecast(
+        forecast_id, user.id, force=force, attribution=Attribution.by_user(user.id)
+    )
     if refreshed.up_to_date:
         response.status_code = status.HTTP_200_OK
     return refreshed

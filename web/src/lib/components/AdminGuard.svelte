@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { account } from '$lib/account.svelte';
+	import { account } from '#lib/account.svelte.js';
 
 	interface Props {
 		children: Snippet;

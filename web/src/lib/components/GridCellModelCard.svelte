@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { JobCellResponse, MetricDefinition } from '$lib/api';
-	import { modelDisplayName } from '$lib/model-names';
-	import YearOnsetHeatmap from '$lib/components/YearOnsetHeatmap.svelte';
+	import type { JobCellResponse, MetricDefinition } from '#lib/api/index.js';
+	import { modelDisplayName } from '#lib/model-names.js';
+	import YearOnsetHeatmap from '#lib/components/YearOnsetHeatmap.svelte';
 	import {
 		formatMetricDelta,
 		formatMetricValue,
@@ -11,7 +11,7 @@
 		metricUnit,
 		orderMetricKeys,
 		windowLabel
-	} from '$lib/metric-metadata';
+	} from '#lib/metric-metadata.js';
 
 	type MetricDef = { value: string; label: string };
 

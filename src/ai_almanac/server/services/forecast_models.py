@@ -21,7 +21,14 @@ from ai_almanac.settings import forecast_model_by_id, get_packaged_forecast_mode
 
 logger = logging.getLogger(__name__)
 
-_INTERNAL_FIELDS = ("earth2studio_class", "gpu", "env", "ensemble", "nensemble")
+_INTERNAL_FIELDS = (
+    "earth2studio_class",
+    "gpu",
+    "env",
+    "ensemble",
+    "nensemble",
+    "first_issue_dates",
+)
 
 LiveForecastStatus = Literal["ready", "grid_mismatch", "unavailable"]
 

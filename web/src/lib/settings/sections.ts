@@ -1,4 +1,4 @@
-import type { SettingsGroup } from '$lib/api';
+import type { SettingsGroup } from '#lib/api/index.js';
 
 export type SettingsLink = {
 	label: string;

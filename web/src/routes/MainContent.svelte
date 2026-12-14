@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { account } from '$lib/account.svelte';
-	import { installTour, queueTour } from '$lib/tour.svelte';
+	import { account } from '#lib/account.svelte.js';
+	import { installTour, queueTour } from '#lib/tour.svelte.js';
 
 	const features = [
 		{
@@ -77,10 +77,11 @@
 
 	const workflows = [
 		{
-			id: 'almanac',
-			title: 'Browse the almanac',
-			description: 'Read reference pages for model families, datasets, and architectures.',
-			href: '/almanac'
+			id: 'guide',
+			title: 'Read the user guide',
+			description:
+				'Learn how to bring your own forecasts, and read about model families, datasets, and architectures.',
+			href: '/guide'
 		},
 		{
 			id: 'benchmark',
@@ -173,8 +174,10 @@
 					class="workflow-close"
 					type="button"
 					aria-label="Close workflow chooser"
-					onclick={() => (workflowLauncherOpen = false)}>×</button
+					onclick={() => (workflowLauncherOpen = false)}
 				>
+					×
+				</button>
 			</header>
 
 			<div class="workflow-list">

@@ -5,6 +5,7 @@ import {
 	collectLeadBins,
 	formatSkillValue,
 	hasMetric,
+	referenceSeriesValues,
 	seriesValues
 } from '../src/lib/skill-series';
 
@@ -114,6 +115,28 @@ describe('seriesValues', () => {
 		const leads = collectLeadBins([res]);
 		expect(seriesValues(res, leads, 'brier_skill_score')[0]).toBe(-0.42);
 	});
+
+	it('extracts binned brier_score_forecast values', () => {
+		const res = response('a', [{ brier_score_forecast: 0.08 }]);
+		const leads = collectLeadBins([res]);
+		expect(seriesValues(res, leads, 'brier_score_forecast')[0]).toBe(0.08);
+		expect(hasMetric(res, 'brier_score_forecast')).toBe(true);
+	});
+});
+
+describe('referenceSeriesValues', () => {
+	it('extracts binned auc_ref and brier_score_climatology reference curves', () => {
+		const res = response('a', [{ auc_ref: 0.55, brier_score_climatology: 0.18 }]);
+		const leads = collectLeadBins([res]);
+		expect(referenceSeriesValues([res], leads, 'auc_ref')?.[0]).toBe(0.55);
+		expect(referenceSeriesValues([res], leads, 'brier_score_climatology')?.[0]).toBe(0.18);
+	});
+
+	it('returns null when every bin lacks the reference field', () => {
+		const res = response('a', Array(6).fill({ auc_ref: null }));
+		const leads = collectLeadBins([res]);
+		expect(referenceSeriesValues([res], leads, 'auc_ref')).toBeNull();
+	});
 });
 
 describe('hasMetric', () => {
@@ -133,6 +156,7 @@ describe('formatSkillValue', () => {
 	// render as "82.0%"; skill scores are conventionally plain decimals.
 	it.each([
 		{ case: 'renders AUC as a decimal, not a percentage', value: 0.82, text: '0.820' },
+		{ case: 'rounds tiny negative values to unsigned zero', value: -0.00001, text: '0.000' },
 		{ case: 'renders negative skill', value: -0.42, text: '-0.420' },
 		{ case: 'renders null as an em dash', value: null, text: '—' },
 		{ case: 'renders undefined as an em dash', value: undefined, text: '—' },

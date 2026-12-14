@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { attributionSections } from '$lib/legal/attribution';
+	import { attributionSections } from '#lib/legal/attribution.js';
 </script>
 
 <svelte:head>
@@ -48,8 +48,10 @@
 									{#if index > 0}<span aria-hidden="true"> · </span>{/if}<a
 										href={link.href}
 										target="_blank"
-										rel="noopener noreferrer">{link.label}</a
+										rel="noopener noreferrer"
 									>
+										{link.label}
+									</a>
 								{/each}
 							</p>
 						</div>

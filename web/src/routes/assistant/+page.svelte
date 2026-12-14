@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { account } from '$lib/account.svelte';
-	import { getCapabilities } from '$lib/api';
-	import ChatPanel from '$lib/components/ChatPanel.svelte';
-	import LoginPrompt from '$lib/LoginPrompt.svelte';
+	import { page } from '$app/state';
+	import { account } from '#lib/account.svelte.js';
+	import { getCapabilities } from '#lib/api/index.js';
+	import ChatPanel from '#lib/components/ChatPanel.svelte';
+	import LoginPrompt from '#lib/LoginPrompt.svelte';
 
 	// Each visit is a fresh conversation, as each setup page's is.
 	const conversationKey = crypto.randomUUID();
-	const initialPrompt = $page.url.searchParams.get('q')?.trim() ?? '';
+	const initialPrompt = page.url.searchParams.get('q')?.trim() ?? '';
 
 	let chatAvailable = $state<boolean | null>(null);
 

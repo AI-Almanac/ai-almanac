@@ -32,6 +32,12 @@ os.environ["OUTPUT_DIR"] = ""
 os.environ["RUNNER_MODE"] = "stub"
 # Chat routers refuse to operate without an LLM URL; tests mock the client.
 os.environ["LLM_BASE_URL"] = "http://test-llm.local"
+# Disable the setup gate for the entire test suite. Setup-specific tests
+# monkeypatch.delenv this and set settings.setup_complete = False explicitly.
+os.environ["SETUP_COMPLETE"] = "1"
+# Naming an analysis is a background call to the (mocked) model; tests that need it call
+# analysis_names directly.
+os.environ["NAME_WORKSPACE_ANALYSES"] = "0"
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
@@ -83,6 +89,17 @@ def restore_settings() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def forget_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outlines one test served must not answer for the next."""
+    from ai_almanac.server.services import boundaries
+
+    monkeypatch.setattr(boundaries, "_CACHE", {})
+    monkeypatch.setattr(boundaries, "_ENCODED", {})
+    monkeypatch.setattr(boundaries, "_ENCODING", {})
+    monkeypatch.setattr(boundaries, "_COUNTRIES", [])
+
+
+@pytest.fixture(autouse=True)
 def clear_auth_caches() -> None:
     from ai_almanac.server import auth
 
@@ -130,3 +147,12 @@ async def user_id(as_new_user: dict[str, str], client: httpx.AsyncClient) -> str
         )
     assert row is not None, "user was not created"
     return row["id"]
+
+
+@pytest.fixture
+def blends_run_on_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Submit to a stand-in Modal runner, where blends can read the gs:// sources tests seed."""
+    from ai_almanac.server.services import job_submission
+    from tests.helpers.forecasts import FakeRunner
+
+    monkeypatch.setattr(job_submission, "get_job_runner", FakeRunner)
