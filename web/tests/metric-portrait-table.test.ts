@@ -103,6 +103,7 @@ describe('MetricPortrait', () => {
 			}
 		});
 		expect(screen.getByRole('table').querySelectorAll('.best')).toHaveLength(0);
+		expect(screen.queryByText(/Cells are unshaded and unranked/) != null).toBe(!comparable);
 		await fireEvent.click(screen.getByRole('button', { name: /GenCast.*View on map/ }));
 		expect(onMap).toHaveBeenCalledWith({ modelJobId: 'b', metric: 'mean_mae' });
 		await fireEvent.click(

@@ -302,22 +302,25 @@
 			{#if onMap}<p class="spark-note">
 					Select an underlined value to view it on the map. ↓ Lower is better. ↑ Higher is better.
 				</p>{/if}
-			<div class="scale">
-				<span class="ramp" aria-hidden="true">
-					<span class="sw b3"></span><span class="sw b2"></span><span class="sw b1"></span>
-					<span class="sw zero"></span>
-					<span class="sw g1"></span><span class="sw g2"></span><span class="sw g3"></span>
-				</span>
-				<span class="stxt">
-					{#if rowsHaveOwnReference}
-						Teal = better than the row's reference · Rust = worse than it
-					{:else}
-						Teal = better than {referenceHeader} · Rust = worse than {referenceHeader}
-					{/if}
-					{#if comparable}· Bold = best model in {windowLabel(activeWindow)}{/if} · Unshaded = no baseline
-					or within 2%.
-				</span>
-			</div>
+			{#if !comparable}
+				<p class="spark-note">
+					Cells are unshaded and unranked because the runs used different onset definitions.
+				</p>
+			{:else}<div class="scale">
+					<span class="ramp" aria-hidden="true">
+						<span class="sw b3"></span><span class="sw b2"></span><span class="sw b1"></span>
+						<span class="sw zero"></span>
+						<span class="sw g1"></span><span class="sw g2"></span><span class="sw g3"></span>
+					</span>
+					<span class="stxt">
+						{#if rowsHaveOwnReference}
+							Teal = better than the row's reference · Rust = worse than it
+						{:else}
+							Teal = better than {referenceHeader} · Rust = worse than {referenceHeader}
+						{/if}
+						· Bold = best model in {windowLabel(activeWindow)} · Unshaded = no baseline or within 2%.
+					</span>
+				</div>{/if}
 			{#if showSparklines}
 				<p class="spark-note">
 					Each sparkline scales to its own row's range; the dashed line is the row's reference and

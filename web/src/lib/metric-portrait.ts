@@ -522,7 +522,10 @@ function buildRow(
 			model: model.label,
 			window,
 			value: values[index],
-			skill: skillAgainstReference(values[index], windowReference, scale),
+			skill:
+				input.comparable === false
+					? null
+					: skillAgainstReference(values[index], windowReference, scale),
 			rank: ranks[index],
 			isBest: comparable && ranks[index] === 1,
 			worseThanReference:
@@ -555,6 +558,8 @@ function buildRow(
 export function buildPortrait(input: PortraitInput): Portrait {
 	const { windows, models, metricsByJob, skillByJob } = input;
 	const { referenceLabel, mixedReferences } = resolveReferenceLabel(models);
+	// Scores made under different onset definitions share no baseline either.
+	const sharesReference = input.comparable !== false;
 
 	// Spatial rows: whatever metrics appear in the NetCDF payloads, minus the
 	// per-year MAE series.
@@ -584,13 +589,14 @@ export function buildPortrait(input: PortraitInput): Portrait {
 				spatialValue(metricsByJob[model.key], window, metric, model.model, model.refModel)
 			);
 			// Runs scored against different baselines share no single reference.
-			const found = mixedReferences
-				? null
-				: models
-						.map((model) =>
-							spatialReference(metricsByJob[model.key], window, metric, referenceName(model))
-						)
-						.find((ref) => ref != null);
+			const found =
+				mixedReferences || !sharesReference
+					? null
+					: models
+							.map((model) =>
+								spatialReference(metricsByJob[model.key], window, metric, referenceName(model))
+							)
+							.find((ref) => ref != null);
 			referenceByWindow[window] = found?.value ?? null;
 			if (found) sources.add(found.source);
 		}
@@ -608,10 +614,11 @@ export function buildPortrait(input: PortraitInput): Portrait {
 			valuesByWindow[window] = models.map((model) =>
 				overallValue(skillByJob[model.key], window, metric)
 			);
-			referenceByWindow[window] =
-				models
-					.map((model) => probabilisticReference(skillByJob[model.key], window, metric, scale))
-					.find((value) => value != null) ?? null;
+			referenceByWindow[window] = sharesReference
+				? (models
+						.map((model) => probabilisticReference(skillByJob[model.key], window, metric, scale))
+						.find((value) => value != null) ?? null)
+				: null;
 		}
 		if (!Object.values(valuesByWindow).some((values) => values.some((v) => v != null))) continue;
 		const hasReference = Object.values(referenceByWindow).some((value) => value != null);

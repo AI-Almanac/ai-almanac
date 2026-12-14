@@ -748,6 +748,17 @@ describe('buildPortrait', () => {
 		);
 	});
 
+	it('leaves every row unshaded and unranked when runs used different onset definitions', () => {
+		const portrait = buildPortrait({ ...input, comparable: false });
+		for (const row of portrait.rows) {
+			expect(row.referenceLabel).toBeNull();
+			for (const cells of Object.values(row.cellsByWindow)) {
+				expect(cells.every((cell) => cell.skill == null && !cell.isBest)).toBe(true);
+				expect(cells.every((cell) => !cell.worseThanReference)).toBe(true);
+			}
+		}
+	});
+
 	it('carries each metric description from its definition', () => {
 		const described = buildPortrait({
 			...input,

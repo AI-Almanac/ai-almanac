@@ -220,7 +220,8 @@
 					spatialJobs,
 					currentMetrics,
 					selectedWindow,
-					comparison.mismatch ? spatialJobs[0]?.id : stage.bestModelJobId
+					stage.bestModelJobId,
+					!comparison.mismatch
 				)
 			};
 		});

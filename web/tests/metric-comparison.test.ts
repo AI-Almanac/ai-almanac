@@ -110,6 +110,19 @@ describe('the best value in the models side by side', () => {
 		expect(bestRows()).toEqual(['AIFS']);
 	});
 
+	it('is shared by models whose values read the same once rounded', () => {
+		const sameOnScreen = [
+			metrics('j-fuxi', 'FuXi', 6.41, 0.35),
+			metrics('j-aifs', 'AIFS', 6.44, 0.41)
+		];
+		const table = compareModels(jobs, sameOnScreen, '1-15', metricMap(definitions));
+		expect(table.rows.map((row) => [row.cells[0].text, row.cells[0].best])).toEqual([
+			['6.4 d', true],
+			['6.4 d', true],
+			['11.9 d', false]
+		]);
+	});
+
 	it('is not marked for a metric whose direction is not known yet', () => {
 		const all = [metrics('j-fuxi', 'FuXi', 6.6, 0.35), metrics('j-aifs', 'AIFS', 6.4, 0.41)];
 		const unknown = compareModels(jobs, all, '1-15', metricMap([]));

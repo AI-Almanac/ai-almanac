@@ -48,13 +48,15 @@ export function headlineModelJobId(jobs: Pick<WorkspaceJob, 'headline'>[]): stri
  *
  * The best model is the one the run's headline names (`headlineJobId`), so the map
  * and the words beside the run agree. Without it, or on a lead window other than
- * the headline's, it is worked out here by the same rule.
+ * the headline's, it is worked out here by the same rule. When the runs cannot be
+ * ranked against each other (`ranked` false), it opens on the first model instead.
  */
 export function stageMapView(
 	jobs: Job[],
 	metrics: JobMetrics[],
 	window?: string,
-	headlineJobId?: string | null
+	headlineJobId?: string | null,
+	ranked = true
 ): MapInitialView {
 	const windows = comparisonWindows(metrics);
 	const leadWindow = windows.find((each) => each === window) ?? headlineWindow(windows);
@@ -66,7 +68,7 @@ export function stageMapView(
 	return {
 		...STAGE_DEFAULTS,
 		metric: ONSET_ERROR_METRIC,
-		modelJobId: named ?? bestModelJobId(metrics, leadWindow) ?? undefined,
+		modelJobId: ranked ? (named ?? bestModelJobId(metrics, leadWindow) ?? undefined) : jobs[0]?.id,
 		viewMode: 'single',
 		boundaries: focus?.level === 'adm2' ? ['adm1', 'adm2'] : ['adm1'],
 		fitToScoredCells: true,

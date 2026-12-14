@@ -4,6 +4,20 @@ import { summarizeOnsetProvenance, onsetRuleDisplayName } from './onset-rules.js
 
 export type MapTarget = { modelJobId: string; metric: string };
 
+/** Onset settings as words, lists and nested settings included, so no difference is hidden. */
+function settingsText(settings: object): string[] {
+	return Object.entries(settings)
+		.filter(([, value]) => value != null)
+		.map(([key, value]) => key.replaceAll('_', ' ') + ' ' + settingText(value));
+}
+
+function settingText(value: unknown): string {
+	if (Array.isArray(value)) return value.map(settingText).join(' / ');
+	if (value !== null && typeof value === 'object')
+		return '(' + settingsText(value).join(', ') + ')';
+	return String(value);
+}
+
 export function onsetComparison(jobs: Job[], metrics: JobMetrics[], scores: JobSkillScores[] = []) {
 	const entries = jobs.flatMap((job) => {
 		const reference = job.params?.ref_model?.trim() || 'climatology';
@@ -21,10 +35,7 @@ export function onsetComparison(jobs: Job[], metrics: JobMetrics[], scores: JobS
 	});
 	const details = entries.map((e) => {
 		const rule = e.onset_rule ? onsetRuleDisplayName(e.onset_rule) : 'Definition unavailable';
-		const params = Object.entries(e.onset_rule_params ?? {})
-			.filter(([, v]) => typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string')
-			.map(([k, v]) => k.replaceAll('_', ' ') + ' ' + v);
-		return e.label + ' — ' + [rule, ...params].join(', ');
+		return e.label + ' — ' + [rule, ...settingsText(e.onset_rule_params ?? {})].join(', ');
 	});
 	return { ...summarizeOnsetProvenance(entries), details: [...new Set(details)] };
 }

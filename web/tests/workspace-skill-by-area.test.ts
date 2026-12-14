@@ -77,6 +77,25 @@ describe('skill by area as a table', () => {
 		expect(zoneNote(skillByArea())).toContain('climatology included');
 	});
 
+	it('says nothing about the best value when the runs cannot be ranked', () => {
+		expect(zoneNote(skillByArea(), false)).not.toContain('Bold');
+	});
+
+	it('marks every value that reads the same as the best once rounded', () => {
+		const data = skillByArea();
+		const rows = data.rows.map((row) =>
+			row.area === 'West Gojjam' && row.model === 'aifs' && row.window === '1-15'
+				? { ...row, false_alarm_rate: 0.252 }
+				: row
+		);
+		const falseAlarms = zoneTable({ ...data, rows }, '1-15').rows[1].measures[1];
+		expect(falseAlarms.map((cell) => [cell.text, cell.best])).toEqual([
+			['25%', true],
+			['25%', true],
+			['40%', false]
+		]);
+	});
+
 	it.each(['descending', 'ascending'] as const)(
 		'sorts an area the model has no value for last, %s',
 		(direction) => {
