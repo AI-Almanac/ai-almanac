@@ -4,6 +4,7 @@ import type { JobMetrics, JobSkillScores, MetricDefinition } from '../src/lib/ap
 import {
 	buildPortrait,
 	calibrationError,
+	disagreeingMetricsForWindow,
 	markDisagreements,
 	portraitWindows,
 	rankValues,
@@ -574,11 +575,46 @@ describe('buildPortrait', () => {
 
 		const relRow = portrait.rows.find((r) => r.metric === 'reliability');
 		expect(relRow).toBeDefined();
+		expect(relRow!.label).toBe('Mean Calibration Error');
 		expect(relRow!.lowerIsBetter).toBe(true);
 		expect(relRow!.cellsByWindow['1-15'][0].value).toBeCloseTo(0.02);
 		expect(relRow!.cellsByWindow['1-15'][0].isBest).toBe(true);
 		expect(relRow!.cellsByWindow['1-15'][1].value).toBeCloseTo(0.2);
 		expect(portrait.notComputed).not.toContain('Reliability');
+	});
+
+	it('derives referenceLabel and mixedReferences from model refModel values', () => {
+		const clim = buildPortrait(input);
+		expect(clim.referenceLabel).toBe('Traditional Climatology');
+		expect(clim.mixedReferences).toBe(false);
+
+		const custom = buildPortrait({
+			...input,
+			models: [
+				{ key: 'job-gc', model: 'graphcast', label: 'GraphCast', refModel: 'aifs' },
+				{ key: 'job-ai', model: 'aifsens2', label: 'AIFSENS2', refModel: 'aifs' }
+			]
+		});
+		expect(custom.referenceLabel).toBe('AIFS');
+		expect(custom.mixedReferences).toBe(false);
+
+		const mixed = buildPortrait({
+			...input,
+			models: [
+				{ key: 'job-gc', model: 'graphcast', label: 'GraphCast', refModel: 'aifs' },
+				{ key: 'job-ai', model: 'aifsens2', label: 'AIFSENS2', refModel: 'climatology' }
+			]
+		});
+		expect(mixed.referenceLabel).toBe('Baseline');
+		expect(mixed.mixedReferences).toBe(true);
+	});
+
+	it('filters disagreeing metrics scoped to a single window', () => {
+		const portrait = buildPortrait(input);
+		expect(disagreeingMetricsForWindow(portrait.rows, '1-15')).toEqual([]);
+		expect(disagreeingMetricsForWindow(portrait.rows, '16-30').map((r) => r.metric)).toEqual([
+			'auc'
+		]);
 	});
 
 	it('picks the forecast model spatial window and custom refModel reference even when ref_model sorts before model', () => {

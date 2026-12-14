@@ -21,13 +21,25 @@
 		models: ModelEntry[];
 		skillByJob: Record<string, JobSkillScores | undefined>;
 		windows?: string[];
+		/** Controlled active lead window (when provided, suppresses internal window pills). */
+		activeWindow?: string | null;
+		/** Optional callback when an internal window pill is clicked. */
+		onSelectWindow?: (window: string) => void;
 	};
 
-	let { models, skillByJob, windows = [] }: Props = $props();
+	let {
+		models,
+		skillByJob,
+		windows = [],
+		activeWindow: controlledWindow,
+		onSelectWindow
+	}: Props = $props();
 
 	let selectedWindow = $state<string | null>(null);
 	let visibleModels = $state<Record<string, boolean>>({});
 	let hoveredBinRange = $state<string | null>(null);
+
+	const isControlled = $derived(controlledWindow !== undefined);
 
 	const availableWindows = $derived.by(() => {
 		const found = new Set<string>();
@@ -44,19 +56,20 @@
 		return [...found];
 	});
 
-	const activeWindow = $derived(
-		selectedWindow && availableWindows.includes(selectedWindow)
-			? selectedWindow
-			: (availableWindows[0] ?? null)
-	);
+	const effectiveWindow = $derived.by(() => {
+		const candidate = isControlled ? controlledWindow : selectedWindow;
+		return candidate && availableWindows.includes(candidate)
+			? candidate
+			: (availableWindows[0] ?? null);
+	});
 
 	const isVisible = (key: string) => visibleModels[key] ?? true;
 
 	const series = $derived.by(() => {
-		if (!activeWindow) return [];
+		if (!effectiveWindow) return [];
 		return models
 			.map((model) => {
-				const win = skillByJob[model.key]?.windows.find((w) => w.window === activeWindow);
+				const win = skillByJob[model.key]?.windows.find((w) => w.window === effectiveWindow);
 				const bins = win?.reliability ?? [];
 				return { ...model, bins };
 			})
@@ -181,22 +194,33 @@
 <section class="reliability" aria-label="Reliability calibration diagram">
 	<div class="topline">
 		<div class="title-group">
-			<span class="title">Reliability diagram</span>
-			{#if availableWindows.length > 1}
-				<div class="window-pills" role="group" aria-label="Verification window">
-					{#each availableWindows as win (win)}
-						<button
-							type="button"
-							class:active={win === activeWindow}
-							aria-pressed={win === activeWindow}
-							onclick={() => (selectedWindow = win)}
-						>
-							{windowLabel(win)}
-						</button>
-					{/each}
-				</div>
-			{:else if activeWindow}
-				<span class="window-tag">{windowLabel(activeWindow)}</span>
+			{#if isControlled}
+				<span class="title">
+					{effectiveWindow
+						? `Reliability · ${windowLabel(effectiveWindow)}`
+						: 'Reliability diagram'}
+				</span>
+			{:else}
+				<span class="title">Reliability diagram</span>
+				{#if availableWindows.length > 1}
+					<div class="window-pills" role="group" aria-label="Verification window">
+						{#each availableWindows as win (win)}
+							<button
+								type="button"
+								class:active={win === effectiveWindow}
+								aria-pressed={win === effectiveWindow}
+								onclick={() => {
+									selectedWindow = win;
+									onSelectWindow?.(win);
+								}}
+							>
+								{windowLabel(win)}
+							</button>
+						{/each}
+					</div>
+				{:else if effectiveWindow}
+					<span class="window-tag">{windowLabel(effectiveWindow)}</span>
+				{/if}
 			{/if}
 		</div>
 
@@ -605,7 +629,6 @@
 		flex-direction: column;
 		gap: 0.15rem;
 		width: 100%;
-		max-width: 44rem;
 	}
 
 	.reliability-svg,

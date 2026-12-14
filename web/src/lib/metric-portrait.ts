@@ -26,6 +26,7 @@ import type {
 	ReliabilityBin
 } from '#lib/api/index.js';
 import { lowerIsBetter } from '#lib/metric-metadata.js';
+import { modelDisplayName } from '#lib/model-names.js';
 
 /** Per-year MAE variables are a series, not a portrait row. */
 const ANNUAL_MAE_RE = /^mae_\d{4}$/;
@@ -95,6 +96,10 @@ export type Portrait = {
 	windows: string[];
 	columns: PortraitColumn[];
 	rows: PortraitRow[];
+	/** Display label for the pinned reference column (e.g. "Traditional Climatology", custom model, or "Baseline"). */
+	referenceLabel: string;
+	/** True when jobs in this comparison use more than one distinct reference model. */
+	mixedReferences: boolean;
 	/** Metrics the suite does not compute, surfaced so absence stays visible. */
 	notComputed: string[];
 };
@@ -248,6 +253,36 @@ export function markDisagreements(
 
 	for (const row of rows) row.disagrees = row.disagreeingWindows.length > 0;
 	return rows;
+}
+
+/** Rows that contradict the consensus model ordering within a single lead window. */
+export function disagreeingMetricsForWindow(rows: PortraitRow[], window: string): PortraitRow[] {
+	return rows.filter((row) => row.disagreeingWindows.includes(window));
+}
+
+function resolveReferenceLabel(models: PortraitModel[]): {
+	referenceLabel: string;
+	mixedReferences: boolean;
+} {
+	if (models.length === 0) {
+		return { referenceLabel: 'Traditional Climatology', mixedReferences: false };
+	}
+	const unique = new Map<string, string>();
+	for (const model of models) {
+		const raw = model.refModel?.trim();
+		const key = raw ? raw.toLowerCase() : 'climatology';
+		if (!unique.has(key)) {
+			unique.set(key, raw || 'climatology');
+		}
+	}
+	if (unique.size > 1) {
+		return { referenceLabel: 'Baseline', mixedReferences: true };
+	}
+	const [[key, raw]] = unique.entries();
+	if (key === 'climatology') {
+		return { referenceLabel: 'Traditional Climatology', mixedReferences: false };
+	}
+	return { referenceLabel: modelDisplayName(raw), mixedReferences: false };
 }
 
 /** Exact-model spatial value for a window (used for reference lookups). */
@@ -404,8 +439,7 @@ function buildRow(
 
 	return {
 		metric,
-		label:
-			definition?.label ?? (metric === 'reliability' ? 'Reliability (calibration error)' : metric),
+		label: metric === 'reliability' ? 'Mean Calibration Error' : (definition?.label ?? metric),
 		group,
 		unit: definition?.unit ?? (metric === 'reliability' ? 'dimensionless' : null),
 		lowerIsBetter: lower,
@@ -500,10 +534,14 @@ export function buildPortrait(input: PortraitInput): Portrait {
 		'Rank histogram'
 	];
 
+	const { referenceLabel, mixedReferences } = resolveReferenceLabel(models);
+
 	return {
 		windows,
 		columns,
 		rows,
+		referenceLabel,
+		mixedReferences,
 		// Named explicitly so a user can see that uncomputed dispersion/calibration
 		// diagnostics are absent rather than passing.
 		notComputed
