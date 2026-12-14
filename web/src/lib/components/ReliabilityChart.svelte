@@ -10,7 +10,6 @@
 	import type { JobSkillScores, ReliabilityBin } from '#lib/api/index.js';
 	import { AXIS_STROKE, GRID_STROKE, REFERENCE_STROKE } from '#lib/chart-colors.js';
 	import { windowLabel } from '#lib/metric-metadata.js';
-	import LeadWindowRail from './LeadWindowRail.svelte';
 
 	type ModelEntry = {
 		key: string;
@@ -21,22 +20,12 @@
 	type Props = {
 		models: ModelEntry[];
 		skillByJob: Record<string, JobSkillScores | undefined>;
-		windows?: string[];
-		/** Controlled active lead window (when provided, suppresses internal window pills). */
-		activeWindow?: string | null;
-		/** Optional callback when an internal window pill is clicked. */
-		onSelectWindow?: (window: string) => void;
+		/** The lead window to draw. The caller owns the lead-window rail; the chart only labels it. */
+		activeWindow: string | null;
 	};
 
-	let {
-		models,
-		skillByJob,
-		windows = [],
-		activeWindow: controlledWindow,
-		onSelectWindow
-	}: Props = $props();
+	let { models, skillByJob, activeWindow }: Props = $props();
 
-	let selectedWindow = $state<string | null>(null);
 	let visibleModels = $state<Record<string, boolean>>({});
 	let hoveredBinRange = $state<string | null>(null);
 	let stackEl = $state<HTMLDivElement | null>(null);
@@ -55,37 +44,13 @@
 		return () => observer.disconnect();
 	});
 
-	const isControlled = $derived(controlledWindow !== undefined);
-
-	const availableWindows = $derived.by(() => {
-		const found = new Set<string>();
-		for (const model of models) {
-			for (const win of skillByJob[model.key]?.windows ?? []) {
-				if ((win.reliability?.length ?? 0) > 0) found.add(win.window);
-			}
-		}
-		if (windows.length > 0) {
-			const ordered = windows.filter((w) => found.has(w));
-			const extras = [...found].filter((w) => !windows.includes(w));
-			return [...ordered, ...extras];
-		}
-		return [...found];
-	});
-
-	const effectiveWindow = $derived.by(() => {
-		const candidate = isControlled ? controlledWindow : selectedWindow;
-		return candidate && availableWindows.includes(candidate)
-			? candidate
-			: (availableWindows[0] ?? null);
-	});
-
 	const isVisible = (key: string) => visibleModels[key] ?? true;
 
 	const series = $derived.by(() => {
-		if (!effectiveWindow) return [];
+		if (!activeWindow) return [];
 		return models
 			.map((model) => {
-				const win = skillByJob[model.key]?.windows.find((w) => w.window === effectiveWindow);
+				const win = skillByJob[model.key]?.windows.find((w) => w.window === activeWindow);
 				const bins = win?.reliability ?? [];
 				return { ...model, bins };
 			})
@@ -212,19 +177,8 @@
 	<div class="topline">
 		<div class="title-group">
 			<span class="title">Reliability diagram</span>
-			{#if availableWindows.length > 1 && effectiveWindow}
-				<LeadWindowRail
-					windows={availableWindows}
-					activeWindow={effectiveWindow}
-					onSelect={(win) => {
-						if (!isControlled) selectedWindow = win;
-						onSelectWindow?.(win);
-					}}
-					showLabel={false}
-					ariaLabel="Reliability lead window"
-				/>
-			{:else if effectiveWindow}
-				<span class="window-tag">{windowLabel(effectiveWindow)}</span>
+			{#if activeWindow}
+				<span class="window-tag">{windowLabel(activeWindow)}</span>
 			{/if}
 		</div>
 
@@ -244,7 +198,9 @@
 	</div>
 
 	{#if series.length === 0}
-		<p class="empty">No reliability diagram data available for this run set.</p>
+		<p class="empty">
+			No reliability data for {activeWindow ? windowLabel(activeWindow) : 'this run set'}.
+		</p>
 	{:else if activeSeries.length === 0}
 		<p class="empty">Select at least one model to show the reliability diagram.</p>
 	{:else}
@@ -560,13 +516,13 @@
 	}
 
 	.title {
-		font-size: 0.72rem;
+		font-size: 0.78rem;
 		font-weight: 800;
 		color: var(--color-text);
 	}
 
 	.window-tag {
-		font-size: 0.68rem;
+		font-size: 0.74rem;
 		color: var(--color-text-muted);
 	}
 
@@ -588,7 +544,7 @@
 		background: var(--color-surface);
 		color: var(--color-text-muted);
 		font: inherit;
-		font-size: 0.66rem;
+		font-size: 0.74rem;
 		font-weight: 700;
 		cursor: pointer;
 	}
@@ -684,7 +640,7 @@
 		border-radius: 999rem;
 		background: rgba(217, 119, 6, 0.14);
 		color: #92400e;
-		font-size: 0.66rem;
+		font-size: 0.74rem;
 		font-weight: 700;
 	}
 

@@ -2,8 +2,9 @@
 	/**
 	 * Connected timeline rail for switching the active verification lead window.
 	 *
-	 * Synchronizes the portrait table's numeric columns, sparkline active markers,
-	 * and the Reliability diagram. Renders nothing when only one window exists.
+	 * One choice among several, so it is a radio group: arrow keys move the
+	 * selection and only the selected window is a tab stop. Renders nothing when
+	 * only one window exists.
 	 */
 	import { windowLabel } from '#lib/metric-metadata.js';
 
@@ -11,25 +12,17 @@
 		windows: string[];
 		activeWindow: string;
 		onSelect: (window: string) => void;
-		showLabel?: boolean;
-		ariaLabel?: string;
 	};
 
-	let {
-		windows,
-		activeWindow,
-		onSelect,
-		showLabel = true,
-		ariaLabel = 'Lead window'
-	}: Props = $props();
+	let { windows, activeWindow, onSelect }: Props = $props();
 
 	let buttonRefs = $state<(HTMLButtonElement | null)[]>([]);
 
 	function handleKeydown(event: KeyboardEvent, index: number) {
 		let nextIndex: number | null = null;
-		if (event.key === 'ArrowRight') {
+		if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
 			nextIndex = (index + 1) % windows.length;
-		} else if (event.key === 'ArrowLeft') {
+		} else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
 			nextIndex = (index - 1 + windows.length) % windows.length;
 		} else if (event.key === 'Home') {
 			nextIndex = 0;
@@ -44,10 +37,8 @@
 </script>
 
 {#if windows.length > 1}
-	<div class="rail-bar" role="group" aria-label={ariaLabel}>
-		{#if showLabel}
-			<span class="rail-label">Lead window</span>
-		{/if}
+	<div class="rail-bar" role="radiogroup" aria-label="Lead window">
+		<span class="rail-label" aria-hidden="true">Lead window</span>
 		<div class="rail-track">
 			{#each windows as win, index (win)}
 				{#if index > 0}
@@ -56,9 +47,11 @@
 				<button
 					bind:this={buttonRefs[index]}
 					type="button"
+					role="radio"
 					class="rail-node"
 					class:active={win === activeWindow}
-					aria-pressed={win === activeWindow}
+					aria-checked={win === activeWindow}
+					tabindex={win === activeWindow ? 0 : -1}
 					onclick={() => onSelect(win)}
 					onkeydown={(event) => handleKeydown(event, index)}
 				>
@@ -79,7 +72,7 @@
 	}
 
 	.rail-label {
-		font-size: 0.64rem;
+		font-size: 0.72rem;
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.07em;
@@ -110,7 +103,7 @@
 		border-radius: 999rem;
 		background: var(--color-surface);
 		color: var(--color-text-muted);
-		font-size: 0.72rem;
+		font-size: 0.8rem;
 		font-weight: 600;
 		line-height: 1.2;
 		cursor: pointer;

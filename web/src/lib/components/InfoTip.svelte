@@ -1,32 +1,28 @@
 <script lang="ts">
+	import { placePopup, type PopupPlacement } from '#lib/popup-placement.js';
+	import { hideOnViewportChange } from '#lib/viewport.js';
+
 	let { text }: { text: string } = $props();
 
 	let triggerEl = $state<HTMLSpanElement | null>(null);
 	let popupEl = $state<HTMLSpanElement | null>(null);
 	let open = $state(false);
-	let pos = $state<{ left: number; top: number; below: boolean } | null>(null);
+	let pos = $state<PopupPlacement | null>(null);
 
 	function show() {
 		open = true;
-		if (!triggerEl || typeof window === 'undefined') {
-			pos = null;
-			return;
-		}
-		const rect = triggerEl.getBoundingClientRect();
-		const maxTipW = Math.min(240, window.innerWidth - 16);
-		const centerX = rect.left + rect.width / 2;
-		const left = Math.min(
-			Math.max(8, centerX - maxTipW / 2),
-			Math.max(8, window.innerWidth - maxTipW - 8)
-		);
-		const below = rect.top < 110;
-		pos = { left, top: below ? rect.bottom + 6 : rect.top - 6, below };
 	}
 
 	function hide() {
 		open = false;
 		pos = null;
 	}
+
+	// Placed in viewport coordinates, so hide rather than float away on scroll.
+	$effect(() => {
+		if (!open) return;
+		return hideOnViewportChange(hide);
+	});
 
 	$effect(() => {
 		if (!open || !popupEl) return;
@@ -36,6 +32,14 @@
 			} catch {
 				// Ignore if already open or unsupported in test environments.
 			}
+		}
+		// Centre on the icon using the popup's real width, measured once it renders.
+		if (triggerEl) {
+			pos = placePopup(
+				triggerEl.getBoundingClientRect(),
+				popupEl.getBoundingClientRect().width,
+				window.innerWidth
+			);
 		}
 		return () => {
 			if (popupEl && typeof popupEl.hidePopover === 'function') {
@@ -73,6 +77,7 @@
 		popover="manual"
 		class="info-tip-popup"
 		class:below={pos?.below === true}
+		class:unplaced={pos == null}
 		style={pos ? `left: ${pos.left}px; top: ${pos.top}px;` : undefined}
 		role="tooltip"
 	>
@@ -134,5 +139,8 @@
 	}
 	.info-tip-popup.below {
 		transform: none;
+	}
+	.info-tip-popup.unplaced {
+		visibility: hidden;
 	}
 </style>

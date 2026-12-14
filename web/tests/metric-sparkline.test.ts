@@ -34,6 +34,8 @@ function makeRow(
 		lowerIsBetter: false,
 		cellsByWindow,
 		referenceByWindow,
+		referenceLabel: null,
+		description: null,
 		disagreeingWindows: [],
 		disagrees: false
 	};
@@ -118,6 +120,18 @@ describe('buildRowSparkline', () => {
 		expect(spark.models[0].points).toHaveLength(4);
 		expect(spark.reference).toBeNull();
 		expect(spark.summaries[2].values[0].formatted).toBe('—');
+		expect(spark.models[0].points.every((pt) => !pt.isolated)).toBe(true);
+	});
+
+	it('marks points with no neighbouring value as isolated so they can still be drawn', () => {
+		const windows = ['1-15', '16-30', '31-45', '46-60'];
+		const row = makeRow({ '1-15': [0.4], '16-30': [null], '31-45': [0.2], '46-60': [null] }, {}, [
+			MODELS[0]
+		]);
+		const spark = buildRowSparkline(row, windows, [MODELS[0]], fmt);
+
+		expect(spark.models[0].segments).toEqual([]);
+		expect(spark.models[0].points.map((pt) => pt.isolated)).toEqual([true, true]);
 	});
 
 	it('handles a single isolated point surrounded by nulls without creating a broken path segment', () => {
@@ -127,6 +141,17 @@ describe('buildRowSparkline', () => {
 		expect(spark.models[0].segments).toEqual([]);
 		expect(spark.models[0].points).toHaveLength(1);
 		expect(spark.models[0].points[0].window).toBe('6-10');
+	});
+
+	it('draws a zero line only when the row crosses zero', () => {
+		const crossing = makeRow({ '1-15': [0.2, 0.1], '16-30': [-0.1, -0.2] });
+		const spark = buildRowSparkline(crossing, ['1-15', '16-30'], MODELS, fmt);
+		expect(spark.zeroY).not.toBeNull();
+		expect(spark.zeroY!).toBeGreaterThan(spark.models[0].points[0].y);
+		expect(spark.zeroY!).toBeLessThan(spark.models[0].points[1].y);
+
+		const positive = makeRow({ '1-15': [0.4, 0.2], '16-30': [0.3, 0.1] });
+		expect(buildRowSparkline(positive, ['1-15', '16-30'], MODELS, fmt).zeroY).toBeNull();
 	});
 
 	it('returns hasData=false when no finite values exist', () => {

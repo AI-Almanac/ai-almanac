@@ -9,7 +9,8 @@ import {
 	lowerIsBetter,
 	metricLabel,
 	metricUnit,
-	orderMetricKeys
+	orderMetricKeys,
+	parseLeadWindow
 } from './metric-metadata';
 import { modelDisplayName } from './model-names';
 
@@ -42,8 +43,7 @@ export type ModelNamed = {
 
 function windowOrder(window: string): number {
 	if (window === 'all') return 10_000;
-	const start = Number(window.split('-')[0]);
-	return Number.isFinite(start) ? start : 20_000;
+	return parseLeadWindow(window)?.from ?? 20_000;
 }
 
 /** Shortest lead first, the whole season last; the one order every view lists windows in. */

@@ -10,8 +10,13 @@
 	import { untrack } from 'svelte';
 	import type { Job, JobMetrics, JobSkillScores, MetricDefinition } from '#lib/api/index.js';
 	import { getCachedJobMetrics, getCachedJobSkillScores } from '#lib/benchmarks.svelte.js';
-	import { BASELINE_COLOR, modelColor } from '#lib/chart-colors.js';
-	import { loadMetricDefinitions, metricDomain, metricMap } from '#lib/metric-metadata.js';
+	import { modelColor } from '#lib/chart-colors.js';
+	import {
+		loadMetricDefinitions,
+		metricDomain,
+		metricMap,
+		parseLeadWindow
+	} from '#lib/metric-metadata.js';
 	import { buildPortrait, portraitWindows } from '#lib/metric-portrait.js';
 	import { modelDisplayName } from '#lib/model-names.js';
 	import { summarizeOnsetProvenance } from '#lib/onset-rules.js';
@@ -24,6 +29,7 @@
 		type SkillMetricKey,
 		type SkillReferenceKey
 	} from '#lib/skill-series.js';
+	import LeadWindowRail from './LeadWindowRail.svelte';
 	import MetricPortrait from './MetricPortrait.svelte';
 	import ReliabilityChart from './ReliabilityChart.svelte';
 	import SkillCurveChart from './SkillCurveChart.svelte';
@@ -133,6 +139,9 @@
 
 	const leads = $derived(collectLeadBins(currentScores));
 
+	/** The active window as a lead-day span, for shading it on the lead-time charts. */
+	const activeLeadSpan = $derived(parseLeadWindow(effectiveWindow));
+
 	const diagnosticTabs = $derived.by((): DiagnosticTab[] => {
 		const tabs: DiagnosticTab[] = [];
 		if (hasReliability) {
@@ -164,48 +173,37 @@
 
 	const activeCurveField = $derived(activeCurveTab ? CURVE_FIELD[activeCurveTab] : undefined);
 
-	const referenceCurveLabel = $derived(
-		portrait.referenceLabel === 'Traditional Climatology' ? 'Climatology' : portrait.referenceLabel
-	);
-
-	const curveReference = $derived.by(
-		(): Record<
-			Exclude<DiagnosticTabId, 'reliability'>,
-			{
-				value: number | null;
-				label: string;
-				lowerIsBetter?: boolean;
-				title: string;
-				caption: string;
-			}
-		> => {
-			const isClim = referenceCurveLabel === 'Climatology';
-			const refLower = isClim ? 'climatology' : referenceCurveLabel;
-			return {
-				brier_skill_score: {
-					title: 'Brier Skill Score by lead time',
-					value: 0,
-					label: `No skill versus ${refLower}`,
-					caption: isClim
-						? 'Skill relative to a climatology forecast. Above the dashed line beats climatology; below it is worse. Click a model to toggle it; hover for exact values.'
-						: `Skill relative to ${referenceCurveLabel}. Above the dashed line beats ${referenceCurveLabel}; below it is worse. Click a model to toggle it; hover for exact values.`
-				},
-				auc: {
-					title: 'Area Under ROC Curve by lead time',
-					value: 0.5,
-					label: 'No discrimination',
-					caption: `Ability to tell onset from no-onset. 0.5 is no better than chance, 1.0 is perfect; the dashed brown curve shows ${refLower}. Click a model to toggle it; hover for exact values.`
-				},
-				brier_score: {
-					title: 'Brier Score by lead time',
-					value: null,
-					label: '',
-					lowerIsBetter: true,
-					caption: `Mean squared probability error (lower is better). Curves below the dashed ${refLower} curve outperform ${refLower}. Click a model to toggle it; hover for exact values.`
-				}
-			};
+	/**
+	 * ROMP scores the probabilistic curves against climatology whatever the runs'
+	 * reference model is, so the curves always name climatology.
+	 */
+	const CURVE_REFERENCE: Record<
+		Exclude<DiagnosticTabId, 'reliability'>,
+		{ value: number | null; label: string; lowerIsBetter?: boolean; title: string; caption: string }
+	> = {
+		brier_skill_score: {
+			title: 'Brier Skill Score by lead time',
+			value: 0,
+			label: 'No skill versus climatology',
+			caption:
+				'Skill relative to a climatology forecast. Above the dashed line beats climatology; below it is worse. Click a model to toggle it; hover for exact values.'
+		},
+		auc: {
+			title: 'Area Under ROC Curve by lead time',
+			value: 0.5,
+			label: 'No discrimination',
+			caption:
+				'Ability to tell onset from no-onset. 0.5 is no better than chance, 1.0 is perfect; the dashed brown curve shows climatology. Click a model to toggle it; hover for exact values.'
+		},
+		brier_score: {
+			title: 'Brier Score by lead time',
+			value: null,
+			label: '',
+			lowerIsBetter: true,
+			caption:
+				'Mean squared probability error (lower is better). Curves below the dashed climatology curve outperform climatology. Click a model to toggle it; hover for exact values.'
 		}
-	);
+	};
 
 	const curveSeries = $derived.by((): SkillCurveSeries[] => {
 		if (!activeCurveField) return [];
@@ -230,7 +228,7 @@
 		const field = CURVE_REF_FIELD[activeCurveTab];
 		if (!field) return null;
 		const values = referenceSeriesValues(currentScores, leads, field);
-		return values ? { label: referenceCurveLabel, values } : null;
+		return values ? { label: 'Climatology', values } : null;
 	});
 
 	const ensembleConsensusNote = $derived.by((): string | null => {
@@ -308,12 +306,10 @@
 			});
 	});
 
+	// Pin the first window once, so a run finishing mid-view with an earlier
+	// window doesn't switch the table out from under the reader.
 	$effect(() => {
-		if (windows.length === 0) return;
-		const current = untrack(() => activeWindow);
-		if (!current || !windows.includes(current)) {
-			activeWindow = windows[0];
-		}
+		if (!activeWindow && windows.length > 0) activeWindow = windows[0];
 	});
 
 	$effect(() => {
@@ -340,6 +336,11 @@
 		</p>
 	{:else}
 		<div class="topbar">
+			<LeadWindowRail
+				{windows}
+				activeWindow={effectiveWindow}
+				onSelect={(win) => (activeWindow = win)}
+			/>
 			<div class="provenance-slot">
 				{#if provenance.mismatch}
 					<div class="provenance-warning" role="alert">
@@ -354,19 +355,12 @@
 				{:else if provenance.ruleLabel}
 					<span class="provenance-badge">Onset definition: {provenance.ruleLabel}</span>
 				{/if}
-			</div>
-
-			<div class="model-legend" aria-label="Model color legend">
-				{#each coloredModels as model (model.key)}
-					<span class="legend-item">
-						<i class="legend-dot" style={`background: ${model.color}`} aria-hidden="true"></i>
-						{model.label}
-					</span>
-				{/each}
-				<span class="legend-item ref">
-					<i class="legend-dash" style={`border-color: ${BASELINE_COLOR}`} aria-hidden="true"></i>
-					{portrait.referenceLabel}
-				</span>
+				{#if portrait.mixedReferences}
+					<div class="provenance-warning" role="status">
+						Runs in this comparison were scored against different reference models, so the onset and
+						rainfall rows have no shared reference and are left unshaded.
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -403,12 +397,10 @@
 							<ReliabilityChart
 								models={coloredModels}
 								{skillByJob}
-								{windows}
 								activeWindow={effectiveWindow}
-								onSelectWindow={(win) => (activeWindow = win)}
 							/>
 						{:else if activeCurveTab && curveSeries.length > 0 && leads.length > 0}
-							{@const meta = curveReference[activeCurveTab]}
+							{@const meta = CURVE_REFERENCE[activeCurveTab]}
 							<SkillCurveChart
 								title={meta.title}
 								{leads}
@@ -418,6 +410,7 @@
 								referenceSeries={curveReferenceSeries}
 								lowerIsBetter={meta.lowerIsBetter ?? false}
 								caption={meta.caption}
+								highlightSpan={activeLeadSpan}
 							/>
 						{/if}
 					</div>
@@ -477,7 +470,7 @@
 		border-radius: 999rem;
 		background: var(--color-surface-muted);
 		color: var(--color-text-muted);
-		font-size: 0.72rem;
+		font-size: 0.76rem;
 		font-weight: 600;
 	}
 
@@ -487,46 +480,9 @@
 		border-radius: 0.45rem;
 		background: rgba(217, 119, 6, 0.1);
 		color: #92400e;
-		font-size: 0.78rem;
+		font-size: 0.8rem;
 		font-weight: 600;
 		line-height: 1.4;
-	}
-
-	.model-legend {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.4rem 0.85rem;
-		font-size: 0.72rem;
-		font-weight: 600;
-		color: var(--color-text);
-	}
-
-	.legend-item {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.32rem;
-		white-space: nowrap;
-	}
-
-	.legend-item.ref {
-		color: var(--color-text-muted);
-		font-style: italic;
-		font-weight: 500;
-	}
-
-	.legend-dot {
-		width: 0.5rem;
-		height: 0.5rem;
-		border-radius: 50%;
-		flex: none;
-	}
-
-	.legend-dash {
-		width: 0.8rem;
-		height: 0;
-		border-top: 2px dashed;
-		flex: none;
 	}
 
 	.layout {
@@ -580,7 +536,7 @@
 		border-radius: 999rem;
 		background: var(--color-surface);
 		color: var(--color-text-muted);
-		font-size: 0.7rem;
+		font-size: 0.78rem;
 		font-weight: 600;
 		line-height: 1.25;
 		white-space: nowrap;

@@ -3,12 +3,14 @@
 	 * Single-active-window metrics × models portrait with inline cross-window sparklines.
 	 *
 	 * Displays all metric families together for the active lead window so cross-metric
-	 * disagreement stays immediately visible. Numeric cells are read-only; switching
-	 * lead windows happens via the LeadWindowRail above or by clicking any window
-	 * segment on a row's sparkline.
+	 * disagreement stays immediately visible. Numeric cells are read-only; the
+	 * parent owns the lead-window rail, and clicking a window on any row's
+	 * sparkline switches it too.
 	 */
 	import {
 		disagreeingMetricsForWindow,
+		onsetTradeOff,
+		sharedReferenceLabel,
 		type Portrait,
 		type PortraitRow
 	} from '#lib/metric-portrait.js';
@@ -21,7 +23,6 @@
 	import { buildRowSparkline } from '#lib/metric-sparkline.js';
 	import { formatSkillValue } from '#lib/skill-series.js';
 	import InfoTip from './InfoTip.svelte';
-	import LeadWindowRail from './LeadWindowRail.svelte';
 	import MetricSparkline from './MetricSparkline.svelte';
 
 	type ColoredModel = {
@@ -47,13 +48,6 @@
 	}: Props = $props();
 
 	let hoveredColumn = $state<string | null>(null);
-
-	const METRIC_TOOLTIPS: Record<string, string> = {
-		false_alarm_rate:
-			'Share of non-onset forecasts that wrongly predicted onset: FP / (FP + TN). Lower is better.',
-		reliability:
-			'Weighted mean absolute difference between forecast probability and observed onset frequency across probability bins. 0.000 = perfect calibration; lower is better.'
-	};
 
 	const GROUPS = $derived([
 		{
@@ -81,10 +75,21 @@
 	const showSparklines = $derived(portrait.windows.length > 1);
 	const activeWindowIndex = $derived(Math.max(0, portrait.windows.indexOf(activeWindow)));
 	const disagreeing = $derived(disagreeingMetricsForWindow(portrait.rows, activeWindow));
+	const tradeOff = $derived(onsetTradeOff(portrait.rows, activeWindow));
 	const totalColumns = $derived(1 + portrait.columns.length + 1 + (showSparklines ? 1 : 0));
+
+	const referenceHeader = $derived(sharedReferenceLabel(portrait.rows));
+	const rowsHaveOwnReference = $derived(referenceHeader === 'Reference');
 
 	function rowsFor(group: (typeof GROUPS)[number]): PortraitRow[] {
 		return portrait.rows.filter(group.matches);
+	}
+
+	/** Names a group's reference in its heading when rows don't share one column-wide. */
+	function groupHeading(group: (typeof GROUPS)[number], rows: PortraitRow[]): string {
+		if (!rowsHaveOwnReference) return group.label;
+		const label = sharedReferenceLabel(rows);
+		return label === 'Reference' ? group.label : `${group.label} · against ${label}`;
 	}
 
 	const GOOD = '47, 111, 99'; // --color-accent
@@ -115,22 +120,26 @@
 	<div class="head">
 		<div class="head-title">
 			<h3>All metrics</h3>
-			{#if portrait.windows.length > 1}
-				<LeadWindowRail
-					windows={portrait.windows}
-					{activeWindow}
-					onSelect={onSelectWindow}
-					showLabel={false}
-				/>
-			{:else if activeWindow}
+			{#if activeWindow}
 				<span class="window-pill">{windowLabel(activeWindow)}</span>
 			{/if}
 		</div>
-		{#if disagreeing.length > 0 && activeWindow}
-			<span class="flag">
-				◆ In {windowLabel(activeWindow)}, {disagreeing.map((row) => row.label).join(', ')}
-				{disagreeing.length === 1 ? 'ranks' : 'rank'} the models differently from the rest
-			</span>
+		{#if activeWindow && (disagreeing.length > 0 || tradeOff)}
+			<div class="notes">
+				{#if disagreeing.length > 0}
+					<span class="note">
+						<span class="mark" aria-hidden="true">◆</span>
+						{disagreeing.map((row) => row.label).join(', ')}
+						{disagreeing.length === 1 ? 'ranks' : 'rank'} the models differently from the other metrics
+					</span>
+				{/if}
+				{#if tradeOff}
+					<span class="note">
+						Trade-off: {tradeOff.fewestFalseAlarms} has the fewest false alarms, {tradeOff.fewestMisses}
+						the fewest misses
+					</span>
+				{/if}
+			</div>
 		{/if}
 	</div>
 
@@ -159,7 +168,7 @@
 								</span>
 							</th>
 						{/each}
-						<th scope="col" class="ch refh">{portrait.referenceLabel}</th>
+						<th scope="col" class="ch refh">{referenceHeader}</th>
 						{#if showSparklines}
 							<th scope="col" class="ch sparkh">Across lead windows</th>
 						{/if}
@@ -171,12 +180,12 @@
 						<tbody>
 							<tr class="grouprow">
 								<td colspan={totalColumns}>
-									{group.label}
+									{groupHeading(group, rows)}
 								</td>
 							</tr>
 							{#each rows as row (row.metric)}
 								{@const unitLabel = displayMetricUnit(row.metric, row.unit)}
-								{@const tooltip = METRIC_TOOLTIPS[row.metric]}
+								{@const flagged = row.disagreeingWindows.includes(activeWindow)}
 								{@const cells = row.cellsByWindow[activeWindow] ?? []}
 								{@const refVal = row.referenceByWindow[activeWindow] ?? null}
 								<tr class="datarow">
@@ -186,8 +195,18 @@
 											{#if unitLabel}
 												<span class="unit">{unitLabel}</span>
 											{/if}
-											{#if tooltip}
-												<InfoTip text={tooltip} />
+											{#if row.description}
+												<InfoTip text={row.description} />
+											{/if}
+											{#if flagged}
+												<span
+													class="rowflag"
+													title="{row.label} ranks the models differently from the other metrics in {windowLabel(
+														activeWindow
+													)}"
+												>
+													◆
+												</span>
 											{/if}
 										</span>
 									</th>
@@ -197,25 +216,15 @@
 											class:dim={dimmed(cell.key)}
 											class:best={cell.isBest}
 											style={cellStyle(cell)}
-											title={cell.worseThanReference
-												? `Worse than ${portrait.referenceLabel}`
+											title={cell.worseThanReference && row.referenceLabel
+												? `Worse than ${row.referenceLabel}`
 												: undefined}
 										>
 											{formatValue(row, cell.value)}
 										</td>
 									{/each}
-									<td class="c ref">
+									<td class="c ref" title={row.referenceLabel ?? undefined}>
 										{formatValue(row, refVal)}
-										{#if row.disagreeingWindows.includes(activeWindow)}
-											<span
-												class="rowflag"
-												title="In {windowLabel(
-													activeWindow
-												)}, {row.label} ranks the models differently from the other metrics"
-											>
-												◆
-											</span>
-										{/if}
 									</td>
 									{#if showSparklines}
 										<td class="spark-cell">
@@ -225,7 +234,7 @@
 													portrait.windows,
 													coloredModels,
 													formatValue,
-													portrait.referenceLabel
+													row.referenceLabel ?? 'Reference'
 												)}
 												{activeWindowIndex}
 												{onSelectWindow}
@@ -249,14 +258,18 @@
 					<span class="sw g1"></span><span class="sw g2"></span><span class="sw g3"></span>
 				</span>
 				<span class="stxt">
-					Teal = better than {portrait.referenceLabel} · Rust = worse than {portrait.referenceLabel}
+					{#if rowsHaveOwnReference}
+						Teal = better than the row's reference · Rust = worse than it
+					{:else}
+						Teal = better than {referenceHeader} · Rust = worse than {referenceHeader}
+					{/if}
 					· Bold = best model in {windowLabel(activeWindow)} · Unshaded = no baseline or within 2%.
 				</span>
 			</div>
 			{#if showSparklines}
 				<p class="spark-note">
-					Each sparkline scales to its own row's range (models + baseline); solid dots mark the
-					selected window. Click any point on a sparkline to switch windows.
+					Each sparkline scales to its own row's range; the dashed line is the row's reference and
+					solid dots mark the selected window. Click any point on a sparkline to switch windows.
 				</p>
 			{/if}
 			<p class="na">
@@ -300,7 +313,7 @@
 
 	h3 {
 		margin: 0;
-		font-size: 0.7rem;
+		font-size: 0.76rem;
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
@@ -308,7 +321,7 @@
 	}
 
 	.window-pill {
-		font-size: 0.7rem;
+		font-size: 0.76rem;
 		font-weight: 600;
 		color: var(--color-accent);
 		background: var(--color-accent-light);
@@ -317,13 +330,23 @@
 		padding: 0.06rem 0.45rem;
 	}
 
-	.flag {
-		font-size: 0.72rem;
-		font-weight: 600;
-		color: var(--color-danger);
-		max-width: 34rem;
+	.notes {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 0.15rem;
+		max-width: 36rem;
 		text-align: right;
+	}
+
+	.note {
+		font-size: 0.78rem;
+		color: var(--color-text-muted);
 		line-height: 1.4;
+	}
+
+	.mark {
+		color: var(--color-status-warning);
 	}
 
 	.empty {
@@ -344,10 +367,10 @@
 	}
 
 	th {
-		font-size: 0.63rem;
+		font-size: 0.72rem;
 		font-weight: 700;
 		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		letter-spacing: 0.04em;
 		color: var(--color-text-dim);
 		padding: 0.35rem 0.35rem 0.4rem;
 		text-align: center;
@@ -405,10 +428,10 @@
 	}
 
 	.grouprow td {
-		font-size: 0.62rem;
+		font-size: 0.72rem;
 		font-weight: 700;
 		text-transform: uppercase;
-		letter-spacing: 0.06em;
+		letter-spacing: 0.05em;
 		color: var(--color-text-dim);
 		padding: 0.7rem 0.25rem 0.25rem;
 	}
@@ -421,7 +444,7 @@
 		text-align: left;
 		text-transform: none;
 		letter-spacing: 0;
-		font-size: 0.77rem;
+		font-size: 0.84rem;
 		font-weight: 500;
 		font-family: var(--font-body);
 		color: var(--color-text);
@@ -445,19 +468,18 @@
 
 	.unit {
 		color: var(--color-text-dim);
-		font-size: 0.68rem;
+		font-size: 0.76rem;
 	}
 
 	.rowflag {
-		color: var(--color-danger);
-		font-size: 0.6rem;
-		margin-left: 0.2rem;
-		vertical-align: 0.1em;
+		color: var(--color-status-warning);
+		font-size: 0.72rem;
+		cursor: help;
 	}
 
 	td.c {
 		font-family: var(--font-mono);
-		font-size: 0.75rem;
+		font-size: 0.82rem;
 		text-align: center;
 		padding: 0.32rem 0.35rem;
 		border: 1px solid var(--color-surface);
@@ -545,7 +567,7 @@
 
 	.stxt {
 		margin-left: 0.35rem;
-		font-size: 0.68rem;
+		font-size: 0.76rem;
 		color: var(--color-text-dim);
 		line-height: 1.4;
 	}
@@ -553,7 +575,7 @@
 	.spark-note,
 	.na {
 		margin: 0;
-		font-size: 0.71rem;
+		font-size: 0.76rem;
 		line-height: 1.45;
 		color: var(--color-text-dim);
 	}

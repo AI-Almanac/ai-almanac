@@ -5,8 +5,11 @@
 	 * Clicking any window segment switches the active lead window across the whole
 	 * All Metrics view. Hovering or focusing previews that window's exact values in
 	 * a floating readout without mutating or jittering the numeric table cells.
+	 * The buttons are a pointer shortcut and stay out of the tab order: keyboard
+	 * users switch windows with the lead-window rail.
 	 */
 	import type { RowSparkline } from '#lib/metric-sparkline.js';
+	import { hideOnViewportChange } from '#lib/viewport.js';
 
 	type Props = {
 		sparkline: RowSparkline;
@@ -44,6 +47,13 @@
 		tipPos = null;
 	}
 
+	// The readout is placed once in viewport coordinates; hide it rather than
+	// leave it floating when anything scrolls or the window resizes.
+	$effect(() => {
+		if (!hoveredSummary) return;
+		return hideOnViewportChange(clearHover);
+	});
+
 	$effect(() => {
 		if (!hoveredSummary || !tipEl) return;
 		if (typeof tipEl.showPopover === 'function') {
@@ -78,6 +88,16 @@
 			viewBox={`0 0 ${sparkline.width} ${sparkline.height}`}
 			aria-hidden="true"
 		>
+			{#if sparkline.zeroY != null}
+				<line
+					x1={0}
+					y1={sparkline.zeroY}
+					x2={sparkline.width}
+					y2={sparkline.zeroY}
+					class="zero-line"
+				/>
+			{/if}
+
 			{#if activeSummary}
 				<line
 					x1={activeSummary.x}
@@ -111,7 +131,7 @@
 					/>
 				{/each}
 				{#each sparkline.reference.points as pt (pt.windowIndex)}
-					{#if pt.windowIndex === activeWindowIndex || pt.windowIndex === hoveredIndex}
+					{#if pt.windowIndex === activeWindowIndex || pt.windowIndex === hoveredIndex || pt.isolated}
 						<circle
 							cx={pt.x}
 							cy={pt.y}
@@ -147,7 +167,7 @@
 							stroke="var(--color-surface)"
 							stroke-width="1.25"
 						/>
-					{:else if isHovered || series.points.length === 1}
+					{:else if isHovered || pt.isolated}
 						<circle
 							cx={pt.x}
 							cy={pt.y}
@@ -165,6 +185,7 @@
 			{#each sparkline.summaries as summary (summary.window)}
 				<button
 					type="button"
+					tabindex="-1"
 					class="hit-btn"
 					class:active={summary.windowIndex === activeWindowIndex}
 					aria-label={`${metricLabel}: ${summary.label}`}
@@ -230,6 +251,12 @@
 		overflow: visible;
 	}
 
+	.zero-line {
+		stroke: var(--color-text-dim);
+		stroke-width: 0.75;
+		opacity: 0.5;
+	}
+
 	.active-guide {
 		stroke: var(--color-accent);
 		stroke-width: 1;
@@ -285,7 +312,7 @@
 		box-shadow: 0 0.45rem 1.25rem rgba(36, 33, 29, 0.14);
 		color: var(--color-text);
 		font-family: var(--font-body);
-		font-size: 0.7rem;
+		font-size: 0.76rem;
 		line-height: 1.35;
 		text-align: left;
 		pointer-events: none;

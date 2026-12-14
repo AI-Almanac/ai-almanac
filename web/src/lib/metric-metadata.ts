@@ -66,7 +66,8 @@ export function isPercentageMetric(metric: string, unit?: string | null): boolea
 }
 
 export function displayMetricUnit(metric: string, unit: string | null | undefined): string | null {
-	if (isPercentageMetric(metric, unit)) return '%';
+	// Percentages carry their own sign in the formatted value.
+	if (isPercentageMetric(metric, unit)) return null;
 	if (!unit || unit === 'dimensionless' || (metric === 'auc' && unit === 'fraction')) return null;
 	return unit;
 }
@@ -144,6 +145,12 @@ export function metricOptions(
 	return orderMetricKeys(metrics, definitions)
 		.filter((metric) => !isAnnualMaeMetric(metric))
 		.map((metric) => ({ value: metric, label: metricLabel(metric, definitions) }));
+}
+
+/** A "start-end" lead window as lead days; null for "all" or anything else. */
+export function parseLeadWindow(window: string): { from: number; to: number } | null {
+	const match = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(window);
+	return match ? { from: Number(match[1]), to: Number(match[2]) } : null;
 }
 
 export function windowLabel(window: string): string {

@@ -29,6 +29,8 @@ export type SparklinePoint = {
 	y: number;
 	value: number;
 	formatted: string;
+	/** No neighbouring window has a value, so no segment passes through this point. */
+	isolated: boolean;
 };
 
 export type SparklineModelSeries = {
@@ -71,6 +73,8 @@ export type RowSparkline = {
 	windows: string[];
 	min: number | null;
 	max: number | null;
+	/** Y of the zero line when the row's values straddle zero (bias, skill scores); else null. */
+	zeroY: number | null;
 	models: SparklineModelSeries[];
 	reference: SparklineReferenceSeries | null;
 	summaries: SparklineWindowSummary[];
@@ -89,6 +93,12 @@ function xForWindow(index: number, count: number): number {
 	if (count <= 1) return roundCoord(SPARKLINE_WIDTH / 2);
 	const plotW = SPARKLINE_WIDTH - PAD_X * 2;
 	return roundCoord(PAD_X + (index / (count - 1)) * plotW);
+}
+
+function markIsolated(pointsByIndex: (SparklinePoint | null)[]): (SparklinePoint | null)[] {
+	return pointsByIndex.map((pt, i) =>
+		pt ? { ...pt, isolated: !pointsByIndex[i - 1] && !pointsByIndex[i + 1] } : null
+	);
 }
 
 function buildSegments(pointsByIndex: (SparklinePoint | null)[]): string[] {
@@ -167,17 +177,20 @@ export function buildRowSparkline(
 		if (!values.some((v) => v !== null)) return;
 
 		activeModelEntries.push({ model, values });
-		const pointsByIndex: (SparklinePoint | null)[] = values.map((val, windowIndex) => {
-			if (val === null) return null;
-			return {
-				windowIndex,
-				window: windows[windowIndex],
-				x: xForWindow(windowIndex, windows.length),
-				y: yForValue(val),
-				value: val,
-				formatted: formatValue(row, val)
-			};
-		});
+		const pointsByIndex = markIsolated(
+			values.map((val, windowIndex) => {
+				if (val === null) return null;
+				return {
+					windowIndex,
+					window: windows[windowIndex],
+					x: xForWindow(windowIndex, windows.length),
+					y: yForValue(val),
+					value: val,
+					formatted: formatValue(row, val),
+					isolated: false
+				};
+			})
+		);
 
 		modelSeries.push({
 			key: model.key,
@@ -190,8 +203,8 @@ export function buildRowSparkline(
 
 	let reference: SparklineReferenceSeries | null = null;
 	if (rawReferenceValues.some((v) => v !== null)) {
-		const refPointsByIndex: (SparklinePoint | null)[] = rawReferenceValues.map(
-			(val, windowIndex) => {
+		const refPointsByIndex = markIsolated(
+			rawReferenceValues.map((val, windowIndex) => {
 				if (val === null) return null;
 				return {
 					windowIndex,
@@ -199,9 +212,10 @@ export function buildRowSparkline(
 					x: xForWindow(windowIndex, windows.length),
 					y: yForValue(val),
 					value: val,
-					formatted: formatValue(row, val)
+					formatted: formatValue(row, val),
+					isolated: false
 				};
-			}
+			})
 		);
 		reference = {
 			label: referenceLabel,
@@ -250,6 +264,7 @@ export function buildRowSparkline(
 		windows: [...windows],
 		min,
 		max,
+		zeroY: min !== null && max !== null && min < 0 && max > 0 ? yForValue(0) : null,
 		models: modelSeries,
 		reference,
 		summaries,

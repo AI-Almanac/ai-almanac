@@ -150,7 +150,8 @@ describe('AllMetricsPanel', () => {
 				label: 'False Alarm Rate',
 				abbreviation: 'FAR',
 				unit: 'fraction',
-				lower_is_better: true
+				lower_is_better: true,
+				description: 'Definition served by the metric registry.'
 			},
 			{
 				id: 'miss_rate',
@@ -177,11 +178,12 @@ describe('AllMetricsPanel', () => {
 
 		render(AllMetricsPanel, { props: { jobs: [job('p-1')] } });
 
-		const rail = await screen.findByRole('group', { name: 'Lead window' });
-		const win1Btn = within(rail).getByRole('button', { name: 'Days 1–15' });
-		const win2Btn = within(rail).getByRole('button', { name: 'Days 16–30' });
-		expect(win1Btn.getAttribute('aria-pressed')).toBe('true');
-		expect(win2Btn.getAttribute('aria-pressed')).toBe('false');
+		const rail = await screen.findByRole('radiogroup', { name: 'Lead window' });
+		const win1Btn = within(rail).getByRole('radio', { name: 'Days 1–15' });
+		const win2Btn = within(rail).getByRole('radio', { name: 'Days 16–30' });
+		expect(win1Btn.getAttribute('aria-checked')).toBe('true');
+		expect(win2Btn.getAttribute('aria-checked')).toBe('false');
+		expect(win2Btn.tabIndex).toBe(-1);
 
 		// Active window 1-15 values are shown; 16-30 values are not yet in numeric columns
 		expect(screen.getByText('32.8%')).toBeTruthy();
@@ -200,12 +202,8 @@ describe('AllMetricsPanel', () => {
 		expect(screen.getByText('Daily rainfall — regional average')).toBeTruthy();
 		expect(screen.getByText('Across lead windows')).toBeTruthy();
 
-		// False Alarm Rate InfoTip is present
-		expect(
-			screen.getByLabelText(
-				'Share of non-onset forecasts that wrongly predicted onset: FP / (FP + TN). Lower is better.'
-			)
-		).toBeTruthy();
+		// Metric tooltips come from the metric definitions, not a client copy
+		expect(screen.getByLabelText('Definition served by the metric registry.')).toBeTruthy();
 
 		// Uncomputed metrics remain visible
 		for (const name of [
@@ -221,14 +219,14 @@ describe('AllMetricsPanel', () => {
 		const sparkBtn = screen.getByRole('button', { name: 'False Alarm Rate: Days 16–30' });
 		await fireEvent.click(sparkBtn);
 
-		expect(win2Btn.getAttribute('aria-pressed')).toBe('true');
+		expect(win2Btn.getAttribute('aria-checked')).toBe('true');
 		expect(screen.getByText('41.2%')).toBeTruthy();
 		expect(screen.queryByText('32.8%')).toBeNull();
 		expect(screen.getByText('0.680')).toBeTruthy();
 
 		// Clicking the rail switches back to Days 1–15
-		await fireEvent.click(win1Btn);
-		expect(win1Btn.getAttribute('aria-pressed')).toBe('true');
+		await fireEvent.keyDown(win2Btn, { key: 'ArrowLeft' });
+		expect(win1Btn.getAttribute('aria-checked')).toBe('true');
 		expect(screen.getByText('32.8%')).toBeTruthy();
 	});
 
@@ -353,22 +351,12 @@ describe('AllMetricsPanel', () => {
 		expect(screen.getByText('Reliability diagram')).toBeTruthy();
 		expect(screen.getByText('Forecast frequency (sharpness)')).toBeTruthy();
 
-		// Switching the table's LeadWindowRail updates ReliabilityChart's synchronized rail, and vice versa
-		const tableRail = screen.getByRole('group', { name: 'Lead window' });
-		const relRail = screen.getByRole('group', { name: 'Reliability lead window' });
-		expect(
-			within(relRail).getByRole('button', { name: 'Days 1–15' }).getAttribute('aria-pressed')
-		).toBe('true');
-
-		await fireEvent.click(within(tableRail).getByRole('button', { name: 'Days 16–30' }));
-		expect(
-			within(relRail).getByRole('button', { name: 'Days 16–30' }).getAttribute('aria-pressed')
-		).toBe('true');
-
-		await fireEvent.click(within(relRail).getByRole('button', { name: 'Days 1–15' }));
-		expect(
-			within(tableRail).getByRole('button', { name: 'Days 1–15' }).getAttribute('aria-pressed')
-		).toBe('true');
+		// One lead-window rail drives the table and the reliability diagram
+		expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+		const reliability = screen.getByRole('region', { name: 'Reliability calibration diagram' });
+		expect(within(reliability).getByText('Days 1–15')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Days 16–30' }));
+		expect(within(reliability).getByText('Days 16–30')).toBeTruthy();
 
 		// Switching to AUC / BSS / Brier Score tabs swaps out ReliabilityChart
 		await fireEvent.click(aucTab);
@@ -513,7 +501,7 @@ describe('AllMetricsPanel', () => {
 		// No diagnostic panel, no tablist, no LeadWindowRail (single window), no sparkline column
 		expect(screen.queryByRole('complementary', { name: 'Probabilistic diagnostics' })).toBeNull();
 		expect(screen.queryByRole('tablist')).toBeNull();
-		expect(screen.queryByRole('group', { name: 'Lead window' })).toBeNull();
+		expect(screen.queryByRole('radiogroup', { name: 'Lead window' })).toBeNull();
 		expect(screen.queryByText('Across lead windows')).toBeNull();
 
 		// Deterministic two_stage job with empty skill scores must not trigger partial provenance.
