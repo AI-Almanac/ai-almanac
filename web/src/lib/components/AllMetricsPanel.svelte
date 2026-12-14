@@ -542,9 +542,9 @@
 		align-items: start;
 	}
 
-	@container metrics-panel (min-width: 58rem) {
+	@container metrics-panel (min-width: 68rem) {
 		.layout.has-diagnostics {
-			grid-template-columns: minmax(0, 1.5fr) minmax(21rem, 1fr);
+			grid-template-columns: minmax(36rem, 1.25fr) minmax(28rem, 1fr);
 		}
 
 		.diagnostic-card {

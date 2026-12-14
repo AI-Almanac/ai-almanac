@@ -88,6 +88,7 @@
 		rows: { label: string; color: string; value: number; dashed?: boolean }[];
 		x: number;
 		y: number;
+		flipLeft: boolean;
 	} | null>(null);
 
 	const xValues = $derived(leads.map((l) => l.day));
@@ -162,11 +163,14 @@
 			return;
 		}
 		rows.sort((a, b) => (lowerIsBetter ? a.value - b.value : b.value - a.value));
+		const x = plotRect.left + plot.valToPos(xValues[idx], 'x');
+		const flipLeft = typeof window !== 'undefined' && x > window.innerWidth - 260;
 		pointTooltip = {
 			axis: `${axisPrefix}${leads[idx]?.label ?? ''}`,
 			rows,
-			x: plotRect.left + plot.valToPos(xValues[idx], 'x'),
-			y: plotRect.top + anchorY
+			x,
+			y: plotRect.top + anchorY,
+			flipLeft
 		};
 	}
 
@@ -375,6 +379,7 @@
 		{#if pointTooltip}
 			<div
 				class="chart-point-tooltip"
+				class:flip-left={pointTooltip.flipLeft}
 				style={`left: ${pointTooltip.x}px; top: ${pointTooltip.y}px`}
 				role="tooltip"
 			>
@@ -504,6 +509,10 @@
 		font-size: 0.72rem;
 		line-height: 1.35;
 		pointer-events: none;
+	}
+
+	.chart-point-tooltip.flip-left {
+		transform: translate(calc(-100% - 0.65rem), calc(-100% - 0.65rem));
 	}
 
 	.chart-point-tooltip strong {

@@ -418,6 +418,11 @@
 		padding: 0.32rem 0.45rem 0.32rem 0.25rem;
 	}
 
+	th.mn:hover,
+	th.mn:focus-within {
+		z-index: 20;
+	}
+
 	.mn-inner {
 		display: inline-flex;
 		align-items: center;

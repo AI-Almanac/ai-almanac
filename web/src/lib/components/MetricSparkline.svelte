@@ -19,6 +19,7 @@
 
 	let hoveredIndex = $state<number | null>(null);
 	let wrapEl = $state<HTMLDivElement | null>(null);
+	let tipEl = $state<HTMLDivElement | null>(null);
 	let tipPos = $state<{ top: number; right: number; below: boolean } | null>(null);
 
 	const activeSummary = $derived(sparkline.summaries[activeWindowIndex] ?? null);
@@ -42,6 +43,26 @@
 		hoveredIndex = null;
 		tipPos = null;
 	}
+
+	$effect(() => {
+		if (!hoveredSummary || !tipEl) return;
+		if (typeof tipEl.showPopover === 'function') {
+			try {
+				tipEl.showPopover();
+			} catch {
+				// Ignore if already open or unsupported in test environments.
+			}
+		}
+		return () => {
+			if (tipEl && typeof tipEl.hidePopover === 'function') {
+				try {
+					tipEl.hidePopover();
+				} catch {
+					// Ignore if already closed.
+				}
+			}
+		};
+	});
 </script>
 
 {#if sparkline.hasData && sparkline.summaries.length > 0}
@@ -160,6 +181,8 @@
 
 		{#if hoveredSummary}
 			<div
+				bind:this={tipEl}
+				popover="manual"
 				class="spark-tip"
 				class:fixed-tip={tipPos != null}
 				class:below-tip={tipPos?.below === true}
@@ -248,11 +271,13 @@
 
 	.spark-tip {
 		position: absolute;
+		inset: auto;
+		margin: 0;
 		bottom: calc(100% + 0.35rem);
 		right: 0;
-		z-index: 40;
+		z-index: 1200;
 		min-width: 10.5rem;
-		max-width: 16rem;
+		max-width: min(16rem, calc(100vw - 1rem));
 		padding: 0.45rem 0.6rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
