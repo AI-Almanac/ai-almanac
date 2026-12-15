@@ -23,13 +23,14 @@
 		display: flex;
 		flex: 1 1 12rem;
 		align-items: flex-end;
+		flex-wrap: wrap;
 		gap: 0.35rem;
 		min-width: 0;
 	}
 
 	.classes {
 		display: flex;
-		flex: 1 1 auto;
+		flex: 1 1 12.6rem;
 		min-width: 0;
 	}
 
@@ -38,7 +39,7 @@
 		flex-direction: column;
 		align-items: flex-start;
 		flex: 1 1 0;
-		min-width: 1.4rem;
+		min-width: 0;
 		gap: 0.1rem;
 	}
 
@@ -63,6 +64,7 @@
 	}
 
 	.units {
+		margin-left: auto;
 		opacity: 0.75;
 	}
 </style>

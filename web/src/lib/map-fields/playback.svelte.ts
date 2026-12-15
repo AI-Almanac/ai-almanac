@@ -9,11 +9,20 @@ export function advance(
 	position: number,
 	elapsedMs: number,
 	stepsPerSecond: number,
-	count: number
+	count: number,
+	holdLast = false
 ): number {
 	if (count < 2) return 0;
-	const span = count - 1;
+	const span = holdLast ? count : count - 1;
 	return (((position + (elapsedMs / 1000) * stepsPerSecond) % span) + span) % span;
+}
+
+/** Hold each real frame, then blend briefly. Never interpolate the last date into the first. */
+function heldFrame(progress: number, count: number, transitionShare: number): number {
+	const step = Math.floor(progress);
+	if (step === count - 1) return step;
+	const remaining = step + 1 - progress;
+	return step + Math.max(0, 1 - remaining / transitionShare);
 }
 
 export class Playback {
@@ -25,7 +34,8 @@ export class Playback {
 
 	constructor(
 		private readonly count: () => number,
-		stepsPerSecond: number | (() => number) = 2
+		stepsPerSecond: number | (() => number) = 2,
+		private readonly transitionMs = 0
 	) {
 		this.rate = typeof stepsPerSecond === 'number' ? () => stepsPerSecond : stepsPerSecond;
 	}
@@ -55,9 +65,15 @@ export class Playback {
 		if (this.count() < 2) return;
 		this.playing = true;
 		let previous = performance.now();
+		let progress = this.position;
 		const tick = (now: number) => {
 			if (!this.playing) return;
-			this.position = advance(this.position, now - previous, this.rate(), this.count());
+			const count = this.count();
+			const rate = this.rate();
+			progress = advance(progress, now - previous, rate, count, this.transitionMs > 0);
+			this.position = this.transitionMs
+				? heldFrame(progress, count, Math.min(1, (this.transitionMs * rate) / 1000))
+				: progress;
 			previous = now;
 			this.handle = requestAnimationFrame(tick);
 		};
