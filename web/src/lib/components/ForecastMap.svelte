@@ -100,6 +100,8 @@
 	import { renderMapImageBlob, type MapImageText } from '#lib/components/metric-map/exportImage.js';
 	import MapExportButton from '#lib/components/metric-map/MapExportButton.svelte';
 	import type { AreaExportContext } from '#lib/components/metric-map/exportTitle.js';
+	import { areaExport } from '#lib/components/metric-map/stage-map.js';
+	import type { WorkspaceJob } from '#lib/api/workspaces.js';
 	import { forecastLegend, forecastMapTitle } from '#lib/components/metric-map/forecastExport.js';
 	import {
 		buildForecastBriefingCsv,
@@ -124,7 +126,7 @@
 
 	type Props = {
 		jobId: string;
-		issueJobs?: ReadonlyMap<string, string>;
+		issueJobs?: ReadonlyMap<string, WorkspaceJob>;
 		/** Whether the forecast has onset chances from a blend; without one it maps the models' fields alone. */
 		blended?: boolean;
 		regionId?: string | null;
@@ -138,8 +140,8 @@
 		issueJobs,
 		blended = true,
 		initialView,
-		regionId = null,
-		exportContext
+		regionId: defaultRegion = null,
+		exportContext: defaultExport
 	}: Props = $props();
 	// Keeps control ids unique when several maps are mounted on one page.
 	const uid = $props.id();
@@ -206,6 +208,9 @@
 	let boundaryError = $state<string | null>(null);
 
 	let selectedDate = $state('');
+	const selectedIssue = $derived(issueJobs?.get(selectedDate));
+	const regionId = $derived(selectedIssue ? selectedIssue.region_id : defaultRegion);
+	const exportContext = $derived(selectedIssue ? areaExport(selectedIssue) : defaultExport);
 	// The highlighted onset bin, remembered per resolution so toggling keeps each.
 	let selectedBins = $state<Record<BlendForecastResolution, number>>({ weekly: 0, daily: 0 });
 	const selectedBin = $derived(selectedBins[view.resolution]);
@@ -1073,7 +1078,7 @@
 	let fieldSources = $state.raw<RainfallMapSource[] | null>(null);
 	let fieldSourcesError = $state<string | null>(null);
 
-	const fieldJobId = $derived.by(() => issueJobs?.get(overlayIssueIso ?? '') ?? jobId);
+	const fieldJobId = $derived(selectedIssue?.id ?? jobId);
 	$effect(() => {
 		const id = fieldJobId;
 		let current = true;
@@ -1092,12 +1097,13 @@
 
 	// While playing dates, overlays draw the date playback last passed and blend it into
 	// the next; the controls meanwhile follow the nearest date.
+	const interpolateIssues = $derived(issuePlayback.playing && !issueJobs?.size);
 	const overlayIssueIndex = $derived(
-		issuePlayback.playing ? Math.floor(issuePlayback.position) : dateIndex
+		interpolateIssues ? Math.floor(issuePlayback.position) : dateIndex
 	);
 	const overlayIssueIso = $derived(issueDates[overlayIssueIndex] ?? (selectedDate || null));
 	const overlayNextIssueIso = $derived(
-		issuePlayback.playing ? (issueDates[overlayIssueIndex + 1] ?? null) : null
+		interpolateIssues ? (issueDates[overlayIssueIndex + 1] ?? null) : null
 	);
 	// Likewise while playing windows: the window last passed, blending into the next.
 	const overlayBin = $derived(

@@ -17,7 +17,9 @@
 	const jobIds = $derived(deletableJobIds(run));
 	const canDelete = $derived(Boolean(onDelete) && jobIds.length > 0);
 	const canRemove = $derived(Boolean(onRemoveFromWorkspace) && cancellableJobIds(run).length === 0);
-	const kind = $derived(RUN_KIND_LABEL[runKind(run)].toLowerCase());
+	const kind = $derived(
+		run.jobs[0]?.schedule_id ? 'latest rollout' : RUN_KIND_LABEL[runKind(run)].toLowerCase()
+	);
 
 	async function removeRun() {
 		if (!onRemoveFromWorkspace) return;
@@ -67,7 +69,9 @@
 		{:else}
 			{#if canRemove}
 				<button type="button" onclick={() => (mode = 'confirm-remove')}>
-					Remove from workspace
+					{run.jobs[0]?.schedule_id
+						? 'Remove latest rollout from workspace'
+						: 'Remove from workspace'}
 				</button>
 			{/if}
 			{#if canDelete}

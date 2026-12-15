@@ -214,6 +214,7 @@ describe('a forecast without a blend', () => {
 				id,
 				job_type: 'forecast',
 				schedule_id: scheduleId,
+				area_of_interest: [day === 14 ? 'Boise' : 'Idaho'],
 				created_at: created,
 				status,
 				headline: {
@@ -287,6 +288,7 @@ describe('a forecast without a blend', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Previous forecast' }));
 		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
 		expect(screen.getByText('Dec 14')).toBeTruthy();
+		expect(screen.getByText('Boise')).toBeTruthy();
 		expect(stores.openFieldStore).toHaveBeenLastCalledWith(
 			'http://api/jobs/older/maps/v1/raw/aifs2',
 			['tp', 'tp_week'],

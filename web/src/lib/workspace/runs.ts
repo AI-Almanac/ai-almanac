@@ -45,8 +45,8 @@ export function forecastHistory(run: Run): WorkspaceJob[] {
 	return [...run.jobs, ...(run.previousRollouts ?? [])];
 }
 
-export function forecastIssues(run: Run): Map<string, string> {
-	const issues = new Map<string, string>();
+export function forecastIssues(run: Run): Map<string, WorkspaceJob> {
+	const issues = new Map<string, WorkspaceJob>();
 	for (const job of forecastHistory(run)) {
 		const summary = job.headline;
 		if (
@@ -57,7 +57,7 @@ export function forecastIssues(run: Run): Map<string, string> {
 		)
 			continue;
 		const date = summary.last_issue_date;
-		if (date && date === summary.first_issue_date && !issues.has(date)) issues.set(date, job.id);
+		if (date && date === summary.first_issue_date && !issues.has(date)) issues.set(date, job);
 	}
 	return issues;
 }
