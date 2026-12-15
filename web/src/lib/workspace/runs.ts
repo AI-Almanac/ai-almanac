@@ -16,10 +16,11 @@ import {
 } from './run-names';
 import { forecastKind, issuedPhrase, skillFact } from './summary';
 
-/** Jobs submitted together (sharing a run id) and the files they produced. */
+/** A product's current jobs, any earlier scheduled rollouts, and their files. */
 export type Run = {
 	key: string;
 	jobs: WorkspaceJob[];
+	previousRollouts?: WorkspaceJob[];
 	files: WorkspaceArtifact[];
 };
 
@@ -34,22 +35,59 @@ export type WorkspaceResults = {
 	analyses: Analysis[];
 };
 
-function runKeyOf(job: WorkspaceJob): string {
+function runKeyOf(job: WorkspaceJob, groupSchedules: boolean): string {
+	if (groupSchedules && job.job_type === 'forecast' && job.schedule_id)
+		return `schedule:${job.schedule_id}`;
 	return job.run_id ?? job.id;
+}
+
+export function forecastHistory(run: Run): WorkspaceJob[] {
+	return [...run.jobs, ...(run.previousRollouts ?? [])];
+}
+
+export function forecastIssues(run: Run): Map<string, WorkspaceJob> {
+	const issues = new Map<string, WorkspaceJob>();
+	for (const job of forecastHistory(run)) {
+		const summary = job.headline;
+		if (
+			!job.schedule_id ||
+			job.blended ||
+			job.status !== 'complete' ||
+			summary?.kind !== 'forecast'
+		)
+			continue;
+		const date = summary.last_issue_date;
+		if (date && date === summary.first_issue_date && !issues.has(date)) issues.set(date, job);
+	}
+	return issues;
 }
 
 function latestCreated(run: Run): string {
 	return run.jobs.reduce((latest, job) => (job.created_at > latest ? job.created_at : latest), '');
 }
 
-export function groupByRun(jobs: WorkspaceJob[], artifacts: WorkspaceArtifact[]): WorkspaceResults {
+export function groupByRun(
+	jobs: WorkspaceJob[],
+	artifacts: WorkspaceArtifact[],
+	{ groupSchedules = true } = {}
+): WorkspaceResults {
 	const runs = new Map<string, Run>();
 	const runKeyByJob = new Map<string, string>();
 	for (const job of jobs) {
-		const key = runKeyOf(job);
+		const key = runKeyOf(job, groupSchedules);
 		runKeyByJob.set(job.id, key);
-		const run = runs.get(key) ?? { key, jobs: [], files: [] };
-		runs.set(key, { ...run, jobs: [...run.jobs, job] });
+		const run = runs.get(key);
+		if (run) run.jobs.push(job);
+		else runs.set(key, { key, jobs: [job], files: [] });
+	}
+
+	for (const run of runs.values()) {
+		if (!groupSchedules || !run.jobs[0].schedule_id || run.jobs.length < 2) continue;
+		const [latest, ...previous] = run.jobs.sort((left, right) =>
+			right.created_at.localeCompare(left.created_at)
+		);
+		run.jobs = [latest];
+		run.previousRollouts = previous;
 	}
 
 	const unplaced: WorkspaceArtifact[] = [];
@@ -57,7 +95,7 @@ export function groupByRun(jobs: WorkspaceJob[], artifacts: WorkspaceArtifact[])
 		const keys = runKeysOf(artifact, runKeyByJob);
 		for (const key of keys) {
 			const run = runs.get(key)!;
-			runs.set(key, { ...run, files: [...run.files, artifact] });
+			run.files.push(artifact);
 		}
 		if (keys.length === 0) unplaced.push(artifact);
 	}
@@ -305,7 +343,7 @@ export function forecastListNames(runs: Run[]): ListName[] {
 
 export function findRunByJobs(runs: Run[], jobIds: string[]): Run | null {
 	const wanted = new Set(jobIds);
-	return runs.find((run) => run.jobs.some((job) => wanted.has(job.id))) ?? null;
+	return runs.find((run) => forecastHistory(run).some((job) => wanted.has(job.id))) ?? null;
 }
 
 /** The chat refers to files by id or by label; ids win when both match. */

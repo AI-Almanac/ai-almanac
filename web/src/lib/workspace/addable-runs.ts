@@ -17,7 +17,7 @@ function newestSubmission(run: Run): string {
 }
 
 export function addableRuns(jobs: WorkspaceJob[]): AddableRun[] {
-	return groupByRun(jobs, []).runs.map((run) => ({
+	return groupByRun(jobs, [], { groupSchedules: false }).runs.map((run) => ({
 		run,
 		title: runTitle(run),
 		kind: RUN_KIND_LABEL[runKind(run)],

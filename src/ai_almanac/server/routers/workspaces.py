@@ -116,6 +116,7 @@ class RunScope(BaseModel):
 
 class WorkspaceJobOut(BaseModel):
     id: str
+    schedule_id: str | None = None
     job_type: str
     status: str
     dataset_id: str

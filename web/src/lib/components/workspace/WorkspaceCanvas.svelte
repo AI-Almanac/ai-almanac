@@ -229,7 +229,7 @@
 						{/if}
 					{/if}
 					{#if onDeleteRun || onRemoveRun}
-						{#key openRun.key}
+						{#key openRun.jobs[0]?.schedule_id ? openRun.jobs[0].id : openRun.key}
 							<DeleteRun run={openRun} onDelete={onDeleteRun} onRemoveFromWorkspace={onRemoveRun} />
 						{/key}
 					{/if}
