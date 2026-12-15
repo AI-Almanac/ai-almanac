@@ -124,6 +124,7 @@
 
 	type Props = {
 		jobId: string;
+		issueJobs?: ReadonlyMap<string, string>;
 		/** Whether the forecast has onset chances from a blend; without one it maps the models' fields alone. */
 		blended?: boolean;
 		regionId?: string | null;
@@ -132,7 +133,14 @@
 		/** Offers "Export map", and names the areas the forecast was limited to. */
 		exportContext?: AreaExportContext;
 	};
-	let { jobId, blended = true, initialView, regionId = null, exportContext }: Props = $props();
+	let {
+		jobId,
+		issueJobs,
+		blended = true,
+		initialView,
+		regionId = null,
+		exportContext
+	}: Props = $props();
 	// Keeps control ids unique when several maps are mounted on one page.
 	const uid = $props.id();
 
@@ -664,11 +672,12 @@
 		return dates.reduce((newest, date) => (date > newest ? date : newest), dates[0] ?? '');
 	}
 
-	// Without a blend, the dates are those of the first model's fields.
 	const primaryField = $derived.by(() => offeredFieldLayers[0] ?? null);
-	const issueDates = $derived.by(() =>
-		onsetOffered ? (forecastFacts?.issue_dates ?? []) : (primaryField?.data.issueDates ?? [])
-	);
+	const issueDates = $derived.by(() => {
+		if (onsetOffered) return forecastFacts?.issue_dates ?? [];
+		if (issueJobs?.size) return [...issueJobs.keys()].sort();
+		return primaryField?.data.issueDates ?? [];
+	});
 	const dateIndex = $derived(issueDates.indexOf(selectedDate));
 	const dateCount = $derived(issueDates.length);
 	const prevDate = $derived(dateIndex > 0 && data ? data.issue_dates[dateIndex - 1] : null);
@@ -1064,9 +1073,11 @@
 	let fieldSources = $state.raw<RainfallMapSource[] | null>(null);
 	let fieldSourcesError = $state<string | null>(null);
 
+	const fieldJobId = $derived.by(() => issueJobs?.get(overlayIssueIso ?? '') ?? jobId);
 	$effect(() => {
-		const id = jobId;
+		const id = fieldJobId;
 		let current = true;
+		fieldSources = null;
 		fieldSourcesError = null;
 		getRainfallMapSources(id).then(
 			(sources) => current && (fieldSources = sources),

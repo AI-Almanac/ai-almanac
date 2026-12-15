@@ -6,6 +6,7 @@ import type { AnalysisHeading, Analysis } from './analyses';
 import { OVERVIEW, type CanvasView } from './canvas-view';
 import {
 	defaultRun,
+	findRunByJobs,
 	forecastListNames,
 	runListLabels,
 	runsByKind,
@@ -170,6 +171,10 @@ export function stageView(
 	results: WorkspaceResults,
 	products: Product[]
 ): CanvasView {
+	if (opened.kind === 'run') {
+		const run = findRunByJobs(results.runs, [opened.runKey]);
+		if (run?.jobs[0].schedule_id) return { ...opened, runKey: run.key };
+	}
 	if (opened.kind !== 'overview') return opened;
 	if (followed) return followed;
 	if (results.runs.length > 0) return OVERVIEW;

@@ -535,6 +535,8 @@ async def test_run_now_guards_and_workspace_attachment(
             )
         ).scalar()
     assert linked == job_id
+    workspace = (await client.get(f"/workspaces/{ws['id']}")).json()
+    assert workspace["jobs"][0]["schedule_id"] == sid
 
     in_flight = await client.post(f"/forecast-schedules/{sid}/run-now", json={"force": True})
     assert in_flight.status_code == 409

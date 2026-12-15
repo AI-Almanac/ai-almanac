@@ -8,6 +8,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ForecastMap from '../src/lib/components/ForecastMap.svelte';
+import RunDetail from '../src/lib/components/workspace/RunDetail.svelte';
+import ProductsList from '../src/lib/components/workspace/ProductsList.svelte';
+import { groupByRun } from '../src/lib/workspace/runs';
+import { productGroups } from '../src/lib/workspace/products';
+import { workspaceJob } from './fixtures/workspace';
 import {
 	cameraFor,
 	defaultShape,
@@ -196,6 +201,102 @@ describe('map shape', () => {
 });
 
 describe('a forecast without a blend', () => {
+	it('appends the next scheduled issue to one product and reads the previous job on Previous forecast', async () => {
+		function rollout(
+			id: string,
+			day: number,
+			status = 'complete',
+			scheduleId: string | null = 'idaho'
+		) {
+			const date = `2026-12-${day}`;
+			const created = date + 'T06:00:00Z';
+			return workspaceJob({
+				id,
+				job_type: 'forecast',
+				schedule_id: scheduleId,
+				created_at: created,
+				status,
+				headline: {
+					kind: 'forecast',
+					job_id: id,
+					status,
+					blended: false,
+					blend_name: null,
+					first_issue_date: date,
+					last_issue_date: date,
+					issue_dates: 1,
+					created_at: created
+				}
+			});
+		}
+		const older = rollout('older', 14);
+		const latest = rollout('latest', 15);
+		const products = (...jobs: ReturnType<typeof rollout>[]) =>
+			productGroups(groupByRun(jobs, []), vi.fn())[0].products;
+		const [original] = products(older);
+		const combined = products(older, latest);
+		expect(combined.map((product) => product.key)).toEqual([original.key]);
+		expect(
+			products(
+				older,
+				latest,
+				rollout('other', 11, 'complete', 'other'),
+				rollout('once', 11, 'complete', null)
+			)
+		).toHaveLength(3);
+
+		const previous = fakeStore();
+		previous.issueDays = [Date.parse('2026-12-14') / 86400000];
+		store.issueDays = [Date.parse('2026-12-15') / 86400000];
+		api.getRainfallMapSources.mockImplementation(async (id: string) =>
+			['fuxi', 'aifs2'].map((model) => ({
+				...source(model),
+				url: `/jobs/${id}/maps/v1/raw/${model}`
+			}))
+		);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.includes('/older/') ? previous : store
+		);
+		const groups = (...jobs: ReturnType<typeof rollout>[]) =>
+			productGroups(groupByRun(jobs, []), vi.fn());
+		const onOpen = vi.fn();
+		const list = render(ProductsList, { groups: groups(older), onOpen, onCollapse: vi.fn() });
+		const row = screen.getByRole('listitem');
+		await list.rerender({ groups: groups(older, latest) });
+		expect(screen.getByRole('listitem')).toBe(row);
+		await fireEvent.click(row.querySelector('button')!);
+		const detail = render(RunDetail, {
+			run: onOpen.mock.calls[0][0].run,
+			onOpenFile: vi.fn(),
+			onDownload: vi.fn()
+		});
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 0));
+		expect(screen.getByText('Dec 15')).toBeTruthy();
+		const [product] = products(
+			{ ...older, id: 'superseded', created_at: '2026-12-14T03:00:00Z' },
+			older,
+			latest,
+			rollout('failed', 16, 'failed'),
+			rollout('pending', 17, 'queued')
+		);
+		if (product.kind !== 'forecast') throw new Error('Expected a forecast');
+		await detail.rerender({ run: product.run });
+		await fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'aifs2' } });
+		await fireEvent.click(screen.getByText('By day'));
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 0));
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous forecast' }));
+		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
+		expect(screen.getByText('Dec 14')).toBeTruthy();
+		expect(stores.openFieldStore).toHaveBeenLastCalledWith(
+			'http://api/jobs/older/maps/v1/raw/aifs2',
+			['tp', 'tp_week'],
+			expect.anything()
+		);
+		expect((screen.getByRole('slider', { name: 'Forecast issued' }) as HTMLInputElement).max).toBe(
+			'1'
+		);
+	});
+
 	it('opens on week 1 of rainfall for the latest issue date, with no onset chances', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();

@@ -25,7 +25,13 @@
 		headlineModelJobId
 	} from '#lib/components/metric-map/stage-map.js';
 	import { modelProgress, needsProgress, noFilesWords } from '#lib/workspace/run-lifecycle.js';
-	import { finishedJobs, jobKind, type Run } from '#lib/workspace/runs.js';
+	import {
+		finishedJobs,
+		forecastHistory,
+		forecastIssues,
+		jobKind,
+		type Run
+	} from '#lib/workspace/runs.js';
 	import FileFamilies from './FileFamilies.svelte';
 	import RunProgress from './RunProgress.svelte';
 	import SkillByArea from './SkillByArea.svelte';
@@ -102,7 +108,12 @@
 			.join(',')
 	);
 	const finishedBlends = $derived(finishedJobs(run, 'blend'));
-	const completedForecasts = $derived(finishedJobs(run, 'forecast'));
+	const completedForecasts = $derived.by(() => {
+		if (!run.jobs[0]?.schedule_id) return finishedJobs(run, 'forecast');
+		const latest = forecastHistory(run).find((job) => job.status === 'complete');
+		return latest ? [latest] : [];
+	});
+	const issueJobs = $derived(forecastIssues(run));
 
 	function blendSummaryReady(jobId: string): boolean {
 		return run.files.some(
@@ -219,11 +230,14 @@
 
 		{#each completedForecasts as job (job.id)}
 			{@const attachedSchedule = scheduling.enabled
-				? scheduleForJobs(scheduling.schedules, [job.id])
+				? job.schedule_id
+					? scheduling.schedules.find((schedule) => schedule.id === job.schedule_id)
+					: scheduleForJobs(scheduling.schedules, [job.id])
 				: null}
 			<div class="viewer forecast-map">
 				<ForecastMap
 					jobId={job.id}
+					{issueJobs}
 					blended={job.blended}
 					regionId={job.region_id ?? null}
 					initialView={BLEND_STAGE_VIEW}
