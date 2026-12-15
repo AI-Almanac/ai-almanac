@@ -21,12 +21,14 @@
 	} from '#lib/api/index.js';
 	import {
 		openFieldStore,
+		stepHasData,
 		valueAt,
 		wrapsLongitude,
 		type FieldFrames,
 		type FieldStore,
 		type RegularGrid
 	} from '#lib/map-fields/fieldStore.js';
+	import { frameCache } from '#lib/map-fields/frameCache.js';
 	import { insideArea } from '#lib/map-fields/areaMask.js';
 	import { FieldLayer, firstLabelLayerId, type FieldView } from '#lib/map-fields/FieldLayer.js';
 	import { RegionArea } from '#lib/map-fields/regionArea.svelte.js';
@@ -65,6 +67,8 @@
 		onsetHasPassed,
 		argmax,
 		binDateLabel,
+		dayToIso,
+		isoToDay,
 		binsFor,
 		probScaleMax,
 		fmtProb,
@@ -176,7 +180,7 @@
 	let viewErrors = $state.raw<Record<string, string>>({});
 	const requestedViews = new Set<string>();
 
-	let resolution = $state<BlendForecastResolution>('weekly');
+	let resolution = $state<BlendForecastResolution>(onsetOffered ? 'weekly' : 'daily');
 	// Only the day-level blend has daily probabilities; the weekly view offers both.
 	let weeklyModel = $state<BlendForecastModel>('weekly_model');
 	const view = $derived<BlendForecastView>(
@@ -232,16 +236,27 @@
 		data ? data.points.map((pt) => consensusOnsetDay(bins, data!.issue_dates, pt.probs)) : []
 	);
 
-	// Continuous while playing, so the drawn field blends each issue date into the next.
-	const ISSUES_PER_SECOND = 1.1;
-	const issuePlayback = new Playback(() => issueDates.length, ISSUES_PER_SECOND);
-	const playing = $derived(issuePlayback.playing);
+	// Rainfall pauses on each field. Onset probabilities blend continuously.
+	let secondsPerStep = $state(1.5);
+	const transitionMs = onsetOffered ? 0 : 250;
+	const issuePlayback = new Playback(
+		() => issueDates.length,
+		() => (onsetOffered ? 1.1 : 1 / secondsPerStep),
+		transitionMs
+	);
+	let playingSchedule = $state(false);
+	const playing = $derived(issuePlayback.playing || playingSchedule);
 	// Playing the onset windows within one issue date: the other animation axis.
 	const windowPlayback = new Playback(
-		() => bins.laterIndex + 1,
-		() => (view.resolution === 'daily' ? 4 : 1.2)
+		() => (onsetOffered ? bins.count : forecastSteps.length),
+		() => {
+			if (!onsetOffered) return 1 / secondsPerStep;
+			return view.resolution === 'daily' ? 4 : 1.2;
+		},
+		transitionMs
 	);
 	let collapsed = $state(false);
+	let rail: HTMLElement;
 	let resizeObserver: ResizeObserver | null = null;
 
 	let tooltipVisible = $state(false);
@@ -644,7 +659,7 @@
 		map.setStyle(basemapStyle().url);
 	});
 
-	// How far along the issue timeline date i sits, from 0 to 1. The track's CSS
+	// How far along a timeline step i sits, from 0 to 1. The track's CSS
 	// turns it into a position under the slider thumb's centre, which a range
 	// input puts at the start when it has a single value.
 	function timelineFraction(i: number, n: number): number {
@@ -658,9 +673,9 @@
 		count: number;
 	}
 
-	// The issue date under a tap at x on a slider track, or null when the tap
+	// The step under a tap at x on a slider track, or null when the tap
 	// lands on the thumb itself. Touch Safari never jumps on a track tap.
-	function tappedIssueIndex(x: number, track: TimelineTrack): number | null {
+	function tappedIndex(x: number, track: TimelineTrack): number | null {
 		const travel = Math.max(1, track.width - track.thumb);
 		const thumbCentre = track.thumb / 2 + timelineFraction(track.current, track.count) * travel;
 		if (Math.abs(x - thumbCentre) <= track.thumb / 2) return null;
@@ -850,21 +865,23 @@
 	// While playing the windows, the controls and vector cells follow the nearest one.
 	$effect(() => {
 		if (!windowPlayback.playing) return;
-		const nearest = Math.round(windowPlayback.position) % (bins.laterIndex + 1);
+		const index = Math.round(windowPlayback.position);
+		if (!onsetOffered && !forecastSteps[index]) return;
+		const nearest = onsetOffered ? index % bins.count : forecastSteps[index] - 1;
 		if (nearest !== untrack(() => selectedBin)) untrack(() => setBin(nearest));
 	});
 
 	function toggleWindowPlay() {
 		if (windowPlayback.playing) return stopWindowPlay();
 		stopPlay();
-		windowPlayback.seek(selectedBin);
+		windowPlayback.seek(onsetOffered ? selectedBin : forecastIndex);
 		windowPlayback.toggle();
 	}
 
 	function stopWindowPlay() {
 		if (!windowPlayback.playing) return;
 		windowPlayback.stop();
-		setBin(windowPlayback.position);
+		if (onsetOffered) setBin(windowPlayback.position);
 	}
 
 	// ---- Window chances on the GPU ---------------------------------------------
@@ -1078,16 +1095,26 @@
 	let fieldSources = $state.raw<RainfallMapSource[] | null>(null);
 	let fieldSourcesError = $state<string | null>(null);
 
+	const sourceCache = frameCache<RainfallMapSource[]>(8, () => 1);
+	function sourcesFor(id: string) {
+		return sourceCache.get(id, () => getRainfallMapSources(id));
+	}
+
+	let sourcesJobId = $state('');
 	const fieldJobId = $derived(selectedIssue?.id ?? jobId);
 	$effect(() => {
 		const id = fieldJobId;
 		let current = true;
-		fieldSources = null;
 		fieldSourcesError = null;
-		getRainfallMapSources(id).then(
-			(sources) => current && (fieldSources = sources),
+		sourcesFor(id).then(
+			(sources) => {
+				if (!current) return;
+				sourcesJobId = id;
+				fieldSources = sources;
+			},
 			(e) => {
 				if (!current) return;
+				sourcesJobId = id;
 				fieldSources = [];
 				fieldSourcesError = failureMessage(e);
 			}
@@ -1107,10 +1134,11 @@
 	);
 	// Likewise while playing windows: the window last passed, blending into the next.
 	const overlayBin = $derived(
-		windowPlayback.playing ? Math.floor(windowPlayback.position) : selectedBin
+		onsetOffered && windowPlayback.playing ? Math.floor(windowPlayback.position) : selectedBin
 	);
-	const anyPlaying = $derived(issuePlayback.playing || windowPlayback.playing);
+	const anyPlaying = $derived(playing || windowPlayback.playing);
 
+	const forecastUnit = $derived(resolution === 'daily' ? 'day' : 'week');
 	const fieldLayers = MAP_OVERLAYS.map((overlay) => ({
 		overlay,
 		data: new ForecastOverlay(
@@ -1118,19 +1146,77 @@
 			() => fieldSources ?? [],
 			(): OverlayWanted => ({
 				shown: layerDisplay[overlay.id].visible,
-				issueIso: overlayIssueIso,
+				issueIso: sourcesJobId === fieldJobId ? overlayIssueIso : null,
 				nextIssueIso: overlayNextIssueIso,
-				lead: overlayLead(overlay, bins, overlayBin)
+				lead: onsetOffered
+					? overlayLead(overlay, bins, overlayBin)
+					: {
+							variable: overlay.variables[forecastUnit],
+							step: selectedBin + 1
+						}
 			})
 		),
 		onMap: new OverlayOnMap(`blend-layer-${overlay.id}`)
 	}));
 	type FieldMapLayer = (typeof fieldLayers)[number];
 
+	// Raw fields can extend past the onset horizon and have empty trailing weeks.
+	const forecastSteps = $derived.by(() => {
+		if (onsetOffered) return [];
+		const frames = primaryField?.data.frames;
+		if (!frames) return [];
+		return frames.descriptor.step.values.filter((step, i) => step > 0 && stepHasData(frames, i));
+	});
+	const forecastIndex = $derived(forecastSteps.indexOf(selectedBin + 1));
+	const fieldPending = $derived(
+		!onsetOffered &&
+			(fieldJobId !== sourcesJobId ||
+				primaryField?.data.gap === 'loading' ||
+				(forecastSteps.length > 0 && forecastIndex < 0))
+	);
+
+	$effect(() => {
+		if (onsetOffered || !forecastSteps.length || forecastIndex >= 0) return;
+		const step =
+			forecastSteps.find((s) => s > selectedBin) ?? forecastSteps[forecastSteps.length - 1];
+		setBin(step - 1);
+	});
+
+	// A scheduled issue is a separate job. Warm one neighbour after the current
+	// field arrives, sharing the open store and its in-flight reads with navigation.
+	$effect(() => {
+		if (onsetOffered || !issueJobs?.size || !primaryField?.data.drawn || fieldPending) return;
+		const date = issueDates[playingSchedule ? (dateIndex + 1) % dateCount : dateIndex - 1];
+		const job = issueJobs.get(date);
+		const { data, overlay } = primaryField;
+		const variable = overlay.variables[forecastUnit];
+		void data.model;
+		if (!job || job.id === fieldJobId) return;
+		const timer = setTimeout(() => {
+			sourcesFor(job.id)
+				.then((sources) => data.prefetch(sources, date, variable))
+				.catch(() => undefined);
+		}, 100);
+		return () => clearTimeout(timer);
+	});
+
+	// Let each scheduled issue finish drawing before starting its display interval.
+	$effect(() => {
+		if (!playingSchedule || fieldPending) return;
+		const next = issueDates[(dateIndex + 1) % dateCount];
+		if (!next || dateCount < 2 || !primaryField?.data.drawn) {
+			playingSchedule = false;
+			return;
+		}
+		const timer = setTimeout(() => (selectedDate = next), secondsPerStep * 1000);
+		return () => clearTimeout(timer);
+	});
+
 	/** The frames a layer draws: the shown date's, or a nearby date's while those load. */
 	function drawnFrames(
 		field: FieldMapLayer['data']
 	): { frames: FieldFrames; frame: number } | null {
+		if (!onsetOffered && !field.drawn) return null;
 		if (field.drawn && field.frames) return { frames: field.frames, frame: field.frame };
 		return field.standIn;
 	}
@@ -1145,6 +1231,14 @@
 		const drawn = drawnFrames(field);
 		if (!drawn) return -1;
 		if (!windowPlayback.playing) return drawn.frame;
+		if (!onsetOffered) {
+			const position = windowPlayback.position;
+			const index = Math.floor(position);
+			const steps = drawn.frames.descriptor.step.values;
+			const from = steps.indexOf(forecastSteps[index]);
+			if (from < 0 || steps[from + 1] !== forecastSteps[index + 1]) return drawn.frame;
+			return from + position - index;
+		}
 		const frame = windowPlaybackFrame(overlay, drawn.frames, bins, windowPlayback.position);
 		return frame < 0 ? drawn.frame : frame;
 	}
@@ -1183,13 +1277,16 @@
 		// basemap's labels, so place names stay readable over heavy rain.
 		const beneath = () =>
 			shown.getLayer('blend-outlines') ? 'blend-outlines' : firstLabelLayerId(shown);
-		fieldLayers.forEach((layer, i) =>
-			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], beneath)
-		);
+		fieldLayers.forEach((layer, i) => {
+			// Keep the GPU layer in place until the replacement can be uploaded.
+			if (fieldPending && layerDisplay[layer.overlay.id].visible) return;
+			layer.onMap.draw(shown, fieldDrawings[i], fieldMotions[i], beneath);
+		});
 	}
 
 	$effect(() => {
 		if (!mapReady) return;
+		void fieldPending;
 		void fieldDrawings;
 		void fieldMotions;
 		untrack(syncFieldLayers);
@@ -1215,7 +1312,9 @@
 	function fieldLegend(layer: FieldMapLayer) {
 		const { overlay, data } = layer;
 		const model = modelDisplayName(data.source?.model_id ?? '');
-		const window = bins.labels[selectedBin]?.toLowerCase() ?? '';
+		const window = onsetOffered
+			? (bins.labels[selectedBin]?.toLowerCase() ?? '')
+			: `${forecastUnit} ${selectedBin + 1}`;
 		const frames = drawnFrames(data)?.frames;
 		return {
 			id: overlay.id,
@@ -1225,21 +1324,47 @@
 		};
 	}
 
-	const fieldLegends = $derived(fieldLayers.filter((l) => drawnFrames(l.data)).map(fieldLegend));
+	const currentLegends = $derived(fieldLayers.filter((l) => drawnFrames(l.data)).map(fieldLegend));
+	let previousField = $state.raw<{
+		legends: ReturnType<typeof fieldLegend>[];
+		issued: string;
+		steps: number[];
+		unit: string;
+	}>();
+	$effect(() => {
+		if (!onsetOffered && !fieldPending)
+			previousField = currentLegends.length
+				? {
+						legends: currentLegends,
+						issued: selectedDate,
+						steps: forecastSteps,
+						unit: forecastUnit
+					}
+				: undefined;
+	});
+	const heldField = $derived(
+		fieldPending && primaryField && layerDisplay[primaryField.overlay.id].visible
+			? previousField
+			: undefined
+	);
+	const playerSteps = $derived(heldField?.unit === forecastUnit ? heldField.steps : forecastSteps);
+	const fieldLegends = $derived(heldField?.legends ?? currentLegends);
 
 	function fieldGapNote(layer: FieldMapLayer): string | null {
 		const quantity = layer.overlay.quantity.toLowerCase();
 		switch (layer.data.gap) {
 			case 'no-lead':
+				if (!onsetOffered) return `No ${resolution} ${quantity} is available for this issue.`;
 				return selectedBin >= bins.laterIndex
 					? `Shown for set windows, not for “${bins.labels[bins.laterIndex]}”.`
 					: `This forecast’s ${quantity} does not reach this window.`;
 			case 'no-issue':
+				if (fieldPending) return null;
 				return `This forecast has no ${quantity} for this issue date.`;
 			case 'failed':
 				return `The ${quantity} could not be loaded.`;
 			case 'loading':
-				return layer.data.standIn
+				return onsetOffered && layer.data.standIn
 					? `Showing a nearby issue date while this date’s ${quantity} loads.`
 					: null;
 			default:
@@ -1261,7 +1386,7 @@
 
 	function fieldSummary(layer: FieldMapLayer): string {
 		const model = modelDisplayName(layer.data.source?.model_id ?? '');
-		const missing = layer.data.gap && layer.data.gap !== 'loading';
+		const missing = !fieldPending && layer.data.gap && layer.data.gap !== 'loading';
 		return missing ? `${model} · nothing here` : model;
 	}
 
@@ -1304,11 +1429,16 @@
 		const failed = primaryField?.data.gap === 'failed' ? fieldGapNote(primaryField) : null;
 		if (failed) return { tone: 'error', text: failed };
 		if (loading) return { tone: 'muted', text: 'Loading forecast…' };
+		if (!fieldPending && primaryField?.data.gap) {
+			const text = fieldGapNote(primaryField);
+			if (text) return { tone: 'muted', text };
+		}
 		if (!primaryField) return { tone: 'muted', text: 'This forecast has no rainfall to map.' };
 		return null;
 	});
 
 	function setLayerVisible(id: string, visible: boolean) {
+		if (!onsetOffered && !visible) stopAllPlayback();
 		layerDisplay[id].visible = visible;
 	}
 
@@ -1360,12 +1490,15 @@
 	}
 
 	$effect(() => {
+		if (mapReady) applyShape();
+	});
+
+	$effect(() => {
 		const shape = mapShape;
 		const grid = shownGrid;
 		const focus = regionArea.centre;
 		if (!mapReady) return;
 		untrack(() => {
-			applyShape();
 			if (!map || !grid || !needsFraming(grid, shape, focus)) return;
 			moveCamera(cameraFor(shape, grid, focus ?? map.getCenter().toArray()));
 			framedShape = shape;
@@ -1391,17 +1524,20 @@
 	}
 
 	// Any press on the slider stops playback, even one that leaves its value as is.
-	function pressTimeline(e: PointerEvent & { currentTarget: HTMLInputElement }) {
+	function pressTimeline(
+		e: PointerEvent & { currentTarget: HTMLInputElement },
+		select: (i: number) => void
+	) {
 		stopAllPlayback();
-		const box = e.currentTarget.getBoundingClientRect();
-		const tapped = tappedIssueIndex(e.clientX - box.left, {
+		const slider = e.currentTarget;
+		const box = slider.getBoundingClientRect();
+		const tapped = tappedIndex(e.clientX - box.left, {
 			width: box.width,
 			thumb: box.height,
-			current: dateIndex,
-			count: dateCount
+			current: slider.valueAsNumber,
+			count: Number(slider.max) + 1
 		});
-		const date = tapped === null ? null : issueDates[tapped];
-		if (date) selectedDate = date;
+		if (tapped !== null) select(tapped);
 	}
 
 	function stepDate(dir: 1 | -1) {
@@ -1411,18 +1547,41 @@
 	}
 
 	function togglePlay() {
-		if (issuePlayback.playing) return stopPlay();
+		if (playing) return stopPlay();
 		if (!issueDates.length) return;
 		stopWindowPlay();
+		if (issueJobs?.size && !onsetOffered) {
+			playingSchedule = true;
+			return;
+		}
 		issuePlayback.seek(dateIndex);
 		issuePlayback.toggle();
 	}
 
 	function stopPlay() {
+		playingSchedule = false;
 		if (!issuePlayback.playing) return;
 		issuePlayback.stop();
 		const settled = issueDates[issuePlayback.position];
 		if (settled) selectedDate = settled;
+	}
+
+	function forecastPeriod(step: number) {
+		if (!selectedDate || !step) return '—';
+		const end = isoToDay(selectedDate) + bins.binDays * step;
+		const last = fmtDate(dayToIso(end));
+		return forecastUnit === 'day' ? last : `${fmtDate(dayToIso(end - 6))}–${last}`;
+	}
+
+	function selectStep(index: number) {
+		stopAllPlayback();
+		const step = forecastSteps[index];
+		if (step) setBin(step - 1);
+	}
+
+	function selectResolution(next: BlendForecastResolution) {
+		stopAllPlayback();
+		resolution = next;
 	}
 
 	function monthMarkers(dates: string[]) {
@@ -1438,7 +1597,7 @@
 	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
 	// What the map shows: the onset it forecasts, or the models' own forecast.
 	const railKind = $derived(onsetOffered ? onsetName : 'Model forecast');
-	const windowsName = onsetOffered ? 'onset windows' : 'forecast windows';
+
 	const railTitle = $derived(forecastFacts?.region_name ?? exportContext?.area ?? railKind);
 	const railSubtitles = $derived(
 		[
@@ -1624,6 +1783,14 @@
 
 	onMount(() => {
 		if (!mapHost) return;
+		let overlayRail = false;
+		function fitRail() {
+			if (onsetOffered) return;
+			const overlay = getComputedStyle(rail).position === 'absolute';
+			if (overlay && !overlayRail) collapsed = true;
+			overlayRail = overlay;
+		}
+		fitRail();
 		map = new maplibregl.Map({
 			container: mapHost,
 			style: basemapStyle().url,
@@ -1647,7 +1814,10 @@
 
 		// Keep the GL canvas fitted as the rail collapses/expands (and on any
 		// container resize); fires through the width transition for a smooth redraw.
-		resizeObserver = new ResizeObserver(() => map?.resize());
+		resizeObserver = new ResizeObserver(() => {
+			fitRail();
+			map?.resize();
+		});
 		resizeObserver.observe(mapHost);
 
 		map.on('movestart', (e) => {
@@ -1880,7 +2050,10 @@
 				id="layer-model-{uid}-{id}"
 				class="rail-select"
 				value={layer.data.source?.model_id}
-				onchange={(e) => (layer.data.model = e.currentTarget.value)}
+				onchange={(e) => {
+					stopAllPlayback();
+					layer.data.model = e.currentTarget.value;
+				}}
 			>
 				{#each layer.data.sources as source (source.model_id)}
 					<option value={source.model_id}>{modelDisplayName(source.model_id)}</option>
@@ -1893,8 +2066,10 @@
 	{#if note}
 		<p class="legend-note">{note}</p>
 	{/if}
-	{#if layer.data.drawn}
-		{@const legend = fieldLegend(layer)}
+	{@const legend =
+		heldField?.legends.find((item) => item.id === id) ??
+		(layer.data.drawn ? fieldLegend(layer) : null)}
+	{#if legend}
 		<details class="layer-legend">
 			<summary>Legend</summary>
 			<p class="legend-caption">{legend.title}</p>
@@ -1903,6 +2078,165 @@
 			{/if}
 		</details>
 	{/if}
+{/snippet}
+
+{#snippet timeline(
+	count: number,
+	index: number,
+	label: string,
+	valueText: string | undefined,
+	markers: { i: number; label: string }[],
+	select: (i: number) => void
+)}
+	<div class="timeline" style="--played: {timelineFraction(index, count)}">
+		<div class="timeline-rail" aria-hidden="true">
+			<div class="timeline-played"></div>
+			{#each { length: count } as _, i (i)}
+				<span
+					class="timeline-tick"
+					class:played={i <= index}
+					style="--at: {timelineFraction(i, count)}"
+				></span>
+			{/each}
+		</div>
+		<input
+			class="timeline-slider"
+			type="range"
+			min="0"
+			max={Math.max(0, count - 1)}
+			value={Math.max(0, index)}
+			disabled={count < 2 || fieldPending}
+			aria-label={label}
+			aria-valuetext={valueText}
+			onpointerdown={(e) => pressTimeline(e, select)}
+			oninput={(e) => select(e.currentTarget.valueAsNumber)}
+		/>
+		<div class="timeline-months" aria-hidden="true">
+			{#each markers as m (m.i)}
+				<span style="--at: {timelineFraction(m.i, count)}">{m.label}</span>
+			{/each}
+		</div>
+	</div>
+{/snippet}
+
+{#snippet rainfallPlayer()}
+	{@const count = playerSteps.length}
+	{@const index = Math.max(0, playerSteps.indexOf(selectedBin + 1))}
+	{@const markers = playerSteps.flatMap((step, i) =>
+		i === 0 || i === count - 1 ? [{ i, label: forecastPeriod(step) }] : []
+	)}
+	{@const period = forecastPeriod(selectedBin + 1)}
+	{@const unit = forecastUnit === 'day' ? 'Day' : 'Week'}
+	<div class="time-dock rainfall-player">
+		<div class="dock-row forecast-options">
+			<div class="dock-row issued">
+				<span class="dock-label">Issued</span>
+				{#if dateCount > 1}
+					<div class="issue-controls">
+						<button
+							class="dock-btn"
+							aria-label="Previous issue date"
+							title="Previous issue date"
+							disabled={dateIndex <= 0}
+							onclick={() => stepDate(-1)}
+						>
+							‹
+						</button>
+						<select
+							class="rail-select"
+							aria-label="Forecast issued"
+							value={selectedDate}
+							onchange={(e) => selectDate(e.currentTarget.value)}
+						>
+							{#each issueDates as date (date)}
+								<option value={date}>{formatIssueDate(date)}</option>
+							{/each}
+						</select>
+						<button
+							class="dock-btn"
+							aria-label="Next issue date"
+							title="Next issue date"
+							disabled={dateIndex >= dateCount - 1}
+							onclick={() => stepDate(1)}
+						>
+							›
+						</button>
+					</div>
+					<button
+						class="issue-play"
+						onclick={togglePlay}
+						disabled={!playing && !forecastSteps.length}
+					>
+						{playing ? 'Pause' : 'Play'} issue dates
+					</button>
+				{:else if selectedDate}
+					<strong>{formatIssueDate(selectedDate)}</strong>
+				{/if}
+			</div>
+			<div class="dock-row playback-options">
+				<label class="dock-row">
+					<span class="dock-label">Per step</span>
+					<select class="rail-select" bind:value={secondsPerStep} aria-label="Playback interval">
+						{#each [0.5, 1, 1.5, 2, 3] as seconds (seconds)}
+							<option value={seconds}>{seconds} s</option>
+						{/each}
+					</select>
+				</label>
+				<div class="segmented">
+					<button aria-pressed={resolution === 'daily'} onclick={() => selectResolution('daily')}>
+						By day
+					</button>
+					<button aria-pressed={resolution === 'weekly'} onclick={() => selectResolution('weekly')}>
+						By week
+					</button>
+				</div>
+			</div>
+		</div>
+		<div class="dock-row forecast-row" role="group" aria-label="Forecast for">
+			<div class="issue-controls">
+				<button
+					class="dock-btn"
+					disabled={fieldPending || index <= 0}
+					aria-label={`Previous forecast ${forecastUnit}`}
+					onclick={() => selectStep(index - 1)}
+				>
+					‹
+				</button>
+				<button
+					class="dock-btn play"
+					disabled={!windowPlayback.playing && forecastSteps.length < 2}
+					aria-label={`${windowPlayback.playing ? 'Pause' : 'Play'} forecast ${forecastUnit}s`}
+					title={`${windowPlayback.playing ? 'Pause' : 'Play'} forecast ${forecastUnit}s`}
+					onclick={toggleWindowPlay}
+				>
+					{windowPlayback.playing ? '❙❙' : '▶'}
+				</button>
+				<button
+					class="dock-btn"
+					disabled={fieldPending || index >= count - 1}
+					aria-label={`Next forecast ${forecastUnit}`}
+					onclick={() => selectStep(index + 1)}
+				>
+					›
+				</button>
+			</div>
+			<div class="issue-date" class:weekly={resolution === 'weekly'}>
+				<span class="dock-label">
+					{unit}
+					{selectedBin + 1}{count && count === playerSteps[count - 1] ? ' of ' + count : ''}
+				</span>
+				<span class="issue-date-value">{period}</span>
+			</div>
+			{@render timeline(
+				count,
+				index,
+				`Forecast ${forecastUnit}`,
+				`${period}, ${unit} ${selectedBin + 1}`,
+				markers,
+				selectStep
+			)}
+		</div>
+	</div>
 {/snippet}
 
 {#snippet windowPicker()}
@@ -1950,7 +2284,7 @@
 			<button
 				class="dock-btn"
 				class:active={windowPlayback.playing}
-				aria-label={`${windowPlayback.playing ? 'Pause' : 'Play'} the ${windowsName}`}
+				aria-label={`${windowPlayback.playing ? 'Pause' : 'Play'} the onset windows`}
 				title={windowPlayback.playing ? 'Pause' : 'Play through the windows'}
 				onclick={toggleWindowPlay}
 			>
@@ -1987,40 +2321,25 @@
 			<span class="dock-label">Issued</span>
 			<span class="issue-date-value">{selectedDate ? fmtDate(selectedDate) : '—'}</span>
 		</div>
-		<div class="timeline" style="--played: {timelineFraction(dateIndex, dateCount)}">
-			<div class="timeline-rail" aria-hidden="true">
-				<div class="timeline-played"></div>
-				{#each issueDates as d, i (d)}
-					<span
-						class="timeline-tick"
-						class:played={i <= dateIndex}
-						style="--at: {timelineFraction(i, dateCount)}"
-					></span>
-				{/each}
-			</div>
-			<input
-				class="timeline-slider"
-				type="range"
-				min="0"
-				max={Math.max(0, dateCount - 1)}
-				step="1"
-				value={Math.max(0, dateIndex)}
-				aria-label="Forecast issued"
-				onpointerdown={pressTimeline}
-				aria-valuetext={selectedDate ? fmtDate(selectedDate) : undefined}
-				oninput={(e) => selectDate(issueDates[Number(e.currentTarget.value)])}
-			/>
-			<div class="timeline-months" aria-hidden="true">
-				{#each monthMarkers(issueDates) as m (m.label)}
-					<span style="--at: {timelineFraction(m.i, dateCount)}">{m.label}</span>
-				{/each}
-			</div>
-		</div>
+		{@render timeline(
+			dateCount,
+			dateIndex,
+			'Forecast issued',
+			selectedDate ? fmtDate(selectedDate) : undefined,
+			monthMarkers(issueDates),
+			(i) => selectDate(issueDates[i])
+		)}
 	</div>
 {/snippet}
 
-<div class="blend-map-wrap" class:fullscreen>
-	<aside class="control-rail" class:collapsed inert={collapsed} data-tour="forecast-controls">
+<div class="blend-map-wrap" class:fullscreen class:rainfall={!onsetOffered}>
+	<aside
+		bind:this={rail}
+		class="control-rail"
+		class:collapsed
+		inert={collapsed}
+		data-tour="forecast-controls"
+	>
 		<header class="rail-header">
 			<div class="rail-heading">
 				<span class="rail-title">{railTitle}</span>
@@ -2206,6 +2525,11 @@
 							</div>
 						{/if}
 					{/if}
+					{#if heldField}
+						<span class="loading-issue" role="status">
+							Loading… Showing forecast issued {fmtDate(heldField.issued)}
+						</span>
+					{/if}
 					{#each fieldLegends as legend (legend.id)}
 						<div class="map-legend-row">
 							<span class="map-legend-title">{legend.title}</span>
@@ -2311,7 +2635,9 @@
 			{/if}
 		</div>
 
-		{#if dateCount > 0 || showWindowPicker}
+		{#if !onsetOffered && (dateCount > 0 || showWindowPicker)}
+			{@render rainfallPlayer()}
+		{:else if dateCount > 0 || showWindowPicker}
 			<div class="time-dock">
 				{#if dateCount > 0}{@render issueTimeline()}{/if}
 				{#if showWindowPicker}{@render windowPicker()}{/if}
@@ -2322,6 +2648,7 @@
 
 <style>
 	.blend-map-wrap {
+		container: forecast-map / inline-size;
 		position: absolute;
 		inset: 0;
 		display: flex;
@@ -2534,6 +2861,14 @@
 	/* Fixed content width, so nothing reflows while the rail slides shut. */
 	.control-rail > :global(*) {
 		min-width: calc(var(--rail-width) - 2 * var(--space-3));
+	}
+
+	@container forecast-map (max-width: 40rem) {
+		.rainfall .control-rail {
+			position: absolute;
+			inset: 0 auto 0 0;
+			z-index: 5;
+		}
 	}
 
 	.control-rail.collapsed {
@@ -2968,8 +3303,67 @@
 		}
 	}
 
+	.forecast-options,
+	.issued,
+	.forecast-row {
+		flex-wrap: wrap;
+		font-size: var(--text-size-caption);
+	}
+
+	.forecast-options,
+	.playback-options {
+		justify-content: space-between;
+	}
+
+	.playback-options {
+		flex-wrap: wrap;
+	}
+
+	.forecast-options .rail-select {
+		width: auto;
+	}
+
+	.issue-play {
+		min-width: 6.75rem;
+		text-align: left;
+		color: var(--color-accent);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.issue-play:disabled {
+		cursor: default;
+		color: var(--color-text-muted);
+	}
+
+	.issue-play:hover:not(:disabled) {
+		text-decoration: underline;
+	}
+
+	.forecast-row {
+		gap: var(--space-3);
+	}
+
+	.forecast-row .issue-date {
+		min-width: 5rem;
+	}
+
+	.forecast-row .weekly {
+		min-width: 8rem;
+	}
+
+	@container map-area (max-width: 40rem) {
+		.playback-options {
+			flex: 1 1 16rem;
+		}
+	}
+
+	.forecast-row .timeline {
+		flex-basis: 15rem;
+	}
+
 	@container map-area (min-width: 72rem) {
-		.time-dock {
+		.time-dock:not(.rainfall-player) {
 			flex-direction: row;
 			align-items: center;
 			gap: var(--space-4);
@@ -3022,11 +3416,25 @@
 		max-width: calc(100% - 9.5rem);
 	}
 
+	@container map-area (max-width: 23rem) {
+		.rainfall .map-legend,
+		.rainfall .map-legend.rail-collapsed {
+			left: 0.5rem;
+			top: 3.25rem;
+			max-width: calc(100% - 3.5rem);
+		}
+	}
+
 	.map-legend.dark {
 		border-color: rgba(255, 255, 255, 0.14);
 		background: rgba(15, 20, 28, 0.82);
 		box-shadow: 0 0.15rem 0.65rem rgba(0, 0, 0, 0.35);
 		color: #eef2f6;
+	}
+
+	.loading-issue {
+		order: 1;
+		font-size: var(--text-size-caption);
 	}
 
 	.map-legend-row {

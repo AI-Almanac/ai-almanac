@@ -32,14 +32,16 @@ const maplibre = vi.hoisted(() => {
 	type FakeMapShape = {
 		emit: (event: string, ...args: unknown[]) => void;
 		addLayer: ReturnType<typeof vi.fn>;
+		removeLayer: ReturnType<typeof vi.fn>;
 		setProjection: ReturnType<typeof vi.fn>;
 		jumpTo: ReturnType<typeof vi.fn>;
 		fitBounds: ReturnType<typeof vi.fn>;
 	};
 	class FakeMap {
 		handlers = new Map<string, ((...args: unknown[]) => void)[]>();
-		addLayer = vi.fn();
-		removeLayer = vi.fn();
+		layers = new Set(['labels']);
+		addLayer = vi.fn((layer: { id: string }) => this.layers.add(layer.id));
+		removeLayer = vi.fn((id: string) => this.layers.delete(id));
 		fitBounds = vi.fn();
 		jumpTo = vi.fn();
 		setProjection = vi.fn();
@@ -51,7 +53,7 @@ const maplibre = vi.hoisted(() => {
 		triggerRepaint = vi.fn();
 		getStyle = vi.fn(() => ({ layers: [{ id: 'labels', type: 'symbol' }] }));
 		getSource = vi.fn(() => undefined);
-		getLayer = vi.fn((id: string) => (id === 'labels' ? { id } : undefined));
+		getLayer = vi.fn((id: string) => (this.layers.has(id) ? { id } : undefined));
 		project = vi.fn((place: { lng: number; lat: number }) => ({ x: place.lng, y: place.lat }));
 		constructor() {
 			instances.push(this as never);
@@ -201,7 +203,7 @@ describe('map shape', () => {
 });
 
 describe('a forecast without a blend', () => {
-	it('appends the next scheduled issue to one product and reads the previous job on Previous forecast', async () => {
+	it('appends the next scheduled issue to one product and keeps the layer and camera while switching issues', async () => {
 		function rollout(
 			id: string,
 			day: number,
@@ -246,7 +248,10 @@ describe('a forecast without a blend', () => {
 			)
 		).toHaveLength(3);
 
-		const previous = fakeStore();
+		store = fakeStore(WORLD);
+		const previous = fakeStore({ ...WORLD });
+		const pending = Promise.withResolvers<FieldFrames>();
+		previous.frames.mockReturnValue(pending.promise);
 		previous.issueDays = [Date.parse('2026-12-14') / 86400000];
 		store.issueDays = [Date.parse('2026-12-15') / 86400000];
 		api.getRainfallMapSources.mockImplementation(async (id: string) =>
@@ -271,8 +276,11 @@ describe('a forecast without a blend', () => {
 			onOpenFile: vi.fn(),
 			onDownload: vi.fn()
 		});
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 0));
-		expect(screen.getByText('Dec 15')).toBeTruthy();
+		const map = maplibre.instances[0];
+		map.emit('style.load');
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 0));
+		const issued = screen.getByLabelText('Forecast issued') as HTMLSelectElement;
+		expect(issued.value).toBe('2026-12-15');
 		const [product] = products(
 			{ ...older, id: 'superseded', created_at: '2026-12-14T03:00:00Z' },
 			older,
@@ -283,50 +291,141 @@ describe('a forecast without a blend', () => {
 		if (product.kind !== 'forecast') throw new Error('Expected a forecast');
 		await detail.rerender({ run: product.run });
 		await fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'aifs2' } });
-		await fireEvent.click(screen.getByText('By day'));
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 0));
-		await fireEvent.click(screen.getByRole('button', { name: 'Previous forecast' }));
+		const nextDay = screen.getByRole('button', { name: 'Next forecast day' });
+		await waitFor(() => expect(nextDay.hasAttribute('disabled')).toBe(false));
+		await fireEvent.click(nextDay);
 		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
-		expect(screen.getByText('Dec 14')).toBeTruthy();
+		map.setProjection.mockClear();
+		map.jumpTo.mockClear();
+		map.addLayer.mockClear();
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous issue date' }));
+		expect(issued.value).toBe('2026-12-14');
+		expect(screen.getByRole('status').textContent).toContain('Showing forecast issued Dec 15');
+		expect(screen.getByLabelText('Model')).toBeTruthy();
+		expect((screen.getByLabelText('Forecast day') as HTMLInputElement).value).toBe('1');
+		expect(screen.getByRole('button', { name: 'Next forecast day' })).toBe(nextDay);
+		map.emit('mousemove', { point: { x: 38, y: 9 }, lngLat: { lng: 38, lat: 9 } });
+		expect(screen.queryByText(formatLatLon(9, 38))).toBeNull();
+		pending.resolve(frames('tp', WORLD));
+		await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+		expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
+			'Dec 16, Day 2'
+		);
+		expect(map.removeLayer).not.toHaveBeenCalled();
+		expect(map.addLayer).not.toHaveBeenCalled();
+		expect(map.setProjection).not.toHaveBeenCalled();
+		expect(map.jumpTo).not.toHaveBeenCalled();
 		expect(screen.getByText('Boise')).toBeTruthy();
 		expect(stores.openFieldStore).toHaveBeenLastCalledWith(
 			'http://api/jobs/older/maps/v1/raw/aifs2',
 			['tp', 'tp_week'],
 			expect.anything()
 		);
-		expect((screen.getByRole('slider', { name: 'Forecast issued' }) as HTMLInputElement).max).toBe(
-			'1'
-		);
+		expect(issued.options).toHaveLength(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Next issue date' }));
+		await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+		expect(api.getRainfallMapSources).toHaveBeenCalledTimes(2);
+		expect(
+			stores.openFieldStore.mock.calls.filter(([url]) => url.includes('/latest/maps/v1/raw/aifs2'))
+		).toHaveLength(1);
 	});
 
-	it('opens on week 1 of rainfall for the latest issue date, with no onset chances', async () => {
+	it('opens on day 1 of rainfall for the latest issue date, with no onset chances', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 1));
+		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
+		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
+		await waitFor(() => expect(day.max).toBe('2'));
+		expect(day.getAttribute('aria-valuetext')).toBe('Jun 9, Day 1');
+		expect(store.frames).not.toHaveBeenCalledWith('tp_week', 1);
 		expect(screen.getByText('Forecast rainfall')).toBeTruthy();
 		expect(screen.queryByText(/Chance of/)).toBeNull();
 		expect(screen.queryByText('Export CSV')).toBeNull();
 		expect(api.getBlendForecast).not.toHaveBeenCalled();
 	});
 
-	it('reads daily rainfall once days are chosen', async () => {
+	it('holds each day for reading and changes pace without restarting playback', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
+		await screen.findByText('Day 1 of 3');
+		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
+		const interval = screen.getByLabelText('Playback interval') as HTMLSelectElement;
+		expect(interval.value).toBe('1.5');
+
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Play forecast days' }));
+			await vi.advanceTimersByTimeAsync(1200);
+			expect(day.value).toBe('0');
+			await vi.advanceTimersByTimeAsync(350);
+			expect(day.value).toBe('1');
+			await fireEvent.change(interval, { target: { value: '0.5' } });
+			await vi.advanceTimersByTimeAsync(500);
+			expect(day.value).toBe('2');
+			await vi.advanceTimersByTimeAsync(300);
+			expect(day.value).toBe('2');
+			await vi.advanceTimersByTimeAsync(200);
+			expect(day.value).toBe('0');
+			await fireEvent.click(screen.getByRole('button', { name: 'Pause forecast days' }));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('limits weekly playback to complete weeks and remembers the selected day', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		await fireEvent.click(await screen.findByText('By day'));
+		await screen.findByText('Day 1 of 3');
+		const weeks = frames('tp_week', REGIONAL);
+		weeks.codes.fill(0, 8);
+		store.frames.mockResolvedValue(weeks);
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		await fireEvent.click(screen.getByText('By week'));
+		const slider = screen.getByLabelText('Forecast week') as HTMLInputElement;
+		await waitFor(() => expect(slider.max).toBe('1'));
+		await fireEvent.input(slider, { target: { value: '1' } });
+		expect(slider.getAttribute('aria-valuetext')).toBe('Jun 16–Jun 22, Week 2');
+		expect(
+			screen.getByRole('button', { name: 'Next forecast week' }).hasAttribute('disabled')
+		).toBe(true);
+		store.frames.mockResolvedValue(frames('tp', REGIONAL));
+		await fireEvent.click(screen.getByText('By day'));
+		expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
+			'Jun 10, Day 2'
+		);
+	});
 
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
+	it('skips empty days and reaches day 45 across the new year', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		store.issueDays = [Date.parse('2026-12-15') / 86400000];
+		const days = frames('tp', REGIONAL);
+		days.descriptor.step.values = [1, 2, 45];
+		days.codes.fill(0, 4, 8);
+		store.frames.mockResolvedValue(days);
+		await shown();
+		const day = (await screen.findByLabelText('Forecast day')) as HTMLInputElement;
+		await waitFor(() => expect(day.max).toBe('1'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		expect(day.getAttribute('aria-valuetext')).toBe('Jan 29, Day 45');
+		expect(screen.queryByText('Play issue dates')).toBeNull();
+		expect(screen.getByRole('region', { name: 'Map legend' }).textContent).toContain(
+			'rainfall, day 45'
+		);
 	});
 
 	it('reads another issue date when one is picked', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		const timeline = await screen.findByRole('slider', { name: 'Forecast issued' });
-		await fireEvent.input(timeline, { target: { value: '0' } });
-
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp_week', 0));
+		const issues = await screen.findByLabelText('Forecast issued');
+		await fireEvent.change(issues, { target: { value: '2026-06-01' } });
+		await waitFor(() =>
+			expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
+				'Jun 2, Day 1'
+			)
+		);
 	});
 
 	it('offers each model the forecast ran', async () => {
@@ -419,6 +518,6 @@ describe('a forecast without a blend', () => {
 
 		expect(map.setProjection).not.toHaveBeenCalledWith({ type: 'mercator' });
 		expect(map.jumpTo.mock.calls.length + map.fitBounds.mock.calls.length).toBe(framings);
-		expect(screen.getByRole('slider', { name: 'Forecast issued' })).toBeTruthy();
+		expect(screen.getByLabelText('Forecast issued')).toBeTruthy();
 	});
 });
