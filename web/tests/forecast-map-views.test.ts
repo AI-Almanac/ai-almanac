@@ -86,7 +86,7 @@ describe('ForecastMap views', () => {
 
 		await fireEvent.click(screen.getByText('By day'));
 		// Day 1 is the day after the forecast was issued.
-		await screen.findByText('Jun 2 · Day 1');
+		await screen.findByText('Jun 2 · Init +1 day');
 		await fireEvent.click(screen.getByText('By week'));
 		await fireEvent.click(screen.getByText('By day'));
 
@@ -112,7 +112,7 @@ describe('ForecastMap views', () => {
 		await fireEvent.click(screen.getByText('By week'));
 		await fireEvent.click(screen.getByText('By day'));
 
-		await screen.findByText('Jun 2 · Day 1');
+		await screen.findByText('Jun 2 · Init +1 day');
 		expect(screen.queryByText('Daily forecast unavailable')).toBeNull();
 		expect(requestedViews()).toEqual([ALL_VIEWS[0], ALL_VIEWS[2], ALL_VIEWS[2]]);
 	});
@@ -201,19 +201,19 @@ describe('ForecastMap shift view', () => {
 		expect(shiftBtn.disabled).toBe(false);
 
 		await fireEvent.click(shiftBtn);
-		expect(within(legend).getByText('Shift in Week 1 (Jun 9–Jun 15) vs Jun 1')).toBeTruthy();
+		expect(within(legend).getByText('Shift in Jun 9–15 · Week 1 vs Jun 1')).toBeTruthy();
 		expect(within(legend).getByText('-25%')).toBeTruthy();
 		expect(within(legend).getByText('0%')).toBeTruthy();
 		expect(within(legend).getByText('+25%')).toBeTruthy();
 
 		// Onset window picker remains visible in change mode; Week 4 is new to the 4-week horizon.
-		await fireEvent.click(screen.getByRole('button', { name: 'Week 4' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Jun 30–Jul 6 · Week 4' }));
 		expect(within(legend).getByText('New to 4-week horizon')).toBeTruthy();
 
 		// Scrubbing back to the earliest issue date disables Shift vs prev and falls back to window legend.
 		await scrubToIssue(0);
 		expect(shiftBtn.disabled).toBe(true);
-		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
+		expect(within(legend).getByText('Probability · Jun 23–29 · Week 4')).toBeTruthy();
 	});
 });
 
@@ -234,7 +234,7 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await screen.findByText('Week 1');
+		await screen.findByText('Jun 2–8');
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('job-1'));
 		const names = layerSwitches().map((s) => s.getAttribute('aria-label'));
 		expect(names).toEqual(['Show Chance of rainy season onset']);
@@ -245,7 +245,7 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		const rainfall = await screen.findByRole('switch', { name: 'Show Forecast rainfall' });
+		const rainfall = await screen.findByRole('switch', { name: 'Show 7-day accumulated rainfall' });
 		expect((rainfall as HTMLInputElement).checked).toBe(false);
 		expect(screen.getByRole('switch', { name: ONSET_SWITCH })).toHaveProperty('checked', true);
 	});
@@ -255,20 +255,22 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await fireEvent.click(await screen.findByRole('switch', { name: 'Show Forecast rainfall' }));
+		await fireEvent.click(
+			await screen.findByRole('switch', { name: 'Show 7-day accumulated rainfall' })
+		);
 		await fireEvent.click(screen.getByRole('switch', { name: ONSET_SWITCH }));
 
-		expect(screen.getByRole('button', { name: 'Week 2' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Jun 9–15 · Week 2' })).toBeTruthy();
 		const legend = screen.queryByRole('region', { name: 'Map legend' });
-		expect(legend && within(legend).queryByText('Week 1 probability')).toBeFalsy();
+		expect(legend && within(legend).queryByText('Probability · Jun 2–8 · Week 1')).toBeFalsy();
 	});
 
 	it('drops the window picker when nothing shown draws a window', async () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await screen.findByRole('button', { name: 'Week 2' });
+		await screen.findByRole('button', { name: 'Jun 9–15 · Week 2' });
 		await fireEvent.click(screen.getByText('Expected onset'));
-		expect(screen.queryByRole('button', { name: 'Week 2' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Jun 9–15 · Week 2' })).toBeNull();
 	});
 });

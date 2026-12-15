@@ -4,7 +4,7 @@
  * rainfall, reads the frames for the model, window and issue date chosen, and
  * is drawn flat or as a globe.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ForecastMap from '../src/lib/components/ForecastMap.svelte';
@@ -172,6 +172,12 @@ async function shown(props: { regionId?: string; initialView?: object } = {}) {
 	maplibre.instances[0].emit('style.load');
 }
 
+function tooltipRows() {
+	return within(screen.getByRole('tooltip'))
+		.getAllByRole('term')
+		.map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+}
+
 describe('rainfall readings', () => {
 	it('shows tenths of a millimetre only where the map stores them', () => {
 		expect(formatRainfall(7.84)).toBe('7.8 mm');
@@ -309,17 +315,18 @@ describe('a forecast without a blend', () => {
 		pending.resolve(frames('tp', WORLD));
 		await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
 		expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
-			'Dec 16, Day 2'
+			'Dec 16 · Init +2 days'
 		);
 		expect(map.removeLayer).not.toHaveBeenCalled();
 		expect(map.addLayer).not.toHaveBeenCalled();
 		expect(map.setProjection).not.toHaveBeenCalled();
 		expect(map.jumpTo).not.toHaveBeenCalled();
 		expect(screen.getByText('Boise')).toBeTruthy();
-		expect(stores.openFieldStore).toHaveBeenLastCalledWith(
-			'http://api/jobs/older/maps/v1/raw/aifs2',
-			['tp', 'tp_week'],
-			expect.anything()
+		await waitFor(() =>
+			expect(tooltipRows()).toEqual([
+				['AIFS2', '38 mm'],
+				['FuXi', '38 mm']
+			])
 		);
 		expect(issued.options).toHaveLength(2);
 		await fireEvent.click(screen.getByRole('button', { name: 'Next issue date' }));
@@ -337,9 +344,11 @@ describe('a forecast without a blend', () => {
 		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
 		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
 		await waitFor(() => expect(day.max).toBe('2'));
-		expect(day.getAttribute('aria-valuetext')).toBe('Jun 9, Day 1');
+		expect(day.getAttribute('aria-valuetext')).toBe('Jun 9 · Init +1 day');
+		expect(screen.getByText('Init +1 day')).toBeTruthy();
 		expect(store.frames).not.toHaveBeenCalledWith('tp_week', 1);
-		expect(screen.getByText('Forecast rainfall')).toBeTruthy();
+		expect(screen.getByText('24-hour accumulated rainfall')).toBeTruthy();
+		expect(screen.queryByText(/final day may cover/)).toBeNull();
 		expect(screen.queryByText(/Chance of/)).toBeNull();
 		expect(screen.queryByText('Export CSV')).toBeNull();
 		expect(api.getBlendForecast).not.toHaveBeenCalled();
@@ -348,7 +357,7 @@ describe('a forecast without a blend', () => {
 	it('holds each day for reading and changes pace without restarting playback', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
-		await screen.findByText('Day 1 of 3');
+		await screen.findByRole('region', { name: 'Map legend' });
 		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
 		const interval = screen.getByLabelText('Playback interval') as HTMLSelectElement;
 		expect(interval.value).toBe('1.5');
@@ -377,7 +386,7 @@ describe('a forecast without a blend', () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		await screen.findByText('Day 1 of 3');
+		await screen.findByRole('region', { name: 'Map legend' });
 		const weeks = frames('tp_week', REGIONAL);
 		weeks.codes.fill(0, 8);
 		store.frames.mockResolvedValue(weeks);
@@ -386,15 +395,30 @@ describe('a forecast without a blend', () => {
 		const slider = screen.getByLabelText('Forecast week') as HTMLInputElement;
 		await waitFor(() => expect(slider.max).toBe('1'));
 		await fireEvent.input(slider, { target: { value: '1' } });
-		expect(slider.getAttribute('aria-valuetext')).toBe('Jun 16–Jun 22, Week 2');
+		expect(slider.getAttribute('aria-valuetext')).toBe('Jun 16–22 · Week 2');
+		expect(screen.getByRole('region', { name: 'Map legend' }).textContent).toContain(
+			'FuXi · 7-day accumulated rainfall · Jun 16–22 · Week 2'
+		);
 		expect(
 			screen.getByRole('button', { name: 'Next forecast week' }).hasAttribute('disabled')
 		).toBe(true);
 		store.frames.mockResolvedValue(frames('tp', REGIONAL));
 		await fireEvent.click(screen.getByText('By day'));
 		expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
-			'Jun 10, Day 2'
+			'Jun 10 · Init +2 days'
 		);
+	});
+
+	it('updates the weekly range across New Year when the issue changes', async () => {
+		store.issueDays = ['2026-12-22', '2026-12-29'].map((iso) => Date.parse(iso) / 86400000);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		await fireEvent.click(screen.getByText('By week'));
+		const week = screen.getByLabelText('Forecast week');
+		expect(week.getAttribute('aria-valuetext')).toBe('Dec 30–Jan 5 · Week 1');
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous issue date' }));
+		await waitFor(() => expect(week.getAttribute('aria-valuetext')).toBe('Dec 23–29 · Week 1'));
 	});
 
 	it('skips empty days and reaches day 45 across the new year', async () => {
@@ -408,11 +432,12 @@ describe('a forecast without a blend', () => {
 		const day = (await screen.findByLabelText('Forecast day')) as HTMLInputElement;
 		await waitFor(() => expect(day.max).toBe('1'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
-		expect(day.getAttribute('aria-valuetext')).toBe('Jan 29, Day 45');
+		expect(day.getAttribute('aria-valuetext')).toBe('Jan 29 · Init +45 days');
 		expect(screen.queryByText('Play issue dates')).toBeNull();
 		expect(screen.getByRole('region', { name: 'Map legend' }).textContent).toContain(
-			'rainfall, day 45'
+			'FuXi · 24-hour accumulated rainfall · Jan 29 · Init +45 days'
 		);
+		expect(screen.getByText('The final day may cover less than 24 hours.')).toBeTruthy();
 	});
 
 	it('reads another issue date when one is picked', async () => {
@@ -423,25 +448,103 @@ describe('a forecast without a blend', () => {
 		await fireEvent.change(issues, { target: { value: '2026-06-01' } });
 		await waitFor(() =>
 			expect(screen.getByLabelText('Forecast day').getAttribute('aria-valuetext')).toBe(
-				'Jun 2, Day 1'
+				'Jun 2 · Init +1 day'
 			)
 		);
 	});
 
-	it('offers each model the forecast ran', async () => {
+	it('compares the same place and lead on each grid, with the selected model first', async () => {
+		const other = fakeStore({ ...REGIONAL, lon0: 38.5, lat0: 9 });
+		other.issueDays = [ISSUE_DAYS[1]];
+		const days = frames('tp', other.grid);
+		days.codes[0] = 255;
+		days.codes[4] = 1;
+		other.frames.mockResolvedValue(days);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/aifs') ? other : store
+		);
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
 		await shown();
 
+		await screen.findByRole('region', { name: 'Map legend' });
+		expect(other.frames).not.toHaveBeenCalled();
+		const hover = (lng: number) =>
+			maplibre.instances[0].emit('mousemove', { point: { x: lng, y: 9 }, lngLat: { lng, lat: 9 } });
+		hover(38.5);
+		await waitFor(() =>
+			expect(tooltipRows()).toEqual([
+				['FuXi', '38 mm'],
+				['AIFS', '≥ 250 mm']
+			])
+		);
+		expect(other.frames).toHaveBeenCalledWith('tp', 0);
+		expect(
+			within(screen.getByRole('tooltip')).getByText('24-hour accumulated rainfall')
+		).toBeTruthy();
+		expect(within(screen.getByRole('tooltip')).getByText('Jun 9 · Init +1 day')).toBeTruthy();
+		hover(38);
+		await waitFor(() =>
+			expect(tooltipRows()).toEqual([
+				['FuXi', '38 mm'],
+				['AIFS', 'No data']
+			])
+		);
+		hover(38.5);
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		await waitFor(() =>
+			expect(tooltipRows()).toEqual([
+				['FuXi', '38 mm'],
+				['AIFS', '0.0 mm']
+			])
+		);
+		expect(other.frames).toHaveBeenCalledTimes(1);
+		expect(within(screen.getByRole('tooltip')).getByText('Jun 10 · Init +2 days')).toBeTruthy();
+
 		const picker = await screen.findByLabelText('Model');
 		await fireEvent.change(picker, { target: { value: 'aifs' } });
-
 		await waitFor(() =>
-			expect(stores.openFieldStore).toHaveBeenCalledWith(
-				'http://api/jobs/fc-1/maps/v1/raw/aifs',
-				['tp', 'tp_week'],
-				expect.anything()
-			)
+			expect(tooltipRows()).toEqual([
+				['AIFS', '0.0 mm'],
+				['FuXi', '38 mm']
+			])
 		);
+	});
+
+	it('keeps weekly totals when a model fails or its daily totals arrive late', async () => {
+		const pending = Promise.withResolvers<FieldFrames>();
+		const other = fakeStore();
+		const weeks = frames('tp_week', REGIONAL);
+		weeks.codes.fill(255);
+		other.frames.mockImplementation(async (name: string) =>
+			name === 'tp' ? pending.promise : weeks
+		);
+		stores.openFieldStore.mockImplementation(async (url: string) => {
+			if (url.endsWith('/graphcast')) throw new Error('Unavailable');
+			return url.endsWith('/aifs') ? other : store;
+		});
+		api.getRainfallMapSources.mockResolvedValue([
+			source('fuxi'),
+			source('aifs'),
+			source('graphcast')
+		]);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		maplibre.instances[0].emit('mousemove', {
+			point: { x: 38, y: 9 },
+			lngLat: { lng: 38, lat: 9 }
+		});
+		await screen.findByText('38 mm');
+		await screen.findByText('Loading…');
+		await fireEvent.click(screen.getByText('By week'));
+		await screen.findByText('≥ 1000 mm');
+		expect(within(screen.getByRole('tooltip')).getByText('Jun 9–15 · Week 1')).toBeTruthy();
+		expect(
+			within(screen.getByRole('tooltip')).getByText('7-day accumulated rainfall')
+		).toBeTruthy();
+		pending.resolve(frames('tp', REGIONAL));
+		await screen.findByText('152 mm');
+		expect(screen.getByText('≥ 1000 mm')).toBeTruthy();
+		expect(screen.getByText('No data')).toBeTruthy();
 	});
 
 	it('says so when the forecast has no rainfall to map', async () => {

@@ -35,6 +35,26 @@ type ReadDates = { field: string; byIssue: ReadonlyMap<number, FieldFrames> };
 
 const fieldName = (key: FieldKey) => `${key.url}|${key.variable}`;
 
+/** One lazy read per model and issue, shared by every pointer position and lead. */
+function comparisonModel(source: RainfallMapSource, read: () => Promise<FieldFrames | null>) {
+	let frames = $state.raw<FieldFrames | null>();
+	let started = false;
+	return {
+		source,
+		get frames() {
+			return frames;
+		},
+		load() {
+			if (started) return;
+			started = true;
+			read().then(
+				(result) => (frames = result),
+				() => (frames = null)
+			);
+		}
+	};
+}
+
 /** Issue indices to read after `issue`: the date playback moves to, then the nearest first. */
 export function prefetchOrder(
 	issue: number,
@@ -92,7 +112,8 @@ export class ForecastOverlay {
 		const url = this.source?.url;
 		return url && variable ? { url, variable } : null;
 	});
-	private readonly storeIssue = $derived.by(() => this.issueIndex(this.wanted().issueIso));
+	private readonly issueIso = $derived.by(() => this.wanted().issueIso);
+	private readonly storeIssue = $derived.by(() => this.issueIndex(this.issueIso));
 	private readonly nextStoreIssue = $derived.by(() => this.issueIndex(this.wanted().nextIssueIso));
 	private readonly readDates = $derived.by(() => {
 		const field = this.field;
@@ -133,6 +154,32 @@ export class ForecastOverlay {
 	});
 	readonly drawn = $derived.by(() => this.wanted().shown && this.gap === null);
 
+	private readonly comparisons = $derived.by(() => {
+		const iso = this.issueIso;
+		const variable = this.variable;
+		if (!iso || !variable) return [];
+		return this.sources
+			.filter((source) => source !== this.source)
+			.map((source) => comparisonModel(source, () => this.framesFor(source, iso, variable)));
+	});
+
+	readonly readings = $derived.by(() => {
+		const { lead } = this.wanted();
+		if (!this.drawn || !this.source || !lead) return [];
+		return [
+			{ source: this.source, frames: this.frames, frame: this.frame },
+			...this.comparisons.map(({ source, frames }) => ({
+				source,
+				frames,
+				frame: frames ? leadFrame(frames, lead) : -1
+			}))
+		];
+	});
+
+	loadComparisons() {
+		if (this.drawn) this.comparisons.forEach((model) => model.load());
+	}
+
 	// A scheduled issue has its own store. Keep only a small working set, since
 	// each open store has its own cache of decoded frames.
 	private readonly stores = frameCache<FieldStore>(3, () => 1);
@@ -143,13 +190,16 @@ export class ForecastOverlay {
 		);
 	}
 
+	private async framesFor(source: RainfallMapSource, iso: string, variable: string) {
+		const store = await this.open(source);
+		const index = storeIssueOrder(store.issueDays, [iso])[0];
+		return index >= 0 ? store.frames(variable, index) : null;
+	}
+
 	async prefetch(sources: RainfallMapSource[], iso: string, variable: string) {
 		const available = sourcesWith(this.overlay, sources);
 		const source = available.find((s) => s.model_id === this.model) ?? available[0];
-		if (!source) return;
-		const store = await this.open(source);
-		const index = storeIssueOrder(store.issueDays, [iso])[0];
-		if (index >= 0) await store.frames(variable, index);
+		if (source) await this.framesFor(source, iso, variable);
 	}
 
 	constructor(
