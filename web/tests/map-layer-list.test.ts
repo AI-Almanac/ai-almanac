@@ -11,7 +11,7 @@ const settings = createRawSnippet((id: () => string) => ({
 
 const layers: LayerRow[] = [
 	{ id: 'onset', label: 'Chance of onset', summary: 'By window', visible: true },
-	{ id: 'rainfall', label: 'Forecast rainfall', summary: 'FuXi', visible: false }
+	{ id: 'rainfall', label: '7-day accumulated rainfall', summary: 'FuXi', visible: false }
 ];
 
 function renderList(open: string | null = null) {
@@ -36,7 +36,7 @@ describe('MapLayerList', () => {
 	it('opens a layer when it is switched on, and only reports switching it off', async () => {
 		const { onToggle, onOpen } = renderList();
 
-		await fireEvent.click(screen.getByRole('switch', { name: 'Show Forecast rainfall' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Show 7-day accumulated rainfall' }));
 		expect(onToggle).toHaveBeenCalledWith('rainfall', true);
 		expect(onOpen).toHaveBeenCalledWith('rainfall');
 

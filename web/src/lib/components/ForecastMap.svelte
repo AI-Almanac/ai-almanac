@@ -260,6 +260,7 @@
 	let resizeObserver: ResizeObserver | null = null;
 
 	let tooltipVisible = $state(false);
+	let mapWidth = $state(0);
 	let tooltipX = $state(0);
 	let tooltipY = $state(0);
 	let tooltipLat = $state(0);
@@ -803,11 +804,9 @@
 			if (selectedBin >= bins.laterIndex) {
 				return `Shift in >4-week tail vs ${fmtDate(prevDate)}`;
 			}
-			return `Shift in ${bins.labels[selectedBin]} (${binDateLabel(bins, selectedDate, selectedBin)}) vs ${fmtDate(prevDate)}`;
+			return `Shift in ${fieldPeriod} vs ${fmtDate(prevDate)}`;
 		}
-		if (view.resolution === 'daily' && selectedDate && selectedBin < bins.laterIndex) {
-			return `${binDateLabel(bins, selectedDate, selectedBin)} probability`;
-		}
+		if (selectedDate && selectedBin < bins.laterIndex) return `Probability · ${fieldPeriod}`;
 		return `${bins.labels[selectedBin]} probability`;
 	});
 
@@ -1292,33 +1291,43 @@
 		untrack(syncFieldLayers);
 	});
 
-	/**
-	 * Each drawn field's value under the pointer. Only the shown date's own frames are
-	 * read out, and none while playing, when what is drawn sits between two dates or windows.
-	 */
+	$effect(() => {
+		if (!tooltipVisible || anyPlaying) return;
+		for (const layer of fieldLayers) layer.data.loadComparisons();
+	});
+
+	// Read each model on its own grid. Interpolated and stand-in frames have no readings.
 	const tooltipReadings = $derived(
 		fieldDrawings.flatMap((drawing, i) => {
-			if (!drawing || anyPlaying || !fieldLayers[i].data.drawn) return [];
-			const value = valueAt(drawing.frames, tooltipLon, tooltipLat, drawing.frame);
-			const mask = drawing.area;
-			const clipped =
-				drawing.display.smooth && mask != null && !insideArea(mask, tooltipLon, tooltipLat);
-			if (value == null || clipped) return [];
-			const reading = drawing.overlay.reading(value, drawing.frames.descriptor.encoding.max);
-			return [{ id: drawing.overlay.id, text: `${drawing.overlay.quantity} · ${reading}` }];
+			if (!drawing || anyPlaying) return [];
+			const { area, display, overlay } = drawing;
+			if (display.smooth && area && !insideArea(area, tooltipLon, tooltipLat)) return [];
+			const models = fieldLayers[i].data.readings.map(({ source, frames, frame }) => {
+				const value = frames && valueAt(frames, tooltipLon, tooltipLat, frame);
+				const reading =
+					frames && value != null ? overlay.reading(value, frames.descriptor.encoding.max) : null;
+				return { id: source.model_id, reading, loading: frames === undefined };
+			});
+			return models.some((model) => model.reading) ? [{ overlay, models }] : [];
 		})
+	);
+
+	const fieldPeriod = $derived(windowLabel(selectedBin));
+	const weekRanges = $derived(
+		bins.labels.map((label, i) =>
+			selectedDate && i < bins.laterIndex ? forecastPeriod(i + 1) : label
+		)
 	);
 
 	function fieldLegend(layer: FieldMapLayer) {
 		const { overlay, data } = layer;
 		const model = modelDisplayName(data.source?.model_id ?? '');
-		const window = onsetOffered
-			? (bins.labels[selectedBin]?.toLowerCase() ?? '')
-			: `${forecastUnit} ${selectedBin + 1}`;
+		const period = data.standIn ? leadLabel(selectedBin + 1) : fieldPeriod;
 		const frames = drawnFrames(data)?.frames;
 		return {
 			id: overlay.id,
-			title: `${model} ${overlay.quantity.toLowerCase()}, ${window}`,
+			title: `${model} · ${overlay.labels[forecastUnit]} · ${period}`,
+			finalDay: forecastUnit === 'day' && frames?.descriptor.step.values.at(-1) === selectedBin + 1,
 			bands: frames ? fillBands(overlay.style, frames) : null,
 			units: frames?.descriptor.units ?? ''
 		};
@@ -1351,10 +1360,10 @@
 	const fieldLegends = $derived(heldField?.legends ?? currentLegends);
 
 	function fieldGapNote(layer: FieldMapLayer): string | null {
-		const quantity = layer.overlay.quantity.toLowerCase();
+		const quantity = layer.overlay.labels[forecastUnit];
 		switch (layer.data.gap) {
 			case 'no-lead':
-				if (!onsetOffered) return `No ${resolution} ${quantity} is available for this issue.`;
+				if (!onsetOffered) return `No ${quantity} is available for this issue.`;
 				return selectedBin >= bins.laterIndex
 					? `Shown for set windows, not for “${bins.labels[bins.laterIndex]}”.`
 					: `This forecast’s ${quantity} does not reach this window.`;
@@ -1400,7 +1409,7 @@
 		...(onsetOffered ? [onsetRow] : []),
 		...offeredFieldLayers.map((layer) => ({
 			id: layer.overlay.id,
-			label: layer.overlay.label,
+			label: layer.overlay.labels[forecastUnit],
 			summary: fieldSummary(layer),
 			visible: layerDisplay[layer.overlay.id].visible
 		}))
@@ -1569,8 +1578,11 @@
 	function forecastPeriod(step: number) {
 		if (!selectedDate || !step) return '—';
 		const end = isoToDay(selectedDate) + bins.binDays * step;
-		const last = fmtDate(dayToIso(end));
-		return forecastUnit === 'day' ? last : `${fmtDate(dayToIso(end - 6))}–${last}`;
+		const last = dayToIso(end);
+		if (forecastUnit === 'day') return fmtDate(last);
+		const first = dayToIso(end - 6);
+		const through = first.slice(0, 7) === last.slice(0, 7) ? Number(last.slice(8)) : fmtDate(last);
+		return `${fmtDate(first)}–${through}`;
 	}
 
 	function selectStep(index: number) {
@@ -1743,12 +1755,19 @@
 		return view.resolution === 'daily' ? `on ${dates}` : `in ${bins.labels[idx]} (${dates})`;
 	}
 
-	// The day selector's readout: the calendar date, with its lead day for context.
-	function dayBinLabel(idx: number): string {
-		if (!selectedDate) return bins.labels[idx];
-		if (idx === bins.laterIndex)
-			return `${bins.labels[idx]} (${binDateLabel(bins, selectedDate, idx)})`;
-		return `${binDateLabel(bins, selectedDate, idx)} · ${bins.labels[idx]}`;
+	function leadLabel(step: number) {
+		if (forecastUnit === 'week') return `Week ${step}`;
+		return `Init +${step} ${step === 1 ? 'day' : 'days'}`;
+	}
+
+	function windowLabel(idx: number): string {
+		if (onsetOffered && idx === bins.laterIndex) {
+			return selectedDate
+				? `${bins.labels[idx]} (${binDateLabel(bins, selectedDate, idx)})`
+				: bins.labels[idx];
+		}
+		const offset = leadLabel(idx + 1);
+		return selectedDate ? `${forecastPeriod(idx + 1)} · ${offset}` : offset;
 	}
 
 	function nearestPointIndex(lng: number, lat: number): number | null {
@@ -1829,7 +1848,7 @@
 				tooltipPointIdx = null;
 				return;
 			}
-			tooltipX = e.point.x + 16;
+			tooltipX = e.point.x;
 			tooltipY = e.point.y - 10;
 			tooltipLat = e.lngLat.lat;
 			tooltipLon = e.lngLat.lng;
@@ -2024,7 +2043,7 @@
 				{#each bins.labels as label, i (label)}
 					<div class="swatch-item">
 						<span class="swatch" style="background: {windowColor(bins, i, reversed)}"></span>
-						<span>{label}</span>
+						<span>{windowLabel(i)}</span>
 					</div>
 				{/each}
 			</div>
@@ -2126,7 +2145,7 @@
 		i === 0 || i === count - 1 ? [{ i, label: forecastPeriod(step) }] : []
 	)}
 	{@const period = forecastPeriod(selectedBin + 1)}
-	{@const unit = forecastUnit === 'day' ? 'Day' : 'Week'}
+	{@const showWeekCount = forecastUnit === 'week' && count === playerSteps.at(-1)}
 	<div class="time-dock rainfall-player">
 		<div class="dock-row forecast-options">
 			<div class="dock-row issued">
@@ -2221,20 +2240,12 @@
 				</button>
 			</div>
 			<div class="issue-date" class:weekly={resolution === 'weekly'}>
-				<span class="dock-label">
-					{unit}
-					{selectedBin + 1}{count && count === playerSteps[count - 1] ? ' of ' + count : ''}
-				</span>
 				<span class="issue-date-value">{period}</span>
+				<span class="dock-label">
+					{leadLabel(selectedBin + 1)}{showWeekCount ? ' of ' + count : ''}
+				</span>
 			</div>
-			{@render timeline(
-				count,
-				index,
-				`Forecast ${forecastUnit}`,
-				`${period}, ${unit} ${selectedBin + 1}`,
-				markers,
-				selectStep
-			)}
+			{@render timeline(count, index, `Forecast ${forecastUnit}`, fieldPeriod, markers, selectStep)}
 		</div>
 	</div>
 {/snippet}
@@ -2254,15 +2265,19 @@
 		{/if}
 		{#if windowInUse && view.resolution === 'weekly'}
 			<div class="segmented window-bins">
-				{#each bins.labels as label, i (label)}
-					<button aria-pressed={i === selectedBin} onclick={() => selectBin(i)}>
-						{label}
+				{#each weekRanges as range, i (i)}
+					<button
+						aria-label={windowLabel(i)}
+						aria-pressed={i === selectedBin}
+						onclick={() => selectBin(i)}
+					>
+						{range}
 					</button>
 				{/each}
 			</div>
 		{:else if windowInUse}
 			<div class="day-picker">
-				<span class="day-readout">{dayBinLabel(selectedBin)}</span>
+				<span class="day-readout">{fieldPeriod}</span>
 				<span class="day-end">
 					{selectedDate ? binDateLabel(bins, selectedDate, 0) : bins.labels[0]}
 				</span>
@@ -2274,7 +2289,7 @@
 					step="1"
 					value={selectedBin}
 					aria-label="Forecast day"
-					aria-valuetext={dayBinLabel(selectedBin)}
+					aria-valuetext={fieldPeriod}
 					oninput={(e) => selectBin(Number(e.currentTarget.value))}
 				/>
 				<span class="day-end">Later</span>
@@ -2477,7 +2492,7 @@
 			>
 				{fullscreen ? '⤡' : '⤢'}
 			</button>
-			<div class="map-host" bind:this={mapHost}></div>
+			<div class="map-host" bind:this={mapHost} bind:clientWidth={mapWidth}></div>
 			{#if selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
 				<div
 					class="map-legend"
@@ -2513,13 +2528,13 @@
 							{/if}
 						</div>
 						{#if effectiveColorMode === 'change' && hasNewToHorizon}
-							<div class="map-legend-passed">
+							<div class="map-legend-note">
 								<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
 								<span>{noDeltaLabel}</span>
 							</div>
 						{/if}
 						{#if passedLegendLabel}
-							<div class="map-legend-passed">
+							<div class="map-legend-note">
 								<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
 								<span>{passedLegendLabel}</span>
 							</div>
@@ -2539,6 +2554,9 @@
 								</div>
 							{/if}
 						</div>
+						{#if legend.finalDay}
+							<span class="map-legend-note">The final day may cover less than 24 hours.</span>
+						{/if}
 					{/each}
 				</div>
 			{/if}
@@ -2564,7 +2582,12 @@
 			{/if}
 
 			{#if tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
-				<MapTooltip x={tooltipX} y={tooltipY} coords={formatLatLon(tooltipLat, tooltipLon)}>
+				<MapTooltip
+					x={tooltipX}
+					y={tooltipY}
+					{mapWidth}
+					coords={formatLatLon(tooltipLat, tooltipLon)}
+				>
 					{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
 						{@const probs = tooltipProbs}
 						{@const peak = argmax(probs)}
@@ -2576,7 +2599,7 @@
 									class="tt-day"
 									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
 									class:later={i === bins.laterIndex}
-									title="{dayBinLabel(i)}: {fmtProb(probs[i] ?? 0)}"
+									title="{windowLabel(i)}: {fmtProb(probs[i] ?? 0)}"
 								>
 									<div
 										class="tt-bar-fill"
@@ -2589,17 +2612,17 @@
 							{/each}
 						</div>
 						<span class="tt-summary">
-							Most likely {dayBinLabel(peak)} · {fmtProb(probs[peak] ?? 0)}
+							Most likely {windowLabel(peak)} · {fmtProb(probs[peak] ?? 0)}
 						</span>
 						{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
 							<span class="tt-summary">
-								{dayBinLabel(selectedBin)} · {fmtProb(probs[selectedBin] ?? 0)}
+								{fieldPeriod} · {fmtProb(probs[selectedBin] ?? 0)}
 							</span>
 						{/if}
 					{:else if onsetDisplay.visible && tooltipProbs}
 						<span class="tt-caption">{onsetName} timing</span>
 						<div class="tt-spark">
-							{#each bins.labels as label, i (label)}
+							{#each weekRanges as range, i (i)}
 								<div
 									class="tt-col"
 									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
@@ -2614,13 +2637,22 @@
 										></div>
 									</div>
 									<span class="tt-val">{fmtProb(tooltipProbs[i] ?? 0)}</span>
-									<span class="tt-lbl">{label}</span>
+									<span class="tt-lbl">{range}</span>
 								</div>
 							{/each}
 						</div>
 					{/if}
-					{#each tooltipReadings as reading (reading.id)}
-						<span class="tt-summary">{reading.text}</span>
+					{#each tooltipReadings as { overlay, models } (overlay.id)}
+						<span class="tt-caption">{overlay.labels[forecastUnit]}</span>
+						<span class="tt-period">{fieldPeriod}</span>
+						<dl class="tt-models">
+							{#each models as model (model.id)}
+								<div>
+									<dt>{modelDisplayName(model.id)}</dt>
+									<dd>{model.reading ?? (model.loading ? 'Loading…' : 'No data')}</dd>
+								</div>
+							{/each}
+						</dl>
 					{/each}
 					{#if onsetDisplay.visible && tooltipShift && prevDate}
 						<span class="tt-shift">
@@ -3345,7 +3377,7 @@
 	}
 
 	.forecast-row .issue-date {
-		min-width: 5rem;
+		min-width: 6rem;
 	}
 
 	.forecast-row .weekly {
@@ -3447,7 +3479,7 @@
 	.map-legend-title {
 		font-size: var(--text-size-caption);
 		font-weight: 700;
-		white-space: nowrap;
+		text-wrap: balance;
 	}
 
 	.map-legend-bands {
@@ -3500,7 +3532,7 @@
 		color: rgba(238, 242, 246, 0.8);
 	}
 
-	.map-legend-passed {
+	.map-legend-note {
 		display: flex;
 		align-items: center;
 		gap: 0.35rem;
@@ -3511,7 +3543,7 @@
 		line-height: 1.25;
 	}
 
-	.map-legend.dark .map-legend-passed {
+	.map-legend.dark .map-legend-note {
 		border-top-color: rgba(255, 255, 255, 0.12);
 	}
 
@@ -3591,7 +3623,8 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 0.15rem;
-		width: 2.4rem;
+		flex: 1 0 auto;
+		min-width: 2.75rem;
 	}
 
 	.tt-bar-track {
@@ -3648,6 +3681,28 @@
 
 	.tt-day.active {
 		box-shadow: 0 0 0 1.5px var(--color-accent);
+	}
+
+	.tt-period {
+		font-size: var(--text-size-caption);
+		font-weight: 600;
+	}
+
+	.tt-models {
+		font-size: var(--text-size-caption);
+		font-variant-numeric: tabular-nums;
+		color: #46555c;
+	}
+
+	.tt-models > div {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.tt-models > div:first-child {
+		color: #18252b;
+		font-weight: 700;
 	}
 
 	.tt-summary,

@@ -35,10 +35,8 @@ export type LayerDisplay = {
 
 export type MapOverlay = {
 	id: string;
-	/** What the forecaster picks it by. */
-	label: string;
-	/** The quantity alone, for legends and hover readings. */
-	quantity: string;
+	/** The quantity shown in the layer picker, legend and hover readings. */
+	labels: Record<StepUnit, string>;
 	/** The store variable holding it, by the onset window's length. */
 	variables: Record<StepUnit, string>;
 	style: OverlayStyle;
@@ -48,8 +46,7 @@ export type MapOverlay = {
 
 export const RAINFALL_OVERLAY: MapOverlay = {
 	id: 'rainfall',
-	label: 'Forecast rainfall',
-	quantity: 'Rainfall',
+	labels: { day: '24-hour accumulated rainfall', week: '7-day accumulated rainfall' },
 	variables: { day: 'tp', week: 'tp_week' },
 	style: { kind: 'fill', bands: RAINFALL_BANDS, opacity: 0.85 },
 	reading: rainfallReading
