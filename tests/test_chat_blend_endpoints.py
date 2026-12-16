@@ -88,35 +88,65 @@ async def test_patch_blend_config_validates_and_surfaces_on_session(
     assert fetched.json()["blend_config"]["name"] == "India blend"
 
 
+_INDIA = {"lat_min": 6.5, "lat_max": 38.5, "lon_min": 66.5, "lon_max": 100.0}
+_EASTERN_INDIA = {**_INDIA, "lon_min": 85.0}
+_ETHIOPIA = {"lat_min": 3.0, "lat_max": 15.0, "lon_min": 33.0, "lon_max": 48.0}
+_PENINSULA = {"lat_min": 10.0, "lat_max": 20.0, "lon_min": 70.0, "lon_max": 80.0}
+
+
 @pytest.mark.asyncio
-async def test_blend_config_with_an_area_the_observations_do_not_cover_cannot_run(
-    client: httpx.AsyncClient, as_new_user: dict[str, str]
+@pytest.mark.parametrize(
+    ("focus_area", "model_bounds", "refusal"),
+    [
+        (_ETHIOPIA, None, "IMD has no data in"),
+        (_PENINSULA, _EASTERN_INDIA, "GenCast has no data in"),
+        (_PENINSULA, None, None),
+        (_PENINSULA, _INDIA, None),
+        # Picked units have no outlines before submission, which checks them instead.
+        ({"level": "adm1", "units": ["Oromia"], "iso": "ETH"}, None, None),
+    ],
+)
+async def test_blend_config_reports_an_area_the_data_does_not_cover(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    focus_area: dict,
+    model_bounds: dict | None,
+    refusal: str | None,
 ) -> None:
-    india = {"lat_min": 6.5, "lat_max": 38.5, "lon_min": 66.5, "lon_max": 100.0}
     obs_id = await seed_source(
-        "obs", "IMD", years=(1990, 2024), extra_metadata={"spatial_bounds": india}
+        "obs", "IMD", years=(1990, 2024), extra_metadata={"spatial_bounds": _INDIA}
     )
-    model_id = await seed_source("model", "GenCast", years=(2000, 2024))
+    model_extent = {"spatial_bounds": model_bounds} if model_bounds else None
+    model_id = await seed_source(
+        "model", "GenCast", years=(2000, 2024), extra_metadata=model_extent
+    )
     created = await client.post(
         "/chat/sessions", headers=as_new_user, json={"title": "Blend", "scope": _blend_scope()}
     )
+    assert created.status_code == 201
 
     patched = await client.patch(
         f"/chat/sessions/{created.json()['id']}/blend/config",
         headers=as_new_user,
         json={
-            "name": "Elsewhere",
+            "name": "Area check",
             "obs_dataset_id": obs_id,
             "model_ids": [model_id],
             "training_years": "2015:2020",
             "cv_holdout_years": "2021,2022",
-            "focus_area": {"lat_min": 3.0, "lat_max": 15.0, "lon_min": 33.0, "lon_max": 48.0},
+            "focus_area": focus_area,
         },
     )
 
+    assert patched.status_code == 200
     validation = patched.json()["blend_validation"]
-    assert validation["can_run"] is False
-    assert any(error.startswith("IMD has no data in") for error in validation["errors"])
+    area_errors = [error for error in validation["errors"] if "no data in" in error]
+    if refusal is None:
+        assert area_errors == []
+        assert validation["can_run"] is True
+    else:
+        assert [error.startswith(refusal) for error in area_errors] == [True]
+        assert validation["can_run"] is False
 
 
 @pytest.mark.asyncio
