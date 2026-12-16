@@ -107,6 +107,21 @@ describe('training a blend', () => {
 		api.createBlend.mockResolvedValue({ id: 'blend-1', name: 'Kiremt blend' } as Blend);
 	});
 
+	it('previews a late season and sends its issue window', async () => {
+		renderForm(
+			spec({ name: 'Autumn blend', cutoff_month_day: '08-01', issue_end_month_day: '10-31' })
+		);
+		expect(await screen.findByText(/1 Aug to 31 Oct.*1 Aug/)).toBeTruthy();
+		const train = screen.getByRole('button', { name: 'Train blend' }) as HTMLButtonElement;
+		await waitFor(() => expect(train.disabled).toBe(false));
+		await fireEvent.click(train);
+		await waitFor(() => expect(api.createBlend).toHaveBeenCalledOnce());
+		expect(api.createBlend.mock.calls[0][0].params).toMatchObject({
+			cutoff_month_day: '08-01',
+			issue_end_month_day: '10-31'
+		});
+	});
+
 	it('leaves no onset override behind for the next blend', async () => {
 		renderForm(spec({ name: 'Kiremt blend' }));
 		await fireEvent.input(threshold(), { target: { value: '30' } });

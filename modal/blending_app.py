@@ -156,6 +156,7 @@ _INTERMEDIATE_PREP_KEYS = (
     "cutoff_month_day",
     "ref_onset_month_day",
     "issue_end_month_day",
+    "fixed_cutoff_month_day",
     "focus_area",
     "min_onset_years",
 )
@@ -2087,6 +2088,15 @@ def build_lat_lon_intermediates_bundle(
     )
 
 
+def _forecast_options(
+    onset_options: dict, min_day: int, max_day: int, fixed_cutoff_month_day: str | None
+) -> dict:
+    options = {**onset_options, "min_day": min_day, "max_day": max_day}
+    if fixed_cutoff_month_day is not None:
+        options["fixed_cutoff_month_day"] = fixed_cutoff_month_day
+    return options
+
+
 def build_intermediates_from_dirs(
     obs_dir: Path,
     forecast_dirs: dict[str, Path],
@@ -2119,6 +2129,7 @@ def build_intermediates_from_dirs(
     climatology_workers: int = 1,
     model_layouts: dict[str, dict] | None = None,
     file_memory_budget_bytes: int | None = None,
+    fixed_cutoff_month_day: str | None = None,
 ) -> dict:
     """Build real blending intermediate pickle files from directories of NetCDFs.
 
@@ -2187,7 +2198,7 @@ def build_intermediates_from_dirs(
                 "sample": "number",
             }
         },
-        "options": {**onset_options, "min_day": min_day, "max_day": max_day},
+        "options": _forecast_options(onset_options, min_day, max_day, fixed_cutoff_month_day),
         "filter": domain_filter,
     }
     obs_spec = {
@@ -2218,6 +2229,8 @@ def build_intermediates_from_dirs(
         "id_precision": int(id_precision),
         "cutoff_month_day": cutoff_month_day,
         "ref_onset_month_day": ref_onset_month_day,
+        "fixed_cutoff_month_day": fixed_cutoff_month_day,
+        "issue_end_month_day": issue_end_month_day,
         "region_id": region_id,
         "adm3_domain": bool(adm3_domain),
         "focus_area": focus_area,
@@ -2336,6 +2349,11 @@ def build_intermediates_from_dirs(
         forecast_keys = [
             {
                 **static_cache_params,
+                **(
+                    {"fixed_cutoff_month_day": fixed_cutoff_month_day}
+                    if fixed_cutoff_month_day
+                    else {}
+                ),
                 "forecast_value_col": forecast_value_col,
                 "forecast_dims": layout.get("forecast_dims"),
                 "unit_cvt": model_context["unit_cvt"],
@@ -2923,6 +2941,33 @@ def _dissemination_rows(frame, dissemination_path: Path):
     return frame[frame["id"].isin(allowed)]
 
 
+def _scored_sample(predictions) -> dict[str, int]:
+    """Use the evaluator's complete cases. Distinct dates include the year."""
+    required = [
+        "outcome",
+        "cv_later",
+        *(name for name in predictions if name.startswith("cv_week")),
+    ]
+    cases = predictions.loc[predictions[required].notna().all(axis=1), ["id", "year", "time"]]
+    return {
+        "n": len(cases),
+        "n_locations": cases["id"].nunique(),
+        "n_years": cases["year"].nunique(),
+        "n_issue_dates": cases["time"].nunique(),
+        "n_location_years": len(cases.drop_duplicates(["id", "year"])),
+    }
+
+
+def _add_sample_counts(table, model: str, sample: dict[str, int]) -> None:
+    # A different evaluation mask makes the extra counts unsafe to attribute.
+    pooled = (table["model"] == model) & (table["id"] == "ALL")
+    if not pooled.any() or table.loc[pooled, "n"].iloc[0] != str(sample["n"]):
+        return
+    for name, count in sample.items():
+        if name != "n":
+            table.loc[pooled, name] = str(count)
+
+
 def _forest_cv_preds_filename(output_tag: str) -> str:
     return f"cv_preds_{FOREST_MODEL_NAME}_global{output_tag}.pkl"
 
@@ -3336,6 +3381,12 @@ def train_blending_model_bundle(
     summary_csv = results_dir / f"summary_models_pooled{output_tag}.csv"
     summary_rows = []
     if summary_csv.exists():
+        predictions = results_dir / f"cv_preds_blended_model_global{output_tag}.pkl"
+        if predictions.exists():
+            sample = _scored_sample(pd.read_pickle(predictions))
+            pooled = pd.read_csv(summary_csv, dtype=str, keep_default_na=False)
+            _add_sample_counts(pooled, "blended_model", sample)
+            pooled.to_csv(summary_csv, index=False)
         summary_rows = pd.read_csv(summary_csv).head(20).to_dict(orient="records")
 
     manifest = {
@@ -3429,7 +3480,7 @@ def _day_level_output_name(results_name: str) -> str | None:
     return None
 
 
-def _forest_score_rows(path: Path) -> bytes:
+def _forest_score_rows(path: Path, sample: dict[str, int] | None = None) -> bytes:
     """A day-level score file (.csv or .pkl) cut to the forest's own rows.
 
     CSV cells are kept as written: pandas' default float parser is not
@@ -3438,6 +3489,8 @@ def _forest_score_rows(path: Path) -> bytes:
 
     if path.suffix == ".csv":
         table = pd.read_csv(path, dtype=str, keep_default_na=False)
+        if sample and _is_per_point_summary_csv(path.name):
+            _add_sample_counts(table, FOREST_MODEL_NAME, sample)
         return table[table["model"] == FOREST_MODEL_NAME].to_csv(index=False).encode()
     table = pd.read_pickle(path)
     buffer = io.BytesIO()
@@ -3511,9 +3564,12 @@ def train_day_level_bundle(
         true_holdout_years,
         years_per_fold=int((settings or {}).get("years_per_fold") or 1),
     )
-    _cross_validate_forest(
+    predictions = _cross_validate_forest(
         frame, dissemination_path, folds, model_names, params, cache_dir=cache_dir
-    ).to_pickle(results_dir / cv_preds_filename)
+    )
+    sample = _scored_sample(predictions)
+    predictions.to_pickle(results_dir / cv_preds_filename)
+    del predictions
     (results_dir / FOREST_MODEL_FILENAME).write_bytes(
         _fit_final_forest(
             frame,
@@ -3555,7 +3611,7 @@ def train_day_level_bundle(
         if name is None:
             continue
         if name != path.name:
-            path.write_bytes(_forest_score_rows(path))
+            path.write_bytes(_forest_score_rows(path, sample))
         (output_dir / name).write_bytes(_with_area_centroids(path))
     manifest = {
         "model_names": model_names,

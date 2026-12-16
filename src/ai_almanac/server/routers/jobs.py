@@ -50,10 +50,12 @@ from ai_almanac.server.services.job_manager import (
     signal_cancel,
 )
 from ai_almanac.server.services.job_submission import (
+    BlendCalendar,
     JobCreate,
     JobOut,
     create_job_for_user,
     row_to_job_out,
+    stored_blend_calendar,
 )
 from ai_almanac.server.services.ledger import Attribution
 from ai_almanac.server.services.map_store import job_stores, map_builds
@@ -373,10 +375,15 @@ def _offered_onset_store(model: str, resolution: str) -> map_store.StoreRef:
     return map_store.onset_store(view)
 
 
+class BlendSummary(BaseModel):
+    csv: str
+    calendar: BlendCalendar | None = None
+
+
 @router.get("/{job_id}/blend-summary")
 async def get_blend_summary(
     job_id: str, job: ReadableJob, table: Literal["pooled", "yearly"] = "pooled"
-) -> dict:
+) -> BlendSummary:
     """Return one of the blend's small CV summary CSVs, read server-side.
 
     `pooled` is the per-model summary behind the skill chart; `yearly` is the
@@ -384,9 +391,14 @@ async def get_blend_summary(
     the client (mirroring how metrics read outputs).
     """
     _require_complete(job)
-    return {
-        "csv": await blend_summaries.read_summary(job_id, await list_job_artifacts(job_id), table)
-    }
+    return BlendSummary(
+        csv=await blend_summaries.read_summary(job_id, await list_job_artifacts(job_id), table),
+        calendar=stored_blend_calendar(
+            json.loads(job.get("config_json") or "{}").get("blend_params")
+        )
+        if table == "pooled"
+        else None,
+    )
 
 
 @router.get("/{job_id}/blend-cell-metrics")

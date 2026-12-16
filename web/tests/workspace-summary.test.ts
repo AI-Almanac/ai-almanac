@@ -88,8 +88,8 @@ describe('summary words', () => {
 
 	it('leads the skill fact with the number, for a blend or a benchmark', () => {
 		expect(skillFact(summary.skill)).toEqual({
-			headline: 'RPSS 0.12 vs climatology',
-			detail: 'AIFS-FuXi Ethiopia Blend · held out 2019–2024'
+			headline: 'Week-level RPSS 0.12 vs Traditional Climatology',
+			detail: 'AIFS-FuXi Ethiopia Blend · 2019–2024'
 		});
 		expect(
 			skillFact({

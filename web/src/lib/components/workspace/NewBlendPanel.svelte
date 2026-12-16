@@ -32,7 +32,8 @@
 		area?: FocusAreaValue | null;
 		/** Where a new blend here searches for onset when it names no date, as the workspace settings give it. */
 		blendSearchStart?: string | null;
-		/** The reference onset the workspace scores new blends against when they name none. */
+		blendIssueEnd?: string | null;
+		/** Earliest eligible onset for a new blend. */
 		referenceOnset?: string | null;
 		/** The blend has been submitted; resolves once it is in the workspace. */
 		onStarted: (jobIds: string[]) => Promise<void>;
@@ -44,6 +45,7 @@
 		draft,
 		area = null,
 		blendSearchStart = null,
+		blendIssueEnd = null,
 		referenceOnset = null,
 		onStarted,
 		onCancel
@@ -106,6 +108,7 @@
 			modelSources,
 			area,
 			blendSearchStart,
+			blendIssueEnd,
 			referenceOnset
 		});
 		startFrom = resolved?.spec ?? null;

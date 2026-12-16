@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import uuid
 
 import sqlalchemy as sa
@@ -252,6 +253,7 @@ async def _validation_for_config(spec: BlendRunSpec, user_id: str | None = None)
             spec.threshold_mm,
             spec.cutoff_month_day.strip() or None,
             spec.ref_onset_month_day.strip() or None,
+            spec.issue_end_month_day.strip() or None,
         )
     )
     if day_level_error := job_submission.day_level_blend_error(spec.train_day_level_blend):
@@ -429,6 +431,7 @@ async def update_blend_config(
             "focus_area": _focus_area_field(patch, spec),
             "threshold_mm": threshold_mm,
             "cutoff_month_day": text_field("cutoff_month_day"),
+            "issue_end_month_day": text_field("issue_end_month_day"),
             "ref_onset_month_day": text_field("ref_onset_month_day"),
         }
     )
@@ -474,6 +477,7 @@ def _blend_create_body(spec: BlendRunSpec, run_id: str) -> job_submission.BlendC
             focus_area=spec.focus_area,
             threshold_mm=spec.threshold_mm,
             cutoff_month_day=opt(spec.cutoff_month_day),
+            issue_end_month_day=opt(spec.issue_end_month_day),
             ref_onset_month_day=opt(spec.ref_onset_month_day),
         ),
         run_id=run_id,
@@ -617,7 +621,8 @@ def _parse_pooled_summary(csv_text: str) -> list[dict]:
         if position is None or position >= len(cells):
             return None
         try:
-            return float(cells[position])
+            value = float(cells[position])
+            return value if math.isfinite(value) else None
         except ValueError:
             # pandas writes NaN as an empty string.
             return None
@@ -641,6 +646,12 @@ def _parse_pooled_summary(csv_text: str) -> list[dict]:
                 "rps_skill": cell(cells, "rps_skill"),
                 "pietra": cell(cells, "pietra"),
                 "observations": None if observations is None else int(observations),
+                "forecast_cases": None if observations is None else int(observations),
+                **{
+                    key: cell(cells, key)
+                    for key in ("n_locations", "n_years", "n_issue_dates", "n_location_years")
+                    if key in index
+                },
                 "auc_by_lead": [cell(cells, col) for col in _SKILL_LEAD_COLUMNS],
                 "brier_by_lead": [cell(cells, col) for col in _BRIER_LEAD_COLUMNS],
                 "brier_skill_by_lead": [None] * len(_BRIER_LEAD_COLUMNS),
@@ -673,7 +684,7 @@ async def _blend_job_status(job_id: str, user_id: str, scope: BenchmarkScope):
     from ai_almanac.server.services import benchmark_domain
 
     query = (
-        sa.select(_jobs.c.status, _jobs.c.job_type)
+        sa.select(_jobs.c.status, _jobs.c.job_type, _jobs.c.config_json)
         .where(_jobs.c.id == sa.bindparam("id"))
         .where(_jobs.c.user_id == sa.bindparam("uid"))
     )
@@ -719,12 +730,21 @@ async def get_blend_results(job_id: str, user_id: str, scope: BenchmarkScope) ->
             "note": "No pooled summary artifact found for this blend.",
         }
 
+    params = json.loads(row.get("config_json") or "{}").get("blend_params")
+    calendar = job_submission.stored_blend_calendar(params)
     text = await blend_summaries.read_summary(job_id, artifacts, "pooled")
     if not text:
         return {"error": f"Could not read the summary file for blend {job_id}"}
     result = {
         "job_id": job_id,
         "skill": _parse_pooled_summary(text),
+        "calendar": calendar.model_dump() if calendar else None,
+        "member_note": "Individual models used a separate June 2 cutoff."
+        if calendar and not calendar.member_onset
+        else None,
+        "sample_unit": "Each observation is one forecast case at a location on an issue date. "
+        "Multiple issues can belong to the same season.",
+        "auc_note": "AUC is unavailable for leads without both events and non-events.",
         "spatial": await _cell_coverage(job_id, artifacts),
         "artifacts": artifact_list,
     }

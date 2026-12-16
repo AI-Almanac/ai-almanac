@@ -535,32 +535,74 @@ def _month_day_error(label: str, value: str) -> str | None:
     return None
 
 
+def blend_dates(
+    first_issue: str | None, last_issue: str | None, earliest_onset: str | None
+) -> dict[str, str]:
+    first = first_issue or DEFAULT_CUTOFF_MONTH_DAY
+    onset = earliest_onset or max(first, DEFAULT_REF_ONSET_MONTH_DAY)
+    return {
+        "cutoff_month_day": first,
+        "issue_end_month_day": last_issue or seasons.DEFAULT_SEASON_END,
+        "ref_onset_month_day": onset,
+        # Older jobs lack this key and use the package's original June 2 member cutoff.
+        "fixed_cutoff_month_day": onset,
+    }
+
+
+class BlendCalendar(BaseModel):
+    first_issue: str
+    last_issue: str
+    earliest_onset: str
+    member_onset: str | None
+
+
+def stored_blend_calendar(params: dict | None) -> BlendCalendar | None:
+    if not params:
+        return None
+    dates = blend_dates(
+        params.get("cutoff_month_day"),
+        params.get("issue_end_month_day"),
+        params.get("ref_onset_month_day") or params.get("mok_month_day"),
+    )
+    return BlendCalendar(
+        first_issue=dates["cutoff_month_day"],
+        last_issue=dates["issue_end_month_day"],
+        earliest_onset=dates["ref_onset_month_day"],
+        member_onset=params.get("fixed_cutoff_month_day"),
+    )
+
+
 def onset_param_errors(
     threshold_mm: float | None,
     cutoff_month_day: str | None,
     ref_onset_month_day: str | None,
+    issue_end_month_day: str | None = None,
 ) -> list[str]:
-    """Validate the onset-definition trio shared by the blend form, the chat
-    config, and the submission body. Returns messages, empty when valid."""
+    """Check the same dates for setup, assistant requests and submission."""
     errors: list[str] = []
     if threshold_mm is not None and not (math.isfinite(threshold_mm) and threshold_mm > 0):
         errors.append(f"Onset rainfall threshold must be positive, got {threshold_mm}")
     for label, value in (
-        ("Onset search start", cutoff_month_day),
-        ("Reference onset date", ref_onset_month_day),
+        ("First issue date", cutoff_month_day),
+        ("Last issue date", issue_end_month_day),
+        ("Earliest onset date", ref_onset_month_day),
     ):
         if value is not None:
             err = _month_day_error(label, value)
             if err:
                 errors.append(err)
-    # Compare effective values, so overriding one date is checked against the
-    # other's default. Zero-padded MM-DD strings compare lexically in calendar order.
-    cutoff = cutoff_month_day or DEFAULT_CUTOFF_MONTH_DAY
-    ref_onset = ref_onset_month_day or DEFAULT_REF_ONSET_MONTH_DAY
-    if not errors and ref_onset < cutoff:
+    if errors:
+        return errors
+    dates = blend_dates(cutoff_month_day, issue_end_month_day, ref_onset_month_day)
+    first = dates["cutoff_month_day"]
+    if dates["issue_end_month_day"] < first:
         errors.append(
-            f"Reference onset date {ref_onset} is before the onset search "
-            f"start {cutoff}; onset cannot be detected before the search begins"
+            f"Last issue date {dates['issue_end_month_day']} is before the first issue date "
+            f"{first}. Choose dates within one calendar year."
+        )
+    if dates["ref_onset_month_day"] < first:
+        errors.append(
+            f"Earliest onset date {ref_onset_month_day} is before the first issue date {first}."
         )
     return errors
 
@@ -601,12 +643,7 @@ class DayLevelSettings(BaseModel):
 
 
 class BlendParams(BaseModel):
-    """Blend preparation and training hyperparameters.
-
-    The onset-definition trio (``threshold_mm``, ``cutoff_month_day``,
-    ``ref_onset_month_day``) is optional; unset values fall back to the
-    workflow defaults (20 mm, 05-01, 06-01).
-    """
+    """Blend preparation and training hyperparameters."""
 
     forecast_years: str | None = None
     obs_years: str | None = None
@@ -620,13 +657,16 @@ class BlendParams(BaseModel):
     )
     cutoff_month_day: str | None = Field(
         default=None,
-        description="MM-DD from which onset is searched each season; also the first "
-        "forecast issue date.",
+        description="First forecast issue date (MM-DD). Defaults to 05-01.",
+    )
+    issue_end_month_day: str | None = Field(
+        default=None,
+        description="Last forecast issue date (MM-DD). Defaults to 07-31.",
     )
     ref_onset_month_day: str | None = Field(
         default=None,
-        description="MM-DD reference onset date (climatological onset) that the "
-        "onset-before-reference probability is scored against.",
+        description="Earliest eligible onset for observations and models (MM-DD). "
+        "Defaults to June 1 or the first issue, whichever is later.",
     )
     focus_area: FocusArea | None = None
     # Omitted, the day-level blend trains with DayLevelSettings' defaults.
@@ -647,7 +687,10 @@ class BlendParams(BaseModel):
     @model_validator(mode="after")
     def _check_onset_params(self) -> BlendParams:
         errors = onset_param_errors(
-            self.threshold_mm, self.cutoff_month_day, self.ref_onset_month_day
+            self.threshold_mm,
+            self.cutoff_month_day,
+            self.ref_onset_month_day,
+            self.issue_end_month_day,
         )
         if errors:
             raise ValueError("; ".join(errors))
@@ -1082,7 +1125,7 @@ def _blend_forecast_years(params: BlendParams) -> list[int]:
     )
 
 
-def _years_or_empty(value: str | None) -> list[int]:
+def years_or_empty(value: str | None) -> list[int]:
     """A stored or submitted year spec, with a malformed one read as no years."""
     try:
         return _parse_year_spec(value)
@@ -1100,9 +1143,9 @@ def blend_years(params: BlendParams) -> guardrails.BlendYears:
     """
 
     return guardrails.BlendYears(
-        training=_years_or_empty(params.training_years),
-        cv_holdout=_years_or_empty(params.cv_holdout_years),
-        true_holdout=_years_or_empty(params.true_holdout_years),
+        training=years_or_empty(params.training_years),
+        cv_holdout=years_or_empty(params.cv_holdout_years),
+        true_holdout=years_or_empty(params.true_holdout_years),
     )
 
 
@@ -1125,7 +1168,7 @@ def blend_row_to_out(
         run_id=row.get("run_id"),
         warnings=cfg.get("warnings") or [],
         forecast_models=blend_forecast_models(cfg, sources_by_id or {}),
-        true_holdout_years=_years_or_empty(
+        true_holdout_years=years_or_empty(
             (cfg.get("blend_params") or {}).get("true_holdout_years")
         ),
         day_level_status=row.get("day_level_status"),
@@ -1303,7 +1346,11 @@ async def create_blend_for_user(
     now = datetime.now(UTC).isoformat()
     region_id = obs_source.get("region") if obs_source else None
     region_def = (await load_catalog()).region(region_id or "")
-    blend_params = await _with_unit_outlines(body.params.model_dump(exclude_none=True), region_def)
+    params = body.params
+    blend_params = await _with_unit_outlines(params.model_dump(exclude_none=True), region_def)
+    blend_params.update(
+        blend_dates(params.cutoff_month_day, params.issue_end_month_day, params.ref_onset_month_day)
+    )
     country = country_of(_focus_area(blend_params), region_def)
     config = {
         "job_type": "blend",

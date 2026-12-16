@@ -39,7 +39,7 @@ class WorkspaceSettings(BaseModel):
     season_year: Annotated[int, Field(ge=1900, le=2200)] | None = None
     # Where runs here are scored unless a run names its own area: a box, or places.
     study_area: FocusArea | None = None
-    # The reference onset new blends here are scored against when they name none;
+    # The earliest eligible onset for new blends here when they name none,
     # unset, the blend default.
     reference_onset: MonthDay | None = None
 

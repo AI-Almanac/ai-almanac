@@ -2492,6 +2492,17 @@ export interface components {
             /** Count */
             count: number | null;
         };
+        /** BlendCalendar */
+        BlendCalendar: {
+            /** First Issue */
+            first_issue: string;
+            /** Last Issue */
+            last_issue: string;
+            /** Earliest Onset */
+            earliest_onset: string;
+            /** Member Onset */
+            member_onset: string | null;
+        };
         /**
          * BlendCellGrid
          * @description One metric's per-point skill, indexed ``values[lat_index][lon_index]``.
@@ -2578,6 +2589,8 @@ export interface components {
             threshold_mm?: number | null;
             /** Cutoff Month Day */
             cutoff_month_day?: string | null;
+            /** Issue End Month Day */
+            issue_end_month_day?: string | null;
             /** Ref Onset Month Day */
             ref_onset_month_day?: string | null;
         };
@@ -2650,10 +2663,6 @@ export interface components {
         /**
          * BlendParams
          * @description Blend preparation and training hyperparameters.
-         *
-         *     The onset-definition trio (``threshold_mm``, ``cutoff_month_day``,
-         *     ``ref_onset_month_day``) is optional; unset values fall back to the
-         *     workflow defaults (20 mm, 05-01, 06-01).
          */
         BlendParams: {
             /** Forecast Years */
@@ -2675,12 +2684,17 @@ export interface components {
             threshold_mm?: number | null;
             /**
              * Cutoff Month Day
-             * @description MM-DD from which onset is searched each season; also the first forecast issue date.
+             * @description First forecast issue date (MM-DD). Defaults to 05-01.
              */
             cutoff_month_day?: string | null;
             /**
+             * Issue End Month Day
+             * @description Last forecast issue date (MM-DD). Defaults to 07-31.
+             */
+            issue_end_month_day?: string | null;
+            /**
              * Ref Onset Month Day
-             * @description MM-DD reference onset date (climatological onset) that the onset-before-reference probability is scored against.
+             * @description Earliest eligible onset for observations and models (MM-DD). Defaults to June 1 or the first issue, whichever is later.
              */
             ref_onset_month_day?: string | null;
             /** Focus Area */
@@ -2751,6 +2765,11 @@ export interface components {
              */
             cutoff_month_day: string;
             /**
+             * Issue End Month Day
+             * @default
+             */
+            issue_end_month_day: string;
+            /**
              * Ref Onset Month Day
              * @default
              */
@@ -2784,9 +2803,9 @@ export interface components {
             /** Name */
             name: string;
             /** Rps Skill */
-            rps_skill: number;
+            rps_skill: number | null;
             /** Brier Skill */
-            brier_skill: number;
+            brier_skill: number | null;
             /** Holdout Years */
             holdout_years: string | null;
         };
@@ -2800,6 +2819,12 @@ export interface components {
             }[];
             blend_config: components["schemas"]["BlendRunSpec"];
             blend_validation: components["schemas"]["BlendValidation"];
+        };
+        /** BlendSummary */
+        BlendSummary: {
+            /** Csv */
+            csv: string;
+            calendar?: components["schemas"]["BlendCalendar"] | null;
         };
         /** BlendValidation */
         BlendValidation: {
@@ -8056,9 +8081,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BlendSummary"];
                 };
             };
             /** @description Validation Error */

@@ -114,13 +114,15 @@ class BlendConfigPatch(BaseModel):
     )
     cutoff_month_day: str | None = PydanticField(
         default=None,
-        description="MM-DD from which onset is searched each season (also the first "
-        "forecast issue date). Optional; workflow default is 05-01.",
+        description="First issue date (MM-DD). Defaults to 05-01.",
+    )
+    issue_end_month_day: str | None = PydanticField(
+        default=None,
+        description="Last issue date in the same calendar year (MM-DD). Defaults to 07-31.",
     )
     ref_onset_month_day: str | None = PydanticField(
         default=None,
-        description="MM-DD reference (climatological) onset date the onset-before-"
-        "reference probability is scored against. Optional; workflow default is 06-01.",
+        description="Earliest eligible onset (MM-DD). Defaults to June 1 or the first issue, whichever is later.",
     )
 
 

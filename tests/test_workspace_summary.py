@@ -60,6 +60,24 @@ def _metrics(job_id: str, rows: dict[str, dict[str, float]], window: str = "1-15
     )
 
 
+def test_blend_headline_only_counts_scored_weekly_years() -> None:
+    job = _job(
+        "blend", {"blend_params": {"cv_holdout_years": "2015:2020", "true_holdout_years": "2021"}}
+    )
+    annual = "year,model,rps\n" + "".join(
+        f"{year},blended_model,0.45\n" for year in range(2015, 2022)
+    )
+    pooled = _POOLED_CSV.replace("70175", "252")
+    partial = summary.blend_skill(job, pooled.replace("0.1152", "NaN"), annual)
+    assert partial.rps_skill is None and partial.brier_skill == 0.0486
+    skill = summary.blend_skill(job, pooled, annual)
+    assert skill.holdout_years == "2015–2020 (cross-validation) · 2021 (true holdout)"
+    gap = annual.replace("2017,blended_model", "2017,blended_forest")
+    assert summary.blend_skill(job, pooled, gap).holdout_years == (
+        "2015–2016, 2018–2020 (cross-validation) · 2021 (true holdout)"
+    )
+
+
 def test_season_summary_tracks_phase_chosen_year_and_country_defaults() -> None:
     upcoming = summary.season_summary(WorkspaceSettings(season=KIREMT), date(2027, 3, 1))
     in_season = summary.season_summary(WorkspaceSettings(season=KIREMT), date(2026, 6, 10))
@@ -206,7 +224,7 @@ async def test_the_summary_endpoint_reads_the_newest_blend_and_forecast(
     assert body["latest_forecast"]["last_issue_date"] == "2026-07-01"
     assert body["skill"]["kind"] == "blend", "the newest finished blend, not a newer failed one"
     assert body["skill"]["rps_skill"] == pytest.approx(0.1152)
-    assert body["skill"]["holdout_years"] == "2019–2024"
+    assert body["skill"]["holdout_years"] == "Planned 2019–2024 (cross-validation)"
 
     detail = (await client.get(f"/workspaces/{wid}", headers=as_new_user)).json()
     headlines = {job["job_type"]: job["headline"] for job in detail["jobs"]}

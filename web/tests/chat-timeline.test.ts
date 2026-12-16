@@ -229,10 +229,18 @@ describe('tool results', () => {
 
 		const blend = resultTable('get_blend_results', {
 			skill: [
-				{ model: 'blended_model', is_blend: true, rps_skill: 0.2, brier_skill: null, auc: 0.65 }
+				{
+					model: 'blended_model',
+					is_blend: true,
+					rps_skill: 0.2,
+					brier_skill: null,
+					auc: 0.65,
+					forecast_cases: 252
+				}
 			]
 		});
-		expect(blend?.rows).toEqual([['Week-level blend', '0.200', '—', '0.650']]);
+		expect(blend?.columns.at(-1)).toBe('Forecast cases');
+		expect(blend?.rows).toEqual([['Week-level blend', '0.200', '—', '0.650', '252']]);
 	});
 
 	it('shows no table for errors or unknown tools', () => {

@@ -77,6 +77,10 @@ async def test_create_blend_persists_blend_routing_config(
         f"gs://data/models/aifs/{year}.nc" for year in range(2019, 2025)
     ]
     assert config["blend_params"]["training_years"] == "2019:2024"
+    params = config["blend_params"]
+    assert params["cutoff_month_day"] == "05-01"
+    assert params["issue_end_month_day"] == "07-31"
+    assert params["fixed_cutoff_month_day"] == params["ref_onset_month_day"] == "06-01"
     assert config["train_day_level_blend"] is day_level
 
 
@@ -636,15 +640,29 @@ def test_blend_params_accepts_legacy_mok_month_day_alias() -> None:
         ({"cutoff_month_day": "5-1"}, "MM-DD"),
         ({"cutoff_month_day": "02-29"}, "not Feb 29"),
         ({"threshold_mm": float("inf")}, "must be positive"),
-        ({"cutoff_month_day": "06-15", "ref_onset_month_day": "06-01"}, "before the onset search"),
+        ({"cutoff_month_day": "06-15", "ref_onset_month_day": "06-01"}, "before the first issue"),
         # One override is checked against the other field's default (05-01 / 06-01).
-        ({"ref_onset_month_day": "04-15"}, "before the onset search start 05-01"),
-        ({"cutoff_month_day": "06-15"}, "Reference onset date 06-01 is before"),
+        ({"ref_onset_month_day": "04-15"}, "before the first issue date 05-01"),
+        ({"cutoff_month_day": "12-01", "issue_end_month_day": "02-28"}, "one calendar year"),
+        ({"issue_end_month_day": "02-30"}, "MM-DD"),
     ],
 )
 def test_blend_params_rejects_bad_onset_definition(overrides: dict, fragment: str) -> None:
     with pytest.raises(ValueError, match=fragment):
         job_submission.BlendParams(training_years="2019:2024", cv_holdout_years="2024", **overrides)
+
+
+def test_late_blend_dates_are_frozen_in_the_forecast_snapshot() -> None:
+    params = job_submission.blend_dates("08-01", "10-31", None)
+    assert params["ref_onset_month_day"] == params["fixed_cutoff_month_day"] == "08-01"
+    assert job_submission.onset_param_errors(None, "08-01", "11-02", "10-31") == []
+    snapshot = {"blend_params": params}
+    window = job_submission._blend_window(snapshot, None)
+    assert (window.starts, window.ends) == ("08-01", "10-31")
+    shorter = window.model_copy(update={"ends": "10-15"})
+    job_submission._score_through(snapshot, shorter)
+    assert snapshot["blend_params"] == {**params, "issue_end_month_day": "10-15"}
+    assert params["issue_end_month_day"] == "10-31"
 
 
 @pytest.mark.asyncio

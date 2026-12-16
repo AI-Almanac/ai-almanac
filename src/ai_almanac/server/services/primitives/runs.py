@@ -92,13 +92,16 @@ class BlendSpec(BaseModel):
     )
     cutoff_month_day: str = Field(
         default="",
-        description="MM-DD from which onset is searched each season; also the first "
-        f'forecast issue date. Empty for "{job_submission.DEFAULT_CUTOFF_MONTH_DAY}".',
+        description="First issue date (MM-DD). Leave empty for the workspace season start.",
+    )
+    issue_end_month_day: str = Field(
+        default="",
+        description="Last issue date in the same calendar year (MM-DD). Leave empty for the workspace season end.",
     )
     ref_onset_month_day: str = Field(
         default="",
-        description="MM-DD climatological onset date that the onset-before-this-date "
-        f'probability is scored against. Empty for "{job_submission.DEFAULT_REF_ONSET_MONTH_DAY}".',
+        description="Earliest eligible onset (MM-DD). Defaults to the workspace reference, "
+        "then June 1 or the first issue, whichever is later.",
     )
     train_day_level_blend: bool | None = Field(
         default=None,
@@ -158,12 +161,13 @@ async def _linked_job(ctx: RunContext, job_id: str) -> dict | None:
 def with_season_dates(
     spec: BlendSpec, season: SeasonWindow | None, reference_onset: str | None = None
 ) -> BlendSpec:
-    """The spec with the onset dates it leaves unset taken from the workspace: the search
-    starts where blend_search_start says, and onset is scored against its reference onset."""
+    """Apply the workspace's single-year issue window and independent onset setting."""
     update = {}
     search_start = blend_search_start(season) if season is not None else None
     if search_start and not spec.cutoff_month_day:
         update["cutoff_month_day"] = search_start
+    if search_start and season and not spec.issue_end_month_day:
+        update["issue_end_month_day"] = season.ends
     if reference_onset and not spec.ref_onset_month_day:
         update["ref_onset_month_day"] = reference_onset
     return spec.model_copy(update=update)
@@ -254,13 +258,17 @@ def _benchmark_facts(
 
 def _blend_facts(spec: BlendSpec, sources: approval_display.Sources) -> list[Fact]:
     show = approval_display
+    dates = job_submission.blend_dates(
+        spec.cutoff_month_day, spec.issue_end_month_day, spec.ref_onset_month_day
+    )
     return show.facts(
         ("Name", spec.name),
         ("Observations", show.source_label(sources.get(spec.obs_dataset_id), spec.obs_dataset_id)),
         ("Models", show.source_names(spec.model_ids, sources)),
         ("Area of interest", spec.focus_area and area_label(spec.focus_area)),
-        ("Onset search starts", spec.cutoff_month_day and spoken_date(spec.cutoff_month_day)),
-        ("Reference onset", spec.ref_onset_month_day and spoken_date(spec.ref_onset_month_day)),
+        ("First issue date", spoken_date(dates["cutoff_month_day"])),
+        ("Last issue date", spoken_date(dates["issue_end_month_day"])),
+        ("Earliest onset date", spoken_date(dates["ref_onset_month_day"])),
         ("Training years", show.years_label(spec.training_years)),
         ("Cross-validation years", show.years_label(spec.cv_holdout_years)),
         ("Held-out years", show.years_label(spec.true_holdout_years)),

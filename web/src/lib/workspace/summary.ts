@@ -69,9 +69,13 @@ export function skillFact(skill: WorkspaceSkill | null): Fact {
 		return { headline: 'Not benchmarked yet', detail: 'Run a benchmark to see skill here' };
 	}
 	if (skill.kind === 'blend') {
-		const heldOut = skill.holdout_years ? ` · held out ${skill.holdout_years}` : '';
+		const heldOut = skill.holdout_years ? ` · ${skill.holdout_years}` : '';
+		const score =
+			skill.rps_skill != null
+				? `RPSS ${skill.rps_skill.toFixed(2)}`
+				: `Brier skill ${skill.brier_skill?.toFixed(2) ?? 'unavailable'}`;
 		return {
-			headline: `RPSS ${skill.rps_skill.toFixed(2)} vs climatology`,
+			headline: `Week-level ${score} vs Traditional Climatology`,
 			detail: `${skill.name}${heldOut}`
 		};
 	}

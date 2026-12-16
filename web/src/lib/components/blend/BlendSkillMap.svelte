@@ -397,7 +397,14 @@
 				stops: legendStops,
 				low: `−${formatSkillValue(extent)} (worse)`,
 				high: `+${formatSkillValue(extent)} (better)`,
-				note: (shown?.clipped ?? 0) > 0 ? 'Points beyond the scale take its end colour' : ''
+				note: [
+					lowCountPoints > 0 && loaded
+						? `Faded below ${loaded.min_observations} forecast cases`
+						: '',
+					(shown?.clipped ?? 0) > 0 ? 'Points beyond the scale take its end colour' : ''
+				]
+					.filter(Boolean)
+					.join(' · ')
 			},
 			credit: mapCredit(basemap, outlines.visibleLayers.length > 0)
 		};
@@ -453,7 +460,10 @@
 					<strong>{formatSkillValue(hover.skill)}</strong>
 					<span>{hover.name ?? `${hover.lat.toFixed(2)}, ${hover.lon.toFixed(2)}`}</span>
 					{#if hover.observations != null}
-						<span>{hover.observations} point-years</span>
+						<span>
+							{hover.observations}
+							{hover.observations === 1 ? 'forecast case' : 'forecast cases'}
+						</span>
 					{/if}
 					{#if hover.clipped}
 						<span class="flag">beyond the scale</span>
@@ -505,10 +515,10 @@
 				)}.
 			{/if}
 			{#if lowCountPoints > 0 && metrics}
-				{byArea ? 'Areas' : 'Points'} scored on fewer than {metrics.min_observations} point-years are
-				faded; {lowCountPoints}
-				{lowCountPoints === 1 ? 'is' : 'are'} below that.
+				Faded {byArea ? 'areas' : 'points'} ({lowCountPoints}) have fewer than
+				{metrics.min_observations} forecast cases.
 			{/if}
+			Several issue dates can share one season’s outcome.
 			{#if centredAreas > 0}
 				{centredAreas}
 				{centredAreas === 1 ? 'area has' : 'areas have'} no matching outline and {centredAreas === 1

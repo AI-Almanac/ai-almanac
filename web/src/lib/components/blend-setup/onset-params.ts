@@ -7,18 +7,21 @@
 export const ONSET_DEFAULTS = {
 	threshold_mm: 20,
 	cutoff_month_day: '05-01',
+	issue_end_month_day: '07-31',
 	ref_onset_month_day: '06-01'
 } as const;
 
 export type OnsetParamsInput = {
 	thresholdMm: string;
 	cutoffMonthDay: string;
+	issueEndMonthDay: string;
 	refOnsetMonthDay: string;
 };
 
 export type OnsetParams = {
 	threshold_mm?: number;
 	cutoff_month_day?: string;
+	issue_end_month_day?: string;
 	ref_onset_month_day?: string;
 };
 
@@ -31,27 +34,28 @@ export function isMonthDay(value: string): boolean {
 	return d.getUTCMonth() === +m[1] - 1 && d.getUTCDate() === +m[2];
 }
 
-// First problem found, or null when every provided field is acceptable.
+export function issueDates(input: OnsetParamsInput) {
+	const first = input.cutoffMonthDay.trim() || ONSET_DEFAULTS.cutoff_month_day;
+	const last = input.issueEndMonthDay.trim() || ONSET_DEFAULTS.issue_end_month_day;
+	const defaultOnset =
+		first > ONSET_DEFAULTS.ref_onset_month_day ? first : ONSET_DEFAULTS.ref_onset_month_day;
+	return { first, last, defaultOnset, onset: input.refOnsetMonthDay.trim() || defaultOnset };
+}
 export function onsetParamsError(input: OnsetParamsInput): string | null {
 	const threshold = input.thresholdMm.trim();
-	const cutoff = input.cutoffMonthDay.trim();
-	const refOnset = input.refOnsetMonthDay.trim();
+	const { first, last, onset } = issueDates(input);
 
 	if (threshold) {
 		const n = Number(threshold);
 		if (!Number.isFinite(n) || n <= 0)
 			return 'Onset rainfall threshold must be a positive number of mm.';
 	}
-	if (cutoff && !isMonthDay(cutoff))
-		return 'Onset search start must be a date in MM-DD form, e.g. 05-01.';
-	if (refOnset && !isMonthDay(refOnset))
-		return 'Reference onset date must be a date in MM-DD form, e.g. 06-01.';
-	// Compare effective values so one override is checked against the other's
-	// default. Zero-padded MM-DD strings compare lexically in calendar order.
-	const effectiveCutoff = cutoff || ONSET_DEFAULTS.cutoff_month_day;
-	const effectiveRefOnset = refOnset || ONSET_DEFAULTS.ref_onset_month_day;
-	if (effectiveRefOnset < effectiveCutoff)
-		return `Reference onset date ${effectiveRefOnset} is before the onset search start ${effectiveCutoff}; onset cannot be detected before the search begins.`;
+	if (!isMonthDay(first)) return 'First issue date must use MM-DD, e.g. 05-01.';
+	if (!isMonthDay(last)) return 'Last issue date must use MM-DD, e.g. 07-31.';
+	if (!isMonthDay(onset)) return 'Earliest onset date must use MM-DD, e.g. 06-01.';
+	if (last < first)
+		return `Last issue date ${last} is before the first issue date ${first}. Choose dates within one calendar year.`;
+	if (onset < first) return `Earliest onset date ${onset} is before the first issue date ${first}.`;
 	return null;
 }
 
@@ -63,6 +67,7 @@ export function onsetParamsBody(input: OnsetParamsInput): OnsetParams {
 	const refOnset = input.refOnsetMonthDay.trim();
 	if (threshold) out.threshold_mm = Number(threshold);
 	if (cutoff) out.cutoff_month_day = cutoff;
+	if (input.issueEndMonthDay.trim()) out.issue_end_month_day = input.issueEndMonthDay.trim();
 	if (refOnset) out.ref_onset_month_day = refOnset;
 	return out;
 }

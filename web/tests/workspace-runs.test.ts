@@ -480,7 +480,7 @@ describe('runHeadline', () => {
 				}
 			})
 		);
-		expect(runHeadline(blend)).toBe('RPSS 0.13 vs climatology');
+		expect(runHeadline(blend)).toBe('Week-level RPSS 0.13 vs Traditional Climatology');
 
 		const benchmark = run(
 			job({ id: 'a', run_id: 'r' }),

@@ -144,6 +144,9 @@ def test_a_workspace_blend_takes_only_the_season_dates_it_leaves_unset():
     filled = runs.with_season_dates(spec, season)
 
     assert (filled.cutoff_month_day, filled.ref_onset_month_day) == ("04-15", "06-15")
+    assert filled.issue_end_month_day == season.ends
+    explicit = spec.model_copy(update={"issue_end_month_day": "06-10"})
+    assert runs.with_season_dates(explicit, season).issue_end_month_day == "06-10"
     assert runs.with_season_dates(spec, None) == spec
 
 
@@ -154,3 +157,4 @@ def test_a_workspace_blend_takes_its_reference_onset_from_the_workspace_not_the_
 
 def test_a_season_that_runs_into_the_next_year_leaves_the_blend_its_own_search_start():
     assert not runs.with_season_dates(BLEND, WINTER).cutoff_month_day
+    assert not runs.with_season_dates(BLEND, WINTER).issue_end_month_day

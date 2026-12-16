@@ -13,7 +13,10 @@ import { groupByRun, type Run } from '../src/lib/workspace/runs';
 import { makeSchedule } from './fixtures/schedules';
 import { workspaceArtifact, workspaceJob } from './fixtures/workspace';
 
-vi.mock('../src/lib/components/blend/BlendSkillPanel.svelte', async () => ({
+vi.mock('../src/lib/components/blend/BlendSkillMap.svelte', async () => ({
+	default: (await import('./fixtures/StubComponent.svelte')).default
+}));
+vi.mock('../src/lib/components/SkillCurveChart.svelte', async () => ({
 	default: (await import('./fixtures/StubComponent.svelte')).default
 }));
 vi.mock('../src/lib/components/ResultsViewer.svelte', async () => ({
@@ -44,6 +47,7 @@ const api = vi.hoisted(() => ({
 	getJobLogs: vi.fn(),
 	cancelJob: vi.fn(),
 	getBlendForecast: vi.fn(),
+	getMetricDefinitions: vi.fn(async () => []),
 	getRainfallMapSources: vi.fn(async () => [])
 }));
 vi.mock('../src/lib/api', async () => {
@@ -237,7 +241,15 @@ describe('RunDetail for a finished benchmark', () => {
 
 describe('RunDetail for a blend', () => {
 	beforeEach(() => {
-		api.getBlendSummary.mockReset().mockResolvedValue(SUMMARY);
+		api.getBlendSummary.mockReset().mockResolvedValue({
+			csv: SUMMARY.replace('0.890,0.787,0.737', ',0.787,').replace('26622', '12'),
+			calendar: {
+				first_issue: '08-01',
+				last_issue: '10-31',
+				earliest_onset: '08-01',
+				member_onset: '08-01'
+			}
+		});
 		api.getJob.mockReset();
 	});
 
@@ -246,6 +258,9 @@ describe('RunDetail for a blend', () => {
 
 		expect(await screen.findByRole('heading', { name: 'Forecast skill' })).toBeTruthy();
 		expect(api.getBlendSummary).toHaveBeenCalledWith('blend-1');
+		expect(screen.getByText(/1 Aug to 31 Oct/)).toBeTruthy();
+		expect(screen.getByText(/12 forecast cases/)).toBeTruthy();
+		expect(screen.getByText(/AUC is unavailable/)).toBeTruthy();
 		expect(screen.queryByRole('link', { name: /blend/i })).toBeNull();
 	});
 

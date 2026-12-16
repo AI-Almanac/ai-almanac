@@ -191,6 +191,7 @@ async def test_a_blend_spec_carries_its_area_and_onset_definition_into_the_job(
             "focus_area": FocusUnits(level="adm1", units=["Kerala"]),
             "threshold_mm": 25.0,
             "cutoff_month_day": "05-15",
+            "issue_end_month_day": "08-31",
         }
     )
 
@@ -207,6 +208,8 @@ async def test_a_blend_spec_carries_its_area_and_onset_definition_into_the_job(
         "Kerala"
     ]
     assert (params["threshold_mm"], params["cutoff_month_day"]) == (25.0, "05-15")
+    assert params["issue_end_month_day"] == "08-31"
+    assert params["fixed_cutoff_month_day"] == params["ref_onset_month_day"]
 
 
 @pytest.mark.asyncio

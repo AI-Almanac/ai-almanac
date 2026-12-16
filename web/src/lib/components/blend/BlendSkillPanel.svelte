@@ -148,11 +148,11 @@
 		return `background: rgba(${skill < 0 ? BAD : GOOD}, ${alpha.toFixed(3)})`;
 	}
 
-	/**
-	 * Every model is normally scored on the same grid-point years, making a whole
-	 * column of identical numbers. When that holds it moves to the caption; when a
-	 * model was scored on fewer points, that is worth a column.
-	 */
+	function countLabel(n: number, unit: string) {
+		return `${n.toLocaleString()} ${unit}${n === 1 ? '' : 's'}`;
+	}
+
+	// Equal counts can share a caption even when the dates behind them differ.
 	const sharedObservations = $derived.by(() => {
 		const counts = series.map((row) => row.observations);
 		const first = counts[0];
@@ -201,9 +201,22 @@
 		<p class="caption">
 			Shaded by skill against Traditional Climatology: green beats it, rust is worse.
 			{#if sharedObservations != null}
-				Every model scored on the same {sharedObservations.toLocaleString()} grid-point years.
+				Each model scored on {countLabel(sharedObservations, 'forecast case')}.
+			{/if}
+			Each case is one location and issue date. Several issues can come from one season.
+			{#if series.some((row) => row.auc == null || row.aucByLead.includes(null))}
+				AUC is unavailable for leads without both events and non-events.
 			{/if}
 		</p>
+		{#each series as row (row.model)}
+			{#if row.sample}
+				<p class="caption">
+					{row.label} · {countLabel(row.sample.locationYears, 'location-year')} across
+					{countLabel(row.sample.locations, 'location')}, {countLabel(row.sample.years, 'year')} and
+					{countLabel(row.sample.issueDates, 'issue date')}.
+				</p>
+			{/if}
+		{/each}
 	</div>
 
 	{#if available.length > 0}
@@ -226,6 +239,7 @@
 				title={metric.label}
 				{leads}
 				series={curves}
+				spanGaps={false}
 				referenceValue={metric.reference}
 				referenceLabel={metric.referenceLabel}
 				caption={metric.caption}

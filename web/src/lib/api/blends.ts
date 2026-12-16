@@ -34,9 +34,10 @@ export type BlendParams = {
 	obs_years?: string;
 	true_holdout_years?: string;
 	formula_text?: string;
-	// Onset definition; omitted fields use the workflow defaults (20 mm, 05-01, 06-01).
+	// Omitted onset and issue dates are resolved when the run is submitted.
 	threshold_mm?: number;
 	cutoff_month_day?: string;
+	issue_end_month_day?: string;
 	ref_onset_month_day?: string;
 	focus_area?: FocusAreaValue;
 	// The day-level blend's CV and forest settings; omitted ones keep its defaults.

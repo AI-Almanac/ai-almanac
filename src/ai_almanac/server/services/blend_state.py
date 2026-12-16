@@ -34,6 +34,7 @@ class BlendRunSpec(BaseModel):
     # (20 mm, 05-01, 06-01); empty/None means "use the default".
     threshold_mm: float | None = None
     cutoff_month_day: str = ""
+    issue_end_month_day: str = ""
     ref_onset_month_day: str = ""
     # None follows the deployment's enable_day_level_blend setting.
     train_day_level_blend: bool | None = None

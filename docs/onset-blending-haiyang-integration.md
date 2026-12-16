@@ -1,6 +1,8 @@
 # Onset Blending `haiyang` Integration
 
-**Status:** Draft / Proposed
+**Status:** Historical integration proposal. See the
+[blending implementation plan](design/blending-integration.md) for the current
+package versions, remaining work and verification steps.
 **Date:** 2026-08-27
 **Author:** hholb
 

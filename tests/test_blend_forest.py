@@ -99,6 +99,30 @@ def _combined() -> pd.DataFrame:
     )
 
 
+def test_sample_counts_only_cover_complete_scored_cases(workflow) -> None:
+    predictions = pd.DataFrame(
+        {
+            "id": ["a", "a", "b", "b"],
+            "year": [2021, 2021, 2021, 2022],
+            "time": ["2021-08-01", "2021-08-02", "2021-08-01", "2022-08-01"],
+            "outcome": ["week1", "week1", None, "later"],
+            "cv_week1": [0.3, 0.4, 0.3, None],
+            "cv_later": [0.7, 0.6, 0.7, 0.8],
+        }
+    )
+    counts = workflow._scored_sample(predictions)
+    assert counts == {
+        "n": 2,
+        "n_locations": 1,
+        "n_location_years": 1,
+        "n_years": 1,
+        "n_issue_dates": 2,
+    }
+    different_mask = pd.DataFrame({"id": ["ALL"], "model": ["blended_model"], "n": ["1"]})
+    workflow._add_sample_counts(different_mask, "blended_model", counts)
+    assert "n_years" not in different_mask
+
+
 def test_forest_frame_keeps_weekly_rows_and_attaches_their_daily_inputs(workflow) -> None:
     frame = workflow._forest_frame(_weekly(), _combined())
 

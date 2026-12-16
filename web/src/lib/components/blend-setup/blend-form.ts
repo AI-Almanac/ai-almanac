@@ -38,6 +38,7 @@ export function blankBlendFields(): BlendFields {
 		focusArea: null,
 		thresholdMm: '',
 		cutoffMonthDay: '',
+		issueEndMonthDay: '',
 		refOnsetMonthDay: '',
 		dayLevel: { yearsPerFold: '', trees: '', maxDepth: '', minSamplesLeaf: '', maxSamples: '' },
 		yearsChosen: false
@@ -59,6 +60,7 @@ export function fieldsFromSpec(spec: BlendRunSpec): BlendFields {
 		focusArea: spec.focus_area ?? null,
 		thresholdMm: spec.threshold_mm != null ? String(spec.threshold_mm) : '',
 		cutoffMonthDay: spec.cutoff_month_day ?? '',
+		issueEndMonthDay: spec.issue_end_month_day ?? '',
 		refOnsetMonthDay: spec.ref_onset_month_day ?? '',
 		yearsChosen: Boolean(spec.training_years || spec.cv_holdout_years)
 	};
