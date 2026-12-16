@@ -52,6 +52,7 @@ export class WorkspaceSession {
 	followUps = $state<FollowUp[]>([]);
 	/** Whether the user can schedule automatic forecast updates; read when the workspace opens. */
 	schedulingEnabled = $state(false);
+	localForecastUnsupported = $state(false);
 	schedules = $state<ForecastScheduleOut[]>([]);
 	/** Why the workspace could not be loaded. */
 	error = $state<string | null>(null);
@@ -222,7 +223,9 @@ export class WorkspaceSession {
 
 	async #startScheduling() {
 		try {
-			this.schedulingEnabled = Boolean((await getCapabilities()).forecast_scheduling);
+			const capabilities = await getCapabilities();
+			this.schedulingEnabled = Boolean(capabilities.forecast_scheduling);
+			this.localForecastUnsupported = Boolean(capabilities.local_forecast_unsupported);
 		} catch {
 			this.schedulingEnabled = false;
 		}

@@ -92,6 +92,30 @@ describe('schedule editing helpers', () => {
 });
 
 describe('ScheduleCard', () => {
+	it('keeps known live model names visible outside the editor without showing unknown archive keys', async () => {
+		const card = render(ScheduleCard, {
+			props: { schedule: makeSchedule({ blend_id: null, model_source_ids: ['aifs', 'fuxi'] }) }
+		});
+		expect(screen.getByText('AIFS, FuXi')).toBeTruthy();
+		await card.rerender({
+			schedule: makeSchedule({ blend_id: null, model_source_ids: ['source-key'] })
+		});
+		expect(screen.queryByText(/source-key/)).toBeNull();
+		expect(screen.getByText('1 model')).toBeTruthy();
+	});
+
+	it('shows the UTC due time and model names instead of archive identifiers', () => {
+		render(ScheduleCard, {
+			props: {
+				schedule: makeSchedule({ blend_id: null, model_source_ids: ['source-key'] }),
+				modelNames: ['FuXi']
+			}
+		});
+		expect(screen.getByText('FuXi')).toBeTruthy();
+		expect(screen.getByText(/04:00 UTC/)).toBeTruthy();
+		expect(screen.queryByText(/source-key/)).toBeNull();
+	});
+
 	it('offers the schedule settings beside the run it opens', async () => {
 		const onEdit = vi.fn();
 		const onSelect = vi.fn();

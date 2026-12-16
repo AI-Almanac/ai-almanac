@@ -24,6 +24,7 @@
 		area: FocusAreaValue | null;
 		/** A blend schedule runs its blend's models over the blend's area. */
 		isBlend: boolean;
+		blendIds?: string[];
 	}
 
 	let {
@@ -34,13 +35,14 @@
 		registeredModels = [],
 		initSources,
 		area,
+		blendIds = [],
 		isBlend
 	}: Props = $props();
 
 	const chosenModels = $derived(
 		forecastModels.filter(
 			(model) =>
-				modelIds.includes(model.id) ||
+				(isBlend ? blendIds : modelIds).includes(model.id) ||
 				registeredModels.some((entry) => modelIds.includes(entry.id) && entry.modelId === model.id)
 		)
 	);

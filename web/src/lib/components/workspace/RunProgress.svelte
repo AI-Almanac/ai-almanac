@@ -42,9 +42,8 @@
 
 	const models = $derived(modelProgress(run, now));
 	const unfinished = $derived(isUnfinished(models));
-	const stillRunning = $derived(
-		models.filter((model) => model.state === 'waiting' || model.state === 'running').length
-	);
+	const running = $derived(models.filter((model) => model.state === 'running').length);
+	const queued = $derived(models.filter((model) => model.state === 'waiting').length);
 	const cancellable = $derived(cancellableJobIds(run));
 	// Stays "Canceling…" from the click until the run itself reports it has stopped.
 	const cancelling = $derived(
@@ -117,10 +116,11 @@
 </script>
 
 <section class="progress" aria-label="Run progress">
-	{#if stillRunning > 0}
+	{#if running || queued}
 		<p class="note">
-			{stillRunning}
-			{stillRunning === 1 ? 'model is' : 'models are'} still running. Results appear as each one finishes.
+			{#if running}{running} {running === 1 ? 'model is' : 'models are'} still running.{/if}
+			{#if queued}{queued} {queued === 1 ? 'model is' : 'models are'} queued.{/if}
+			Results appear as each one finishes.
 		</p>
 	{/if}
 	<ul>

@@ -128,17 +128,19 @@ def _grid_step_deg(dataset) -> float | None:
     return step
 
 
-def _initialization_days(dataset, coordinate: str) -> tuple[str, str, int] | None:
+def _initialization_days(dataset, coordinate: str) -> tuple[str, str, int, int | None] | None:
     values = dataset[coordinate]
     if values.size < 2:
         return None
     try:
         weekdays = sorted({int(day) for day in values.dt.weekday.values.tolist()})
+        years = {int(year) for year in values.dt.year.values.tolist()}
     except (AttributeError, TypeError, ValueError):
         return None
     if not weekdays or any(day < 0 or day > 6 for day in weekdays):
         return None
-    return ",".join(str(day) for day in weekdays), coordinate, int(values.size)
+    sample_year = next(iter(years)) if len(years) == 1 else None
+    return ",".join(str(day) for day in weekdays), coordinate, int(values.size), sample_year
 
 
 def _initialization_schedule(dataset, coordinate: str) -> list[str] | None:
@@ -489,6 +491,7 @@ def _finalize_inspection(kind: Kind, metadata: dict, files: list[Path], open_fir
         # How many lead days each forecast holds; an onset definition that looks
         # further ahead than this cannot be scored, so submission checks it.
         normalized["forecast_steps"] = forecast_steps
+        normalized.pop("init_sample_year", None)
         existing_source = normalized.get("init_days_source")
         configured_init_days = str(normalized.get("init_days") or "").strip()
         has_configured_days = bool(configured_init_days) and existing_source not in {
@@ -504,7 +507,9 @@ def _finalize_inspection(kind: Kind, metadata: dict, files: list[Path], open_fir
             normalized.pop("init_time_coordinate", None)
             normalized.pop("init_time_sample_count", None)
         elif initialization_days is not None:
-            init_days, coordinate, sample_count = initialization_days
+            init_days, coordinate, sample_count, sample_year = initialization_days
+            if sample_year is not None:
+                normalized["init_sample_year"] = sample_year
             normalized["init_days"] = init_days
             normalized["init_days_source"] = "inferred"
             normalized["init_time_coordinate"] = coordinate

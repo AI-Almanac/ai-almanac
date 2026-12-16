@@ -33,9 +33,7 @@
 			{selected}
 			onSelect={() => onOpen(product)}
 			onEdit={onEditSchedule ? () => onEditSchedule(schedule) : undefined}
-		>
-			{#snippet title()}{product.label}{/snippet}
-		</ScheduleCard>
+		/>
 	</li>
 {:else}
 	<li class="run" class:selected>

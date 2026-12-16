@@ -281,9 +281,13 @@ def ensure_forecast_env(progress: ProgressCallback | None = None) -> Path | None
         return _ensure_forecast_env(progress)
 
 
+def forecast_platform_supported() -> bool:
+    return _current_pixi_platform() in _FORECAST_PLATFORMS
+
+
 def _ensure_forecast_env(progress: ProgressCallback) -> Path | None:
-    current = _current_pixi_platform()
-    if current not in _FORECAST_PLATFORMS:
+    if not forecast_platform_supported():
+        current = _current_pixi_platform()
         progress(
             EnvProgressEvent(
                 kind="phase_skipped",

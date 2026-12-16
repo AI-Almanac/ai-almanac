@@ -148,11 +148,7 @@
 		return `background: rgba(${skill < 0 ? BAD : GOOD}, ${alpha.toFixed(3)})`;
 	}
 
-	/**
-	 * Every model is normally scored on the same grid-point years, making a whole
-	 * column of identical numbers. When that holds it moves to the caption; when a
-	 * model was scored on fewer points, that is worth a column.
-	 */
+	/** Equal case counts need only one caption. They need not cover the same dates. */
 	const sharedObservations = $derived.by(() => {
 		const counts = series.map((row) => row.observations);
 		const first = counts[0];
@@ -201,7 +197,8 @@
 		<p class="caption">
 			Shaded by skill against Traditional Climatology: green beats it, rust is worse.
 			{#if sharedObservations != null}
-				Every model scored on the same {sharedObservations.toLocaleString()} grid-point years.
+				Each model has {sharedObservations.toLocaleString()} scored cases. A place can be scored more
+				than once in a year.
 			{/if}
 		</p>
 	</div>

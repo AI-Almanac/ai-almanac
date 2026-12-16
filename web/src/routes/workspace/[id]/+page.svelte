@@ -97,7 +97,7 @@
 	const results = $derived(session.results);
 	const headingOf = (analysis: Analysis) =>
 		analysisHeading(analysis, transcript, workspace?.analyses ?? []);
-	const groups = $derived(productGroups(results, headingOf));
+	const groups = $derived(productGroups(results, headingOf, session.schedules));
 	const hiddenProducts = $derived(analysisProducts(session.hiddenAnalyses, headingOf));
 	const products = $derived(allProducts(groups));
 	const starterPrompts = $derived(
@@ -169,6 +169,9 @@
 	});
 
 	provideScheduling({
+		get localForecastUnsupported() {
+			return session.localForecastUnsupported;
+		},
 		get enabled() {
 			return session.schedulingEnabled;
 		},
@@ -178,7 +181,13 @@
 		get workspaceId() {
 			return session.id;
 		},
-		refresh: () => session.refreshSchedules()
+		refresh: () => session.refreshSchedules(),
+		onCreated: (schedule) => {
+			if (!session.schedules.some((item) => item.id === schedule.id)) {
+				session.schedules = [schedule, ...session.schedules];
+			}
+			navigate({ kind: 'schedule', scheduleId: schedule.id });
+		}
 	});
 
 	// The stage follows new work until something is opened by hand.
@@ -341,6 +350,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{workspace?.name ?? 'Workspace'} · AI Almanac</title>
+</svelte:head>
+
 {#snippet newRun(compact: boolean)}
 	<NewRunMenu entries={newEntries} onChoose={(panel) => openPanel({ panel })} {compact} />
 {/snippet}
@@ -397,7 +410,7 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0 || hiddenProducts.length > 0 || session.schedules.length > 0}
+				{#if products.length > 0 || hiddenProducts.length > 0}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList

@@ -154,9 +154,9 @@ export const OVERALL_METRICS: OverallMetric[] = [
 	},
 	{
 		key: 'observations',
-		label: 'Observations',
+		label: 'Scored cases',
 		skillMetric: null,
-		hint: 'Scored grid-point years behind every number in this column.'
+		hint: 'The number of cases used for this score. A place can be scored on several issue dates each year.'
 	}
 ];
 

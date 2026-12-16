@@ -4,6 +4,7 @@ import type { Dataset, ModelConfig } from '../src/lib/api';
 import type { BenchmarkStore } from '../src/lib/benchmarks.svelte';
 
 const api = vi.hoisted(() => ({
+	getDatasets: vi.fn(),
 	getModelsScoredWith: vi.fn(),
 	updateChatBenchmarkConfig: vi.fn()
 }));
@@ -12,6 +13,7 @@ vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return {
 		...actual,
+		getDatasets: api.getDatasets,
 		getModelsScoredWith: api.getModelsScoredWith,
 		updateChatBenchmarkConfig: api.updateChatBenchmarkConfig
 	};
@@ -560,6 +562,18 @@ describe('BenchmarkSetupForm', () => {
 
 		expect(form.sharedAdvancedParams.ref_model_source_id).toBeNull();
 	});
+});
+
+it('selects observations registered from an empty benchmark and loads compatible models', async () => {
+	const form = setupForm();
+	form.datasets = [];
+	api.getDatasets.mockResolvedValue([dataset({ obs_file_pattern: 'rain-{}.nc' })]);
+	api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
+	await form.observationsAdded('obs-india');
+	expect(form.selectedDataset?.name).toBe('IMD Rainfall');
+	expect(form.selectedRegionId).toBe('india');
+	expect(form.sharedAdvancedParams.obs_file_pattern).toBe('rain-{}.nc');
+	expect(api.getModelsScoredWith).toHaveBeenCalledWith('obs-india');
 });
 
 describe('adding a model from benchmark setup', () => {

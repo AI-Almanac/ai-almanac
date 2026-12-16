@@ -37,6 +37,7 @@ async def test_source_validation_does_not_persist_and_returns_inferred_metadata(
     assert draft["status"] == "ready"
     assert draft["metadata"]["init_days"] == "2,5"
     assert draft["metadata"]["init_days_source"] == "inferred"
+    assert draft["metadata"]["init_sample_year"] == 1998
     after = await client.get("/data-sources")
     assert after.json() == before.json()
 

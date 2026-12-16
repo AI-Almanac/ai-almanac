@@ -34,6 +34,9 @@
 		border-radius: 50%;
 		background: currentColor;
 	}
+	.queued {
+		color: var(--color-text-muted);
+	}
 	.running {
 		color: var(--color-status-running);
 	}

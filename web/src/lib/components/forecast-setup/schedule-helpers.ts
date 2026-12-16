@@ -59,7 +59,9 @@ export function scheduleDisplayStatus(schedule: ForecastScheduleOut): ScheduleDi
 		case 'paused':
 			return { label: 'Paused', short: 'Paused', tone: 'paused' };
 		case 'completed':
-			return { label: 'Completed', short: 'Done', tone: 'completed' };
+			return schedule.last_error
+				? { label: 'Ended with an error', short: 'Ended', tone: 'completed' }
+				: { label: 'Completed', short: 'Done', tone: 'completed' };
 	}
 }
 

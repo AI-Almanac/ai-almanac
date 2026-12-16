@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
 	getInitSources: vi.fn(),
 	createForecast: vi.fn(),
 	checkForecast: vi.fn(),
+	createForecastSchedule: vi.fn(),
 	previewForecastSchedule: vi.fn()
 }));
 vi.mock('../src/lib/api', async () => {
@@ -87,8 +88,14 @@ describe('NewForecastPanel', () => {
 				remaining_runs: end_date === '2027-05-02' ? 0 : 13
 			}
 		}));
+		const refresh = vi.fn();
+		const onCreated = vi.fn();
+		const saved = { id: 'scheduled', active_job_id: null };
+		api.createForecastSchedule.mockResolvedValue(saved);
 		render(NewForecastPanel, {
-			context: new Map([[SCHEDULING_CONTEXT, { enabled: true, workspaceId: 'workspace' }]]),
+			context: new Map([
+				[SCHEDULING_CONTEXT, { enabled: true, workspaceId: 'workspace', refresh, onCreated }]
+			]),
 			props: {
 				jobs: blendJobs,
 				seasonYear: 2027,
@@ -98,7 +105,10 @@ describe('NewForecastPanel', () => {
 			}
 		});
 		await fireEvent.click(await screen.findByText('Schedule automatic updates'));
-		await fireEvent.click(await screen.findByLabelText('AIFS'));
+		expect(
+			await screen.findByText(/Every scheduled run uses all blend members \(AIFS\)/)
+		).toBeTruthy();
+		expect(screen.queryByLabelText('AIFS')).toBeNull();
 		const submit = screen.getByRole('button', { name: 'Create schedule' }) as HTMLButtonElement;
 		const start = screen.getByLabelText('Start date') as HTMLInputElement;
 		const end = screen.getByLabelText('End date') as HTMLInputElement;
@@ -124,6 +134,13 @@ describe('NewForecastPanel', () => {
 					end_date: '2028-07-31'
 				})
 			)
+		);
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved));
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(api.createForecastSchedule).toHaveBeenCalledWith(
+			expect.objectContaining({ blend_id: 'blend-2', season_year: 2028 })
 		);
 	});
 

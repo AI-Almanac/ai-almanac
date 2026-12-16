@@ -50,7 +50,7 @@
 		type ScheduleFormFields,
 		type StandaloneCadence
 	} from './schedule-helpers';
-	import { useScheduling } from './scheduling-context';
+	import { LOCAL_FORECAST_WARNING, useScheduling } from './scheduling-context';
 
 	interface Props {
 		/** The blends a forecast can be run from: the finished ones. */
@@ -165,7 +165,9 @@
 	const chosenModels = $derived(
 		usesBlend
 			? runnable
-					.filter((entry) => modelNames.length === 0 || modelNames.includes(entry.name))
+					.filter(
+						(entry) => schedulingMode || modelNames.length === 0 || modelNames.includes(entry.name)
+					)
 					.map((entry) => entry.model)
 			: forecastModels.filter((model) => standaloneModelIds.includes(model.id))
 	);
@@ -190,7 +192,7 @@
 		targetKind: basis,
 		name: scheduleName,
 		blendId,
-		modelNames,
+		modelNames: runnable.map((entry) => entry.name),
 		standaloneModelIds,
 		extent,
 		initSource,
@@ -339,6 +341,9 @@
 	</div>
 
 	<p class="muted">{targetNote}</p>
+	{#if scheduling.localForecastUnsupported}
+		<p class="resource-warning" role="status">{LOCAL_FORECAST_WARNING}</p>
+	{/if}
 
 	{#if schedulingMode}
 		<label class="field">
@@ -346,7 +351,7 @@
 			<input
 				type="text"
 				bind:value={scheduleName}
-				placeholder={blend?.name || 'e.g. Kiremt 2026 Auto-Update'}
+				placeholder={blend?.name || 'e.g. Monday rainfall outlook'}
 			/>
 		</label>
 	{/if}
@@ -394,7 +399,13 @@
 					{/if}
 				</p>
 			{/if}
-			{#if runnable.length > 0}
+			{#if schedulingMode && runnable.length > 0 && !unlinked.length}
+				<p>
+					Every scheduled run uses all blend members ({runnable
+						.map((entry) => entry.model.display_name)
+						.join(', ')}).
+				</p>
+			{:else if !schedulingMode && runnable.length > 0}
 				<div class="model-grid">
 					{#each runnable as entry (entry.name)}
 						<label class="checkbox">

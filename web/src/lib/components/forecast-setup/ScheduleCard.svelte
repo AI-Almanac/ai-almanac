@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import type { ForecastScheduleOut } from '#lib/api/index.js';
+	import { modelDisplayName } from '#lib/model-names.js';
 	import { runTime } from '#lib/run-status.js';
 	import { ScheduleActions } from './schedule-actions.svelte';
 	import {
@@ -8,10 +8,11 @@
 		scheduleCadenceLine,
 		scheduleDisplayStatus
 	} from './schedule-helpers';
-	import { useScheduling } from './scheduling-context';
+	import { LOCAL_FORECAST_WARNING, useScheduling } from './scheduling-context';
 
 	interface Props {
 		schedule: ForecastScheduleOut;
+		modelNames?: string[];
 		/** Smaller type, short status labels and notices that expand on click, for side lists. */
 		compact?: boolean;
 		selected?: boolean;
@@ -23,13 +24,14 @@
 		/** Opens the schedule's settings, where a heading already opens something else. */
 		onEdit?: () => void;
 		/** Replaces the schedule's name as the heading. */
-		title?: Snippet;
+		title?: string;
 		/** False where the page already offers "Update forecast" for this schedule's run. */
 		showUpdate?: boolean;
 	}
 
 	let {
 		schedule,
+		modelNames,
 		compact = false,
 		selected = false,
 		onSelect,
@@ -44,6 +46,13 @@
 	const actions = new ScheduleActions(() => schedule, { onChanged: () => scheduling.refresh() });
 
 	const status = $derived(scheduleDisplayStatus(schedule));
+	const models = $derived.by(() => {
+		if (compact) return [];
+		if (modelNames?.length) return modelNames;
+		const ids = schedule.model_source_ids ?? [];
+		const names = ids.map(modelDisplayName);
+		return names.every((name, index) => name !== ids[index]) ? names : [];
+	});
 	const isRunning = $derived(Boolean(schedule.active_job_id));
 	const checkedAt = $derived(
 		schedule.last_checked_at ? `Checked ${runTime(schedule.last_checked_at)}` : null
@@ -57,9 +66,7 @@
 
 {#snippet summary()}
 	<div class="head">
-		<strong class="name" title={schedule.name}>
-			{#if title}{@render title()}{:else}{schedule.name}{/if}
-		</strong>
+		<strong class="name" title={title ?? schedule.name}>{title ?? schedule.name}</strong>
 		<span class="status-pill tone-{status.tone}" title={status.label}>
 			{compact ? status.short : status.label}
 		</span>
@@ -68,9 +75,13 @@
 		<span>{scheduleCadenceLine(schedule)}</span>
 		{#if schedule.next_issue_date}
 			<span class="dot" aria-hidden="true">·</span>
-			<span>Next: <strong>{formatScheduleDay(schedule.next_issue_date)}</strong></span>
+			<span>
+				Next: <strong>{formatScheduleDay(schedule.next_issue_date)}</strong>
+				{#if schedule.next_due_at && !compact}
+					· {schedule.next_due_at.slice(11, 16)} UTC{/if}
+			</span>
 		{/if}
-		{#if !onSelect && schedule.last_job_id && schedule.last_run_issue_date}
+		{#if (!onSelect || onEdit) && schedule.last_job_id && schedule.last_run_issue_date}
 			{@const lastJobId = schedule.last_job_id}
 			<span class="dot" aria-hidden="true">·</span>
 			{#if onOpenJob}
@@ -88,9 +99,15 @@
 				<span class="dot" aria-hidden="true">·</span>
 				<span>Ends {formatScheduleDay(schedule.end_date)}</span>
 			{/if}
-			{#if schedule.model_source_ids?.length}
+			{#if models.length}
 				<span class="dot" aria-hidden="true">·</span>
-				<span>Models: <strong>{schedule.model_source_ids.join(', ')}</strong></span>
+				<span>Models: <strong>{models.join(', ')}</strong></span>
+			{:else if schedule.model_source_ids?.length}
+				<span class="dot" aria-hidden="true">·</span>
+				<span>
+					{schedule.model_source_ids.length}
+					{schedule.model_source_ids.length === 1 ? 'model' : 'models'}
+				</span>
 			{/if}
 		{/if}
 	</div>
@@ -131,6 +148,9 @@
 		{@render summary()}
 	{/if}
 
+	{#if scheduling.localForecastUnsupported && schedule.status !== 'completed' && (!compact || schedule.status === 'active')}
+		{@render notice('warn', 'Live forecasts unavailable', LOCAL_FORECAST_WARNING, null)}
+	{/if}
 	{#if schedule.waiting_reason}
 		{@render notice('warn', 'Waiting for init data', schedule.waiting_reason, checkedAt)}
 	{/if}

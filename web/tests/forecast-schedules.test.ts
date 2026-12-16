@@ -49,6 +49,13 @@ const standalone = makeSchedule({
 const blendSchedule = makeSchedule({ init_source: 'ifs' });
 
 describe('schedule-helpers', () => {
+	it('distinguishes an ended schedule with an error from a successful finish', () => {
+		const completed = makeSchedule({ status: 'completed' });
+		expect(scheduleDisplayStatus(completed).short).toBe('Done');
+		expect(scheduleDisplayStatus({ ...completed, last_error: 'The run was canceled.' }).short).toBe(
+			'Ended'
+		);
+	});
 	it('shows waiting for data ahead of active', () => {
 		const status = scheduleDisplayStatus(
 			makeSchedule({ waiting_reason: 'Waiting for GFS 2026-05-14 00Z init data' })

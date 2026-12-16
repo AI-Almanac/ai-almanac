@@ -1,5 +1,6 @@
 import { failureMessage } from '#lib/api/core.js';
 import {
+	getDatasets,
 	getModelsScoredWith,
 	getOnsetRules,
 	submitChatBenchmark,
@@ -330,6 +331,21 @@ export class BenchmarkSetupForm {
 		}
 	}
 
+	observationsAdded = async (id: string) => {
+		const previous = this.selectedDatasetId;
+		try {
+			const datasets = await getDatasets();
+			if (!datasets.some((dataset) => dataset.id === id)) {
+				this.error = 'The new observations are not ready to use. Check the record in Data.';
+				return;
+			}
+			this.datasets = datasets;
+			if (this.selectedDatasetId === previous) await this.setDatasetId(id);
+		} catch (e) {
+			this.error = `Observations were added. Could not refresh the benchmark choices. ${failureMessage(e)}`;
+		}
+	};
+
 	/** Reload the models offered with the chosen observations, and select a newly added one if it fits. */
 	modelAdded = async (id: string) => {
 		try {
@@ -494,7 +510,10 @@ export class BenchmarkSetupForm {
 	setDatasetId = (id: string) => {
 		if (id === this.selectedDatasetId) return;
 		this.selectedDatasetId = id;
-		this.setRegionId(this.datasets.find((item) => item.id === id)?.region ?? '');
+		const dataset = this.datasets.find((item) => item.id === id);
+		this.setRegionId(dataset?.region ?? '');
+		if (dataset?.obs_file_pattern)
+			this.setSharedParam('obs_file_pattern', dataset.obs_file_pattern);
 		this.dropUnavailableModels();
 		this.markManualConfigDirty();
 		return this.loadModels(id);

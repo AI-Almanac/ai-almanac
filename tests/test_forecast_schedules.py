@@ -308,6 +308,24 @@ async def _can_schedule(client: httpx.AsyncClient, headers: dict | None = None) 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runner", "platform", "unsupported"),
+    [("local", "osx-arm64", True), ("local", "linux-64", False), ("modal", "osx-arm64", False)],
+)
+async def test_forecast_platform_warning_follows_the_runner(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: str,
+    platform: str,
+    unsupported: bool,
+) -> None:
+    monkeypatch.setattr(settings, "job_runner", runner)
+    monkeypatch.setattr("ai_almanac.envs.manager._current_pixi_platform", lambda: platform)
+    capability = (await client.get("/config/capabilities")).json()
+    assert capability["local_forecast_unsupported"] is unsupported
+
+
+@pytest.mark.asyncio
 async def test_feature_flag_follows_its_audience(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
