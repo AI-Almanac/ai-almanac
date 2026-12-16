@@ -3,7 +3,7 @@
  * metrics across, for one lead-time window, with climatology as the yardstick.
  */
 import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
-import { metricCoverage, sameCoverage } from './benchmark-coverage';
+import { modelWindow, rowsShareCoverage } from './benchmark-coverage';
 import {
 	formatMetricValue,
 	isAnnualMaeMetric,
@@ -96,11 +96,11 @@ export function compareModels(
 	options: ComparisonOptions = {}
 ): Comparison {
 	const byJob = new Map(jobs.map((job) => [job.id, job]));
-	const rows = metrics.flatMap((m) =>
-		m.windows
-			.filter((w) => w.window === window && w.model !== CLIMATOLOGY)
-			.map((w) => ({ model: modelName(byJob.get(m.job_id), w.model), jobId: m.job_id, w }))
-	);
+	const rows = metrics.flatMap((m) => {
+		const job = byJob.get(m.job_id);
+		const w = modelWindow(m, job?.model_name, window);
+		return w ? [{ model: modelName(job, w.model), jobId: m.job_id, w }] : [];
+	});
 	const climatology = metrics
 		.flatMap((m) => m.windows)
 		.find((w) => w.window === window && w.model === CLIMATOLOGY);
@@ -128,10 +128,7 @@ export function compareModels(
 	const best = columns.map((column) => {
 		if (column.lowerIsBetter === null) return null;
 		const contenders = [...rows.map((r) => r.w), ...(baselineCompetes ? [climatology] : [])];
-		const coverage = contenders.flatMap((w) =>
-			w?.metrics[column.metric] ? [metricCoverage(w, column.metric)] : []
-		);
-		if (coverage.some((item) => !sameCoverage(item, coverage[0]))) {
+		if (!rowsShareCoverage(contenders, column.metric)) {
 			unequalCoverage = true;
 			return null;
 		}

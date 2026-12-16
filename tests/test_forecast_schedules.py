@@ -1044,3 +1044,22 @@ async def test_a_schedule_runs_over_a_season_that_runs_into_the_next_year(
     assert preview.status_code == 200, preview.text
     assert preview.json()["first_issue_date"] == "2027-01-15"
     assert made["season_window"] == winter
+    assert made["season_year"] == 2026
+    legacy = {"start_date": window["start_date"], "season_window_json": winter, "season_year": None}
+    with pytest.raises(schedule_service.ScheduleValidationError):
+        schedule_service._edited_end_date(
+            schedule_service.ScheduleUpdateRequest(end_date="2027-03-01"), legacy
+        )
+    response = await client.patch(
+        f"/forecast-schedules/{made['id']}", json={"end_date": "2027-03-01"}
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("day", ["0001-01-01", "9999-12-31"])
+async def test_schedule_rejects_dates_outside_the_supported_calendar(client, day):
+    for path in ("/forecast-schedules/preview", "/forecast-schedules"):
+        response = await client.post(path, json={"models": ["src-fuxi"], "start_date": day})
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["loc"][-1] == "start_date"

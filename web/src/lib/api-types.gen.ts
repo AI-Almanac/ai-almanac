@@ -2882,6 +2882,8 @@ export interface components {
             by_area: {
                 [key: string]: number;
             };
+            /** Cell Signature */
+            cell_signature?: string | null;
         };
         /** CellMaePoint */
         CellMaePoint: {

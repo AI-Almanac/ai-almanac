@@ -1,4 +1,5 @@
 import type { CellCoverage, JobMetrics, WindowMetrics } from '#lib/api/jobs.js';
+import { CLIMATOLOGY_ONSET_METRIC } from './components/metric-map/lensSelection';
 
 export function coveredPlaces(coverage: CellCoverage) {
 	return Object.keys(coverage.by_area).filter((name) => coverage.by_area[name] > 0);
@@ -23,10 +24,34 @@ export function metricCoverage(row: WindowMetrics, metric: string) {
 export function sameCoverage(a?: CellCoverage | null, b?: CellCoverage | null) {
 	if (!a || !b) return !a && !b;
 	return (
+		a.cell_signature === b.cell_signature &&
 		a.cells === b.cells &&
 		Object.keys(a.by_area).length === Object.keys(b.by_area).length &&
 		Object.entries(a.by_area).every(([name, count]) => b.by_area[name] === count)
 	);
+}
+
+export function rowsShareCoverage(rows: (WindowMetrics | undefined)[], metric: string) {
+	const coverage = rows.flatMap((row) =>
+		row?.metrics[metric] ? [metricCoverage(row, metric)] : []
+	);
+	return coverage.every((item) => sameCoverage(item, coverage[0]));
+}
+
+/** A legacy archive may label its only forecast differently from the registered model. */
+export function modelWindow(
+	metrics: JobMetrics | undefined,
+	model: string | null | undefined,
+	window: string,
+	reference?: string | null
+) {
+	const rows = metrics?.windows.filter((row) => row.window === window) ?? [];
+	const exact = rows.find((row) => row.model === model);
+	if (exact || model === 'climatology') return exact;
+	const candidates = rows.filter(
+		(row) => row.model !== 'climatology' && row.model !== reference?.trim()
+	);
+	return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 export function coverageNotice(metrics: JobMetrics[], window: string) {
@@ -37,7 +62,8 @@ export function coverageNotice(metrics: JobMetrics[], window: string) {
 	if (!first) return null;
 	const varied = rows.some((row) => !sameCoverage(first, row.coverage));
 	const label = varied
-		? rows.map((row) => `${row.model} · ${coverageWords(row.coverage!)}`).join(' / ')
+		? 'Scored cells differ. ' +
+			rows.map((row) => `${row.model} · ${coverageWords(row.coverage!)}`).join(' / ')
 		: coverageWords(first);
 	const missing = Object.keys(first.by_area).filter((name) =>
 		rows.every((row) => row.coverage?.by_area[name] === 0)
@@ -55,14 +81,15 @@ export function coverageNotice(metrics: JobMetrics[], window: string) {
 export function mapCoverage(
 	metrics: JobMetrics[],
 	jobId: string,
-	baseline: boolean,
+	model: string,
 	window: string,
 	metric: string
 ) {
-	const row = metrics
-		.find((job) => job.job_id === jobId)
-		?.windows.find(
-			(row) => row.window === window && (row.model.toLowerCase() === 'climatology') === baseline
-		);
+	if (metric === CLIMATOLOGY_ONSET_METRIC) return undefined;
+	const row = modelWindow(
+		metrics.find((job) => job.job_id === jobId),
+		model,
+		window
+	);
 	return row && metricCoverage(row, metric);
 }

@@ -2,6 +2,9 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SCHEDULING_CONTEXT } from '../src/lib/components/forecast-setup/scheduling-context';
+import ScheduleDetail from '../src/lib/components/workspace/ScheduleDetail.svelte';
+import * as api from '../src/lib/api';
 import { makeSchedule } from './fixtures/schedules';
 import ScheduleCard from '../src/lib/components/forecast-setup/ScheduleCard.svelte';
 import ScheduleForecastFields from '../src/lib/components/forecast-setup/ScheduleForecastFields.svelte';
@@ -89,6 +92,41 @@ describe('schedule editing helpers', () => {
 			buildScheduleUpdate({ ...settings, coverage: 'study_area' }, schedule, area).extent
 		).toEqual(area);
 	});
+});
+
+it('keeps the source picker hidden until the trained blend can be read', async () => {
+	vi.spyOn(api, 'getForecastModels').mockResolvedValue(FORECAST_MODELS);
+	vi.spyOn(api, 'getInitSources').mockResolvedValue(INIT_SOURCES as api.InitSource[]);
+	vi.spyOn(api, 'listBlends')
+		.mockRejectedValueOnce(new Error('Offline'))
+		.mockResolvedValue([
+			{
+				id: 'blend-1',
+				name: 'Kiremt blend',
+				status: 'complete',
+				created_at: '2026-02-25T00:00:00Z',
+				model_names: ['aifs'],
+				forecast_models: { aifs: 'aifs2' }
+			}
+		]);
+	try {
+		render(ScheduleDetail, {
+			context: new Map([[SCHEDULING_CONTEXT, { enabled: true, schedules: [], refresh: vi.fn() }]]),
+			props: { schedule: makeSchedule() }
+		});
+		const retry = await screen.findByRole('button', { name: 'Retry' });
+		expect(screen.queryByRole('option', { name: 'GFS (NOAA)' })).toBeNull();
+		await fireEvent.click(retry);
+		expect(await screen.findByText('Kiremt blend')).toBeTruthy();
+		expect((screen.getByRole('option', { name: 'GFS (NOAA)' }) as HTMLOptionElement).disabled).toBe(
+			true
+		);
+		expect(
+			(screen.getByRole('option', { name: 'IFS (ECMWF)' }) as HTMLOptionElement).disabled
+		).toBe(false);
+	} finally {
+		vi.restoreAllMocks();
+	}
 });
 
 describe('ScheduleCard', () => {

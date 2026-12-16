@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as benchmarks from '../src/lib/benchmarks.svelte';
 
 import type { WorkspaceArtifact, WorkspaceDetail, WorkspaceJob } from '../src/lib/api';
 import { applyWorkspaceEvent, newestArtifactAt } from '../src/lib/workspace/live-updates';
@@ -201,6 +202,58 @@ describe('naming a run by what sets it apart', () => {
 		expect(runListLabels([run])[0].lead).toContain('South West Shewa only · 7 cells');
 		expect(run.jobs[0].area_of_interest).toEqual(requested);
 	});
+	it('withholds stale coverage and winners while another model is missing, differs, or has no MAE', () => {
+		const coverage = { cells: 1, by_area: { Shewa: 1 }, cell_signature: 'south' };
+		const [run] = runsOf(
+			benchmark('r', {
+				status: 'complete',
+				area_of_interest: ['Shewa'],
+				headline: {
+					kind: 'benchmark',
+					job_id: 'r-fuxi',
+					model: 'FuXi',
+					mae_days: 2,
+					climatology_mae_days: 7,
+					window: '1-7',
+					coverage
+				}
+			})
+		);
+		const result = (model: string, cell_signature: string) => ({
+			job_id: 'r-' + model,
+			grid: null,
+			bbox: null,
+			windows: [
+				{
+					window: '1-7',
+					model,
+					tolerance_days: null,
+					coverage: { ...coverage, cell_signature },
+					metrics: {
+						mean_mae: { mean: 2, min: 1, max: 3, p25: 1, p50: 2, p75: 3, p90: 3, unit: 'days' }
+					}
+				}
+			]
+		});
+		const cache = vi.spyOn(benchmarks, 'cachedMetricsFor');
+		try {
+			const aifs = result('aifs', 'north');
+			const fuxi = result('fuxi', 'south');
+			cache.mockImplementation((id) => (id === 'r-fuxi' ? fuxi : undefined));
+			expect(runTitle(run)).toContain('Requested Shewa');
+			expect(runHeadline(run)).toBeNull();
+			cache.mockImplementation((id) => (id === 'r-fuxi' ? fuxi : aifs));
+			expect(runTitle(run)).toContain('Coverage varies by model');
+			expect(runHeadline(run)).toBeNull();
+			cache.mockImplementation((id) =>
+				id === 'r-fuxi' ? fuxi : { ...aifs, windows: [{ ...aifs.windows[0], metrics: {} }] }
+			);
+			expect(runTitle(run)).toContain('Requested Shewa');
+		} finally {
+			cache.mockRestore();
+		}
+	});
+
 	const namesByRun = (...jobs: WorkspaceJob[][]) => {
 		const runs = runsOf(...jobs);
 		const names = runListLabels(runs);

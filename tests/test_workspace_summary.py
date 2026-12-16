@@ -136,6 +136,32 @@ def test_headline_names_scored_places_and_does_not_rank_different_coverage() -> 
     assert summary.benchmark_skill({"a": a, "b": b}) is None
 
 
+def test_headline_requires_all_scores_and_compares_the_winners_own_baseline():
+    from ai_almanac.server.services.focus_area import CellCoverage
+
+    a = _metrics("a", {"AIFS": {"mean_mae": 2}, "climatology": {"mean_mae": 3}})
+    b = _metrics("b", {"FuXi": {"mean_mae": 7}, "climatology": {"mean_mae": 10}})
+    west = CellCoverage(cells=1, by_area={"Shewa": 1}, cell_signature="west")
+    east = west.model_copy(update={"cell_signature": "east"})
+    for row in [*a.windows, *b.windows]:
+        row.coverage = west
+    assert summary.benchmark_skill({"a": a, "b": None}) is None
+    best = summary.benchmark_skill({"a": a, "b": b})
+    assert best and best.climatology_mae_days == 3
+    a.windows[1].coverage = east
+    best = summary.benchmark_skill({"a": a, "b": b})
+    assert best and best.climatology_mae_days is None
+    b.windows[0].coverage = east
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+    del b.windows[0].metrics["mean_mae"]
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+
+
+def test_custom_reference_is_not_a_competing_forecast_model() -> None:
+    job = _metrics("a", {"AIFS": {"mean_mae": 2}, "FuXi": {"mean_mae": 3}})
+    assert summary.benchmark_skill({"a": job}) is None
+
+
 def test_benchmark_skill_is_the_lowest_onset_error_over_the_shortest_window() -> None:
     metrics = {
         "job-aifs": _metrics(

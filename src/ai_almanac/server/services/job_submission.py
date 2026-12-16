@@ -2485,9 +2485,12 @@ async def preview_benchmark_coverage(
     body: benchmark_coverage.BenchmarkCoverageRequest, user_id: str
 ):
     sources = []
-    for source_id in dict.fromkeys([body.dataset_id, *body.model_ids]):
-        source = await data_source_service.get_source(source_id)
+    model_ids = dict.fromkeys(body.model_ids)
+    if body.dataset_id in model_ids:
+        raise HTTPException(status_code=404, detail="Data source not found")
+    for source_id in [body.dataset_id, *model_ids]:
         kind = "obs" if source_id == body.dataset_id else "model"
+        source = await data_source_service.get_source(source_id)
         if (
             not source
             or source["kind"] != kind

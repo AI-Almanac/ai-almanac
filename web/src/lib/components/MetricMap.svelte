@@ -424,17 +424,10 @@
 		const model = selectedModelRun(selection, activeRuns);
 		const reference = comparedWith(selection);
 		const coverageOf = (run: RunDef, window: string) =>
-			mapCoverage(
-				jobMetrics,
-				run.jobId,
-				run.modelName === 'climatology',
-				window,
-				selection.selectedMetric
-			);
+			mapCoverage(jobMetrics, run.jobId, run.modelName, window, selection.selectedMetric);
 		const coverage = model && coverageOf(model, selection.selectedWindow);
 		const different =
 			reference &&
-			coverage &&
 			!sameCoverage(
 				coverage,
 				coverageOf(
@@ -444,17 +437,21 @@
 						: selection.selectedReferenceWindow
 				)
 			);
+		const delta = visibleLayers[0]?.isDelta ? visibleLayers[0].geojson.features.length : null;
+		const area = different
+			? delta == null
+				? 'Coverage differs between layers'
+				: `${context.area} · ${delta} shared ${delta === 1 ? 'cell' : 'cells'}`
+			: coverage
+				? coverageWords(coverage)
+				: context.area;
 		return mapTitle({
 			metric: selection.selectedMetric,
 			metricLabel: metricLabel(selection.selectedMetric),
 			model: model ? modelRunLabel(model) : '',
 			window: windowLabelFor(selection.selectedWindow),
 			reference: reference ? modelRunLabel(reference) : null,
-			area: different
-				? 'Coverage differs between layers'
-				: coverage
-					? coverageWords(coverage)
-					: context.area,
+			area,
 			years: context.years
 		});
 	}
@@ -788,8 +785,14 @@
 		map?.resize();
 		if (!fullscreen) return;
 		function exitFullscreen(event: KeyboardEvent) {
-			if (event.key !== 'Escape' || event.defaultPrevented || cellInspector.selected) return;
-			if (!mapRoot?.classList.contains('obscured-by-lightbox')) fullscreen = false;
+			if (
+				event.key !== 'Escape' ||
+				event.defaultPrevented ||
+				mapRoot?.classList.contains('obscured-by-lightbox')
+			)
+				return;
+			if (cellInspector.selected) cellInspector.close();
+			else fullscreen = false;
 		}
 		window.addEventListener('keydown', exitFullscreen);
 		return () => window.removeEventListener('keydown', exitFullscreen);

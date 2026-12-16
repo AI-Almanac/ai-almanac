@@ -91,6 +91,10 @@ def _distinct(models: list[str]) -> list[str]:
 ScheduleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+# A season starting in the last supported year may finish in the following year.
+ScheduleDate = Annotated[date, Field(ge=date(1900, 1, 1), le=date(2201, 12, 31))]
+
+
 class SchedulePreviewRequest(BaseModel):
     source_forecast_id: str | None = None
     blend_id: str | None = None
@@ -102,8 +106,8 @@ class SchedulePreviewRequest(BaseModel):
     lead_day: LeadDay | None = None
     season: SeasonWindow | None = None
     season_year: int | None = Field(default=None, ge=1900, le=2200)
-    start_date: date | None = None
-    end_date: date | None = None
+    start_date: ScheduleDate | None = None
+    end_date: ScheduleDate | None = None
     params: ForecastParams | None = None
 
 
@@ -118,7 +122,7 @@ class ScheduleUpdateRequest(BaseModel):
     cadence_kind: CadenceKind | None = None
     cadence_weekdays: list[Weekday] | None = None
     lead_day: LeadDay | None = None
-    end_date: date | None = Field(
+    end_date: ScheduleDate | None = Field(
         default=None,
         description="Last issue date. An explicit null removes it (standalone schedules only).",
     )
@@ -546,6 +550,8 @@ def _plan_schedule(
     today = now.date()
     is_blend = request.blend_id is not None
     season_year = request.season_year or basis.window.start_year_on(body.start_date or today)
+    if not 1900 <= season_year <= 2200:
+        raise ScheduleValidationError("Choose a season year from 1900 to 2200.")
     start, end = _schedule_window(body, basis, season_year, is_blend=is_blend, today=today)
     cadence, lead_day = validate_cadence_and_lead_day(
         cadence_kind=body.cadence_kind,
@@ -570,7 +576,7 @@ def _plan_schedule(
         lead_day=lead_day,
         start_date=start,
         end_date=end,
-        season_year=season_year if is_blend or request.season_year is not None else None,
+        season_year=season_year if keeps_season else request.season_year,
         season_window=basis.window if keeps_season else None,
         last_run_issue_date=last_run,
         first_issue_date=first,
@@ -624,13 +630,11 @@ def _edited_end_date(body: ScheduleUpdateRequest, row: dict) -> date | None:
         raise ScheduleValidationError("Blend-backed schedules need the season's end date.")
     if body.end_date is not None and body.end_date < date.fromisoformat(row["start_date"]):
         raise ScheduleValidationError("end_date cannot be before start_date.")
-    if body.end_date and row["season_window_json"] and row["season_year"]:
-        _check_season_dates(
-            SeasonWindow.model_validate(row["season_window_json"]),
-            row["season_year"],
-            date.fromisoformat(row["start_date"]),
-            body.end_date,
-        )
+    if body.end_date and row["season_window_json"]:
+        window = SeasonWindow.model_validate(row["season_window_json"])
+        start = date.fromisoformat(row["start_date"])
+        year = row["season_year"] or window.start_year_on(start)
+        _check_season_dates(window, year, start, body.end_date)
     return body.end_date
 
 

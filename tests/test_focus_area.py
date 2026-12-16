@@ -120,6 +120,11 @@ def test_units_mask_needs_attached_outlines(tmp_path: Path) -> None:
         write_focus_mask(FocusUnits(level="adm2", units=["X"]), tmp_path / "m.nc", grid, grid)
 
 
+def test_saved_unit_aliases_resolve_to_one_requested_outline() -> None:
+    area = FocusUnits(level="adm2", units=[" West Shewa ", "WEST SHEWA", "West-Shewa"])
+    assert area.units == ["West Shewa"]
+
+
 def test_select_units_matches_names_loosely_and_rejects_unknown_ones() -> None:
     geojson = {
         "type": "FeatureCollection",

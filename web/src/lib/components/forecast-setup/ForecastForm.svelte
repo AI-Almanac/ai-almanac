@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { failureMessage } from '#lib/api/core.js';
 	import {
 		checkForecast,
@@ -139,8 +140,9 @@
 	let leadDay = $state<number>(45);
 	const openedAt = new Date();
 	const dates = $derived(defaultSeasonDates(defaultSeasonWindow, openedAt, seasonYear));
-	let startDate = $derived(dates.startDate);
-	let endDate = $derived(dates.endDate);
+	const dateKey = $derived(JSON.stringify([basis, blendId, defaultSeasonWindow, seasonYear]));
+	let changes = $state<{ key: string; startDate: string; endDate: string } | null>(null);
+	const editedDates = $derived(changes?.key === dateKey ? changes : null);
 	let noEndDate = $state(false);
 
 	let scheduleAnswer = $state<({ key: string } & Settled<ForecastSchedulePreviewOut>) | null>(null);
@@ -199,21 +201,37 @@
 		cadenceKind,
 		cadenceWeekdays,
 		leadDay,
-		startDate,
-		endDate,
+		startDate: editedDates?.startDate ?? dates.startDate,
+		endDate: editedDates?.endDate ?? dates.endDate,
 		noEndDate,
 		seasonYear,
 		workspaceId: scheduling.workspaceId,
 		seasonWindow: defaultSeasonWindow
 	});
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
-	const scheduleKey = $derived(
-		schedulingMode && validSchedule
-			? JSON.stringify(buildSchedulePreviewRequest(scheduleFields))
-			: null
-	);
+	const scheduleKey = $derived.by(() => {
+		if (!schedulingMode || !validSchedule) return null;
+		const request = buildSchedulePreviewRequest(scheduleFields);
+		// Only the trained blend knows its first available issue date.
+		if (usesBlend && !editedDates) {
+			delete request.start_date;
+			delete request.end_date;
+		}
+		return JSON.stringify(request);
+	});
 	const currentPreview = $derived(scheduleAnswer?.key === scheduleKey ? scheduleAnswer : null);
 	const preview = $derived(currentPreview?.value);
+	const displayedDates = $derived(
+		editedDates ??
+			(usesBlend && preview?.start_date
+				? { startDate: preview.start_date, endDate: preview.end_date ?? '' }
+				: usesBlend && !defaultSeasonWindow
+					? { startDate: '', endDate: '' }
+					: dates)
+	);
+	function editDates(update: Partial<typeof dates>) {
+		changes = { ...displayedDates, key: dateKey, ...update };
+	}
 	const validOnce = $derived(canSubmit(fields, blend));
 	const requestKey = $derived(JSON.stringify(forecastRequest(fields)));
 	const current = $derived(answered?.key === requestKey ? answered : null);
@@ -273,6 +291,7 @@
 			scheduleAnswer = null;
 			return;
 		}
+		if (scheduleAnswer?.key === key) return;
 		return debouncedLoad(
 			() => previewForecastSchedule(JSON.parse(key)),
 			(outcome) => (scheduleAnswer = { key, ...outcome })
@@ -299,10 +318,19 @@
 		}
 	}
 
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+	});
+
 	async function createSchedule() {
-		const created = await createForecastSchedule(buildScheduleCreateRequest(scheduleFields));
+		const workspace = scheduling.workspaceId;
+		const created = await createForecastSchedule(
+			buildScheduleCreateRequest({ ...scheduleFields, ...displayedDates })
+		);
+		if (workspace !== scheduling.workspaceId) return;
 		await scheduling.refresh();
-		await onScheduleCreated?.(created);
+		if (!closed && workspace === scheduling.workspaceId) await onScheduleCreated?.(created);
 	}
 
 	async function submit() {
@@ -311,7 +339,11 @@
 		submitError = null;
 		try {
 			if (schedulingMode) await createSchedule();
-			else await onSubmitted(await createForecast(forecastRequest(fields)));
+			else {
+				const workspace = scheduling.workspaceId;
+				const forecast = await createForecast(forecastRequest(fields));
+				if (!closed && workspace === scheduling.workspaceId) await onSubmitted(forecast);
+			}
 		} catch (err) {
 			submitError = failureMessage(err);
 		} finally {
@@ -527,9 +559,9 @@
 			bind:cadenceKind
 			bind:cadenceWeekdays
 			bind:leadDay
-			bind:endDate
+			bind:endDate={() => displayedDates.endDate, (endDate) => editDates({ endDate })}
 			bind:noEndDate
-			bind:startDate
+			bind:startDate={() => displayedDates.startDate, (startDate) => editDates({ startDate })}
 			startEditable
 			locked={basis === 'blend'}
 		/>
@@ -570,7 +602,12 @@
 				{/if}
 			</div>
 		{:else if currentPreview?.error}
-			<p class="error" role="alert">{currentPreview.error}</p>
+			<p class="error" role="alert">
+				{currentPreview.error}
+				<button type="button" class="inline-refresh" onclick={() => (scheduleAnswer = null)}>
+					Retry preview
+				</button>
+			</p>
 		{/if}
 	{:else if validOnce}
 		{#if currentCheck && !currentCheck.can_run}

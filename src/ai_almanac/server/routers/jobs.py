@@ -125,7 +125,7 @@ async def list_models(user: CurrentUser, dataset_id: str | None = None):
     return await load_model_registry(user_id=user.id, is_admin=user.is_admin)
 
 
-@router.post("/coverage", response_model=CellCoverage)
+@router.post("/coverage", response_model=CellCoverage, response_model_exclude_none=True)
 async def benchmark_coverage(body: BenchmarkCoverageRequest, user: CurrentUser):
     return await preview_benchmark_coverage(body, user.id)
 

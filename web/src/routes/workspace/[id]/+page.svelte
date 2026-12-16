@@ -183,6 +183,7 @@
 		},
 		refresh: () => session.refreshSchedules(),
 		onCreated: (schedule) => {
+			if (schedule.workspace_id !== session.id) return;
 			if (!session.schedules.some((item) => item.id === schedule.id)) {
 				session.schedules = [schedule, ...session.schedules];
 			}
@@ -317,7 +318,9 @@
 
 	/** Put runs into the workspace and show the first of them on the stage. */
 	async function attachRun(jobIds: string[], origin: RunOrigin) {
-		await session.attach(jobIds, origin);
+		const target = session;
+		await target.attach(jobIds, origin);
+		if (session !== target) return;
 		stagePanel = null;
 		if (jobIds.length > 0) showJob(jobIds[0]);
 	}

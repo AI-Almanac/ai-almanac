@@ -98,14 +98,17 @@
 			isBlend ? [] : listDataSources('model'),
 			isBlend ? listBlends() : []
 		]);
-		choicesFailure = failureOf(models, sources);
+		const blend = settled(blends, []).find((entry) => entry.id === schedule.blend_id);
+		choicesFailure =
+			failureOf(models, sources, blends) ??
+			(isBlend && !blend ? 'The trained blend is unavailable.' : null);
 		choices = choicesFailure
 			? null
 			: {
 					models: settled(models, []),
 					sources: settled(sources, []),
 					archives: settled(archives, []),
-					blend: settled(blends, []).find((blend) => blend.id === schedule.blend_id)
+					blend
 				};
 		loadingChoices = false;
 	}

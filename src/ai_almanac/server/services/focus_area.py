@@ -8,6 +8,9 @@ scored on. Places that name their own country need no region to be found in.
 
 from __future__ import annotations
 
+import hashlib
+import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
@@ -48,6 +51,14 @@ def parse_country_code(value: str) -> str:
 CountryCode = Annotated[str, AfterValidator(parse_country_code)]
 
 
+def normalize_area_name(value: str) -> str:
+    """Match the frontend's normalisation so a name picked on the map resolves here."""
+    text = unicodedata.normalize("NFKD", value)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    text = re.sub(r"['’`]", "", text)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
+
+
 class FocusUnits(BaseModel):
     level: FocusUnitLevel
     units: list[str]
@@ -59,7 +70,11 @@ class FocusUnits(BaseModel):
     @field_validator("units")
     @classmethod
     def _named(cls, units: list[str]) -> list[str]:
-        cleaned = list(dict.fromkeys(name.strip() for name in units if name.strip()))
+        names: dict[str, str] = {}
+        for name in units:
+            if name.strip():
+                names.setdefault(normalize_area_name(name), name.strip())
+        cleaned = list(names.values())
         if not cleaned:
             raise ValueError("Area of interest needs at least one named area")
         return cleaned
@@ -201,6 +216,11 @@ def _inside_ring(ring: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return inside
 
 
+def canonical_longitudes(lon: np.ndarray) -> np.ndarray:
+    """Wrap 0–360 grids without perturbing coordinates already in [-180, 180)."""
+    return np.where(lon >= 180, lon - 360, lon)
+
+
 def longitudes_from(lon: np.ndarray, west: float) -> np.ndarray:
     """The same longitudes counted east from ``west``, each in [west, west + 360), so a
     grid stored 0..360 compares with an area drawn -180..180 and the other way round."""
@@ -212,6 +232,7 @@ class CellCoverage(BaseModel):
 
     cells: int
     by_area: dict[str, int]
+    cell_signature: str | None = None
 
     def require_all(self) -> None:
         missing = [name for name, count in self.by_area.items() if count == 0]
@@ -244,18 +265,44 @@ def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str,
     return indices
 
 
-def cell_coverage(indices: dict[str, np.ndarray], scored: np.ndarray | None = None) -> CellCoverage:
+def _distinct_indices(indices: dict[str, np.ndarray]) -> np.ndarray:
+    if len(indices) == 1:
+        return next(iter(indices.values()))
+    return np.unique(np.concatenate(list(indices.values())))
+
+
+def cell_coverage(indices: dict[str, np.ndarray]) -> CellCoverage:
     """Count each cell once, even when two boundaries overlap."""
-    if scored is not None:
-        valid = scored.ravel()
-        indices = {name: ids[valid[ids]] for name, ids in indices.items()}
-    counts = {name: int(ids.size) for name, ids in indices.items()}
-    total = (
-        int(np.unique(np.concatenate(list(indices.values()))).size)
-        if len(indices) > 1
-        else sum(counts.values())
+    return CellCoverage(
+        cells=int(_distinct_indices(indices).size),
+        by_area={name: int(ids.size) for name, ids in indices.items()},
     )
-    return CellCoverage(cells=total, by_area=counts)
+
+
+class ScoringGrid:
+    """Reuse the same coordinate order across metrics, even on reversed or wrapped grids."""
+
+    def __init__(self, area: FocusArea, lat: np.ndarray, lon: np.ndarray):
+        self._areas = area_indices(area, lat, lon)
+        ids = _distinct_indices(self._areas)
+        rows, cols = np.unravel_index(ids, (lat.size, lon.size))
+        coordinates = np.column_stack((lat[rows], canonical_longitudes(lon[cols]))).astype("<f8")
+        coordinates[coordinates == 0] = 0  # Make -0 and +0 the same coordinate.
+        order = np.lexsort((coordinates[:, 1], coordinates[:, 0]))
+        self._coordinates = coordinates[order]
+        self._ids = ids[order]
+
+    def values(self, grid: np.ndarray) -> np.ndarray:
+        return grid.ravel()[self._ids]
+
+    def coverage(self, scored: np.ndarray) -> CellCoverage:
+        points = self._coordinates[self.values(scored)]
+        valid = scored.ravel()
+        return CellCoverage(
+            cells=len(points),
+            by_area={name: int(valid[ids].sum()) for name, ids in self._areas.items()},
+            cell_signature=hashlib.sha256(points.tobytes()).hexdigest(),
+        )
 
 
 def write_focus_mask(area: FocusArea, path: Path, lat: np.ndarray, lon: np.ndarray) -> Path:

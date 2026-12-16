@@ -12,7 +12,7 @@ import xarray as xr
 from sqlalchemy import text
 
 from ai_almanac.server.db import get_db
-from ai_almanac.server.services.focus_area import FocusUnits
+from ai_almanac.server.services.focus_area import FocusBox, FocusUnits
 from ai_almanac.server.services.metrics import (
     build_job_grids,
     compute_job_cell,
@@ -93,6 +93,28 @@ def test_result_coverage_uses_finite_cells_on_the_frozen_outlines(tmp_path: Path
     assert row.coverage.by_area == {"West Shewa": 0, "South West Shewa": 2}
     assert row.coverage_by_metric["false_alarm_rate"].cells == 1
     assert row.metrics["mean_mae"].mean == 4.0
+
+
+def test_comparing_cell_locations_ignores_axis_order_and_excludes_nonfinite_values(tmp_path):
+    area = FocusBox(lat_min=9, lat_max=12, lon_min=-2, lon_max=1)
+    signatures = []
+    for job, lats, lons, data in [
+        ("a", [10, 11], [359, 0], [[3, np.inf], [np.nan, 5]]),
+        ("b", [11, 10], [-1, 0], [[np.nan, 5], [3, np.nan]]),
+        ("c", [10, 11], [-1, 0], [[np.nan, 3], [5, np.nan]]),
+    ]:
+        output = tmp_path / job / "output"
+        output.mkdir(parents=True)
+        xr.Dataset(
+            {"mean_mae": (("lon", "lat"), np.asarray(data).T)},
+            coords={"lat": lats, "lon": lons},
+            attrs={"model": job, "verification_window": "1-7"},
+        ).to_netcdf(output / f"spatial_metrics_{job}_1-7.nc")
+        row = compute_job_metrics(job, FakeStorage(tmp_path), area=area).windows[0]
+        assert row.coverage and row.coverage.cells == 2
+        assert row.metrics["mean_mae"].mean == 4
+        signatures.append(row.coverage.cell_signature)
+    assert signatures[0] == signatures[1] != signatures[2]
 
 
 def test_compute_job_metrics_includes_e2s_all_window_units(tmp_path: Path) -> None:

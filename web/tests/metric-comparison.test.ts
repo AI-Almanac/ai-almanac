@@ -58,6 +58,19 @@ it('withholds a best value only for the metric with unequal reported coverage', 
 	expect(table.rows[0].cells.map((cell) => cell.best)).toEqual([true, false]);
 });
 
+it('does not rank disjoint cells or count a custom reference as a second model', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	const cells = { cells: 1, by_area: { Shewa: 1 } };
+	a.windows[1].coverage = { ...cells, cell_signature: 'north' };
+	b.windows[1].coverage = { ...cells, cell_signature: 'south' };
+	b.windows.unshift({ ...a.windows[1] });
+	const result = compareModels(jobs, [a, b], '1-15', metricMap(definitions));
+	expect(result.unequalCoverage).toBe(true);
+	expect(result.rows.filter((row) => row.model === 'FuXi')).toHaveLength(1);
+	expect(result.rows.flatMap((row) => row.cells).some((cell) => cell.best)).toBe(false);
+});
+
 const jobs = [
 	{ id: 'j-fuxi', model_name: 'fuxi', model_display_name: 'FuXi' },
 	{ id: 'j-aifs', model_name: 'aifs', model_display_name: 'AIFS' }

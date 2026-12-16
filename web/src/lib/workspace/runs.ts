@@ -1,7 +1,12 @@
 import type { ForecastSummary, WorkspaceArtifact, WorkspaceJob } from '#lib/api/workspaces.js';
 import { modelDisplayName } from '#lib/model-names.js';
 import { runTime } from '#lib/run-status.js';
-import { coverageWords, metricCoverage, sameCoverage } from '#lib/benchmark-coverage.js';
+import {
+	coverageWords,
+	metricCoverage,
+	modelWindow,
+	sameCoverage
+} from '#lib/benchmark-coverage.js';
 import { cachedMetricsFor } from '#lib/benchmarks.svelte.js';
 import { headlineWindow } from '#lib/metric-comparison.js';
 import { groupByTurn, type Analysis } from './analyses';
@@ -238,25 +243,38 @@ function saysAnything(scope: WorkspaceJob['scope']): boolean {
 	return Boolean(scope.place || scope.years || scope.lead_days);
 }
 
+function benchmarkCoverage(run: Run) {
+	const jobs = finishedJobs(run, 'benchmark');
+	const metrics = jobs.map((job) => cachedMetricsFor(job.id));
+	const headline = runSummary(run);
+	const reported = headline?.kind === 'benchmark' ? headline.coverage : null;
+	if (!metrics.some(Boolean)) return reported;
+	const window = headlineWindow(
+		metrics.flatMap(
+			(result) =>
+				result?.windows.filter((row) => row.model !== 'climatology').map((row) => row.window) ?? []
+		)
+	);
+	if (!window) return 'unknown';
+	const counts = metrics.map((result, index) => {
+		const row = modelWindow(result, jobs[index].model_name, window);
+		return row?.metrics.mean_mae ? metricCoverage(row, 'mean_mae') : null;
+	});
+	if (counts.some((item) => !item)) return 'unknown';
+	const first = counts[0];
+	if (counts.some((item) => !sameCoverage(item, first))) return 'varied';
+	return reported && !sameCoverage(reported, first) ? 'unknown' : first;
+}
+
 function benchmarkAreas(run: Run): string[] | null {
 	const requested = run.jobs.find((job) => job.area_of_interest?.length)?.area_of_interest ?? null;
 	if (!requested || runKind(run) !== 'benchmark') return requested;
-	const headline = runSummary(run);
-	if (headline?.kind === 'benchmark' && headline.coverage)
-		return [coverageWords(headline.coverage)];
-	const rows = run.jobs
-		.flatMap((job) => cachedMetricsFor(job.id)?.windows ?? [])
-		.filter((row) => row.model !== 'climatology' && row.coverage);
-	const window = headlineWindow(rows.map((row) => row.window));
-	const counts = rows
-		.filter((row) => row.window === window)
-		.map((row) => metricCoverage(row, 'mean_mae'));
-	const first = counts[0];
-	if (first)
-		return counts.every((item) => sameCoverage(first, item))
-			? [coverageWords(first)]
-			: ['Coverage varies by model'];
-	return headline?.kind === 'benchmark' ? [`Requested ${requested.join(', ')}`] : requested;
+	const coverage = benchmarkCoverage(run);
+	if (coverage === 'varied') return ['Coverage varies by model'];
+	if (coverage && coverage !== 'unknown') return [coverageWords(coverage)];
+	return coverage === 'unknown' || runSummary(run)?.kind === 'benchmark'
+		? [`Requested ${requested.join(', ')}`]
+		: requested;
 }
 
 function runNaming(run: Run): RunNaming {
@@ -394,6 +412,12 @@ export function jobStatusMap(jobs: WorkspaceJob[]): Record<string, string> {
 export function runHeadline(run: Run): string | null {
 	const headline = runSummary(run);
 	if (!headline) return null;
+	if (
+		headline.kind === 'benchmark' &&
+		run.jobs.some((job) => job.area_of_interest?.length) &&
+		typeof benchmarkCoverage(run) === 'string'
+	)
+		return null;
 	if (headline.kind !== 'forecast') return skillFact(headline).headline;
 	return `${forecastKind(headline)} · ${submittedWords(run)}`;
 }

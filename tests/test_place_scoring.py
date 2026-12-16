@@ -234,6 +234,30 @@ async def _submit(client, headers, monkeypatch: pytest.MonkeyPatch, place: dict,
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model_lon", [[-2.0000004, -1.0000004], [-2.0, -1.0000004]])
+async def test_coverage_rejects_inexact_alignment_even_with_one_shared_cell(
+    monkeypatch, model_lon
+) -> None:
+    import numpy as np
+    from fastapi import HTTPException
+
+    from ai_almanac.server.services import benchmark_coverage
+
+    area = _outlined(
+        FocusUnits(level="adm2", units=["A"]),
+        _square("A", 0.9, 1.1, -2.1, -0.9),
+    )
+    grids = iter([[-2.0, -1.0], model_lon])
+    monkeypatch.setattr(
+        benchmark_coverage, "_source_grid", lambda _: (np.array([1.0]), np.array(next(grids)))
+    )
+    with pytest.raises(HTTPException) as error:
+        await benchmark_coverage.check_coverage(area, [{}, {}])
+    assert error.value.status_code == 422
+    assert "observation grid" in error.value.detail
+
+
 def test_a_shifted_model_grid_is_checked_per_place(monkeypatch) -> None:
     import numpy as np
 
@@ -274,6 +298,10 @@ async def test_each_zone_needs_a_shared_grid_centre_before_submission(
         "geometry": {"features": [south]},
     }
     plan = {"dataset_id": obs_id, "model_ids": [model_id], "focus_area": area}
+    wrong_kind = await client.post(
+        "/jobs/coverage", headers=as_new_user, json={**plan, "model_ids": [obs_id]}
+    )
+    assert wrong_kind.status_code == 404
     checked = await client.post("/jobs/coverage", headers=as_new_user, json=plan)
     assert checked.status_code == 200, checked.text
     assert checked.json() == {"cells": 4, "by_area": {"West Shewa": 0, "South West Shewa": 4}}
