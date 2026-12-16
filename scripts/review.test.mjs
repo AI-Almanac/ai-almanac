@@ -218,6 +218,10 @@ esac
   const get = (name) => JSON.parse(readFileSync(join(dir, name)));
   prepare();
   const state = get('.pr-review/scope.json');
+  const patch = readFileSync(join(dir, '.pr-review/review.diff'), 'utf8');
+  assert.match(patch, /LEFT 1 \| -old/);
+  assert.match(patch, /RIGHT 1 \| \+new/);
+  assert.match(patch, /RIGHT 1 \| \+another/);
   const finding = {
     path: 'a.js',
     line: 1,
@@ -231,6 +235,7 @@ esac
   const focus = get('.pr-review/scope.json');
   assert.deepEqual(focus.files, ['b.js']);
   assert.doesNotMatch(readFileSync(join(dir, '.pr-review/review.diff'), 'utf8'), /a\.js/);
+  assert.doesNotMatch(readFileSync(join(dir, '.pr-review/full.diff'), 'utf8'), /a\.js/);
   env.REPORT = report(focus);
   env.LIVE_HEAD = env.BASE_SHA;
   assert.throws(() => invoke('node', script, 'publish'), /Superseded/);

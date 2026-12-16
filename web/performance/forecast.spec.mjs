@@ -109,7 +109,8 @@ async function interact(page, panel, reads, unit) {
 	expect(reads.slice(requests)).toEqual([]);
 	expect(end.canvases).toEqual(initial.canvases);
 	expect(end.contexts - initial.contexts).toBeLessThanOrEqual(initial.canvases);
-	expect(end.resets - hover.resets).toBeLessThanOrEqual(2 * initial.canvases * (12 + 20 + 2));
+	// At most one backing-store resize per surface during the entire gesture.
+	expect(end.resets - hover.resets).toBeLessThanOrEqual(2 * initial.canvases);
 	const start = performance.now();
 	const collapse = page.getByRole('button', { name: 'Collapse the products list' });
 	await collapse.focus();

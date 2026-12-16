@@ -94,3 +94,64 @@ def test_completion(tmp_path, policy, decision, result, success):
     assert JOBS["review-complete"]["if"] == "always()"
     code = run_step("review-complete", tmp_path, POLICY=policy, DECISION=decision, RESULT=result)
     assert (code == 0) is success
+
+
+@pytest.mark.skipif(
+    any(shutil.which(tool) is None for tool in ("jq", "sha256sum", "node")),
+    reason="requires the review runner tools",
+)
+def test_bootstrap_only_executes_pinned_helpers_when_target_predates_validator(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    def commit():
+        git("add", "scripts", "REVIEW.md")
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "test",
+        )
+        return git("rev-parse", "HEAD")
+
+    def prepare(base):
+        script = next(step["run"] for step in JOBS["review"]["steps"] if step.get("id") == "inputs")
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=tmp_path,
+            env={
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "BASE_SHA": base,
+                "HEAD_SHA": git("rev-parse", "HEAD"),
+                "ROLE": "general",
+                "PR": "123",
+                "GITHUB_REPOSITORY": "org/repo",
+                "GITHUB_OUTPUT": str(tmp_path / "output"),
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+                "RUNNER_TEMP": str(tmp_path),
+            },
+            check=False,
+        ).returncode
+
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nexit 0\n")
+    gh.chmod(0o755)
+    git("init", "-q")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "REVIEW.md", tmp_path)
+    original = commit()
+    for name in ("review.mjs", "prepare-review-inputs.sh"):
+        shutil.copy(ROOT / "scripts" / name, tmp_path / "scripts")
+    trusted = commit()
+    assert prepare(original) == 0
+    (tmp_path / ".pr-review").rename(tmp_path / "first-pass")
+    (tmp_path / "scripts/prepare-review-inputs.sh").write_text("touch untrusted\n")
+    commit()
+    assert prepare(original) != 0
+    assert prepare(trusted) == 0
+    assert not (tmp_path / "untrusted").exists()

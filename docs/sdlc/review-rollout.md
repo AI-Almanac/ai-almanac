@@ -33,11 +33,10 @@ A valid citation cannot prove the model understood the code.
 ## Verification before enforcement
 
 1. Deploy the workflow and helper scripts while both checks remain advisory.
-   The first rollout from `04dbf318` verifies pinned hashes of the two helpers
-   and rubric before using them. Remove the bootstrap exception once they
-   are on develop. If develop advances before deployment, land the helpers
-   and rubric first or refresh the bootstrap pin after reviewing those exact
-   bytes. Later jobs use the trusted base revision. Missing helpers fail closed.
+   If the target predates the validator, the workflow verifies pinned hashes
+   of the two helpers and rubric before using them. Remove this bootstrap
+   exception after promotion to main. Targets with the validator always
+   use the trusted base revision. Missing or mismatched helpers fail closed.
 2. On fresh PRs verify the following cases in actual Actions runs. Inspect
    the head SHA, reviewer comments, inline threads and job summaries. Confirm
    the pinned action accepts the source restrictions and returns structured

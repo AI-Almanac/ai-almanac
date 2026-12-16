@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { instructions, plan, schema } from '../../scripts/review.mjs';
+import { instructions, plan, reviewDiff, schema } from '../../scripts/review.mjs';
 
 const examples = JSON.parse(readFileSync(new URL('cases.json', import.meta.url)));
 const [number, role = 'frontend'] = process.argv.slice(2);
@@ -21,12 +21,7 @@ const out = join(dir, '.pr-review');
 mkdirSync(out);
 copyFileSync('REVIEW.md', join(out, 'rubric.md'));
 writeFileSync(join(out, 'scope.json'), JSON.stringify(state, null, 2));
-writeFileSync(
-  join(out, 'review.diff'),
-  execFileSync('git', ['diff', '--no-renames', base, head, '--', ...state.files], {
-    maxBuffer: 32 * 1024 * 1024,
-  }),
-);
+writeFileSync(join(out, 'review.diff'), reviewDiff(base, head, state.files));
 writeFileSync(join(out, 'instructions.txt'), instructions(state));
 writeFileSync(join(out, 'schema.json'), JSON.stringify(schema));
 copyFileSync(join(out, 'review.diff'), join(out, 'full.diff'));

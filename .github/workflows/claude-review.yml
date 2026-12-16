@@ -88,9 +88,10 @@ jobs:
         run: |
           set -euo pipefail
           revision=$BASE_SHA
-          # Bootstrap only on the pre-validator develop tip. Pin the reviewed
-          # bytes, then remove this exception after the workflow lands.
-          if [[ "$BASE_SHA" == 04dbf318d124af013c0bdfaefc21ac68aa7b5a33 ]]; then
+          # Until both target branches have the validator, accept only the
+          # exact checksummed bundle when bootstrapping from a PR.
+          git cat-file -e "$BASE_SHA^{commit}"
+          if ! git cat-file -e "$BASE_SHA:scripts/review.mjs" 2>/dev/null; then
             revision=$HEAD_SHA
           fi
           git show "$revision:scripts/review.mjs" > "$RUNNER_TEMP/review.mjs"
@@ -98,7 +99,7 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          cf2d4b24b6f3112cacdff3bb24576165fdfbfa43cca83811a0bccc4a32fabb50  review.mjs
+          bc58a3613ddc1206ef271b0526be71a858ac2bf6eb23a79dcc85c5fd7535ef8a  review.mjs
           e461a77adaa844bcb7aa0afc25f94bdb59cb53643d8d84889984fbc9632bb082  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
