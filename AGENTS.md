@@ -24,6 +24,7 @@ Repository guidance for coding agents working in `ai-almanac`.
   ```
 
 - `pixi run install-hooks` (once per clone) enables staged-file lint/format checks on commit and `check` + `test` on push.
+- Before pushing substantive frontend work, including frontend-only PRs, run the local code-review skill against `REVIEW.md`. Include tests and unchanged callees reached by new interactions. Record omissions explicitly and finish them before calling the review complete.
 
 ## Agents in a delete-protected sandbox (Cowork)
 
@@ -73,6 +74,8 @@ Delete-protected sandboxes allow file creation and modification in the repo moun
 
 ## Architecture and correctness invariants
 
+- **Reuse before building.** Search installed dependencies, shared components, utilities and their tests for an existing solution. Explain the concrete gap before introducing another implementation or dependency. Prefer extending one path over maintaining two.
+- **Bound repeated work.** Trace common interactions through reactive updates to rendering and I/O. Count work at representative sizes, including hidden or offscreen content. Verify resource cleanup after switching views. Exercise substantial interaction changes in a browser and distinguish measurements from source estimates.
 - **One-version rollback compatibility**: Deploys run migrations before routing traffic, and Modal apps (`modal/`) plus OpenTofu (`terraform/`) deploy separately from the Cloud Run image. Database migrations, stored job-config JSON, DB settings keys, container entrypoints/env vars, and built-in region retirements (remove from `regions.yaml` first; delete DB rows in a later release — see `docs/sdlc/rollback.md`) must work with both the previous and new code.
 - **SQLite vs. Postgres**: Local dev and CI run SQLite; `staging` and `prod` run Postgres. Avoid dialect-specific SQL and watch integer widths (`BIGINT` for byte counts/sizes) and type affinity.
 - **Validate at the boundary, keep internal errors opaque**:

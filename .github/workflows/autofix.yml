@@ -12,7 +12,7 @@ name: autofix
 # triggers pull_request runs, so this workflow cannot re-trigger itself.
 # The flip side is that check-and-test (a required status check) would
 # never run on the new head SHA either, so the job re-dispatches ci.yml
-# explicitly after pushing.
+# and the review workflow explicitly after pushing.
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review]
@@ -71,6 +71,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           if git diff --quiet; then
             echo "Nothing to fix."
@@ -82,3 +84,6 @@ jobs:
           git commit -m "style: apply automatic formatting and safe lint fixes"
           git push origin "HEAD:$HEAD_REF"
           gh workflow run ci.yml --ref "$HEAD_REF"
+          if [[ "$BASE_REF" == develop || "$BASE_REF" == main ]]; then
+            gh workflow run claude-review.yml --ref "$HEAD_REF" -f pr="$PR"
+          fi

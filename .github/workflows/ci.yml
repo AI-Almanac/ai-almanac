@@ -34,6 +34,12 @@ jobs:
       pull-requests: read # paths-filter lists a PR's files through the API
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test review coverage and historical scopes
+        run: node --test scripts/review.test.mjs
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: changes
@@ -100,3 +106,32 @@ jobs:
       - name: Frontend tests
         if: steps.scope.outputs.web == 'true'
         run: pixi run test-web
+
+      # Run both production bundles in this read-only job, outside the AI
+      # reviewers. Use the same browser and candidate harness for both.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.web == 'true'
+        id: baseline
+        continue-on-error: true
+        with:
+          ref: ${{ github.base_ref == 'develop' && github.event.pull_request.base.sha || 'develop' }}
+          path: .baseline
+          persist-credentials: false
+          sparse-checkout: web
+
+      - name: Build develop for comparison
+        if: steps.baseline.outcome == 'success'
+        continue-on-error: true
+        working-directory: .baseline/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Exercise the forecast workspace in Chromium
+        if: steps.scope.outputs.web == 'true'
+        working-directory: web
+        env:
+          BASELINE_BUILD: ${{ github.workspace }}/.baseline/web/build
+        run: |
+          npm exec -- playwright install --with-deps chromium --only-shell
+          npm exec -- playwright test performance --workers=1

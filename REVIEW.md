@@ -1,7 +1,7 @@
 # REVIEW.md
 
-Review rules for ai-almanac. The CI reviewers (`claude-review`,
-`claude-security-review`) follow this file, and so should a local
+Review rules for ai-almanac. The general, frontend and security reviewers
+in `claude-review` follow this file, and so should a local
 `/code-review` or a human reviewer. CLAUDE.md describes the project; this file
 says what a review of it should look for and how to report it.
 
@@ -47,6 +47,32 @@ Look for these first. Each one has shipped or nearly shipped before.
 - **Widened lint or format scope.** Newly covered paths bring their
   pre-existing violations; flag anything that will fail CI.
 
+## Architecture and interaction cost
+
+Apply this to the whole app, including frontend-only diffs. A dedicated
+frontend pass is additional scrutiny, not a substitute for the general pass.
+
+- Search the dependency manifest, existing implementations and their tests.
+  What capability is actually missing? Name a reuse or extension point and
+  the cost of diverging (correctness, performance, accessibility or upkeep).
+  A different implementation alone is not a finding.
+- Follow a representative user action end to end. Include continuous input
+  (pointer, wheel, typing, resize, playback), event frequency, reactive
+  invalidation, effects, unchanged helpers and the eventual DOM, draw,
+  request or storage work. Compare with the previous path. A new caller
+  can make an old cost a new regression.
+- Count the multipliers per input and per frame. Consider views, layers,
+  series, rows, cells and copies. Which are visible? Check culling, repeated
+  scans and hit tests, layout reads, buffer resizing, allocation, upload,
+  caching, cancellation and whether bursts coalesce. Check responsiveness
+  outside the active view. Follow listeners, timers, workers, observers,
+  requests and graphics resources through switching, hiding and teardown.
+- Read the tests. Which realistic sizes, repeated interactions and return
+  paths do they exercise? Distinguish mocked control tests from browser
+  evidence. Cite measured results only when available. Source counts show
+  work submitted, never an observed frame time. Name the regression test
+  that would distinguish the proposed fix.
+
 ## Security review
 
 The security reviewer covers only these, in priority order:
@@ -90,7 +116,10 @@ Report only what is exploitable, with the attack path.
 - **Critical**: data loss, a security hole, a broken deploy or rollback, or
   wrong results shown as correct.
 - **Major**: a bug in changed behavior that users or deploys will hit, or a
-  risky change with no test.
+  risky change with no test. Include credible interaction regressions with
+  a concrete common trigger and substantial avoidable work or unbounded
+  resource growth. A stopwatch measurement is not required. Explain the
+  scale and impact. Keep speculative speedups out of findings.
 - **Minor**: an edge case, missing error handling, or a maintainability cost
   you can name.
 - **Nit**: anything else. Report at most 3, after everything else.
@@ -100,17 +129,25 @@ not introduce. It is worth knowing but does not block this change.
 
 ## Reporting
 
-- Start with the finding count by severity, e.g.
+- Account for every in-scope changed file, including tests, deletions and
+  configuration. For each, record what you traced with a line reference.
+  Mark a skim, an unread section or an unverified path **Partial** with
+  the exact remaining work. Only a complete review can say “No findings.”
+  In CI return the requested structured report. The workflow validates
+  coverage and publishes comments and inline findings.
+- For complete human reviews start with the finding count by severity, e.g.
   `2 findings: 1 Major, 1 Minor`, or `No findings.`
 - Then list findings by severity, each with its `file:line`.
-- If there are no findings, stop after two sentences on what you checked.
+- Keep the summary brief and put the coverage record below it.
 - Post each Critical or Major finding that is not Pre-existing as an inline
   comment on its line as well, so it has to be resolved before merge.
 
 ## Re-reviews
 
-When a change was reviewed before, review only what changed since that
-review, with the previous review as context.
+Start from the last **complete** review for this role. Review the delta
+and any remaining omissions, using earlier findings as context. Recheck
+the full scope after a rebase. Counts and turn limits never excuse missing
+coverage.
 
 - Do not repeat findings from the previous review. Report only new findings,
   and previous findings the new commits did not fix or made worse.
