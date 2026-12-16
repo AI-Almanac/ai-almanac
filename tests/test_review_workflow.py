@@ -37,7 +37,7 @@ def run_step(job, tmp_path, **values):
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
 @pytest.mark.parametrize(
     ("size", "floor", "first", "followup"),
-    [(2, 50, 50, 20), (74, 30, 84, 84), (95, 50, 100, 100), (300, 40, 100, 100)],
+    [(2, 50, 50, 40), (74, 30, 84, 84), (95, 50, 100, 100), (300, 40, 100, 100)],
 )
 def test_review_budget_tracks_the_current_pass(tmp_path, size, floor, first, followup):
     job = JOBS["review"]
@@ -51,7 +51,7 @@ def test_review_budget_tracks_the_current_pass(tmp_path, size, floor, first, fol
     for step, action, count, expected in [
         ("budget", "first", size, first),
         ("coverage", "second", size, followup),
-        ("coverage", "second", 1, 20),
+        ("coverage", "second", 1, 40),
     ]:
         (folder / "scope.json").write_text(json.dumps({"files": list(range(count))}))
         subprocess.run(

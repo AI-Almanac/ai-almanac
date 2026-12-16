@@ -89,6 +89,7 @@ jobs:
         Read the entire numbered patch in bounded slices, through the last file.
         Use a concrete sentence of at least 12 characters after trimming for every evidence
         field (including partial entries) and finding detail. Cite a changed line for each file.
+        Describe HTML comment syntax in words. Never quote an HTML comment opener in any field.
         Distinguish source coverage from runtime checks. Never mark unread files covered.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,7 +117,7 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          5bba9777cd96a7e56500c1f1b0c8d1014a8de40c34ef6f20fe7da7112c744b22  review.mjs
+          080e0773331ed57826e22dc56af479cd7cb1fad5226b0d8a52e2691da66d0dcd  review.mjs
           80237451eb0f06578da493c16644a4fb5524474f0ee4a5f921fe22bb45af7b1e  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
@@ -158,7 +159,7 @@ jobs:
           REPORT: ${{ steps.first.outcome == 'success' && steps.first.outputs.structured_output || '' }}
         run: |
           node "$RUNNER_TEMP/review.mjs" followup
-          jq -er --argjson floor 20 "$TURN_LIMIT" .pr-review/scope.json >> "$GITHUB_OUTPUT"
+          jq -er --argjson floor 40 "$TURN_LIMIT" .pr-review/scope.json >> "$GITHUB_OUTPUT"
 
       - name: Review remaining files once
         id: second

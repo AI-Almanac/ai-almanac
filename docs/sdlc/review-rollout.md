@@ -19,9 +19,9 @@ manifest, or change interaction, rendering or reactive code identified in
 `scripts/review.mjs`. This initial threshold controls seat use. Inspect missed
 triggers and costs before adjusting it. The first passes allow at least 50,
 30 and 40 turns for general, frontend and security respectively. Each role
-can make one follow-up with a minimum allowance of 20 turns. For larger
+can make one follow-up with a minimum allowance of 40 turns. For larger
 reviews, each pass allows one turn per file in its current scope plus ten
-turns for context and reporting, capped at 100. A short evidence field
+turns for context and reporting, capped at 100. A short evidence field or finding description
 sends just that file back for review and preserves the other valid entries
 and findings. Only source search and reading are enabled for the models.
 The workflow handles API writes and keeps the raw transcripts private.

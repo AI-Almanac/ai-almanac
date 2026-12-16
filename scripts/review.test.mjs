@@ -149,6 +149,7 @@ test('coverage authority, incremental omissions and rebases', async (t) => {
     ['covered', 'CSS.'],
     ['covered', ' CSS.        '],
     ['partial', 'Not read.'],
+    ['covered', 'The HTML comment starts with <!-- here.'],
   ]) {
     const weak = { ...coverage(other), status, evidence };
     const result = collect(retry, report(retry, [coverage(file), weak], [finding]));
@@ -161,6 +162,16 @@ test('coverage authority, incremental omissions and rebases', async (t) => {
     assert.deepEqual(repaired.coverage, [coverage(file), coverage(other)]);
     assert.deepEqual(repaired.findings, [finding]);
   }
+  const weakFinding = { ...finding, path: other, detail: 'Broken.' };
+  const repair = collect(retry, report(retry, undefined, [finding, weakFinding]));
+  assert.deepEqual(repair.missing, [other]);
+  assert.deepEqual(repair.findings, [finding]);
+  assert.doesNotMatch(render(retry, repair), /coverage-v2|No findings|Broken\./);
+  const repairedState = { ...retry, files: repair.missing };
+  const fixed = { ...weakFinding, detail: 'This change drops the last comparison row.' };
+  const completeRepair = collect(repairedState, report(repairedState, undefined, [fixed]), repair);
+  assert.deepEqual(completeRepair.missing, []);
+  assert.deepEqual(completeRepair.findings, [finding, fixed]);
   const first = collect(retry, report(retry, [coverage(file)], [finding]));
   assert.deepEqual(first.missing, [other]);
   const narrow = { ...retry, files: first.missing };
