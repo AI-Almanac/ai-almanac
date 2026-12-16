@@ -26,11 +26,24 @@ def run_step(job, tmp_path, **values):
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
             "PR": "12",
             "HEAD_SHA": HEAD,
+            "METADATA_ONLY": "false",
             "GITHUB_REPOSITORY": "org/repo",
             **values,
         },
         check=False,
     ).returncode
+
+
+def test_cosmetic_edit_leaves_source_review_and_completion_check_alone(tmp_path):
+    assert run_step("policy", tmp_path, METADATA_ONLY="true") == 0
+    assert (tmp_path / "output").read_text().strip() == "decision=metadata"
+    condition = JOBS["policy"]["steps"][0]["env"]["METADATA_ONLY"]
+    assert "github.event.action == 'edited' && !github.event.changes.base" in condition
+    assert condition[3:-3] in WORKFLOW["concurrency"]["group"]
+    assert (
+        "needs.policy.outputs.decision == 'metadata' && 'review-metadata'"
+        in JOBS["review-complete"]["name"]
+    )
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
@@ -88,6 +101,7 @@ esac
         ("success", "fork", "skipped", True),
         ("success", "dependabot", "skipped", True),
         ("success", "draft", "skipped", True),
+        ("success", "metadata", "skipped", True),
     ],
 )
 def test_completion(tmp_path, policy, decision, result, success):

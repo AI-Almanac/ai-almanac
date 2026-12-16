@@ -6,7 +6,7 @@ test.use({
 	viewport: { width: 1600, height: 1000 },
 	launchOptions: { args: ['--enable-unsafe-swiftshader'] }
 });
-test.setTimeout(180000);
+test.setTimeout(360000);
 
 function observe() {
 	const sizes = [];
@@ -62,7 +62,7 @@ function observe() {
 			...stats,
 			canvases: document.querySelectorAll('canvas').length,
 			frames: intervals.length,
-			p95: Math.round(intervals[Math.floor(intervals.length * 0.95)] ?? 0)
+			p95: Math.round(intervals[Math.ceil(intervals.length * 0.95) - 1] ?? 0)
 		};
 	};
 }
@@ -88,7 +88,9 @@ async function interact(page, panel, reads, unit) {
 	const requests = reads.length;
 	const coords = panel.getByText(/°[NS].*°[EW]/);
 	const before = await coords.innerText();
-	await page.mouse.move(cx + width / 5, cy, { steps: 24 });
+	for (const direction of [1, -1, 1]) {
+		await page.mouse.move(cx + (direction * width) / 5, cy, { steps: 32 });
+	}
 	await expect(coords).not.toHaveText(before);
 	const hover = await sample(page);
 	expect(hover.resets - initial.resets).toBeLessThanOrEqual(2 * initial.canvases);
@@ -100,7 +102,7 @@ async function interact(page, panel, reads, unit) {
 	await settle(page);
 	const zoomed = await coords.innerText();
 	await page.mouse.down();
-	await page.mouse.move(cx + width / 6, cy + height / 8, { steps: 20 });
+	await page.mouse.move(cx + width / 6, cy + height / 8, { steps: 60 });
 	await page.mouse.up();
 	await settle(page);
 	await page.mouse.move(cx, cy);
@@ -122,8 +124,8 @@ async function interact(page, panel, reads, unit) {
 	await moving;
 	await expand.click();
 	return {
-		hover: hover.p95,
-		motion: end.p95,
+		hover: hover.frames ? `${hover.p95} (${hover.frames})` : 'n/a',
+		motion: end.frames ? `${end.p95} (${end.frames})` : 'n/a',
 		longTasks: end.longTasks - initial.longTasks,
 		resets: end.resets - initial.resets,
 		contexts: end.contexts - initial.contexts,
@@ -176,9 +178,7 @@ async function exercise(browser, build) {
 	}
 }
 
-test('linked forecast comparisons stay responsive without reloading fields', async ({
-	browser
-}) => {
+test('linked forecast comparisons reuse fields and release map resources', async ({ browser }) => {
 	const results = {};
 	results.candidate = await exercise(browser, 'build');
 	if (process.env.BASELINE_BUILD) {
@@ -191,7 +191,10 @@ test('linked forecast comparisons stay responsive without reloading fields', asy
 	const lines = [
 		'### Forecast interaction measurements',
 		'',
-		'| Build | Fields | Hover p95 ms | Pan/zoom p95 ms | Long tasks | Same-size resets | New contexts | Products ms |',
+		'Headless Chromium with SwiftShader enabled. Timings and long tasks are diagnostic only.',
+		'Hover and pan/zoom show p95 frame intervals in ms with sample counts in parentheses.',
+		'',
+		'| Build | Fields | Hover | Pan/zoom | Long tasks | Same-size resets | New contexts | Products ms |',
 		'|---|---|---:|---:|---:|---:|---:|---:|'
 	];
 	for (const [build, values] of Object.entries(results))

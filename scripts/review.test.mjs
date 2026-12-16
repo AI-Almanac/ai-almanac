@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { collect, plan, render, previous, instructions } from './review.mjs';
 
 const run = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -157,6 +157,62 @@ test('coverage authority, incremental omissions and rebases', async (t) => {
   assert.equal(previous([latestMarker], 'frontend', base, latest).since, latest);
 });
 
+test('security includes runtime, package and build inputs outside the server', (t) => {
+  const original = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), 'security-scope-'));
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(original);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  run('init', '-q');
+  const commit = () => {
+    run('add', '.');
+    run(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.org',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'change',
+    );
+    return run('rev-parse', 'HEAD');
+  };
+  const base = commit();
+  const sensitive = [
+    'src/ai_almanac/paths.py',
+    'src/ai_almanac/settings.py',
+    'src/ai_almanac/envs/forecast_entrypoint.py',
+    'packages/ai-almanac-tools/src/files.py',
+    '.dockerignore',
+    'web/.dockerignore',
+    'Dockerfile.stage',
+    'web/Dockerfile.dev',
+    'compose.test.yml',
+    'pyproject.toml',
+    'web/src/lib/auth.ts',
+    'web/src/lib/api/core.ts',
+    'web/src/lib/account.svelte.ts',
+    'web/src/routes/callback/+page.svelte',
+    'web/package.json',
+  ];
+  for (const path of [...sensitive, 'README.md', 'web/src/view.svelte', 'web/package-lock.json']) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, 'changed');
+  }
+  const head = commit();
+  const state = plan('security', base, head, []);
+  assert.deepEqual(state.files, sensitive.sort());
+  const body = render(state, collect(state, report(state)));
+  assert.deepEqual(plan('security', base, head, [{ body }]).files, []);
+  const legacy = body.replace('coverage-v3', 'coverage-v2');
+  assert.deepEqual(plan('security', base, head, [{ body: legacy }]).files, sensitive);
+});
+
 test('runner publishes threads before the marker, fails closed on stale or missing results', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'review-runner-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -182,8 +238,20 @@ set -eu
 case "$2" in
   --paginate) printf '%s' "\${PREVIOUS:-}" ;;
   */pulls/42) jq -n --arg head "\${LIVE_HEAD:-$HEAD_SHA}" '{head:{sha:$head}}' ;;
-  */pulls/42/reviews) tee inline ;;
-  */issues/42/comments) jq '. + {user:{login:"github-actions[bot]"},html_url:"example"}' | tee posted ;;
+  */pulls/42/comments*)
+    [[ "$3" == --paginate && "$4" == --slurp ]] || exit 1
+    if [[ -f inline ]]; then
+      jq '[[], [.comments[] + {user:{login:"github-actions[bot]"},original_commit_id:.commit_id}]]' inline
+    else
+      echo '[[]]'
+    fi ;;
+  */pulls/42/reviews)
+    if [[ -f fail-inline ]]; then exit 1; fi
+    echo post >> attempts
+    tee inline ;;
+  */issues/42/comments)
+    if [[ -f fail-summary ]]; then exit 1; fi
+    jq '. + {user:{login:"github-actions[bot]"},html_url:"example"}' | tee posted ;;
   *) exit 1 ;;
 esac
 `,
@@ -230,7 +298,11 @@ esac
     severity: 'Major',
     preexisting: false,
   };
-  env.REPORT = report(state, [coverage('a.js')], [finding]);
+  env.REPORT = report(
+    state,
+    [coverage('a.js'), { ...coverage('b.js'), status: 'partial' }],
+    [finding],
+  );
   invoke('node', script, 'followup');
   const focus = get('.pr-review/scope.json');
   assert.deepEqual(focus.files, ['b.js']);
@@ -240,10 +312,21 @@ esac
   env.LIVE_HEAD = env.BASE_SHA;
   assert.throws(() => invoke('node', script, 'publish'), /Superseded/);
   delete env.LIVE_HEAD;
+  writeFileSync(join(dir, 'fail-inline'), '');
+  assert.throws(() => invoke('node', script, 'publish'), /Could not confirm inline/);
+  assert.match(get('posted').body, /Partial[\s\S]*Removing this check/);
+  assert.doesNotMatch(get('posted').body, /coverage-v2/);
+  rmSync(join(dir, 'fail-inline'));
+  writeFileSync(join(dir, 'fail-summary'), '');
+  assert.throws(() => invoke('node', script, 'publish'), /issues\/42\/comments/);
+  rmSync(join(dir, 'fail-summary'));
   invoke('node', script, 'publish');
+  assert.equal(readFileSync(join(dir, 'attempts'), 'utf8'), 'post\n');
   assert.equal(get('inline').comments[0].side, 'LEFT');
   const posted = get('posted');
   assert.match(posted.body, /coverage-v2/);
+  assert.equal(posted.body.match(/b\.js:1/g).length, 1);
+  assert.doesNotMatch(posted.body, /- partial/);
   prepare();
   env.REPORT = '';
   invoke('node', script, 'followup');

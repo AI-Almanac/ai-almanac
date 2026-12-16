@@ -13,7 +13,8 @@ on:
         required: true
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  # A title or body edit must neither cancel a source review nor replace its check.
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'source' }}
   cancel-in-progress: true
 
 permissions:
@@ -35,8 +36,13 @@ jobs:
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
+          METADATA_ONLY: ${{ github.event.action == 'edited' && !github.event.changes.base }}
         run: |
           set -euo pipefail
+          if [[ "$METADATA_ONLY" == true ]]; then
+            echo "decision=metadata" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > pr.json
           jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head' pr.json
@@ -99,7 +105,7 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          bc58a3613ddc1206ef271b0526be71a858ac2bf6eb23a79dcc85c5fd7535ef8a  review.mjs
+          5076765756a7ae2a97bdd3e676acecdd972079cfc65902b46dbec203297393a9  review.mjs
           e461a77adaa844bcb7aa0afc25f94bdb59cb53643d8d84889984fbc9632bb082  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
@@ -166,6 +172,7 @@ jobs:
           [[ "$PREPARED" == success && ( "$SKIP" == true || "$PUBLISHED" == success ) ]]
 
   review-complete:
+    name: ${{ needs.policy.outputs.decision == 'metadata' && 'review-metadata' || 'review-complete' }}
     if: always()
     needs: [policy, review]
     runs-on: ubuntu-latest
@@ -180,6 +187,6 @@ jobs:
           [[ "$POLICY" == success ]] || exit 1
           case "$DECISION" in
             review) [[ "$RESULT" == success ]] ;;
-            draft|fork|dependabot|promotion) [[ "$RESULT" == skipped ]] ;;
+            draft|fork|dependabot|promotion|metadata) [[ "$RESULT" == skipped ]] ;;
             *) exit 1 ;;
           esac

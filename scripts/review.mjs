@@ -38,7 +38,10 @@ const ignored = new Set([
   'uv.lock',
 ]);
 const security =
-  /^(src\/ai_almanac\/server\/|terraform\/|\.github\/|\.githooks\/|modal\/|deploy\/|scripts\/|Dockerfile$|compose[^/]*\.yaml$)/;
+  /^(src\/ai_almanac\/|packages\/|terraform\/|\.github\/|\.githooks\/|modal\/|deploy\/|scripts\/|web\/package\.json$|pyproject\.toml$)/;
+const browserAuth =
+  /^web\/src\/(lib\/(api\/|auth(?:-store)?\.ts$|account\.svelte\.ts$)|routes\/callback\/)/;
+const containerConfig = /(^|\/)(Dockerfile(?:\.[^/]*)?|[^/]*\.dockerignore|compose[^/]*\.ya?ml)$/;
 const risk = /map|chart|plot|canvas|worker|virtual|playback|comparison|viewport|render|overlay/i;
 const hot =
   /^(?:\+|-).*(?:pointermove|mousemove|wheel|scroll|requestAnimationFrame|[Oo]bserver|setInterval|getContext\(|new Worker|\$effect|\$derived|addEventListener|WebGL|\.getBoundingClientRect\()/m;
@@ -85,7 +88,10 @@ export function scope(role, base, head) {
   const relevant = changes(base, head).filter(
     ({ path }) => !ignored.has(path) && !path.startsWith('testdata/'),
   );
-  if (role === 'security') return relevant.filter((f) => security.test(f.path));
+  if (role === 'security')
+    return relevant.filter(
+      ({ path }) => security.test(path) || browserAuth.test(path) || containerConfig.test(path),
+    );
   const code = relevant.filter(
     ({ path }) =>
       !path.startsWith('docs/') &&
@@ -113,17 +119,22 @@ export function scope(role, base, head) {
 // Old free-form markers, edited/truncated comments and partial results don't count.
 const digest = (body) => createHash('sha256').update(body).digest('hex');
 const title = (role) => '## ' + role + ' review';
+// Expanding a role's scope invalidates its earlier checkpoints even if
+// the newly eligible files have not changed since the previous review.
+const marker = (role) => '<!-- coverage-v' + (role === 'security' ? 3 : 2) + ' ' + role + ' ';
 export function previous(comments, role, base, head) {
   const completed = [];
   for (const { body } of comments) {
     if (!body.startsWith(title(role) + ' · Complete\n')) continue;
     const split = body.lastIndexOf('\n');
     const text = body.slice(0, split);
-    const match = body
-      .slice(split + 1)
-      .match(/^<!-- coverage-v2 (\w+) ([a-f0-9]{40}) ([a-f0-9]{40}) ([a-f0-9]{64}) -->$/);
-    if (match && match[1] === role && match[4] === digest(text))
-      completed.push({ text, base: match[2], head: match[3] });
+    const footer = body.slice(split + 1);
+    if (!footer.startsWith(marker(role))) continue;
+    const match = footer
+      .slice(marker(role).length)
+      .match(/^([a-f0-9]{40}) ([a-f0-9]{40}) ([a-f0-9]{64}) -->$/);
+    if (match && match[3] === digest(text))
+      completed.push({ text, base: match[1], head: match[2] });
   }
   const last = completed.at(-1);
   let since = null;
@@ -359,7 +370,7 @@ function findingText(f) {
 
 export function render(state, report) {
   const { role, head, base } = state;
-  const partial = report.missing.length > 0;
+  const partial = report.missing.length > 0 || report.inlineFailed;
   const findings = report.findings.toSorted(
     (a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity),
   );
@@ -369,7 +380,9 @@ export function render(state, report) {
     'Head `' + head + '`',
     '',
   ];
-  if (partial) {
+  if (report.inlineFailed)
+    lines.push('Inline findings could not be published. Rerun the review to finish posting them.');
+  if (report.missing.length) {
     if (report.invalid) lines.push('The reviewer returned no usable report.');
     lines.push('Still needs review: ' + report.missing.map(clean).join(', '));
   }
@@ -380,7 +393,7 @@ export function render(state, report) {
   else if (!partial) lines.push('No findings.');
   for (const f of findings)
     lines.push('- `' + clean(f.path) + ':' + f.line + '` ' + findingText(f));
-  if (report.resolved) lines.push('Resolved: ' + clean(report.resolved));
+  if (report.resolved) lines.push('Previous findings: ' + clean(report.resolved));
   lines.push('', '<details><summary>Coverage since ' + (state.since ?? base) + '</summary>', '');
   for (const c of report.coverage)
     lines.push('- ' + c.status + ' `' + clean(c.path) + ':' + c.line + '` ' + clean(c.evidence));
@@ -388,13 +401,45 @@ export function render(state, report) {
   const body = lines.join('\n');
   return partial
     ? body
-    : body + '\n<!-- coverage-v2 ' + role + ' ' + base + ' ' + head + ' ' + digest(body) + ' -->';
+    : body + '\n' + marker(role) + base + ' ' + head + ' ' + digest(body) + ' -->';
 }
 
-function api(endpoint, payload) {
-  const args = ['api', 'repos/' + env.GITHUB_REPOSITORY + '/' + endpoint];
+function api(endpoint, payload, flags = []) {
+  const args = ['api', 'repos/' + env.GITHUB_REPOSITORY + '/' + endpoint, ...flags];
   if (payload) args.push('--method', 'POST', '--input', '-');
-  return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', input: JSON.stringify(payload) }));
+  return JSON.parse(
+    execFileSync('gh', args, {
+      encoding: 'utf8',
+      input: JSON.stringify(payload),
+      maxBuffer: 32 * 1024 * 1024,
+    }),
+  );
+}
+
+const inlineKey = ({ path, side, line, body }) => JSON.stringify([path, side, line, body]);
+
+function publishInline(pull, head, findings) {
+  const pending = new Map();
+  for (const f of findings) {
+    if (f.preexisting || !['Major', 'Critical'].includes(f.severity)) continue;
+    const comment = { path: f.path, line: f.line, side: f.side, body: findingText(f) };
+    pending.set(inlineKey(comment), comment);
+  }
+  if (!pending.size) return;
+
+  // A cancelled run can leave threads behind without a completion marker.
+  // GitHub remaps line and commit_id on later pushes. Match the original head.
+  const pages = api(pull + '/comments?per_page=100', undefined, ['--paginate', '--slurp']);
+  for (const c of pages.flat()) {
+    if (
+      c.user?.login === 'github-actions[bot]' &&
+      !c.in_reply_to_id &&
+      c.original_commit_id === head
+    )
+      pending.delete(inlineKey({ ...c, line: c.original_line ?? c.line }));
+  }
+  if (pending.size)
+    api(pull + '/reviews', { commit_id: head, event: 'COMMENT', comments: [...pending.values()] });
 }
 
 function publish() {
@@ -404,16 +449,17 @@ function publish() {
   const report = retry ? collect(read('scope.json'), env.REPORT, first) : first;
   const pull = 'pulls/' + env.PR;
   if (api(pull).head.sha !== state.head) throw Error('Superseded PR head');
-  const comments = report.findings
-    .filter((f) => !f.preexisting && ['Major', 'Critical'].includes(f.severity))
-    .map((f) => ({ path: f.path, line: f.line, side: f.side, body: findingText(f) }));
-  if (comments.length)
-    api(pull + '/reviews', { commit_id: state.head, event: 'COMMENT', comments });
+  try {
+    publishInline(pull, state.head, report.findings);
+  } catch {
+    report.inlineFailed = true;
+  }
   const body = render(state, report);
   const posted = api('issues/' + env.PR + '/comments', { body });
   if (posted.body !== body || posted.user.login !== 'github-actions[bot]')
     throw Error('Could not confirm review publication');
   log('[Review coverage](' + posted.html_url + ')');
+  if (report.inlineFailed) throw Error('Could not confirm inline findings');
   if (report.missing.length) throw Error('Incomplete review after one follow-up');
 }
 
