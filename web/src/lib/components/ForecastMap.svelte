@@ -81,6 +81,17 @@
 	import { ONSET_ESTIMATE_CAVEAT } from '#lib/onset-outlook.js';
 	import CellInspector from './CellInspector.svelte';
 	import MapTooltip from './MapTooltip.svelte';
+	import Comparison from './forecast-comparison/Comparison.svelte';
+	import { gridView } from './forecast-comparison/viewport';
+	import {
+		baselineAt,
+		onsetGeometry,
+		onsetIssue,
+		onsetPlane,
+		rainfallPlane,
+		windowIndices,
+		type Plane
+	} from './forecast-comparison/fields';
 	import {
 		BASEMAP_STYLES,
 		COMMON_BASEMAPS,
@@ -211,6 +222,8 @@
 	let adm3Boundaries = $state<GeoJSON.FeatureCollection | null>(null);
 	let boundaryError = $state<string | null>(null);
 
+	type ComparisonMode = 'rainfall' | 'windows' | 'blends';
+	let comparing = $state<ComparisonMode | null>(null);
 	let selectedDate = $state('');
 	const selectedIssue = $derived(issueJobs?.get(selectedDate));
 	const regionId = $derived(selectedIssue ? selectedIssue.region_id : defaultRegion);
@@ -333,14 +346,15 @@
 	// Cell size inferred from the data so squares tile the native lat/lon grid
 	// instead of overlapping like fixed-radius dots — Ethiopia's grid is far
 	// finer than India's, and a pixel radius can't serve both.
-	const gridStep = $derived.by(() => {
+	function gridStepFor(data: BlendForecastData | null) {
 		const fallback = { dx: 0.25, dy: 0.25 };
 		if (!data?.points.length) return fallback;
 		return {
 			dx: minPositiveDiff(data.points.map((p) => p.lon)) ?? fallback.dx,
 			dy: minPositiveDiff(data.points.map((p) => p.lat)) ?? fallback.dy
 		};
-	});
+	}
+	const gridStep = $derived(gridStepFor(data));
 
 	// Precompute each dot's color + opacity in JS (functional core) so the map
 	// paint stays a static `['get', …]`; the mode logic lives here, not in the
@@ -1123,7 +1137,7 @@
 
 	// While playing dates, overlays draw the date playback last passed and blend it into
 	// the next; the controls meanwhile follow the nearest date.
-	const interpolateIssues = $derived(issuePlayback.playing && !issueJobs?.size);
+	const interpolateIssues = $derived(!comparing && issuePlayback.playing && !issueJobs?.size);
 	const overlayIssueIndex = $derived(
 		interpolateIssues ? Math.floor(issuePlayback.position) : dateIndex
 	);
@@ -1133,7 +1147,9 @@
 	);
 	// Likewise while playing windows: the window last passed, blending into the next.
 	const overlayBin = $derived(
-		onsetOffered && windowPlayback.playing ? Math.floor(windowPlayback.position) : selectedBin
+		!comparing && onsetOffered && windowPlayback.playing
+			? Math.floor(windowPlayback.position)
+			: selectedBin
 	);
 	const anyPlaying = $derived(playing || windowPlayback.playing);
 
@@ -1264,7 +1280,8 @@
 	const fieldMotions = $derived(fieldLayers.map(overlayMotion));
 	/** Whether a shown layer draws one onset window, so the window picker applies. */
 	const windowInUse = $derived(
-		(onsetDisplay.visible && effectiveColorMode !== 'expected') ||
+		comparing !== null ||
+			(onsetDisplay.visible && effectiveColorMode !== 'expected') ||
 			offeredFieldLayers.some((l) => layerDisplay[l.overlay.id].visible)
 	);
 	const showWindowPicker = $derived((offersDailyView && onsetDisplay.visible) || windowInUse);
@@ -1292,6 +1309,7 @@
 	});
 
 	$effect(() => {
+		if (comparing === 'rainfall') primaryField?.data.loadComparisons();
 		if (!tooltipVisible || anyPlaying) return;
 		for (const layer of fieldLayers) layer.data.loadComparisons();
 	});
@@ -1399,6 +1417,7 @@
 		return missing ? `${model} · nothing here` : model;
 	}
 
+	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
 	const onsetRow = $derived.by((): LayerRow => ({
 		id: ONSET_LAYER,
 		label: `Chance of ${onsetName.toLowerCase()}`,
@@ -1454,6 +1473,171 @@
 	function fieldLayerById(id: string): FieldMapLayer | null {
 		return fieldLayers.find((layer) => layer.overlay.id === id) ?? null;
 	}
+
+	// ---- Compare forecast fields ----
+	const canCompareRain = $derived(
+		!!primaryField &&
+			primaryField.data.sources.length > 1 &&
+			layerDisplay[primaryField.overlay.id].visible
+	);
+	const canCompareBlends = $derived(offersModelChoice && resolution === 'weekly');
+	const weeklyData = $derived(
+		resolution === 'weekly' ? payloads[viewKey(DEFAULT_BLEND_FORECAST_VIEW)] : undefined
+	);
+	const baseline = $derived(data && selectedDate ? baselineAt(data, selectedDate, weeklyData) : []);
+	const hasBaseline = $derived(baseline.some(Boolean));
+	const canCompareForecasts = $derived(canCompareBlends || hasBaseline);
+	const tooltipBaseline = $derived(
+		tooltipPointIdx != null && tooltipProbs && !tooltipPassed && tooltipProbs.some((p) => p > 0)
+			? baseline[tooltipPointIdx]?.[
+					effectiveColorMode === 'expected' ? argmax(tooltipProbs) : selectedBin
+				]
+			: null
+	);
+	const canCompare = $derived(canCompareRain || onsetLegendShown);
+	const otherView = $derived<BlendForecastView>({
+		model: weeklyModel === 'weekly_model' ? 'daily_model' : 'weekly_model',
+		resolution: 'weekly'
+	});
+	const otherData = $derived(payloads[viewKey(otherView)]);
+
+	function compare(mode: ComparisonMode | null) {
+		stopAllPlayback();
+		tooltipVisible = false;
+		comparing = mode;
+	}
+
+	$effect(() => {
+		if (comparing !== 'blends') return;
+		if (canCompareBlends) {
+			const v = otherView;
+			untrack(() => void loadView(v));
+		} else if (data && !hasBaseline) comparing = 'windows';
+	});
+
+	const comparingOnset = $derived(comparing === 'windows' || comparing === 'blends');
+	const comparisonGeometry = $derived(
+		comparingOnset && data?.points.length ? onsetGeometry(data, gridStep, adm3Boundaries) : null
+	);
+	const otherGeometry = $derived(
+		comparing === 'blends' && canCompareBlends && otherData?.points.length
+			? onsetGeometry(otherData, gridStepFor(otherData), adm3Boundaries)
+			: null
+	);
+	const comparisonIssue = $derived(
+		comparingOnset && data && selectedDate ? onsetIssue(data, selectedDate, cellConsensus) : null
+	);
+	const otherConsensus = $derived(
+		otherGeometry && otherData
+			? otherData.points.map((pt) => consensusOnsetDay(bins, otherData!.issue_dates, pt.probs))
+			: []
+	);
+	const otherIssue = $derived(
+		comparing === 'blends' && canCompareBlends && otherData && selectedDate
+			? onsetIssue(otherData, selectedDate, otherConsensus)
+			: null
+	);
+	const comparingBins = $derived(windowIndices(bins, selectedBin));
+	const comparisonMax = $derived.by(() => {
+		if (!data || resolution === 'weekly' || !comparingOnset) return 1;
+		if (comparing === 'windows' && comparingBins.includes(bins.laterIndex)) return 1;
+		const rows = data.points.map((pt) => pt.probs[dateIndex] ?? EMPTY_PROBS);
+		if (comparing === 'blends') {
+			for (const row of baseline) if (row) rows.push(row);
+		}
+		return probScaleMax(bins, rows, selectedBin);
+	});
+	const comparisonHome = $derived(
+		comparingOnset
+			? (comparisonGeometry?.home ?? null)
+			: primaryField?.data.grid
+				? gridView(primaryField.data.grid)
+				: null
+	);
+	const blendName = (model: BlendForecastModel) =>
+		model === 'weekly_model' ? 'Week-level blend' : 'Day-level blend';
+	const comparisonTitle = $derived(
+		comparing === 'rainfall'
+			? `${primaryField?.overlay.labels[forecastUnit] ?? 'Rainfall'} · ${fieldPeriod}`
+			: `${onsetName} probability · ${comparing === 'blends' ? fieldPeriod : blendName(view.model)}`
+	);
+	const comparisonPlanes = $derived.by((): Plane[] => {
+		if (!comparing) return [];
+		if (comparing === 'rainfall') {
+			if (!primaryField || fieldJobId !== sourcesJobId || !primaryField.data.drawn) return [];
+			const { overlay, data: field } = primaryField;
+			return field.readings.map(({ source, frames, frame }, i) =>
+				rainfallPlane(
+					modelDisplayName(source.model_id),
+					i === 0,
+					frames,
+					frame,
+					overlay.style.bands[forecastUnit]
+				)
+			);
+		}
+		if (!comparisonGeometry || !comparisonIssue) return [];
+		const plane = (label: string, bin: number) =>
+			onsetPlane(
+				label,
+				bin === selectedBin,
+				comparisonGeometry!,
+				comparisonIssue!,
+				bin,
+				comparisonMax,
+				reversed
+			);
+		if (comparing === 'windows')
+			return comparingBins.map((i) =>
+				plane(
+					i === bins.laterIndex ? binDateLabel(bins, selectedDate, i) : forecastPeriod(i + 1),
+					i
+				)
+			);
+		const planes = [plane(blendName(view.model), selectedBin)];
+		if (canCompareBlends) {
+			const label = blendName(otherView.model);
+			planes.push(
+				otherGeometry && otherIssue
+					? onsetPlane(
+							label,
+							false,
+							otherGeometry,
+							otherIssue,
+							selectedBin,
+							comparisonMax,
+							reversed
+						)
+					: {
+							label,
+							selected: false,
+							notice: viewErrors[viewKey(otherView)] || otherData ? 'Unavailable' : 'Loading…'
+						}
+			);
+		}
+		if (hasBaseline)
+			planes.push(
+				onsetPlane(
+					modelDisplayName('climatology'),
+					false,
+					comparisonGeometry,
+					baseline.map((probs) => ({ passed: false, probs })),
+					selectedBin,
+					comparisonMax,
+					reversed
+				)
+			);
+		return planes;
+	});
+	const comparisonMessage = $derived(
+		stageNotice?.text ??
+			(comparing === 'rainfall' && !primaryField
+				? 'No rainfall available for this issue.'
+				: comparing === 'rainfall' && primaryField && primaryField.data.gap !== 'loading'
+					? fieldGapNote(primaryField)
+					: null) ??
+			'Loading forecast…'
+	);
 
 	// ---- Flat map or globe ---------------------------------------------------------
 	//
@@ -1606,7 +1790,6 @@
 		});
 	}
 
-	const onsetName = $derived(onsetEventName(forecastFacts?.region_id ?? regionId));
 	// What the map shows: the onset it forecasts, or the models' own forecast.
 	const railKind = $derived(onsetOffered ? onsetName : 'Model forecast');
 
@@ -1804,7 +1987,6 @@
 		if (!mapHost) return;
 		let overlayRail = false;
 		function fitRail() {
-			if (onsetOffered) return;
 			const overlay = getComputedStyle(rail).position === 'absolute';
 			if (overlay && !overlayRail) collapsed = true;
 			overlayRail = overlay;
@@ -2255,10 +2437,10 @@
 		<span class="dock-label">Window</span>
 		{#if offersDailyView}
 			<div class="segmented">
-				<button aria-pressed={resolution === 'weekly'} onclick={() => (resolution = 'weekly')}>
+				<button aria-pressed={resolution === 'weekly'} onclick={() => selectResolution('weekly')}>
 					By week
 				</button>
-				<button aria-pressed={resolution === 'daily'} onclick={() => (resolution = 'daily')}>
+				<button aria-pressed={resolution === 'daily'} onclick={() => selectResolution('daily')}>
 					By day
 				</button>
 			</div>
@@ -2351,8 +2533,9 @@
 	<aside
 		bind:this={rail}
 		class="control-rail"
+		class:comparing={!!comparing}
 		class:collapsed
-		inert={collapsed}
+		inert={collapsed || comparing !== null}
 		data-tour="forecast-controls"
 	>
 		<header class="rail-header">
@@ -2473,8 +2656,8 @@
 	</aside>
 
 	<div class="map-area" data-tour="forecast-map">
-		<div class="map-stage">
-			{#if collapsed}
+		<div class="map-stage" class:comparing={!!comparing}>
+			{#if collapsed && !comparing}
 				<button
 					class="icon-btn rail-reopen"
 					aria-label="Show controls"
@@ -2492,8 +2675,75 @@
 			>
 				{fullscreen ? '⤡' : '⤢'}
 			</button>
-			<div class="map-host" bind:this={mapHost} bind:clientWidth={mapWidth}></div>
-			{#if selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
+			<div
+				class="map-host"
+				inert={!!comparing}
+				bind:this={mapHost}
+				bind:clientWidth={mapWidth}
+			></div>
+			{#if comparing}
+				<Comparison
+					home={comparisonHome}
+					planes={comparisonPlanes}
+					title={comparisonTitle}
+					message={comparisonMessage}
+					close={() => compare(null)}
+				>
+					{#snippet choices()}
+						{#if onsetLegendShown && (canCompareForecasts || canCompareRain)}
+							<div class="segmented">
+								{#if canCompareForecasts}
+									<button aria-pressed={comparing === 'blends'} onclick={() => compare('blends')}>
+										Forecasts
+									</button>
+								{/if}
+								<button aria-pressed={comparing === 'windows'} onclick={() => compare('windows')}>
+									Windows
+								</button>
+								{#if canCompareRain}
+									<button
+										aria-pressed={comparing === 'rainfall'}
+										onclick={() => compare('rainfall')}
+									>
+										Rainfall
+									</button>
+								{/if}
+							</div>
+						{/if}
+					{/snippet}
+					{#snippet legend()}
+						{#if comparing === 'rainfall' && primaryField}
+							<div class="comparison-bands">
+								<BandLegend bands={primaryField.overlay.style.bands[forecastUnit]} units="mm" />
+							</div>
+							{#if forecastUnit === 'day' && primaryField.data.readings.some((r) => r.frames?.descriptor.step.values.at(-1) === selectedBin + 1)}
+								<span>The final day may cover less than 24 hours.</span>
+							{/if}
+						{:else}
+							<div class="map-legend-ramp">
+								0% <div class="map-legend-bar" style:background={probGradient(reversed)}></div>
+								{fmtProb(comparisonMax)}
+							</div>
+							{#if comparisonIssue?.some((c) => c.passed) || otherIssue?.some((c) => c.passed)}<span>
+									Gray · Peak onset window passed
+								</span>{/if}
+							{#if boundaryError}<span>District borders unavailable · Showing centroids</span>{/if}
+						{/if}
+					{/snippet}
+				</Comparison>
+			{:else}
+				{#if canCompare && !stageNotice}
+					<button
+						class="compare-toggle"
+						onclick={() =>
+							compare(onsetLegendShown ? (canCompareForecasts ? 'blends' : 'windows') : 'rainfall')}
+					>
+						<span class="icon-[lucide--layers]" aria-hidden="true"></span>
+						{onsetLegendShown ? 'Compare onset' : 'Compare models'}
+					</button>
+				{/if}
+			{/if}
+			{#if !comparing && selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
 				<div
 					class="map-legend"
 					class:dark={isDark}
@@ -2561,7 +2811,7 @@
 				</div>
 			{/if}
 
-			{#if selectedCell && data}
+			{#if !comparing && selectedCell && data}
 				<CellInspector
 					point={selectedCell}
 					{bins}
@@ -2573,15 +2823,15 @@
 				/>
 			{/if}
 
-			{#if stageNotice}
+			{#if !comparing && stageNotice}
 				<div class="overlay {stageNotice.tone}">{stageNotice.text}</div>
 			{/if}
 
-			{#if boundaryError && data && usesAdm3Polygons(data)}
+			{#if !comparing && boundaryError && data && usesAdm3Polygons(data)}
 				<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
 			{/if}
 
-			{#if tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
+			{#if !comparing && tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
 				<MapTooltip
 					x={tooltipX}
 					y={tooltipY}
@@ -2641,6 +2891,18 @@
 								</div>
 							{/each}
 						</div>
+					{/if}
+					{#if onsetDisplay.visible && tooltipBaseline != null && tooltipProbs}
+						{@const bin = effectiveColorMode === 'expected' ? argmax(tooltipProbs) : selectedBin}
+						{@const gap = Math.round(100 * (tooltipProbs[bin] - tooltipBaseline))}
+						<span class="tt-summary">
+							{modelDisplayName('climatology')} · {windowLabel(bin)} · {fmtProb(tooltipBaseline)}
+						</span>
+						<span class="tt-shift">
+							Forecast vs baseline · {gap > 0 ? '+' : ''}{gap} percentage {Math.abs(gap) === 1
+								? 'point'
+								: 'points'}
+						</span>
 					{/if}
 					{#each tooltipReadings as { overlay, models } (overlay.id)}
 						<span class="tt-caption">{overlay.labels[forecastUnit]}</span>
@@ -2708,6 +2970,40 @@
 		min-height: min(12rem, 55%);
 	}
 
+	.control-rail.comparing {
+		display: none;
+	}
+	.comparing .map-host {
+		visibility: hidden;
+	}
+	.comparing .fullscreen-btn {
+		right: 0.7rem;
+		top: 0.5rem;
+	}
+	.compare-toggle {
+		position: absolute;
+		bottom: 1rem;
+		left: 1rem;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.55rem 0.8rem;
+		border-radius: 0.5rem;
+		color: var(--color-accent-hover);
+		background: var(--color-surface);
+		box-shadow: 0 0.12rem 0.55rem #081a3252;
+		font-weight: 700;
+		font-size: 0.8rem;
+		cursor: pointer;
+	}
+	.compare-toggle:hover {
+		background: var(--color-accent-soft);
+	}
+	.comparison-bands {
+		display: flex;
+		width: min(100%, 20rem);
+	}
 	.fullscreen-btn {
 		position: absolute;
 		top: 0.6rem;
@@ -2896,7 +3192,7 @@
 	}
 
 	@container forecast-map (max-width: 40rem) {
-		.rainfall .control-rail {
+		.control-rail {
 			position: absolute;
 			inset: 0 auto 0 0;
 			z-index: 5;
@@ -3413,6 +3709,9 @@
 	}
 
 	@container map-area (max-width: 30rem) {
+		.day-picker {
+			flex-basis: 16rem;
+		}
 		.window-row .dock-label {
 			display: none;
 		}
