@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from ai_almanac.server.services import job_submission
 from ai_almanac.server.services.execution import RunnerHandle
+from ai_almanac.server.services.focus_area import FocusBox, FocusUnits
 from ai_almanac.server.services.job_submission import (
     BlendCreate,
     BlendParams,
@@ -383,6 +384,98 @@ def test_blends_refuse_sources_they_cannot_read_where_they_run(
 
     assert (error is None) == readable
     assert readable or "'AIFS' can be benchmarked but not blended" in error
+
+
+_INDIA = {"lat_min": 6.5, "lat_max": 38.5, "lon_min": 66.5, "lon_max": 100.0}
+_ETHIOPIA = {"lat_min": 3.0, "lat_max": 15.0, "lon_min": 33.0, "lon_max": 48.0}
+_WHOLE_GLOBE = {"lat_min": -90.0, "lat_max": 90.0, "lon_min": 0.0, "lon_max": 359.75}
+
+
+def _picked_units_in(box: dict) -> FocusUnits:
+    """A picked unit whose outline, as attached at submission, is the box."""
+    west, east, south, north = box["lon_min"], box["lon_max"], box["lat_min"], box["lat_max"]
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    outline = {"type": "Polygon", "coordinates": [ring]}
+    return FocusUnits(
+        level="adm1",
+        units=["Picked"],
+        geometry={"type": "FeatureCollection", "features": [{"geometry": outline}]},
+    )
+
+
+@pytest.mark.parametrize(
+    ("area", "extents", "expected"),
+    [
+        (None, {"IMD": _INDIA}, None),
+        (FocusBox(**_ETHIOPIA), {"IMD": _INDIA, "AIFS": _WHOLE_GLOBE}, "IMD has no data in"),
+        (FocusBox(**_ETHIOPIA), {"IMD": _INDIA, "Local": _INDIA}, "IMD, Local have no data in"),
+        (FocusBox(**_ETHIOPIA), {"CHIRPS": _ETHIOPIA, "AIFS": _WHOLE_GLOBE}, None),
+        (FocusBox(**_ETHIOPIA), {"IMD": _INDIA, "Unchecked": None}, "IMD has no data in"),
+        (FocusBox(**_ETHIOPIA), {"Unchecked": None}, None),
+        (_picked_units_in(_ETHIOPIA), {"IMD": _INDIA, "AIFS": _WHOLE_GLOBE}, "IMD has no data in"),
+        (_picked_units_in(_INDIA), {"IMD": _INDIA, "AIFS": _WHOLE_GLOBE}, None),
+        (
+            FocusBox(lat_min=10.0, lat_max=20.0, lon_min=60.0, lon_max=80.0),
+            {
+                "North": {"lat_min": 15.0, "lat_max": 25.0, "lon_min": 55.0, "lon_max": 68.0},
+                "South": {"lat_min": 5.0, "lat_max": 12.0, "lon_min": 70.0, "lon_max": 90.0},
+            },
+            "share no data in",
+        ),
+    ],
+)
+def test_area_data_error_names_sources_with_no_data_in_the_area(
+    area, extents: dict, expected: str | None
+) -> None:
+    sources = [
+        {"name": name, "metadata": {"spatial_bounds": extent} if extent else {}}
+        for name, extent in extents.items()
+    ]
+
+    error = job_submission.area_data_error(area, sources)
+
+    if expected is None:
+        assert error is None
+    else:
+        assert expected in error
+
+
+@pytest.mark.asyncio
+async def test_post_blends_refuses_an_area_the_observations_do_not_cover(
+    client, user_id: str, as_new_user: dict[str, str], _stub_runner
+) -> None:
+    from ai_almanac.server.db import get_db
+
+    obs_id = await seed_source(
+        "obs", "IMD", "gs://data/obs/imd", (1990, 2024), extra_metadata={"spatial_bounds": _INDIA}
+    )
+    model_id = await seed_source(
+        "model",
+        "AIFS",
+        "gs://data/models/aifs",
+        (1990, 2024),
+        extra_metadata={"spatial_bounds": _WHOLE_GLOBE},
+    )
+
+    response = await client.post(
+        "/blends",
+        headers=as_new_user,
+        json={
+            "name": "elsewhere",
+            "obs_dataset_id": obs_id,
+            "model_ids": [model_id],
+            "params": {
+                "training_years": "2010:2020",
+                "cv_holdout_years": "2020",
+                "focus_area": _ETHIOPIA,
+            },
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"].startswith("IMD has no data in 3°N–15°N, 33°E–48°E.")
+    async with get_db() as conn:
+        assert (await conn.execute(sa.select(sa.func.count()).select_from(jobs))).scalar_one() == 0
 
 
 @pytest.mark.asyncio
