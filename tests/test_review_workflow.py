@@ -34,6 +34,44 @@ def run_step(job, tmp_path, **values):
     ).returncode
 
 
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+@pytest.mark.parametrize(
+    ("size", "floor", "first", "followup"),
+    [(2, 50, 50, 20), (74, 30, 84, 84), (95, 50, 100, 100), (300, 40, 100, 100)],
+)
+def test_review_budget_tracks_the_current_pass(tmp_path, size, floor, first, followup):
+    job = JOBS["review"]
+    steps = {step["id"]: step for step in job["steps"] if "id" in step}
+    folder = tmp_path / ".pr-review"
+    folder.mkdir()
+    output = tmp_path / "output"
+    node = tmp_path / "node"
+    node.write_text("#!/bin/sh\nexit 0\n")
+    node.chmod(0o755)
+    for step, action, count, expected in [
+        ("budget", "first", size, first),
+        ("coverage", "second", size, followup),
+        ("coverage", "second", 1, 20),
+    ]:
+        (folder / "scope.json").write_text(json.dumps({"files": list(range(count))}))
+        subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", steps[step]["run"]],
+            cwd=tmp_path,
+            env={
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "GITHUB_OUTPUT": str(output),
+                "TURN_LIMIT": job["env"]["TURN_LIMIT"],
+                "FLOOR": str(floor),
+            },
+            check=True,
+        )
+        result = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert result == {"turns": str(expected), "files": str(count)}
+        output.write_text("")
+        args = steps[action]["with"]["claude_args"]
+        assert "--max-turns ${{ steps." + step + ".outputs.turns }}" in args
+
+
 def test_cosmetic_edit_leaves_source_review_and_completion_check_alone(tmp_path):
     assert run_step("policy", tmp_path, METADATA_ONLY="true") == 0
     assert (tmp_path / "output").read_text().strip() == "decision=metadata"

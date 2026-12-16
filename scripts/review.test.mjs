@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { collect, plan, render, previous, instructions } from './review.mjs';
+import { collect, plan, render, previous, instructions, schema } from './review.mjs';
 
 const run = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const cases = JSON.parse(readFileSync(new URL('../evals/review/cases.json', import.meta.url)));
@@ -144,6 +144,23 @@ test('coverage authority, incremental omissions and rebases', async (t) => {
     [],
   );
   assert.ok(collect(deleted, report(deleted, undefined, [finding])).invalid);
+  assert.deepEqual(schema.properties.coverage.items.properties.evidence, { type: 'string' });
+  for (const [status, evidence] of [
+    ['covered', 'CSS.'],
+    ['covered', ' CSS.        '],
+    ['partial', 'Not read.'],
+  ]) {
+    const weak = { ...coverage(other), status, evidence };
+    const result = collect(retry, report(retry, [coverage(file), weak], [finding]));
+    assert.deepEqual(result.missing, [other]);
+    assert.deepEqual(result.findings, [finding]);
+    assert.doesNotMatch(render(retry, result), /coverage-v2|No findings/);
+    const outstanding = { ...retry, files: result.missing };
+    const repaired = collect(outstanding, report(outstanding), result);
+    assert.deepEqual(repaired.missing, []);
+    assert.deepEqual(repaired.coverage, [coverage(file), coverage(other)]);
+    assert.deepEqual(repaired.findings, [finding]);
+  }
   const first = collect(retry, report(retry, [coverage(file)], [finding]));
   assert.deepEqual(first.missing, [other]);
   const narrow = { ...retry, files: first.missing };
