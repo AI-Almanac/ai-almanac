@@ -89,3 +89,33 @@ export function buildAdm3ForecastGeoJson(
 
 	return features.length ? { type: 'FeatureCollection', features } : null;
 }
+
+/** Grid cells keep their point IDs so playback can recolour the same geometry. */
+export function buildGridForecastGeoJson(
+	data: BlendForecastData,
+	step: { dx: number; dy: number },
+	stylePoint: FeatureStyle
+): ForecastFeatureCollection {
+	const hx = step.dx / 2;
+	const hy = step.dy / 2;
+	return {
+		type: 'FeatureCollection',
+		features: data.points.map((pt, idx) => ({
+			type: 'Feature',
+			id: idx,
+			geometry: {
+				type: 'Polygon',
+				coordinates: [
+					[
+						[pt.lon - hx, pt.lat - hy],
+						[pt.lon + hx, pt.lat - hy],
+						[pt.lon + hx, pt.lat + hy],
+						[pt.lon - hx, pt.lat + hy],
+						[pt.lon - hx, pt.lat - hy]
+					]
+				]
+			},
+			properties: { ...stylePoint(pt, idx), idx }
+		}))
+	};
+}

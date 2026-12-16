@@ -9,13 +9,40 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ForecastMap from '../src/lib/components/ForecastMap.svelte';
 import type { BlendForecastData, BlendForecastView } from '../src/lib/api';
 
-// MapLibre needs a real WebGL context, which jsdom does not provide. The map
-// never reports "load" here, so no layers are drawn; only the rail is under test.
+// The single map stays unloaded in jsdom. Comparison maps expose one rendered cell.
+const comparisonMaps = vi.hoisted(() => [] as { click: () => void; remove: () => void }[]);
 vi.mock('maplibre-gl', () => ({
 	Map: class {
 		addControl = vi.fn();
-		on = vi.fn();
-		once = vi.fn();
+		canvas = document.createElement('canvas');
+		touchZoomRotate = { disableRotation: vi.fn() };
+		getCanvas = () => this.canvas;
+		getContainer = () => this.container;
+		getCenter = () => ({ lng: 39, lat: 9 });
+		getLayer = (id: string) => id === 'onset';
+		getSource = () => undefined;
+		project = () => ({ x: 0, y: 0 });
+		queryRenderedFeatures = () => [{ properties: { idx: 0 } }];
+		addLayer = vi.fn();
+		addSource = vi.fn();
+		removeLayer = vi.fn();
+		removeSource = vi.fn();
+		setFeatureState = vi.fn();
+		setMinZoom = vi.fn();
+		cameraForBounds = vi.fn();
+		jumpTo = vi.fn();
+		click = () => {};
+		container: HTMLElement;
+		constructor({ container }: { container: HTMLElement }) {
+			this.container = container;
+			if (container.classList.contains('map')) comparisonMaps.push(this);
+		}
+		on = (type: string, handler: (e: unknown) => void) => {
+			if (type === 'click') this.click = () => handler({ lngLat: { lng: 39, lat: 9 } });
+		};
+		once = (type: string, handler: () => void) => {
+			if (type === 'load' && this.container.classList.contains('map')) handler();
+		};
 		remove = vi.fn();
 		resize = vi.fn();
 	},
@@ -302,68 +329,28 @@ it('compares both blends and historical chances on one scale, then returns to th
 		else result.points[0].probs = [[0.32, 0.18, 0.2, 0.2, 0.1]];
 		return result;
 	});
-	vi.stubGlobal(
-		'Path2D',
-		class {
-			rect() {}
-			moveTo() {}
-			lineTo() {}
-		}
-	);
-	const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-		isPointInPath: () => true,
-		save: vi.fn(),
-		restore: vi.fn(),
-		translate: vi.fn(),
-		scale: vi.fn(),
-		fill: vi.fn(),
-		stroke: vi.fn(),
-		fillRect: vi.fn()
-	} as unknown as CanvasRenderingContext2D);
-	try {
-		render(ForecastMap, { jobId: 'job-1' });
-		await fireEvent.click(await screen.findByRole('button', { name: 'Compare onset' }));
-		const panel = within(screen.getByRole('region', { name: 'Forecast comparison' }));
-		await panel.findByText('32%');
-		expect(panel.getByText('20%')).toBeTruthy();
-		expect(panel.getByText('Traditional Climatology')).toBeTruthy();
-		expect(panel.getByText('12%')).toBeTruthy();
-		const map = panel.getByRole('button', { name: /^Week-level blend map/ });
-		vi.spyOn(map, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200));
-		Object.defineProperty(map, 'setPointerCapture', { value: vi.fn() });
-		const pointer = { button: 0, pointerId: 1, isPrimary: true, clientX: 200, clientY: 100 };
-		const wheel = (clientX: number, clientY: number) =>
-			new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX, clientY, deltaY: -360 });
-		const inside = wheel(200, 100);
-		await fireEvent(map, inside);
-		expect(inside.defaultPrevented).toBe(true);
-		expect(panel.getByText('2×')).toBeTruthy();
-		const corner = wheel(1, 1);
-		await fireEvent(map, corner);
-		expect(corner.defaultPrevented).toBe(false);
-		const outside = wheel(200, 100);
-		await fireEvent(panel.getByText('Grid'), outside);
-		expect(outside.defaultPrevented).toBe(false);
-
-		await fireEvent.pointerDown(map, pointer);
-		await fireEvent.pointerUp(map, pointer);
-		await fireEvent.click(panel.getByRole('button', { name: 'Pin location' }));
-		await fireEvent.pointerDown(map, pointer);
-		await fireEvent.pointerMove(map, { ...pointer, clientX: 250 });
-		await fireEvent.pointerUp(map, { ...pointer, clientX: 250 });
-		expect(panel.getByRole('button', { name: 'Cancel pin' })).toBeTruthy();
-		await fireEvent.pointerDown(map, pointer);
-		await fireEvent.pointerUp(map, pointer);
-		await fireEvent.click(panel.getByText('Grid'));
-		await fireEvent.click(panel.getByRole('button', { name: 'Unpin location' }));
-		expect(panel.getByRole('button', { name: 'Pin location' })).toBeTruthy();
-		await fireEvent.click(panel.getByText('Windows'));
-		expect(panel.getByText('after Jun 29')).toBeTruthy();
-		await fireEvent.click(panel.getByRole('button', { name: 'Back to single map' }));
-		expect(screen.queryByRole('region', { name: 'Forecast comparison' })).toBeNull();
-		expect(requestedViews()).toEqual(ALL_VIEWS.slice(0, 2));
-	} finally {
-		canvas.mockRestore();
-		vi.unstubAllGlobals();
-	}
+	comparisonMaps.length = 0;
+	render(ForecastMap, { jobId: 'job-1' });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Compare onset' }));
+	const panel = within(screen.getByRole('region', { name: 'Forecast comparison' }));
+	await panel.findByText('32%');
+	expect(panel.getByText('20%')).toBeTruthy();
+	expect(panel.getByText('Traditional Climatology')).toBeTruthy();
+	expect(panel.getByText('12%')).toBeTruthy();
+	expect(comparisonMaps).toHaveLength(3);
+	comparisonMaps[0].click();
+	await fireEvent.click(panel.getByRole('button', { name: 'Pin location' }));
+	expect(panel.getByRole('button', { name: 'Cancel pin' })).toBeTruthy();
+	comparisonMaps[1].click();
+	await panel.findByRole('button', { name: 'Unpin location' });
+	await fireEvent.click(panel.getByText('Grid'));
+	await fireEvent.click(panel.getByRole('button', { name: 'Unpin location' }));
+	expect(panel.getByRole('button', { name: 'Pin location' })).toBeTruthy();
+	await fireEvent.click(panel.getByText('Windows'));
+	expect(panel.getByText('after Jun 29')).toBeTruthy();
+	await fireEvent.click(panel.getByRole('button', { name: 'Back to single map' }));
+	expect(screen.queryByRole('region', { name: 'Forecast comparison' })).toBeNull();
+	expect(requestedViews()).toEqual(ALL_VIEWS.slice(0, 2));
+	expect(comparisonMaps).toHaveLength(5);
+	for (const map of comparisonMaps) expect(map.remove).toHaveBeenCalledOnce();
 });

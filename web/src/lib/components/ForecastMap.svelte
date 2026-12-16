@@ -103,6 +103,7 @@
 	import { latestIssueDate, formatIssueDate } from '#lib/forecast-freshness.js';
 	import {
 		buildAdm3ForecastGeoJson,
+		buildGridForecastGeoJson,
 		usesNamedAreas,
 		type ForecastFeatureCollection
 	} from './blend-map/adm3';
@@ -420,40 +421,6 @@
 		return featureStyle(row, bin, passed, prevRow, date);
 	}
 
-	function buildPointGeoJson(
-		d: BlendForecastData,
-		date: string,
-		bin: number
-	): ForecastFeatureCollection {
-		const dateIdx = d.issue_dates.indexOf(date);
-		const hx = gridStep.dx / 2;
-		const hy = gridStep.dy / 2;
-		return {
-			type: 'FeatureCollection' as const,
-			features: d.points.map((pt, i) => {
-				const row = dateIdx >= 0 ? (pt.probs[dateIdx] ?? EMPTY_PROBS) : EMPTY_PROBS;
-				const prevRow = dateIdx > 0 ? (pt.probs[dateIdx - 1] ?? null) : null;
-				const passed = dateIdx >= 0 && onsetHasPassed(date, cellConsensus[i] ?? null);
-				const { color, opacity } = featureStyle(row, bin, passed, prevRow, date);
-				// A square covering the point's grid cell, so cells tile the grid
-				// and scale with zoom (geographic units) rather than overlapping.
-				const ring = [
-					[pt.lon - hx, pt.lat - hy],
-					[pt.lon + hx, pt.lat - hy],
-					[pt.lon + hx, pt.lat + hy],
-					[pt.lon - hx, pt.lat + hy],
-					[pt.lon - hx, pt.lat - hy]
-				];
-				return {
-					type: 'Feature' as const,
-					id: i,
-					geometry: { type: 'Polygon' as const, coordinates: [ring] },
-					properties: { color, opacity, idx: i, passed }
-				};
-			})
-		};
-	}
-
 	function buildGeoJson(
 		d: BlendForecastData,
 		date: string,
@@ -465,7 +432,7 @@
 			);
 			if (polygonGeojson) return polygonGeojson;
 		}
-		return buildPointGeoJson(d, date, bin);
+		return buildGridForecastGeoJson(d, gridStep, (pt, idx) => stylePoint(d, pt, idx, date, bin));
 	}
 
 	// Cell and district geometry is drawn once per payload and boundary set; each
@@ -1583,15 +1550,22 @@
 	const comparisonPlanes = $derived.by((): Plane[] => {
 		if (!comparing) return [];
 		if (comparing === 'rainfall') {
-			if (!primaryField || fieldJobId !== sourcesJobId || !primaryField.data.drawn) return [];
+			if (!primaryField || fieldJobId !== sourcesJobId) return [];
 			const { overlay, data: field } = primaryField;
+			if (field.gap === 'loading')
+				return field.sources.map((source) => ({
+					label: modelDisplayName(source.model_id),
+					selected: source === field.source,
+					notice: 'Loading…'
+				}));
 			return field.readings.map(({ source, frames, frame }, i) =>
 				rainfallPlane(
 					modelDisplayName(source.model_id),
 					i === 0,
 					frames,
 					frame,
-					overlay.style.bands[forecastUnit]
+					overlay,
+					layerDisplay[overlay.id]
 				)
 			);
 		}
