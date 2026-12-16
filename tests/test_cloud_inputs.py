@@ -81,3 +81,32 @@ def test_local_folders_are_left_as_they_are(copies_root: Path) -> None:
     config = _config("/data/obs", "/data/fuxi")
 
     assert cloud_inputs.with_local_copies(config) == config
+
+
+@pytest.mark.parametrize("use_observations", [True, False])
+def test_reference_and_auxiliary_inputs_follow_the_scoring_config(
+    copies_root: Path, monkeypatch: pytest.MonkeyPatch, use_observations: bool
+) -> None:
+    bucket = "gs://bucket/inputs"
+    source = copies_root / "archive"
+    source.mkdir()
+    for name in ("ref_1999.nc", "ref_2000.nc", "threshold.nc"):
+        (source / name).write_bytes(name.encode())
+    fs = serve_cloud_objects(monkeypatch, source, bucket)
+    config = _config(bucket if use_observations else "/obs", "/model")
+    config["romp_params"].update(
+        obs_file_pattern="ref_{}.nc",
+        ref_model_dir=bucket,
+        thresh_file=f"{bucket}/threshold.nc",
+        nc_mask="/local/mask.nc",
+    )
+    local = cloud_inputs.with_local_copies(config)
+    params = local["romp_params"]
+    ref = Path(local["ref_model_dir"])
+    assert str(ref) == params["ref_model_dir"]
+    assert (ref / "ref_1999.nc").read_bytes() == b"ref_1999.nc"
+    assert (ref / "ref_2000.nc").exists() == use_observations
+    assert (ref == Path(local["obs_dir"])) == use_observations
+    assert fs.downloads.count("bucket/inputs/ref_1999.nc") == 1
+    assert Path(params["thresh_file"]).read_bytes() == b"threshold.nc"
+    assert params["nc_mask"] == "/local/mask.nc"

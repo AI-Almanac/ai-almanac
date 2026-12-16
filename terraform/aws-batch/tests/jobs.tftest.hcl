@@ -53,6 +53,14 @@ run "bootstrap" {
 
 run "worker_plan" {
   command = plan
+  assert {
+    condition = alltrue([for model in local.models :
+      local.model_vram[model.id] >= model.gpu_memory_gb &&
+      (!try(model.ensemble && model.nensemble_batch > 1 && model.nensemble > 1, false) ||
+      local.model_vram[model.id] >= 80)
+    ])
+    error_message = "Parallel ensemble members require an 80 GB or larger host."
+  }
   variables {
     images = { cpu = "sha256:${sha256("cpu")}", gpu = "sha256:${sha256("gpu")}" }
   }

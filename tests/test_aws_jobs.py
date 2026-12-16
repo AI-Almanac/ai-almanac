@@ -28,7 +28,7 @@ from ai_almanac.server.services import (
     forecast_pipeline as pipeline,
 )
 from ai_almanac.server.services.aws_identity import Clients
-from ai_almanac.server.services.execution import ExecutionSnapshot, RunnerHandle
+from ai_almanac.server.services.execution import ExecutionRequest, ExecutionSnapshot, RunnerHandle
 from ai_almanac.server.tables import jobs
 from ai_almanac.settings import settings
 from tests.helpers.records import insert_job
@@ -357,6 +357,30 @@ def test_reference_threshold_and_mask_are_staged_from_cloud(tmp_path, monkeypatc
     assert result["romp_params"]["thresh_file"] == str(tmp_path / "threshold.nc")
 
 
+@pytest.mark.parametrize("prepare_failed", [True, False])
+async def test_recovered_job_keeps_its_lease_and_manifest_after_late_dispatch(
+    user_id, monkeypatch, prepare_failed
+):
+    runner = _runner()
+    clients = Clients(batch=Mock(), s3=Mock())
+    monkeypatch.setattr(runner.identity, "clients", lambda: clients)
+    recovered = RunnerHandle("aws_batch", "live").as_dict()
+    job_id = insert_job(
+        user_id,
+        BENCHMARK,
+        status="running",
+        runner="aws_batch",
+        runner_handle=json.dumps(recovered),
+    )
+    if prepare_failed:
+        clients.s3.put_object.side_effect = TimeoutError()
+    await job_submission._dispatch(runner, ExecutionRequest(job_id=job_id), "Benchmark")
+    row = await _row(job_id)
+    assert row["status"] == "running" and row["runner_handle"] == recovered
+    clients.batch.submit_job.assert_not_called()
+    clients.s3.put_object_tagging.assert_not_called()
+
+
 async def test_late_submitter_cannot_start_paid_work_after_recovery(user_id, monkeypatch):
     runner = _runner()
     clients = Clients(batch=Mock(), s3=Mock())
@@ -472,7 +496,7 @@ async def test_deferred_recovery_respects_a_fresh_submission_claim(user_id, monk
 
 
 def test_worker_uses_federated_task_credentials_and_the_regional_sts_endpoint(monkeypatch):
-    from urllib.parse import unquote
+    from urllib.parse import unquote, urlsplit
 
     from botocore.credentials import ContainerProvider, Credentials
 
@@ -487,7 +511,8 @@ def test_worker_uses_federated_task_credentials_and_the_regional_sts_endpoint(mo
         token = json.loads(unquote(google_credentials().retrieve_subject_token(None)))
     finally:
         google_credentials.cache_clear()
-    assert token["url"].startswith("https://sts.us-east-1.amazonaws.com")
+    endpoint = urlsplit(token["url"])
+    assert (endpoint.scheme, endpoint.netloc) == ("https", "sts.us-east-1.amazonaws.com")
     headers = {h["key"].lower(): h["value"] for h in token["headers"]}
     assert headers["x-goog-cloud-target-resource"] == audience
     assert headers["x-amz-security-token"] == "test"

@@ -469,6 +469,10 @@ def _rollout_function(run, gpu):
 
 def _cuda_out_of_memory(exc: Exception) -> bool:
     message = str(exc).lower()
+    if "resource_exhausted" in message and "out of memory" in message:
+        return True
+    if "failed to allocate memory" in message and ("cuda" in message or "onnxruntime" in message):
+        return True
     return any(
         code in message
         for code in (
@@ -476,6 +480,7 @@ def _cuda_out_of_memory(exc: Exception) -> bool:
             "cuda_error_out_of_memory",
             "cudaerrormemoryallocation",
             "cuda error: out of memory",
+            "cuda failure 2: out of memory",
         )
     )
 

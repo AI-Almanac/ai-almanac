@@ -32,7 +32,7 @@ def _required_obs_date_ranges(
 
     fallback_date = romp_params.get("fallback_date")
     if isinstance(fallback_date, str):
-        fallback_month_day = datetime.strptime(fallback_date, "%m-%d")
+        fallback_month_day = datetime.strptime(f"2000-{fallback_date}", "%Y-%m-%d")
         start_month, start_day = min(
             (start.month, start.day),
             (fallback_month_day.month, fallback_month_day.day),

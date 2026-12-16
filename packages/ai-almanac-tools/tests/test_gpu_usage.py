@@ -18,12 +18,15 @@ def test_samples_the_highest_device_allocation_across_frameworks(monkeypatch):
 
 
 def test_gpu_metrics_cannot_mask_a_failed_rollout(monkeypatch, capsys):
+    from unittest.mock import Mock
+
     monkeypatch.setattr(gpu_usage.shutil, "which", lambda _: None)
+    rollout = Mock(side_effect=RuntimeError("failed inference"))
     with (
         pytest.raises(RuntimeError, match="failed inference"),
         gpu_usage.measure_rollout("graphcast", 45, 2),
     ):
-        raise RuntimeError("failed inference")
+        rollout()
     log = capsys.readouterr().out
     assert "model=graphcast lead_days=45 dates=2" in log
     assert "success=False gpu_sample=unavailable" in log

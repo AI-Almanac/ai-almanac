@@ -235,13 +235,22 @@ def test_missing_dates_fan_out_across_gpu_containers(season, monkeypatch):
 
 
 @pytest.mark.parametrize("second_fails", [False, True])
-def test_only_one_larger_gpu_retry_on_cuda_exhaustion(season, second_fails):
+@pytest.mark.parametrize(
+    "message",
+    [
+        "CUDA out of memory. Tried to allocate 2 GiB",
+        "RESOURCE_EXHAUSTED: Out of memory while trying to allocate 1024 bytes",
+        "CUDA failure 2: out of memory",
+        "onnxruntime::BFCArena::AllocateRawInternal Failed to allocate memory",
+    ],
+)
+def test_only_one_larger_gpu_retry_on_cuda_exhaustion(season, second_fails, message):
     small = season.gpus()
     large = _FakeRollouts(small.pipeline, small.store)
     season.app.SEASON_ROLLOUT_FNS["base", "A100-80GB"] = large
 
     def oom(*_args):
-        raise RuntimeError("Issue date failed: CUDA out of memory. Tried to allocate 2 GiB")
+        raise RuntimeError(f"Issue date failed: {message}")
 
     small._roll_out = oom
     if second_fails:
@@ -250,6 +259,11 @@ def test_only_one_larger_gpu_retry_on_cuda_exhaustion(season, second_fails):
     assert len(small.calls) == 1
     assert large.calls == small.calls
     assert bool(failures) == second_fails
+
+
+@pytest.mark.parametrize("message", ["RESOURCE_EXHAUSTED: quota", "input file unavailable"])
+def test_non_memory_errors_do_not_retry_on_a_larger_gpu(forecasts_app, message):
+    assert not forecasts_app._cuda_out_of_memory(RuntimeError(message))
 
 
 def test_larger_gpu_reads_the_store_before_resuming_a_partial_chunk(season, monkeypatch):

@@ -27,16 +27,14 @@ FROM runtime AS mirror
 ENTRYPOINT ["pixi", "run", "--as-is", "-e", "prod", "--", "python", "-m", "ai_almanac.server.services.aws_mirror"]
 
 FROM runtime AS cpu
+COPY --chown=worker deploy/aws-batch/benchmark.pixi.lock /opt/workloads/benchmark-env/pixi.lock
+COPY --chown=worker deploy/aws-batch/blending.pixi.lock /opt/workloads/blending-env/pixi.lock
 RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \
-    pixi add --feature prod --pypi 'dask>=2026.8,<2027' \
-    && pixi install --locked -e prod && pixi run --as-is -e prod -- python -c 'import dask'
-RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \
-    pixi run --locked -e prod python -c 'from ai_almanac.envs.manager import ensure_env; ensure_env(include_forecast=False)'
+    PIXI_LOCKED=true pixi run --locked -e prod python -c 'import dask; from ai_almanac.envs.manager import ensure_env; ensure_env(include_forecast=False)'
 # The scoring entrypoint also imports the forecast registry.
 RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \
-    pixi add --manifest-path /opt/workloads/blending-env/pixi.toml pydantic-settings \
-    && pixi run --manifest-path /opt/workloads/benchmark-env/pixi.toml -- momp-run --help \
-    && pixi run --manifest-path /opt/workloads/blending-env/pixi.toml -- \
+    pixi run --locked --manifest-path /opt/workloads/benchmark-env/pixi.toml -- momp-run --help \
+    && pixi run --locked --manifest-path /opt/workloads/blending-env/pixi.toml -- \
        python -c 'import ai_almanac.envs.forecast_entrypoint as f; f._load_workflow()'
 # Cache static map data outside BuildKit's ephemeral dependency cache.
 RUN pixi run --as-is --manifest-path /opt/workloads/benchmark-env/pixi.toml -- python -c \
@@ -45,13 +43,12 @@ CMD ["benchmark"]
 
 FROM runtime AS gpu
 ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+COPY --chown=worker deploy/aws-batch/forecast.pixi.lock /opt/workloads/forecast-env/pixi.lock
+COPY --chown=worker src/ai_almanac/envs/forecast.pixi.toml /opt/workloads/forecast-env/pixi.toml
 # Build all incompatible AIFS environments without requiring a GPU on the builder.
 RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \
-    mkdir -p /opt/workloads/forecast-env \
-    && cp src/ai_almanac/envs/forecast.pixi.toml /opt/workloads/forecast-env/pixi.toml \
-    && export CONDA_OVERRIDE_CUDA=13.0 \
-    && pixi add --manifest-path /opt/workloads/forecast-env/pixi.toml --pypi google-cloud-storage botocore \
+    export CONDA_OVERRIDE_CUDA=13.0 \
     && for env in base aifs2 aifs2ens; do \
-        pixi install --manifest-path /opt/workloads/forecast-env/pixi.toml -e "$env" || exit 1; \
+        pixi install --locked --manifest-path /opt/workloads/forecast-env/pixi.toml -e "$env" || exit 1; \
     done
 CMD ["rollout"]

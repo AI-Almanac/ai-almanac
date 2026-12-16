@@ -1184,18 +1184,29 @@ async def _dispatch(runner, request: ExecutionRequest, label: str) -> None:
     except Exception as exc:
         remote = runner.name == "aws_batch"
         if remote:
+            from ai_almanac.server.services.aws_runner import SubmissionSuperseded
+
+            if isinstance(exc, SubmissionSuperseded):
+                return
             logging.getLogger(__name__).error("Batch submission failed (%s)", type(exc).__name__)
         message = "The remote job service could not start this run." if remote else str(exc)
         async with get_db() as conn:
-            await conn.execute(
+            updated = await conn.execute(
                 sa.update(jobs)
-                .where(jobs.c.id == request.job_id, jobs.c.status.in_(ACTIVE_STATUSES))
+                .where(
+                    jobs.c.id == request.job_id,
+                    jobs.c.status.in_(ACTIVE_STATUSES),
+                    jobs.c.runner_handle.is_(None) if remote else sa.true(),
+                )
                 .values(
                     status=sa.case((jobs.c.status == "canceling", "canceled"), else_="failed"),
                     completed_at=datetime.now(UTC).isoformat(),
                     error=sa.case((jobs.c.status == "canceling", None), else_=message),
                 )
+                .returning(jobs.c.id)
             )
+            if updated.first() is None and remote:
+                return
         raise HTTPException(
             status_code=503 if remote else 400, detail=f"{label} submission failed: {message}"
         ) from exc

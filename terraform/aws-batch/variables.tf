@@ -105,6 +105,13 @@ locals {
     "p5.4xlarge"  = { vcpus = 16, vram = 80, memory = 65536 }
   }[var.gpu_instance_type]
   models = yamldecode(file("${path.module}/../../src/ai_almanac/server/config/forecast_models.yaml")).models
+  # Match ensemble_config and Modal when more than one member runs at once.
+  model_vram = {
+    for model in local.models : model.id => (
+      try(model.ensemble, false) && min(coalesce(try(model.nensemble, null), 8), coalesce(try(model.nensemble_batch, null), 1)) > 1
+      ? max(model.gpu_memory_gb, 80) : model.gpu_memory_gb
+    )
+  }
   hosts = {
     cpu = { types = ["r7i.4xlarge", "r6i.4xlarge", "r6a.4xlarge"], limit = var.cpu_max_vcpus, disk = 300, ami = "ECS_AL2023" }
     gpu = { types = [var.gpu_instance_type], limit = local.gpu.vcpus * var.gpu_max_hosts, disk = 500, ami = "ECS_AL2023_NVIDIA" }

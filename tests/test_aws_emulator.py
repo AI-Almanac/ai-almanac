@@ -105,9 +105,7 @@ def remote(emulator, monkeypatch):
     runner = aws_runner.get_batch_runner()
     monkeypatch.setattr(runner.identity, "clients", lambda: clients)
     # The API needs no workspace, and no test may consult a real Google project.
-    monkeypatch.setattr(
-        job_submission, "get_storage", lambda: type("Remote", (), {"is_local": False})()
-    )
+    monkeypatch.setattr(job_submission, "get_storage", type("Remote", (), {"is_local": False}))
     return runner
 
 

@@ -85,6 +85,10 @@ for task in benchmark combine forecast; do
 done
 ```
 
+### Updating worker dependencies
+
+The image uses the repository's production Pixi environment and three independent workload locks under `deploy/aws-batch/`. The worker uses Pixi 0.86.0. To update a workload, copy its `src/ai_almanac/envs/<workload>.pixi.toml` and matching lock to an empty folder as `pixi.toml` and `pixi.lock`. Use Pixi there to change dependencies and regenerate the lock, then copy both files back. Review both platform solves and build the affected targets with the locks before publishing any image. To update the test emulator, verify both versioned Linux RPM hashes against the [AWS packages](https://docs.aws.amazon.com/emulator/latest/userguide/) and rerun the API tests.
+
 ## Staging rollout
 
 **Deploy the reader before enabling submissions.** The backend preceding AWS support interprets every non-Modal active row as a local process. It could launch duplicate work for a queued job or mark a running one failed. Ship the AWS-aware backend with Batch disabled for one release. Do not enable until both the running image and the previous rollback image understand these handles. Keep the old Modal apps available.

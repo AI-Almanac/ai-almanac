@@ -43,7 +43,7 @@ resource "aws_batch_compute_environment" "pool" {
     create_before_destroy = true
     ignore_changes        = [compute_resources[0].desired_vcpus]
     precondition {
-      condition     = alltrue([for model in local.models : model.gpu_memory_gb <= local.gpu.vram])
+      condition     = max(values(local.model_vram)...) <= local.gpu.vram
       error_message = "The selected GPU has less video memory than a registered model requires."
     }
   }

@@ -48,6 +48,10 @@ class BatchUnavailable(RuntimeError):
     pass
 
 
+class SubmissionSuperseded(BatchUnavailable):
+    """Recovery or another submitter already owns this run."""
+
+
 @lru_cache(maxsize=2)
 def _runner(raw: str) -> BatchRunner:
     try:
@@ -137,8 +141,13 @@ class BatchRunner:
         validate_inputs(config)
         prepared = await asyncio.to_thread(self._prepare, request.job_id, config)
         if not await _claim_submission(request.job_id):
-            await self.retire_request(request.job_id)
-            raise BatchUnavailable("The submission is no longer active.")
+            async with get_db() as conn:
+                completed = await conn.scalar(
+                    sa.select(jobs.c.completed_at).where(jobs.c.id == request.job_id)
+                )
+            if completed:
+                await self.retire_request(request.job_id)
+            raise SubmissionSuperseded("The submission is no longer active.")
         try:
             return await asyncio.to_thread(self._submit, *prepared)
         except ClientError:
