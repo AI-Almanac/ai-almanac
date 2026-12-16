@@ -12,7 +12,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, NamedTuple, Self
@@ -1204,29 +1204,24 @@ def blend_source_error(source: Mapping, *, on_modal: bool) -> str | None:
     return blend_pattern_error(source) or blend_input_error(source, on_modal=on_modal)
 
 
-def area_data_error(area: FocusArea | None, sources: Iterable[Mapping]) -> str | None:
+def area_data_error(area: FocusArea | None, sources: Sequence[Mapping]) -> str | None:
     """Why the sources have no data in the area of interest; None when they may.
 
     Only extents are compared: an area inside a source's box but between its grid
-    points, or over cells with no values, still gets through. A source whose extent
-    is not known yet cannot be checked and is taken to reach the area.
+    points, or over cells with no values, still gets through.
     """
     if area is None:
         return None
     box = area_bounds(area)
-    extents = [
-        (source["name"], extent)
-        for source in sources
-        if (extent := data_coverage.bounds_of(source))
-    ]
-    outside = [name for name, extent in extents if data_coverage.overlap(box, extent) is None]
-    if outside:
+    if outside := data_coverage.missing_from(box, sources):
+        names = ", ".join(source["name"] for source in outside)
         verb = "has" if len(outside) == 1 else "have"
         return (
-            f"{', '.join(outside)} {verb} no data in {area_label(area)}. "
+            f"{names} {verb} no data in {area_label(area)}. "
             "Choose an area the observations and models cover."
         )
-    if len(extents) >= 2 and data_coverage.overlap(box, *(e for _, e in extents)) is None:
+    extents = [data_coverage.bounds_of(source) for source in sources]
+    if data_coverage.shared_within(box, extents) is None:
         return (
             f"The observations and models share no data in {area_label(area)}. "
             "Choose an area they all cover."

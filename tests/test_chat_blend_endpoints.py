@@ -15,6 +15,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from tests.helpers.records import seed_source
+
 
 async def _seed_source(kind: str, name: str, region: str, start_year: int, end_year: int) -> str:
     from ai_almanac.server.db import get_db
@@ -84,6 +86,37 @@ async def test_patch_blend_config_validates_and_surfaces_on_session(
     fetched = await client.get(f"/chat/sessions/{session_id}", headers=as_new_user)
     assert fetched.status_code == 200
     assert fetched.json()["blend_config"]["name"] == "India blend"
+
+
+@pytest.mark.asyncio
+async def test_blend_config_with_an_area_the_observations_do_not_cover_cannot_run(
+    client: httpx.AsyncClient, as_new_user: dict[str, str]
+) -> None:
+    india = {"lat_min": 6.5, "lat_max": 38.5, "lon_min": 66.5, "lon_max": 100.0}
+    obs_id = await seed_source(
+        "obs", "IMD", years=(1990, 2024), extra_metadata={"spatial_bounds": india}
+    )
+    model_id = await seed_source("model", "GenCast", years=(2000, 2024))
+    created = await client.post(
+        "/chat/sessions", headers=as_new_user, json={"title": "Blend", "scope": _blend_scope()}
+    )
+
+    patched = await client.patch(
+        f"/chat/sessions/{created.json()['id']}/blend/config",
+        headers=as_new_user,
+        json={
+            "name": "Elsewhere",
+            "obs_dataset_id": obs_id,
+            "model_ids": [model_id],
+            "training_years": "2015:2020",
+            "cv_holdout_years": "2021,2022",
+            "focus_area": {"lat_min": 3.0, "lat_max": 15.0, "lon_min": 33.0, "lon_max": 48.0},
+        },
+    )
+
+    validation = patched.json()["blend_validation"]
+    assert validation["can_run"] is False
+    assert any(error.startswith("IMD has no data in") for error in validation["errors"])
 
 
 @pytest.mark.asyncio
