@@ -5390,6 +5390,8 @@ export interface components {
         WorkspaceJobOut: {
             /** Id */
             id: string;
+            /** Schedule Id */
+            schedule_id?: string | null;
             /** Job Type */
             job_type: string;
             /** Status */

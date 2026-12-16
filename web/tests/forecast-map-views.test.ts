@@ -9,13 +9,40 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ForecastMap from '../src/lib/components/ForecastMap.svelte';
 import type { BlendForecastData, BlendForecastView } from '../src/lib/api';
 
-// MapLibre needs a real WebGL context, which jsdom does not provide. The map
-// never reports "load" here, so no layers are drawn; only the rail is under test.
+// The single map stays unloaded in jsdom. Comparison maps expose one rendered cell.
+const comparisonMaps = vi.hoisted(() => [] as { click: () => void; remove: () => void }[]);
 vi.mock('maplibre-gl', () => ({
 	Map: class {
 		addControl = vi.fn();
-		on = vi.fn();
-		once = vi.fn();
+		canvas = document.createElement('canvas');
+		touchZoomRotate = { disableRotation: vi.fn() };
+		getCanvas = () => this.canvas;
+		getContainer = () => this.container;
+		getCenter = () => ({ lng: 39, lat: 9 });
+		getLayer = (id: string) => id === 'onset';
+		getSource = () => undefined;
+		project = () => ({ x: 0, y: 0 });
+		queryRenderedFeatures = () => [{ properties: { idx: 0 } }];
+		addLayer = vi.fn();
+		addSource = vi.fn();
+		removeLayer = vi.fn();
+		removeSource = vi.fn();
+		setFeatureState = vi.fn();
+		setMinZoom = vi.fn();
+		cameraForBounds = vi.fn();
+		jumpTo = vi.fn();
+		click = () => {};
+		container: HTMLElement;
+		constructor({ container }: { container: HTMLElement }) {
+			this.container = container;
+			if (container.classList.contains('map')) comparisonMaps.push(this);
+		}
+		on = (type: string, handler: (e: unknown) => void) => {
+			if (type === 'click') this.click = () => handler({ lngLat: { lng: 39, lat: 9 } });
+		};
+		once = (type: string, handler: () => void) => {
+			if (type === 'load' && this.container.classList.contains('map')) handler();
+		};
 		remove = vi.fn();
 		resize = vi.fn();
 	},
@@ -86,7 +113,7 @@ describe('ForecastMap views', () => {
 
 		await fireEvent.click(screen.getByText('By day'));
 		// Day 1 is the day after the forecast was issued.
-		await screen.findByText('Jun 2 · Day 1');
+		await screen.findByText('Jun 2 · Init +1 day');
 		await fireEvent.click(screen.getByText('By week'));
 		await fireEvent.click(screen.getByText('By day'));
 
@@ -112,7 +139,7 @@ describe('ForecastMap views', () => {
 		await fireEvent.click(screen.getByText('By week'));
 		await fireEvent.click(screen.getByText('By day'));
 
-		await screen.findByText('Jun 2 · Day 1');
+		await screen.findByText('Jun 2 · Init +1 day');
 		expect(screen.queryByText('Daily forecast unavailable')).toBeNull();
 		expect(requestedViews()).toEqual([ALL_VIEWS[0], ALL_VIEWS[2], ALL_VIEWS[2]]);
 	});
@@ -201,19 +228,19 @@ describe('ForecastMap shift view', () => {
 		expect(shiftBtn.disabled).toBe(false);
 
 		await fireEvent.click(shiftBtn);
-		expect(within(legend).getByText('Shift in Week 1 (Jun 9–Jun 15) vs Jun 1')).toBeTruthy();
+		expect(within(legend).getByText('Shift in Jun 9–15 · Week 1 vs Jun 1')).toBeTruthy();
 		expect(within(legend).getByText('-25%')).toBeTruthy();
 		expect(within(legend).getByText('0%')).toBeTruthy();
 		expect(within(legend).getByText('+25%')).toBeTruthy();
 
 		// Onset window picker remains visible in change mode; Week 4 is new to the 4-week horizon.
-		await fireEvent.click(screen.getByRole('button', { name: 'Week 4' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Jun 30–Jul 6 · Week 4' }));
 		expect(within(legend).getByText('New to 4-week horizon')).toBeTruthy();
 
 		// Scrubbing back to the earliest issue date disables Shift vs prev and falls back to window legend.
 		await scrubToIssue(0);
 		expect(shiftBtn.disabled).toBe(true);
-		expect(within(legend).getByText('Week 4 probability')).toBeTruthy();
+		expect(within(legend).getByText('Probability · Jun 23–29 · Week 4')).toBeTruthy();
 	});
 });
 
@@ -234,7 +261,7 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await screen.findByText('Week 1');
+		await screen.findByText('Jun 2–8');
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('job-1'));
 		const names = layerSwitches().map((s) => s.getAttribute('aria-label'));
 		expect(names).toEqual(['Show Chance of rainy season onset']);
@@ -245,7 +272,7 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		const rainfall = await screen.findByRole('switch', { name: 'Show Forecast rainfall' });
+		const rainfall = await screen.findByRole('switch', { name: 'Show 7-day accumulated rainfall' });
 		expect((rainfall as HTMLInputElement).checked).toBe(false);
 		expect(screen.getByRole('switch', { name: ONSET_SWITCH })).toHaveProperty('checked', true);
 	});
@@ -255,20 +282,75 @@ describe('ForecastMap layers', () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await fireEvent.click(await screen.findByRole('switch', { name: 'Show Forecast rainfall' }));
+		await fireEvent.click(
+			await screen.findByRole('switch', { name: 'Show 7-day accumulated rainfall' })
+		);
 		await fireEvent.click(screen.getByRole('switch', { name: ONSET_SWITCH }));
 
-		expect(screen.getByRole('button', { name: 'Week 2' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Jun 9–15 · Week 2' })).toBeTruthy();
 		const legend = screen.queryByRole('region', { name: 'Map legend' });
-		expect(legend && within(legend).queryByText('Week 1 probability')).toBeFalsy();
+		expect(legend && within(legend).queryByText('Probability · Jun 2–8 · Week 1')).toBeFalsy();
 	});
 
 	it('drops the window picker when nothing shown draws a window', async () => {
 		serve([ALL_VIEWS[0]]);
 		render(ForecastMap, { jobId: 'job-1' });
 
-		await screen.findByRole('button', { name: 'Week 2' });
+		await screen.findByRole('button', { name: 'Jun 9–15 · Week 2' });
 		await fireEvent.click(screen.getByText('Expected onset'));
-		expect(screen.queryByRole('button', { name: 'Week 2' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Jun 9–15 · Week 2' })).toBeNull();
 	});
+});
+
+it('returns the live forecast to the workspace when the fullscreen dialog closes', async () => {
+	serve(ALL_VIEWS);
+	const { container } = render(ForecastMap, { jobId: 'job-1' });
+	const expand = await screen.findByRole('button', { name: 'View full screen' });
+	const dialog = container.querySelector('dialog')!;
+	// jsdom does not implement the native dialog methods.
+	dialog.showModal = () => dialog.setAttribute('open', '');
+	dialog.close = () => {
+		dialog.removeAttribute('open');
+		dialog.dispatchEvent(new Event('close'));
+	};
+	await fireEvent.click(expand);
+	expect(screen.getByRole('dialog', { name: 'Forecast map' }).contains(expand)).toBe(true);
+	await fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }));
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(screen.getByRole('button', { name: 'View full screen' })).toBe(expand);
+	expect(document.activeElement).toBe(expand);
+});
+
+it('compares both blends and historical chances on one scale, then returns to the original map', async () => {
+	api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) => {
+		const result = payload(view, ALL_VIEWS);
+		if (view.model === 'weekly_model')
+			result.points[0].climatology = [[0.12, 0.13, 0.18, 0.24, 0.04]];
+		else result.points[0].probs = [[0.32, 0.18, 0.2, 0.2, 0.1]];
+		return result;
+	});
+	comparisonMaps.length = 0;
+	render(ForecastMap, { jobId: 'job-1' });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Compare onset' }));
+	const panel = within(screen.getByRole('region', { name: 'Forecast comparison' }));
+	await panel.findByText('32%');
+	expect(panel.getByText('20%')).toBeTruthy();
+	expect(panel.getByText('Traditional Climatology')).toBeTruthy();
+	expect(panel.getByText('12%')).toBeTruthy();
+	expect(comparisonMaps).toHaveLength(3);
+	comparisonMaps[0].click();
+	await fireEvent.click(panel.getByRole('button', { name: 'Pin location' }));
+	expect(panel.getByRole('button', { name: 'Cancel pin' })).toBeTruthy();
+	comparisonMaps[1].click();
+	await panel.findByRole('button', { name: 'Unpin location' });
+	await fireEvent.click(panel.getByText('Grid'));
+	await fireEvent.click(panel.getByRole('button', { name: 'Unpin location' }));
+	expect(panel.getByRole('button', { name: 'Pin location' })).toBeTruthy();
+	await fireEvent.click(panel.getByText('Windows'));
+	expect(panel.getByText('after Jun 29')).toBeTruthy();
+	await fireEvent.click(panel.getByRole('button', { name: 'Back to single map' }));
+	expect(screen.queryByRole('region', { name: 'Forecast comparison' })).toBeNull();
+	expect(requestedViews()).toEqual(ALL_VIEWS.slice(0, 2));
+	expect(comparisonMaps).toHaveLength(5);
+	for (const map of comparisonMaps) expect(map.remove).toHaveBeenCalledOnce();
 });

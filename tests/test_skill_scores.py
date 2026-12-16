@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
@@ -395,32 +396,28 @@ async def test_llm_tool_summarizes_reliability_and_updates_not_computed_note(
     assert "reliability" in result["notes"]
 
 
-def test_probabilistic_stub_outputs_round_trip(tmp_path) -> None:
-    from ai_almanac.server.services import metrics, stub_outputs
+def test_probabilistic_stub_outputs_round_trip(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_almanac.server.services import job_workload, metrics, stub_outputs
     from ai_almanac.server.services.storage import LocalStorage
 
     storage = LocalStorage(tmp_path / "uploads", tmp_path / "jobs")
     job_id = "stub-prob-1"
-    out_dir_raw, _ = storage.job_output_uri(job_id)
-    out_dir = tmp_path / "jobs" / job_id / "output"
-    lat, lon = [8.0, 9.0], [38.0, 39.0]
-    cfg = {"romp_params": {"onset_rule": "legacy", "onset_percentage_threshold": 0.55}}
+    monkeypatch.setattr(job_workload, "get_storage", lambda: storage)
+    monkeypatch.setattr(stub_outputs, "resolve_grid", lambda cfg: ([8.0, 9.0], [38.0, 39.0]))
+    config = {
+        "model_name": "aifs",
+        "romp_params": {
+            "probabilistic": True,
+            "onset_rule": "legacy",
+            "onset_percentage_threshold": 0.55,
+        },
+    }
+    with patch("time.sleep"):  # Skip the demo delay between windows.
+        job_workload._run_stub(job_id, config)
 
-    for window in stub_outputs.WINDOWS:
-        stub_outputs.write_skill_score_csvs(out_dir, "aifs", window)
-        stub_outputs.write_metric_nc(
-            out_dir / f"spatial_metrics_aifs_{window}.nc", lat, lon, "aifs", window, config=cfg
-        )
-        stub_outputs.write_metric_nc(
-            out_dir / f"spatial_metrics_climatology_{window}.nc",
-            lat,
-            lon,
-            "climatology",
-            window,
-            config=cfg,
-        )
-    stub_outputs.write_climatology_onset_nc(out_dir, lat, lon)
-    stub_outputs.write_run_metadata(out_dir, "aifs", config=cfg)
+    figures = tmp_path / "jobs" / job_id / "figure"
+    for name in ("portrait_aifs.png", "panel_heatmap_skill_aifs.png"):
+        assert (figures / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
     scores = skill_scores.compute_job_skill_scores(job_id, storage)
     assert len(scores.windows) == 2

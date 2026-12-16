@@ -12,8 +12,7 @@ import xarray as xr
 
 from ai_almanac.server.services import ledger, map_figures, workspaces
 from ai_almanac.server.services.primitives import figures
-from tests.helpers.files import write_nc, write_season_nc
-from tests.helpers.records import insert_job
+from tests.helpers.files import season_rainfall, write_nc
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import register_file, workspace_with_session
 
@@ -163,26 +162,18 @@ async def test_an_untitled_map_is_titled_cropped_and_scaled_without_the_models_h
         "lon_max": 40.75,
     }
     assert shown["colour_scale"]["clipped"] is True and shown["colour_scale"]["to"] < 10
-    [figure] = plotted["workspace_artifacts"]
-    assert (await _titles_listed(wid))[figure["label"]] == "Onset error, aifs · days 1–15"
-
-
-@pytest.mark.asyncio
-async def test_plotted_figures_point_at_their_workspace_artifact(
-    client, as_new_user, user_id, tmp_path: Path
-) -> None:
-    workspace, session = await workspace_with_session(client, as_new_user)
-    wid = workspace["id"]
-    await register_file(user_id, wid, write_nc(tmp_path / "obs.nc"), "obs")
-    plotted = await figures.plot_map(
-        tool_ctx(user_id, session["id"], wid), artifact="obs", variable="far"
-    )
     (figure,) = plotted["artifacts"]
     (registered,) = plotted["workspace_artifacts"]
+    assert (await _titles_listed(wid))[registered["label"]] == shown["title"]
     assert figure["workspace_artifact_id"] == registered["id"]
     described = await workspaces.describe(wid, await workspaces.resolve(wid, registered["label"]))
     [plot_step] = [s for s in described["steps"] if s["primitive"] == "figure.plot_map"]
     assert "artifact" not in plot_step["params"], "labels stay out of the ledger"
+
+    bad = await figures.plot_map(
+        ctx, artifact="spatial_metrics_aifs_1-15", variable="mean_mae", select={"step": "1"}
+    )
+    assert "not among dims" in bad["error"]
 
 
 @pytest.mark.asyncio
@@ -208,25 +199,8 @@ async def test_plot_maps_puts_several_artifacts_in_one_stamped_figure(
     assert "2 to 4" in one["error"]
 
 
-@pytest.mark.asyncio
-async def test_a_season_forecast_is_mapped_at_the_issue_date_nearest_the_one_asked_for(
-    client, as_new_user, user_id
-) -> None:
-    from ai_almanac.server.services.forecast_pipeline import season_output_name
-    from ai_almanac.server.services.storage import get_storage
+def test_a_season_forecast_is_mapped_at_the_nearest_issue_date() -> None:
+    field, _, _ = map_figures.map_plane(season_rainfall(), {"time": "2026-07-07"})
 
-    workspace, session = await workspace_with_session(client, as_new_user)
-    job_id = insert_job(user_id, {"blend_id": "b1"}, job_type="forecast")
-    write_season_nc(Path(get_storage().job_output_uri(job_id)[0]) / season_output_name("aifs"))
-    await workspaces.link_job(workspace["id"], job_id)
-    ctx = tool_ctx(user_id, session["id"], workspace["id"])
-
-    plotted = await figures.plot_map(
-        ctx, artifact="aifs_season_forecast", variable="tp", select={"time": "2026-07-07"}
-    )
-    bad = await figures.plot_map(
-        ctx, artifact="aifs_season_forecast", variable="tp", select={"step": "1"}
-    )
-
-    assert plotted.get("error") is None, plotted
-    assert "not among dims" in bad["error"]
+    assert field.time.values == np.datetime64("2026-07-08")
+    np.testing.assert_array_equal(field.values, np.full((3, 4), 5.0))

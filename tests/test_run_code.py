@@ -119,13 +119,14 @@ async def test_on_modal_run_code_runs_there_and_seals_the_sandbox_image(
     assert code_harness.code_execution_available()
     workspace, session = await workspace_with_session(client, as_new_user)
     wid = workspace["id"]
-    await register_file(user_id, wid, write_nc(tmp_path / "obs.nc"), "obs")
+    obs = tmp_path / "obs.csv"
+    obs.write_text("rainfall\n3\n")
+    await register_file(user_id, wid, obs, "obs")
     code = """
-import os, xarray as xr
+from pathlib import Path
 def compute(inputs):
-    (xr.open_dataset(inputs["obs"], engine="h5netcdf") * 2).to_netcdf(
-        os.path.join(ARTIFACT_DIR, "double.nc"), engine="h5netcdf"
-    )
+    rainfall = int(Path(inputs["obs"]).read_text().splitlines()[1])
+    (Path(ARTIFACT_DIR) / "double.csv").write_text(f"rainfall\\n{2 * rainfall}\\n")
     return {"done": True}
 """
     result = await code_harness.run_code(
@@ -134,6 +135,7 @@ def compute(inputs):
     assert result.get("ok"), result
 
     derived = await workspaces.resolve(wid, "derived_double")
+    assert ledger.local_path(derived).read_text().splitlines() == ["rainfall", "6"]
     described = await workspaces.describe(wid, derived, verify=True)
     [step] = [s for s in described["steps"] if s["primitive"] == "code.run_code"]
     assert step["runtime"]["env_digest"] == "im-sandbox-1"

@@ -291,6 +291,25 @@ describe('RunDetail when another run opens in its place', () => {
 });
 
 describe('DeleteRun', () => {
+	it('limits removal to the latest scheduled rollout', async () => {
+		const rollout = { job_type: 'forecast', schedule_id: 'daily' };
+		const run = groupByRun(
+			[
+				workspaceJob({ ...rollout, id: 'old', created_at: '2026-12-14' }),
+				workspaceJob({ ...rollout, id: 'new', created_at: '2026-12-15' })
+			],
+			[]
+		).runs[0];
+		const onRemoveFromWorkspace = vi.fn();
+		render(DeleteRun, { run, onRemoveFromWorkspace, onDelete: vi.fn() });
+		expect(screen.getByRole('button', { name: 'Delete latest rollout' })).toBeTruthy();
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Remove latest rollout from workspace' })
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
+		expect(onRemoveFromWorkspace).toHaveBeenCalledWith(['new']);
+	});
+
 	it('offers non-destructive Remove from workspace even when a stopped run cannot be deleted', async () => {
 		const onRemoveFromWorkspace = vi.fn().mockResolvedValue(undefined);
 		const sharedRun: Run = {
@@ -371,14 +390,10 @@ describe('RunDetail for a scheduled raw forecast', () => {
 		});
 	}
 
-	it('maps the rainfall of a forecast that has no onset map', async () => {
+	it('shows rainfall and schedule controls for a forecast with no onset map', async () => {
 		renderRun();
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('fc-raw'));
 		expect(api.getBlendForecast).not.toHaveBeenCalled();
-	});
-
-	it('shows the schedule of a forecast that has no onset map', () => {
-		renderRun();
 		expect(screen.getByRole('button', { name: 'Update forecast' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
 	});

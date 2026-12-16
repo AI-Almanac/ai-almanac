@@ -975,6 +975,9 @@ def _job_listing(row: dict, history: list[dict], owner_id: str | None, models: l
     listed = {key: value for key, value in row.items() if key not in unlisted}
     return {
         **listed,
+        "schedule_id": config.get("schedule_id")
+        if row["job_type"] == "forecast" and row["user_id"] == owner_id
+        else None,
         "deletable": _may_delete(row, owner_id),
         "model_name": workspace_display.job_name(config),
         "models": models,

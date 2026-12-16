@@ -2880,9 +2880,8 @@ def _issue_keyed(frame):
     )
 
 
-def _forest_inputs(combined_path: Path):
-    """Only the combined table's columns the day-level blend reads; the rest of
-    the table is released as soon as they are selected."""
+def _forest_inputs(combined_path: Path, *, live_year: int | None = None):
+    """Keep daily predictors, plus historical probabilities for the live map only."""
     import pickle
 
     import pandas as pd
@@ -2890,6 +2889,9 @@ def _forest_inputs(combined_path: Path):
     with combined_path.open("rb") as f:
         combined = pd.DataFrame(pickle.load(f))
     daily_cols = [column for column in combined.columns if _FOREST_INPUT_COLUMN.match(column)]
+    if live_year is not None:
+        combined = combined.loc[combined["year"] == int(live_year)]
+        daily_cols.extend(c for c in combined.columns if c.startswith("clim_unc_p_onset_day_"))
     return combined[["id", "time", "true_onset_date", *daily_cols]].copy()
 
 
@@ -3682,17 +3684,26 @@ def apply_blend_coefs_bundle(
     if forest_pkl is not None:
         daily_csv, _ = _try_day_level(
             "scoring",
-            lambda: _daily_onset_csv(
-                forest_pkl, _forest_frame(weekly, _forest_inputs(combined_path)), live_year
-            ),
+            lambda: _daily_onset_csv(forest_pkl, weekly, combined_path, live_year),
         )
     return LiveScores(weekly_csv=preds_csv.read_bytes(), daily_csv=daily_csv)
 
 
-def _daily_onset_csv(forest_pkl: bytes, forest_frame, live_year: int) -> bytes:
+def _daily_onset_csv(forest_pkl: bytes, weekly, combined_path: Path, live_year: int) -> bytes:
     import onset_forest
 
+    combined = _forest_inputs(combined_path, live_year=live_year)
+    forest_frame = _forest_frame(weekly.loc[weekly["year"] == int(live_year)], combined)
     rows = _daily_onset_rows(onset_forest.from_bytes(forest_pkl), forest_frame, live_year)
+    # Join after prediction so unconditional climatology never becomes a model input.
+    baseline = [c for c in combined.columns if c.startswith("clim_unc_p_onset_day_")]
+    if baseline:
+        rows = rows.merge(
+            _issue_keyed(combined[["id", "time", *baseline]]),
+            on=["id", "time"],
+            how="left",
+            validate="one_to_one",
+        )
     return rows.to_csv(index=False).encode("utf-8")
 
 

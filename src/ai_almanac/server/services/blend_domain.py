@@ -26,7 +26,7 @@ from ai_almanac.server.services import data_sources as data_source_service
 from ai_almanac.server.services.benchmark_state import BenchmarkScope
 from ai_almanac.server.services.blend_cells import BLEND_MODELS
 from ai_almanac.server.services.blend_state import BlendRunSpec, BlendValidation, SuggestedYears
-from ai_almanac.server.services.focus_area import FocusArea, parse_focus_area
+from ai_almanac.server.services.focus_area import FocusArea, FocusBox, parse_focus_area
 from ai_almanac.server.services.forecast_models import linked_forecast_model_id, training_summary
 from ai_almanac.server.tables import jobs as _jobs
 
@@ -68,6 +68,7 @@ def _source_candidate(source: dict) -> dict:
         "missing_years": meta.get("missing_years"),
         "grid_step_deg": meta.get("grid_step_deg"),
         "forecast_model_id": meta.get("forecast_model_id"),
+        "spatial_bounds": meta.get("spatial_bounds"),
     }
 
 
@@ -273,6 +274,13 @@ async def _validation_for_config(spec: BlendRunSpec, user_id: str | None = None)
     )
     errors.extend(guardrails.error_messages(findings))
     warnings.extend(guardrails.warning_messages(findings))
+    # Picked units have no outlines until submission, which checks them instead.
+    if isinstance(spec.focus_area, FocusBox) and (
+        area_error := job_submission.area_data_error(
+            spec.focus_area, [source for source in (obs, *selected_models) if source]
+        )
+    ):
+        errors.append(area_error)
 
     can_run = not missing and not errors
     return BlendValidation(

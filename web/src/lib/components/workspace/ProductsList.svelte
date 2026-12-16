@@ -64,6 +64,8 @@
 
 	function scheduleFor(product: Product): ForecastScheduleOut | null {
 		if (product.kind !== 'forecast') return null;
+		const scheduleId = product.run.jobs[0]?.schedule_id;
+		if (scheduleId) return schedules.find((schedule) => schedule.id === scheduleId) ?? null;
 		return scheduleForJobs(
 			schedules,
 			product.run.jobs.map((job) => job.id)

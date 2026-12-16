@@ -92,9 +92,9 @@ describe('BenchmarkSetupForm', () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
 		const form = setupForm();
 
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 
+		expect(form.availableModels.map((model) => model.id)).toEqual(['fuxi']);
 		expect(form.selectedRegionId).toBe('india');
 		expect(form.selectedModelIds).toEqual([]);
 		expect(api.getModelsScoredWith).toHaveBeenCalledWith('obs-india');
@@ -105,8 +105,7 @@ describe('BenchmarkSetupForm', () => {
 		const form = setupForm();
 		form.datasets = [dataset({ id: 'obs-unfiled', region: null })];
 
-		form.setDatasetId('obs-unfiled');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-unfiled');
 		form.toggleModel('fuxi');
 
 		expect(form.selectedRegionId).toBe('');
@@ -117,21 +116,37 @@ describe('BenchmarkSetupForm', () => {
 		api.getModelsScoredWith.mockResolvedValueOnce([modelConfig()]).mockResolvedValueOnce([]);
 		const form = setupForm();
 		form.datasets = [dataset(), dataset({ id: 'obs-elsewhere', region: null })];
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('fuxi');
 
-		form.setDatasetId('obs-elsewhere');
-		await vi.waitFor(() => expect(form.models).toHaveLength(0));
+		await form.setDatasetId('obs-elsewhere');
 
+		expect(form.availableModels).toEqual([]);
 		expect(form.selectedModelIds).toEqual([]);
+	});
+
+	it('keeps the latest dataset’s models when a previous request finishes late', async () => {
+		const first = Promise.withResolvers<ModelConfig[]>();
+		api.getModelsScoredWith
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce([modelConfig({ id: 'aifs' })]);
+		const form = setupForm();
+		form.datasets = [dataset(), dataset({ id: 'obs-elsewhere' })];
+
+		const pending = form.setDatasetId('obs-india');
+		await form.setDatasetId('obs-elsewhere');
+		form.toggleModel('aifs');
+		first.resolve([modelConfig()]);
+		await pending;
+
+		expect(form.availableModels.map((model) => model.id)).toEqual(['aifs']);
+		expect(form.selectedModelIds).toEqual(['aifs']);
 	});
 
 	it('seeds model overrides clamped to the dataset coverage', async () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
 		const form = setupForm();
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 
 		form.toggleModel('fuxi');
 
@@ -153,21 +168,20 @@ describe('BenchmarkSetupForm', () => {
 			dataset({ id: 'imd-2', grid_step_deg: 2 }),
 			dataset({ id: 'imd-025', grid_step_deg: 0.25 })
 		];
-		form.setDatasetId('imd-2');
-		await vi.waitFor(() => expect(form.models).toHaveLength(2));
+		await form.setDatasetId('imd-2');
 		form.toggleModel('fuxi');
 
-		form.setDatasetId('imd-025');
+		await form.setDatasetId('imd-025');
 
 		expect(form.availableModels.map((model) => model.id)).toEqual(['aifs_v2']);
 		expect(form.selectedModelIds).toEqual([]);
 	});
 
-	it('applies a chat-produced spec to the selection state', () => {
+	it('applies a chat-produced spec to the selection state', async () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
 		const form = setupForm();
 
-		form.applySpec({
+		await form.applySpec({
 			intent: 'compare onset skill',
 			status: 'runnable',
 			region_id: 'india',
@@ -196,8 +210,7 @@ describe('BenchmarkSetupForm', () => {
 	it('reports the years and onset sections as customised only once the user changes them', async () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
 		const form = setupForm();
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('fuxi');
 		form.setSharedParam('obs_file_pattern', '{}.nc');
 
@@ -218,11 +231,10 @@ describe('BenchmarkSetupForm', () => {
 			dataset(),
 			dataset({ id: 'obs-india-long', obs_year_start: 2000, obs_year_end: 2024 })
 		];
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('fuxi');
 
-		form.setDatasetId('obs-india-long');
+		await form.setDatasetId('obs-india-long');
 		form.setOverride('fuxi', 'start_year_clim', '2018');
 
 		expect(form.yearsCustomised).toBe(false);
@@ -237,8 +249,7 @@ describe('BenchmarkSetupForm', () => {
 			() => {}
 		);
 		form.datasets = [dataset()];
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('fuxi');
 
 		form.setSharedParam('wet_threshold', 20);
@@ -281,8 +292,7 @@ describe('BenchmarkSetupForm', () => {
 			() => {}
 		);
 		form.datasets = [dataset()];
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(2));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('aifs');
 		form.setOverride('aifs', 'onset_percentage_threshold', '0.6');
 		form.applyVerificationPreset('operational_weekly');
@@ -324,8 +334,7 @@ describe('BenchmarkSetupForm', () => {
 	it('blocks submission when onset rule lookahead exceeds selected model forecast_steps', async () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig({ id: 'short', forecast_steps: 35 })]);
 		const form = setupForm();
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('short');
 
 		form.setOnsetRule('two_stage');
@@ -381,8 +390,7 @@ describe('BenchmarkSetupForm', () => {
 			missing_fields: [],
 			assumptions: []
 		};
-		form.applySpec(initialSpec);
-		await vi.waitFor(() => expect(form.models).toHaveLength(2));
+		await form.applySpec(initialSpec);
 
 		api.updateChatBenchmarkConfig.mockResolvedValue({
 			benchmark_config: { ...initialSpec, forecast_window_days: 30, advanced_params: {} },
@@ -452,8 +460,7 @@ describe('BenchmarkSetupForm', () => {
 			missing_fields: [],
 			assumptions: []
 		};
-		form.applySpec(initialSpec);
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.applySpec(initialSpec);
 
 		api.updateChatBenchmarkConfig.mockResolvedValue({
 			benchmark_config: { ...initialSpec, advanced_params: { onset_rule: 'two_stage' } },
@@ -528,14 +535,12 @@ describe('BenchmarkSetupForm', () => {
 			dataset({ id: 'obs-elsewhere', region: null, grid_step_deg: 0.25 })
 		];
 
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(form.models).toHaveLength(2));
+		await form.setDatasetId('obs-india');
 		form.toggleModel('fuxi');
 		form.setReferenceModelSourceId('ecmwf');
 		expect(form.sharedAdvancedParams.ref_model_source_id).toBe('ecmwf');
 
-		form.setDatasetId('obs-elsewhere');
-		await vi.waitFor(() => expect(form.models).toHaveLength(1));
+		await form.setDatasetId('obs-elsewhere');
 
 		expect(form.sharedAdvancedParams.ref_model_source_id).toBeNull();
 	});
@@ -549,8 +554,7 @@ describe('adding a model from benchmark setup', () => {
 	it('selects the new model once it is offered with the chosen observations', async () => {
 		api.getModelsScoredWith.mockResolvedValueOnce([]).mockResolvedValueOnce([modelConfig()]);
 		const form = setupForm();
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+		await form.setDatasetId('obs-india');
 
 		await form.modelAdded('fuxi');
 
@@ -562,8 +566,7 @@ describe('adding a model from benchmark setup', () => {
 			.mockResolvedValueOnce([])
 			.mockRejectedValueOnce(new Error('Service unavailable'));
 		const form = setupForm();
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+		await form.setDatasetId('obs-india');
 
 		await form.modelAdded('fuxi');
 
@@ -577,8 +580,7 @@ describe('adding a model from benchmark setup', () => {
 			.mockResolvedValueOnce([modelConfig({ grid_step_deg: 0.25 })]);
 		const form = setupForm();
 		form.datasets = [dataset({ grid_step_deg: 1 })];
-		form.setDatasetId('obs-india');
-		await vi.waitFor(() => expect(api.getModelsScoredWith).toHaveBeenCalledTimes(1));
+		await form.setDatasetId('obs-india');
 
 		await form.modelAdded('fuxi');
 

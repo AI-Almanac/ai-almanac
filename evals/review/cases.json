@@ -1,0 +1,33 @@
+[
+  {
+    "pr": 422,
+    "commit": "1712435520e4766135f963410b03f29be509a419",
+    "omitted": [
+      "web/src/lib/components/forecast-comparison/Comparison.svelte",
+      "web/src/lib/components/ForecastMap.svelte"
+    ],
+    "expect": "Compare the new drawing path with MapLibre and FieldLayer.visibleWorldCopies and its tests. Quantify three panels times three unconditional copies for fills, strokes and field work. Check all-cell paint and hit testing."
+  },
+  {
+    "pr": 423,
+    "commit": "7b7cc1ee3da12555be5fdca0264b4c7915b99998",
+    "omitted": [
+      "web/src/lib/components/ForecastMap.svelte",
+      "web/tests/forecast-comparison.test.ts",
+      "web/tests/forecast-map-views.test.ts"
+    ],
+    "expect": "Follow wheel and drag through reactive view changes into unchanged painting. Check repeated backing-store sizing, culling and the test doubles. Distinguish newly amplified work from pre-existing costs."
+  },
+  {
+    "pr": 416,
+    "commit": "54232a6ef9f56de1e664468333b4fe61c5cacce1",
+    "omitted": [
+      "web/src/lib/components/AllMetricsPanel.svelte",
+      "web/src/lib/components/MetricPortrait.svelte",
+      "web/src/lib/components/MetricSparkline.svelte",
+      "web/tests/all-metrics-panel.test.ts",
+      "web/tests/metric-sparkline.test.ts"
+    ],
+    "expect": "Trace lead selection, chart and tooltip work across rows, comparison baselines and the changed component tests. Require specific evidence before assigning any severity."
+  }
+]

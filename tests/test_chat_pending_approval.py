@@ -20,6 +20,14 @@ from tests.helpers.records import insert_job
 from tests.helpers.sse import sse_events
 from tests.helpers.workspaces import workspace_with_session
 
+pytestmark = pytest.mark.usefixtures("cached_packaged_rulesets")
+
+
+@pytest.fixture(autouse=True)
+def _cancellation_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scripted conversations only request cancellation, including on resume."""
+    monkeypatch.setattr(llm, "_toolsets_for_scope", lambda scope: [llm._run_control_toolset()])
+
 
 async def _running_run_in(user_id: str, workspace_id: str) -> str:
     job_id = insert_job(user_id, {"blend_name": "Amhara blend"}, job_type="blend", status="running")
@@ -91,7 +99,7 @@ async def _decide(
 
 
 @pytest.mark.asyncio
-async def test_an_unanswered_approval_comes_back_with_the_conversation(
+async def test_approving_after_a_reload_runs_the_step_and_clears_the_request(
     client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_id = await _conversation_waiting_on_an_approval(
@@ -103,17 +111,7 @@ async def test_an_unanswered_approval_comes_back_with_the_conversation(
     assert pending["type"] == "tool_approval_request"
     assert pending["tool_call_id"] == "call-1"
     assert pending["tool_call"]["name"] == "cancel_run"
-    assert pending["metadata"]["display"]["facts"], "the card's facts come back too"
-
-
-@pytest.mark.asyncio
-async def test_approving_after_a_reload_runs_the_step_and_clears_the_request(
-    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    session_id = await _conversation_waiting_on_an_approval(
-        client, as_new_user, user_id, monkeypatch
-    )
-    await _reloaded(client, as_new_user, session_id)
+    assert {"label": "Stop", "value": "Amhara blend"} in pending["metadata"]["display"]["facts"]
 
     events = await _decide(client, as_new_user, session_id, approved=True)
 

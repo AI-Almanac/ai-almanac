@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -18,9 +19,6 @@ NOTHING = {"image": "false", "modal": "false", "migrations": "false"}
 EVERYTHING = {"image": "true", "modal": "true", "migrations": "true"}
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-
-FAKE_GCLOUD = '#!/usr/bin/env bash\ncat "$FAKE_DIR/service.json"\n'
-FAKE_GH = '#!/usr/bin/env bash\ncat "$FAKE_DIR/runs.json"\n'
 
 
 def _bash(snippet: str, cwd: Path, env: dict[str, str] | None = None, stdin: str = ""):
@@ -112,46 +110,52 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _commit(repo: Path, path: str) -> str:
+def _commit(repo: Path, path: str) -> None:
     (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text(path)
     _git(repo, "add", path)
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path)
-    return _git(repo, "rev-parse", "HEAD")
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    repo.mkdir()
+@dataclass(frozen=True)
+class History:
+    repo: Path
+    deployed: str
+
+
+@pytest.fixture(scope="module")
+def history(tmp_path_factory: pytest.TempPathFactory) -> History:
+    """An ordinary diff ships only Modal, so every full-deploy fallback is observable."""
+    repo = tmp_path_factory.mktemp("repo")
     _git(repo, "init", "-q")
-    return repo
+    _commit(repo, "src/app.py")
+    deployed = _git(repo, "rev-parse", "HEAD")
+    _commit(repo, "modal/app.py")
+    _commit(repo, "tests/test_app.py")
+    return History(repo, deployed)
 
 
 def _main(
     repo: Path,
-    tmp_path: Path,
     runs: list[dict[str, object]],
     *,
     pinned: bool = False,
     env: dict[str, str] | None = None,
 ):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    for name, body in {"gcloud": FAKE_GCLOUD, "gh": FAKE_GH}.items():
-        (bin_dir / name).write_text(body)
-        (bin_dir / name).chmod(0o755)
     traffic = {"revisionName": "r1", "percent": 100}
     if not pinned:
         traffic["latestRevision"] = True
-    (tmp_path / "service.json").write_text(json.dumps({"status": {"traffic": [traffic]}}))
-    (tmp_path / "runs.json").write_text(json.dumps(runs))
     result = _bash(
-        "main deploy-staging.yml svc us-central1",
+        r"""
+        gcloud() { printf '%s\n' "$FAKE_SERVICE"; }
+        gh() { printf '%s\n' "$FAKE_RUNS"; }
+        main deploy-staging.yml svc us-central1
+        """,
         repo,
         env={
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "FAKE_DIR": str(tmp_path),
+            "FAKE_SERVICE": json.dumps({"status": {"traffic": [traffic]}}),
+            "FAKE_RUNS": json.dumps(runs),
+            "DEPLOY_EVERYTHING": "false",
             "GITHUB_RUN_ID": "100",
             **(env or {}),
         },
@@ -166,55 +170,39 @@ def _run(run_id: int, sha: str, conclusion: str | None = "success") -> dict[str,
 
 
 @needs_jq
-def test_ships_what_changed_since_the_previous_successful_run(repo: Path, tmp_path: Path) -> None:
-    deployed = _commit(repo, "src/app.py")
-    _commit(repo, "modal/app.py")
-    _commit(repo, "tests/test_app.py")
-    assert _main(repo, tmp_path, [_run(99, deployed)]) == {**NOTHING, "modal": "true"}
+def test_ships_what_changed_since_the_previous_successful_run(history: History) -> None:
+    plan = _main(history.repo, [_run(99, history.deployed)])
+    assert plan == {**NOTHING, "modal": "true"}
 
 
 @needs_jq
-def test_a_newer_superseded_run_does_not_count_as_the_previous_one(
-    repo: Path, tmp_path: Path
-) -> None:
-    deployed = _commit(repo, "src/app.py")
-    _commit(repo, "modal/app.py")
-    runs = [_run(101, deployed, "cancelled"), _run(99, deployed)]
-    assert _main(repo, tmp_path, runs) == {**NOTHING, "modal": "true"}
+def test_a_newer_superseded_run_does_not_count_as_the_previous_one(history: History) -> None:
+    runs = [_run(101, history.deployed, "cancelled"), _run(99, history.deployed)]
+    assert _main(history.repo, runs) == {**NOTHING, "modal": "true"}
 
 
 @needs_jq
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
-def test_ships_everything_after_an_unfinished_deploy(
-    repo: Path, tmp_path: Path, conclusion: str
-) -> None:
-    deployed = _commit(repo, "src/app.py")
-    _commit(repo, "tests/test_app.py")
-    assert _main(repo, tmp_path, [_run(99, deployed, conclusion)]) == EVERYTHING
+def test_ships_everything_after_an_unfinished_deploy(history: History, conclusion: str) -> None:
+    assert _main(history.repo, [_run(99, history.deployed, conclusion)]) == EVERYTHING
 
 
 @needs_jq
-def test_ships_everything_without_a_previous_run(repo: Path, tmp_path: Path) -> None:
-    _commit(repo, "tests/test_app.py")
-    assert _main(repo, tmp_path, []) == EVERYTHING
+def test_ships_everything_without_a_previous_run(history: History) -> None:
+    assert _main(history.repo, []) == EVERYTHING
 
 
 @needs_jq
-def test_ships_everything_when_the_previous_commit_is_unknown(repo: Path, tmp_path: Path) -> None:
-    _commit(repo, "tests/test_app.py")
-    assert _main(repo, tmp_path, [_run(99, "f" * 40)]) == EVERYTHING
+def test_ships_everything_when_the_previous_commit_is_unknown(history: History) -> None:
+    assert _main(history.repo, [_run(99, "f" * 40)]) == EVERYTHING
 
 
 @needs_jq
-def test_ships_everything_while_a_rollback_pins_traffic(repo: Path, tmp_path: Path) -> None:
-    deployed = _commit(repo, "src/app.py")
-    _commit(repo, "tests/test_app.py")
-    assert _main(repo, tmp_path, [_run(99, deployed)], pinned=True) == EVERYTHING
+def test_ships_everything_while_a_rollback_pins_traffic(history: History) -> None:
+    assert _main(history.repo, [_run(99, history.deployed)], pinned=True) == EVERYTHING
 
 
 @needs_jq
-def test_a_manual_run_ships_everything(repo: Path, tmp_path: Path) -> None:
-    deployed = _commit(repo, "src/app.py")
-    _commit(repo, "tests/test_app.py")
-    runs = [_run(99, deployed)]
-    assert _main(repo, tmp_path, runs, env={"DEPLOY_EVERYTHING": "true"}) == EVERYTHING
+def test_a_manual_run_ships_everything(history: History) -> None:
+    runs = [_run(99, history.deployed)]
+    assert _main(history.repo, runs, env={"DEPLOY_EVERYTHING": "true"}) == EVERYTHING
