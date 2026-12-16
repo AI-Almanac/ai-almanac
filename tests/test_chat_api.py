@@ -19,6 +19,8 @@ from sqlalchemy import text
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services.ledger import Attribution
 
+pytestmark = pytest.mark.usefixtures("cached_packaged_rulesets")
+
 
 def _scope(*, job_ids: list[str] | None = None) -> dict:
     return {

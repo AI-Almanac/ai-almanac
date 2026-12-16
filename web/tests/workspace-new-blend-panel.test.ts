@@ -111,8 +111,14 @@ describe('starting a blend from the workspace', () => {
 		expect(screen.getByText(/Filled in by the assistant/)).toBeTruthy();
 	});
 
-	it('trains the blend that was set up and hands it to the workspace', async () => {
-		const { onStarted } = renderPanel();
+	it('trains with the workspace’s search and reference dates and hands back the blend', async () => {
+		const onStarted = vi.fn();
+		render(NewBlendPanel, {
+			blendSearchStart: '05-12',
+			referenceOnset: '06-15',
+			onStarted,
+			onCancel: vi.fn()
+		});
 		const train = (await screen.findByRole('button', { name: 'Train blend' })) as HTMLButtonElement;
 		expect(train.disabled).toBe(true);
 
@@ -125,7 +131,11 @@ describe('starting a blend from the workspace', () => {
 			expect.objectContaining({
 				name: 'Kiremt blend',
 				obs_dataset_id: 'chirps',
-				model_ids: ['aifs', 'graphcast']
+				model_ids: ['aifs', 'graphcast'],
+				params: expect.objectContaining({
+					cutoff_month_day: '05-12',
+					ref_onset_month_day: '06-15'
+				})
 			})
 		);
 	});
@@ -154,7 +164,10 @@ describe('starting a blend from the workspace', () => {
 		expect(
 			await screen.findByText(/Searches for onset from the start of this workspace’s season/)
 		).toBeTruthy();
-		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
+		expect(screen.getByRole('textbox', { name: /Onset search start/ })).toHaveProperty(
+			'value',
+			'05-01'
+		);
 		expect(screen.queryByDisplayValue('06-01')).toBeNull();
 	});
 
@@ -169,17 +182,6 @@ describe('starting a blend from the workspace', () => {
 		expect(
 			screen.getByText(/Scores onset against this workspace’s reference onset date/)
 		).toBeTruthy();
-	});
-
-	it('scores a new blend against the workspace reference onset when it has one', async () => {
-		render(NewBlendPanel, {
-			blendSearchStart: '05-01',
-			referenceOnset: '06-15',
-			onStarted: vi.fn(),
-			onCancel: vi.fn()
-		});
-
-		expect(await screen.findByDisplayValue('06-15')).toBeTruthy();
 	});
 
 	it('carries over the workspace’s most recent blend settings', async () => {
@@ -255,7 +257,10 @@ describe('starting a blend from the workspace', () => {
 			expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps')
 		);
 		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
-		expect((screen.getByDisplayValue('05-01') as HTMLInputElement).value).toBe('05-01');
+		expect(screen.getByRole('textbox', { name: /Onset search start/ })).toHaveProperty(
+			'value',
+			'05-01'
+		);
 	});
 });
 

@@ -17,7 +17,6 @@ import xarray as xr
 import zarr
 from ai_almanac_tools.maps.encoding import Encoding
 from ai_almanac_tools.maps.fields import raw_forecast_fields, regular_grid
-from ai_almanac_tools.maps.rainfall import weekly_totals
 from ai_almanac_tools.maps.variables import DAILY_RAINFALL, WEEKLY_RAINFALL
 from ai_almanac_tools.maps.writer import store_objects
 
@@ -120,8 +119,9 @@ def test_raw_forecast_fields_start_the_day_after_issue_and_total_lead_weeks() ->
     daily, weekly = fields.fields
     assert daily.steps == tuple(range(1, 46))
     assert weekly.steps == (1, 2, 3, 4)
-    expected = weekly_totals(season["tp"]).transpose("time", "week", "lat", "lon").values
-    np.testing.assert_array_equal(weekly.data.values, expected[:, :, ::-1, :])
+    totals = np.array([[28, 77, 126, 175], [56, 154, 252, 350]])
+    expected = np.broadcast_to(totals[:, :, None, None], (2, 4, len(_LATS), len(_LONS)))
+    np.testing.assert_array_equal(weekly.data.values, expected)
 
 
 def test_a_store_reads_back_with_its_descriptors(tmp_path: Path) -> None:
@@ -204,6 +204,11 @@ async def test_a_map_store_is_built_once_and_kept(
     first = await asyncio.gather(
         *(client.get(f"{_store_url(job_id)}/{key}", headers=as_new_user) for key in keys)
     )
+
+    async def no_lookups(_job_id: str) -> list[dict]:
+        raise AssertionError("a built map looked up the job's outputs")
+
+    monkeypatch.setattr(job_stores, "list_job_artifacts", no_lookups)
     get_storage().result_file_path(job_id, "output", "fuxi_season_forecast.nc").unlink()
     later = await client.get(f"{_store_url(job_id)}/tp/0/c/0/0/0/0", headers=as_new_user)
 
@@ -292,25 +297,11 @@ async def test_deleting_a_job_drops_its_map_build_still_waiting_to_run(
 
 
 @pytest.mark.asyncio
-async def test_a_built_map_is_served_without_looking_up_the_jobs_outputs(
-    client, user_id: str, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+async def test_unknown_maps_are_not_found(
+    client, user_id: str, as_new_user: dict[str, str], subtests: pytest.Subtests
 ) -> None:
     job_id = await _raw_forecast(user_id)
-    await client.get(f"{_store_url(job_id)}/zarr.json", headers=as_new_user)
-
-    async def no_lookups(_job_id: str) -> list[dict]:
-        raise AssertionError("a built map looked up the job's outputs")
-
-    monkeypatch.setattr(job_stores, "list_job_artifacts", no_lookups)
-    chunk = await client.get(f"{_store_url(job_id)}/tp/0/c/0/0/0/0", headers=as_new_user)
-
-    assert chunk.status_code == 200
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "path",
-    [
+    for path in [
         "raw/aifs/zarr.json",
         "raw/fuxi/missing.json",
         "raw/fuxi/tp/%2E%2E/%2E%2E/x",
@@ -319,16 +310,10 @@ async def test_a_built_map_is_served_without_looking_up_the_jobs_outputs(
         "onset/hourly_model/weekly/zarr.json",
         "raw/fu%00xi/zarr.json",
         "raw/fuxi/tp%0A/zarr.json",
-    ],
-)
-async def test_unknown_maps_are_not_found(
-    client, user_id: str, as_new_user: dict[str, str], path: str
-) -> None:
-    job_id = await _raw_forecast(user_id)
-
-    resp = await client.get(f"/jobs/{job_id}/maps/v1/{path}", headers=as_new_user)
-
-    assert resp.status_code == 404
+    ]:
+        with subtests.test(path=path):
+            resp = await client.get(f"/jobs/{job_id}/maps/v1/{path}", headers=as_new_user)
+            assert resp.status_code == 404, resp.text
 
 
 @pytest.mark.asyncio

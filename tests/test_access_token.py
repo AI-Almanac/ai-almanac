@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from ai_almanac.server.app import app
 from ai_almanac.settings import settings
@@ -30,7 +31,7 @@ def open_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def test_api_without_token_returns_401_json(client: TestClient) -> None:
-    resp = client.get("/api/regions", headers={"accept": "application/json"})
+    resp = client.get("/regions", headers={"accept": "application/json"})
     assert resp.status_code == 401
     assert resp.json()["detail"] == "Access token required"
 
@@ -58,30 +59,27 @@ def test_health_is_exempt(client: TestClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_bearer_token_grants_access(client: TestClient) -> None:
-    resp = client.get("/health")
+def _assert_regions(resp: Response) -> None:
     assert resp.status_code == 200
-    # Test a real gated endpoint with Bearer
-    resp = client.get(
-        "/api/regions",
-        headers={"authorization": f"Bearer {TOKEN}", "accept": "application/json"},
-    )
-    assert resp.status_code != 401
+    regions = resp.json()
+    assert isinstance(regions, list) and regions
+    assert all(region["id"] for region in regions)
+
+
+def test_bearer_token_grants_access(client: TestClient) -> None:
+    _assert_regions(client.get("/regions", headers={"authorization": f"Bearer {TOKEN}"}))
 
 
 def test_cookie_grants_access(client: TestClient) -> None:
-    resp = client.get(
-        "/api/regions",
-        headers={"accept": "application/json"},
-        cookies={"almanac_token": TOKEN},
-    )
-    assert resp.status_code != 401
+    client.cookies.set("almanac_token", TOKEN)
+    _assert_regions(client.get("/regions"))
 
 
 def test_query_token_redirects_and_sets_cookie(client: TestClient) -> None:
-    resp = client.get(f"/api/regions?token={TOKEN}", follow_redirects=False)
+    resp = client.get(f"/regions?token={TOKEN}", follow_redirects=False)
     assert resp.status_code == 303
     location = resp.headers.get("location", "")
+    assert location.endswith("/regions")
     assert "token=" not in location
     cookie = resp.headers.get("set-cookie", "")
     assert "almanac_token=" in cookie
@@ -90,13 +88,13 @@ def test_query_token_redirects_and_sets_cookie(client: TestClient) -> None:
 
 
 def test_query_token_not_accepted_on_post(client: TestClient) -> None:
-    resp = client.post(f"/api/regions?token={TOKEN}", json={})
+    resp = client.post(f"/regions?token={TOKEN}", json={})
     assert resp.status_code == 401
 
 
 def test_wrong_token_returns_401(client: TestClient) -> None:
     resp = client.get(
-        "/api/regions",
+        "/regions",
         headers={"authorization": "Bearer wrong-token", "accept": "application/json"},
     )
     assert resp.status_code == 401
@@ -108,18 +106,14 @@ def test_wrong_token_returns_401(client: TestClient) -> None:
 
 
 def test_empty_token_setting_allows_all(open_client: TestClient) -> None:
-    resp = open_client.get("/health")
-    assert resp.status_code == 200
-    resp = open_client.get("/api/regions", headers={"accept": "application/json"})
-    # Should not 401 (may still get other errors like 503 if DB not ready, but not 401)
-    assert resp.status_code != 401
+    _assert_regions(open_client.get("/regions"))
 
 
 def test_non_ascii_token_is_rejected_not_an_error(client: TestClient) -> None:
-    resp = client.get("/api/regions?token=%C3%A9", headers={"accept": "application/json"})
+    resp = client.get("/regions?token=%C3%A9", headers={"accept": "application/json"})
     assert resp.status_code == 401
 
-    resp = client.get("/api/regions", headers={"authorization": b"Bearer \xe9"})
+    resp = client.get("/regions", headers={"authorization": b"Bearer \xe9"})
     assert resp.status_code == 401
 
 

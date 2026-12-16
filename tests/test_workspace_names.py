@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic_ai.models.test import TestModel
@@ -127,20 +127,17 @@ async def test_analysis_name_and_hide_changes_reach_an_open_workspace_page(
 ) -> None:
     from ai_almanac.server.routers import workspaces as workspaces_router
 
-    monkeypatch.setattr(workspaces_router, "EVENTS_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(workspaces_router, "EVENTS_LIFETIME_SECONDS", 0.3)
+    monkeypatch.setattr(workspaces_router, "EVENTS_POLL_SECONDS", 0)
     workspace, _ = await workspace_with_session(client, as_new_user)
     wid = workspace["id"]
 
-    async def update_while_the_page_is_open() -> None:
-        await asyncio.sleep(0.1)
-        await workspaces.name_analysis(wid, "turn-1", "Amhara onset", "assistant")
-        await workspaces.hide_analysis(wid, "turn-1")
-
-    updating = asyncio.create_task(update_while_the_page_is_open())
-    async with client.stream("GET", f"/workspaces/{wid}/events", headers=as_new_user) as response:
-        body = "".join([chunk async for chunk in response.aiter_text()])
-    await asyncio.gather(updating)
+    request = AsyncMock()
+    request.is_disconnected.side_effect = [False, True]  # Poll once, then disconnect.
+    stream = workspaces_router._activity_events(wid, None, request)
+    await anext(stream)  # The page has its initial snapshot.
+    await workspaces.name_analysis(wid, "turn-1", "Amhara onset", "assistant")
+    await workspaces.hide_analysis(wid, "turn-1")
+    body = "".join([chunk async for chunk in stream])
 
     events = [e for e in sse_events(body) if e["type"] == "analyses"]
     assert events

@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -56,6 +57,7 @@ def _fake_store(monkeypatch, start: str, hours: int) -> None:
         dims=("time", "lat", "lon"),
     )
     monkeypatch.setattr(era5_arco, "open_hourly", lambda: hourly)
+    monkeypatch.setattr(era5_arco, "gc", SimpleNamespace(collect=lambda: None))
 
 
 def _run_harness(tmp_path, request: FetchRequest, capsys) -> tuple[int, dict]:

@@ -10,14 +10,12 @@ import { skillByArea } from './fixtures/skill-by-area';
 const skillApi = vi.hoisted(() => ({ getSkillByArea: vi.fn() }));
 vi.mock('../src/lib/api/skill-by-area', () => skillApi);
 
-import type { ArtifactProvenance } from '../src/lib/api';
 import {
 	defaultSortKey,
 	isAreaSummary,
 	latestIssueDate,
 	parseAreaTable,
-	rowsOn,
-	valuesAreShares
+	rowsOn
 } from '../src/lib/workspace/area-table';
 
 const CSV = `issue_date,area,parent,points,coverage,p_week1,p_week2,p_later,p_within_7d,p_within_14d,p_within_28d,most_likely,most_likely_share
@@ -44,7 +42,7 @@ describe('area table parsing', () => {
 		expect(rowsOn(table, null, { key: 'area', direction: 'ascending' })).toEqual([]);
 	});
 
-	it('recognises an area summary by the step that wrote it, and single-run shares by its record', () => {
+	it('recognises an area summary by the step that wrote it', () => {
 		expect(
 			isAreaSummary({ kind: 'table', breadcrumb: ['forecast.job', 'forecast.summarize_by_area'] })
 		).toBe(true);
@@ -54,11 +52,6 @@ describe('area table parsing', () => {
 				breadcrumb: ['forecast.summarize_by_area', 'figure.plot_area_map']
 			})
 		).toBe(false);
-		const provenance = {
-			steps: [{ primitive: 'forecast.summarize_by_area', params: { single_run: true } }]
-		} as unknown as ArtifactProvenance;
-		expect(valuesAreShares(provenance)).toBe(true);
-		expect(valuesAreShares(null)).toBeNull();
 	});
 });
 
