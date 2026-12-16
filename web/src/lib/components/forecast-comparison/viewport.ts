@@ -10,6 +10,16 @@ export function wrap(lon: number) {
 	return lon - 360 * Math.floor((lon + 180) / 360);
 }
 
+// Natural Earth shares vertices at ±180°. Keep each ring on one world copy.
+export function unwrapRing(line: GeoJSON.Position[]) {
+	let previous = line[0]?.[0];
+	return line.map(([lon, lat]) => {
+		if (Math.abs(lon - previous) > 180) lon = previous + wrap(lon - previous);
+		previous = lon;
+		return [lon, lat];
+	});
+}
+
 export function gridView(grid: RegularGrid): Viewport {
 	const { lon0, lat0, nx, ny, dlon, dlat } = grid;
 	return {
@@ -26,29 +36,6 @@ export function areaView(box: Bounds, dx: number, dy: number): Viewport {
 		lat: (box.lat_min + box.lat_max) / 2,
 		width: Math.min(360, (box.lon_max - box.lon_min + dx) * 1.12),
 		height: Math.min(180, (box.lat_max - box.lat_min + dy) * 1.12)
-	};
-}
-
-export function zoomTo(home: Viewport, focus: Place, zoom: number): Viewport {
-	const width = home.width / zoom;
-	const height = home.height / zoom;
-	const limit = (offset: number, room: number) => Math.min(room, Math.max(-room, offset));
-	return {
-		lon:
-			home.width === 360
-				? wrap(focus.lon)
-				: wrap(home.lon + limit(wrap(focus.lon - home.lon), (home.width - width) / 2)),
-		lat: home.lat + limit(focus.lat - home.lat, (home.height - height) / 2),
-		width,
-		height
-	};
-}
-
-/** Keep the place under the pointer at the same screen position while zooming. */
-export function zoomAround(view: Viewport, anchor: Place, factor: number): Place {
-	return {
-		lon: wrap(anchor.lon + wrap(view.lon - anchor.lon) / factor),
-		lat: anchor.lat + (view.lat - anchor.lat) / factor
 	};
 }
 
@@ -72,19 +59,18 @@ export function gridLayout(width: number, height: number, count: number, aspect:
 	return best;
 }
 
-// Match the plane's CSS perspective. The near edge stays full width and
-// the far edge contracts by 1 / (1 + depth). All screen coordinates are fractions.
-export function project(view: Viewport, place: Place, depth: number): Point | null {
-	const x = wrap(place.lon - view.lon) / view.width;
-	const y = 0.5 - (place.lat - view.lat) / view.height;
-	if (Math.abs(x) > 0.5 || y < 0 || y > 1) return null;
-	const w = 1 + depth * (1 - y);
-	return { x: 0.5 + x / w, y: y / w };
+// At MapLibre's default vertical field of view the camera is 1.5 screen
+// heights away. Match the clipped edges to parallel meridians at this pitch.
+export function stackPerspective(depth: number) {
+	const inset = depth / (2 * (1 + depth));
+	const pitch = (Math.atan((3 * depth) / (2 + depth)) * 180) / Math.PI;
+	return { inset, pitch };
 }
 
-export function locate(view: Viewport, point: Point, depth: number): Place | null {
-	const y = (point.y * (1 + depth)) / (1 + point.y * depth);
-	const x = (point.x - 0.5) * (1 + depth * (1 - y));
-	if (Math.abs(x) > 0.5 || y < 0 || y > 1) return null;
-	return { lon: wrap(view.lon + x * view.width), lat: view.lat + (0.5 - y) * view.height };
+export function markerPosition(point: Point, width: number, height: number, inset: number) {
+	const x = point.x / width;
+	const y = point.y / height;
+	const edge = inset * (1 - y);
+	if (y < 0 || y > 1 || x < edge || x > 1 - edge) return null;
+	return { x, y };
 }
