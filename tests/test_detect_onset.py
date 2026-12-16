@@ -8,6 +8,7 @@ checked against the real analysis environment, outside this suite.
 
 from __future__ import annotations
 
+import ast
 import json
 import runpy
 import sys
@@ -23,6 +24,17 @@ from ai_almanac.server.services.primitives import analysis
 from ai_almanac.settings import settings
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import workspace_with_session
+
+
+def test_onset_script_only_imports_modules_available_in_the_analysis_sandbox() -> None:
+    allowed = sys.stdlib_module_names | {"momp", "numpy", "xarray"}
+    for node in ast.walk(ast.parse(analysis.detect_onset_script())):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.partition(".")[0] in allowed, alias.name
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0 and node.module, ast.unparse(node)
+            assert node.module.partition(".")[0] in allowed, node.module
 
 
 class _FirstWetDay:

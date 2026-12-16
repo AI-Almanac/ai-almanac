@@ -298,7 +298,7 @@ async def test_deleting_a_job_drops_its_map_build_still_waiting_to_run(
 
 @pytest.mark.asyncio
 async def test_unknown_maps_are_not_found(
-    client, user_id: str, as_new_user: dict[str, str]
+    client, user_id: str, as_new_user: dict[str, str], subtests: pytest.Subtests
 ) -> None:
     job_id = await _raw_forecast(user_id)
     for path in [
@@ -311,8 +311,9 @@ async def test_unknown_maps_are_not_found(
         "raw/fu%00xi/zarr.json",
         "raw/fuxi/tp%0A/zarr.json",
     ]:
-        resp = await client.get(f"/jobs/{job_id}/maps/v1/{path}", headers=as_new_user)
-        assert resp.status_code == 404, path
+        with subtests.test(path=path):
+            resp = await client.get(f"/jobs/{job_id}/maps/v1/{path}", headers=as_new_user)
+            assert resp.status_code == 404, resp.text
 
 
 @pytest.mark.asyncio
