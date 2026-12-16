@@ -1,35 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+	gridLayout,
 	gridView,
-	locate,
-	project,
-	zoomTo
+	unwrapRing,
+	markerPosition,
+	stackPerspective
 } from '../src/lib/components/forecast-comparison/viewport';
 import {
-	unwrapRing,
 	windowIndices,
 	baselineAt,
 	onsetIssue
 } from '../src/lib/components/forecast-comparison/fields';
 import { DAILY_BINS, WEEKLY_BINS } from '../src/lib/onset';
+import { LinkedMaps, coordinates } from '../src/lib/components/forecast-comparison/linkedMaps';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BlendForecastData } from '../src/lib/api';
 
 describe('linked forecast maps', () => {
 	const world = gridView({ lon0: 0, lat0: -90, dlon: 1, dlat: 1, nx: 360, ny: 181 });
-	it.each([0, 0.3, 0.65])('keeps the same point across the date line at depth %s', (depth) => {
-		const view = zoomTo(world, { lon: 179, lat: -16 }, 8);
-		const place = { lon: -177, lat: -18 };
-		const point = project(view, place, depth)!;
-		expect(point.x).toBeGreaterThan(0.5);
-		const found = locate(view, point, depth)!;
-		expect(found.lon).toBeCloseTo(place.lon);
-		expect(found.lat).toBeCloseTo(place.lat);
-		expect(project(view, { lon: 0, lat: 0 }, depth)).toBeNull();
-	});
-	it('ignores clicks in the empty corners above a tilted plane', () => {
-		expect(locate(world, { x: 0.005, y: 0.005 }, 0.45)).toBeNull();
-	});
-	it('avoids a line across the whole world at the Fiji coast', () => {
+	it('keeps country boundaries crossing the date line on the nearest world copy', () => {
 		expect(
 			unwrapRing([
 				[179, -16],
@@ -42,9 +31,69 @@ describe('linked forecast maps', () => {
 			[181, -16]
 		]);
 	});
-	it('limits a regional zoom to the forecast coverage', () => {
-		const view = zoomTo({ lon: 39, lat: 9, width: 10, height: 8 }, { lon: 50, lat: 18 }, 2);
-		expect(view).toEqual({ lon: 41.5, lat: 11, width: 5, height: 4 });
+	it('fits larger maps in two rows when there is height to spare', () => {
+		const layout = gridLayout(73, 37.75, 3, 2);
+		expect(layout.columns).toBe(2);
+		expect(layout.width).toBeGreaterThan(30);
+		expect(gridLayout(90, 20, 3, 2).columns).toBe(3);
+		expect(gridLayout(23, 30, 3, 2)).toEqual({ columns: 1, width: 23 });
+	});
+	it('clips markers to the tilted map and shows them on a flat grid', () => {
+		const { inset } = stackPerspective(0.45);
+		const corner = { x: 5, y: 5 };
+		expect(markerPosition(corner, 400, 200, inset)).toBeNull();
+		expect(markerPosition(corner, 400, 200, 0)).toEqual({ x: 0.0125, y: 0.025 });
+		expect(markerPosition({ x: 200, y: 100 }, 400, 200, inset)).toEqual({ x: 0.5, y: 0.5 });
+	});
+	it('projects a pin onto the nearest world across the date line', () => {
+		const map = { getCenter: () => ({ lng: 179 }) } as MapLibreMap;
+		expect(coordinates(map, { lon: -177, lat: -18 })).toEqual([183, -18]);
+	});
+	it('allows any map to lead, ignoring echoes and startup movements as more maps join', () => {
+		let frame: FrameRequestCallback;
+		vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+			frame = fn;
+			return 1;
+		});
+		vi.stubGlobal('cancelAnimationFrame', vi.fn());
+		try {
+			const linked = new LinkedMaps(vi.fn());
+			function join() {
+				let move = () => {};
+				const jumpTo = vi.fn(() => move());
+				const map = {
+					on: (_: string, callback: () => void) => {
+						move = callback;
+					},
+					getCenter: () => ({ lng: 174, lat: 25 }),
+					getZoom: () => 2,
+					getContainer: () => ({ clientWidth: 512 }),
+					cameraForBounds: () => undefined,
+					resize: vi.fn(),
+					setMinZoom: vi.fn(),
+					jumpTo
+				};
+				const disconnect = linked.connect(map as unknown as MapLibreMap);
+				return { move, jumpTo, disconnect };
+			}
+			const first = join();
+			const second = join();
+			linked.layout(world, 0);
+			frame!(0);
+			second.move();
+			expect(first.jumpTo).toHaveBeenLastCalledWith({ center: [174, 25], zoom: 2, pitch: 0 });
+			expect(second.jumpTo).toHaveBeenCalledTimes(1);
+			const third = join();
+			third.move();
+			expect(first.jumpTo).toHaveBeenCalledTimes(2);
+			frame!(0);
+			expect(third.jumpTo).toHaveBeenCalledWith({ center: [174, 25], zoom: 2, pitch: 0 });
+			third.disconnect();
+			first.move();
+			expect(third.jumpTo).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 	it('keeps the selected day in view, including both ends of the horizon', () => {
 		expect(windowIndices(WEEKLY_BINS, 3)).toEqual([0, 1, 2, 3, 4]);

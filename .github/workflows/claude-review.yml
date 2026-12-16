@@ -1,129 +1,194 @@
 name: claude-review
 
-# General AI code review on every PR to develop (SDLC Phase 2).
-# Runs with a context window independent of claude-security-review.yml —
-# two gates, two contexts. Review rules live in REVIEW.md. Not a required
-# check; Critical/Major findings gate merges instead, as inline comments that
-# the develop ruleset's thread-resolution rule blocks on.
-#
-# Auth: CLAUDE_CODE_OAUTH_TOKEN (subscription seat via `claude setup-token`).
-# Comments post as github-actions[bot] via the job token (see github_token).
-# Quota guardrails: drafts and docs-only diffs skipped, superseded runs
-# cancelled, turn-capped, fork PRs skipped (no secrets on forks anyway).
-# Re-reviews cover only the commits since the last review's marker, and a
-# push with nothing new since then is skipped.
-# Bot-triggered synchronizes (@claude fixups, autofix commits) are skipped:
-# the action rejects bot actors outright, and re-reviewing an agent's
-# mechanical follow-up commits is noise.
+# No paths filter. Only the final job is a candidate for branch protection.
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
-    branches: [develop]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
+    branches: [develop, main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open PR number on the selected head branch
+        type: string
+        required: true
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
+  # A title or body edit must neither cancel a source review nor replace its check.
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'source' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  claude-review:
-    if: >-
-      !github.event.pull_request.draft &&
-      github.event.sender.type != 'Bot' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+  policy:
     runs-on: ubuntu-latest
-    env:
-      MAX_TURNS: 50
+    outputs:
+      decision: ${{ steps.scope.outputs.decision }}
+      roles: ${{ steps.scope.outputs.roles }}
+      base: ${{ steps.scope.outputs.base }}
+    steps:
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          METADATA_ONLY: ${{ github.event.action == 'edited' && !github.event.changes.base }}
+        run: |
+          set -euo pipefail
+          if [[ "$METADATA_ONLY" == true ]]; then
+            echo "decision=metadata" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > pr.json
+          jq -e --arg head "$HEAD_SHA" '.state == "open" and .head.sha == $head' pr.json
+          base=$(jq -r .base.ref pr.json)
+          [[ "$base" == develop || "$base" == main ]] || exit 1
+          roles='["general","frontend","security"]'
+          decision=review
+          if jq -e '.draft' pr.json; then
+            decision=draft
+          elif jq -e --arg repo "$GITHUB_REPOSITORY" '.head.repo.full_name != $repo' pr.json; then
+            decision=fork
+          elif jq -e '.user.login == "dependabot[bot]"' pr.json &&
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.author.login')" == 'dependabot[bot]' ]]; then
+            decision=dependabot
+          elif [[ "$base" == main ]]; then
+            roles='["security"]'
+            if jq -e '.head.ref == "develop"' pr.json; then decision=promotion; fi
+          fi
+          echo "decision=$decision" >> "$GITHUB_OUTPUT"
+          echo "roles=$roles" >> "$GITHUB_OUTPUT"
+          echo "base=$(jq -r .base.sha pr.json)" >> "$GITHUB_OUTPUT"
+
+  review:
+    needs: policy
+    if: needs.policy.outputs.decision == 'review'
+    strategy:
+      fail-fast: false
+      matrix:
+        role: ${{ fromJSON(needs.policy.outputs.roles) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       contents: read
       pull-requests: write
-      issues: write
+    env:
+      ROLE: ${{ matrix.role }}
+      BASE_SHA: ${{ needs.policy.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
+          persist-credentials: false
 
-      # The checkout is a detached merge commit, so a bare `gh pr diff` can't
-      # find the PR, and a large diff overflows one tool result. Writing the
-      # diffs and the previous review to files lets the reviewer page through
-      # them instead of improvising (rejected) shell workarounds that burn
-      # turns. A push that adds nothing since the last review is skipped.
-      - name: Prepare the reviewer's inputs
+      - name: Prepare scope with the base branch's validator
         id: inputs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/prepare-review-inputs.sh "${{ github.event.pull_request.number }}" reviewed
+        run: |
+          set -euo pipefail
+          revision=$BASE_SHA
+          # pull_request uses the workflow on the PR merge ref. Hotfixes where
+          # both sides predate this bundle still use main's old security workflow.
+          # The rollout PR carries these pinned files together with this workflow.
+          git cat-file -e "$BASE_SHA^{commit}"
+          if ! git cat-file -e "$BASE_SHA:scripts/review.mjs" 2>/dev/null; then
+            revision=$HEAD_SHA
+          fi
+          git show "$revision:scripts/review.mjs" > "$RUNNER_TEMP/review.mjs"
+          git show "$revision:scripts/prepare-review-inputs.sh" > "$RUNNER_TEMP/prepare.sh"
+          git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
+          if [[ "$revision" != "$BASE_SHA" ]]; then
+            (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
+          befb4f3069fe7ddd126337ef35c014c702bba7f4a42770287ff9ada6cbd50afe  review.mjs
+          80237451eb0f06578da493c16644a4fb5524474f0ee4a5f921fe22bb45af7b1e  prepare.sh
+          c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
+          CHECKSUMS
+            export BOOTSTRAP_VERIFIED=true
+          fi
+          bash "$RUNNER_TEMP/prepare.sh"
+          cp "$RUNNER_TEMP/rubric.md" .pr-review/rubric.md
 
-      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
-        if: steps.inputs.outputs.skip != 'true'
+      - name: Review source
+        id: first
+        if: steps.inputs.outputs.skip == 'false'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
+          github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The job token is scoped to the permissions above. Without it the
-          # action needs id-token: write to fetch the Claude App token, whose
-          # installation scopes exceed this read-only review job.
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          # use_sticky_comment is broken in prompt mode (action issue #1108);
-          # the prompt instructs gh pr comment instead (one comment per run).
-          prompt: |
-            Review pull request #${{ github.event.pull_request.number }} for
-            ai-almanac. CLAUDE.md is already in your context; do not re-read it.
-            Read REVIEW.md first: it says what to look for, what to skip, and
-            how to report. Follow it; this prompt only covers how to work in CI.
-
-            How to work here (each rejected tool call still costs a turn):
-            - The checkout is the PR merged into its base, so HEAD^1..HEAD is
-              exactly the PR's change. .pr-review/stat.txt lists the changed
-              files; .pr-review/pr.diff is the full diff. For a large diff,
-              Grep a diff for "^diff --git" and Read it in slices with
-              offset/limit rather than all at once.
-            - Your tools are Read, Grep, Glob, the inline comment tool, and
-              these commands only: gh pr view, git log, git diff, git show,
-              git blame, and the gh pr comment below. Run one command per
-              call: pipes, redirects, chained commands, cd, and anything else
-              are rejected.
-            - You cannot run tests, install packages, or execute project code.
-              Reason from the source.
-            - You have ${{ env.MAX_TURNS }} turns. Investigate the riskiest
-              changes first and leave turns to post: a review that covers the
-              important parts and posts beats a complete one that never does.
-
-            What to review: this is review round ${{ steps.inputs.outputs.round }};
-            the last reviewed commit is ${{ steps.inputs.outputs.since || 'none' }}.
-            - If .pr-review/previous-review.md exists, read it before the diff
-              and apply REVIEW.md's re-review rules.
-            - If there is a last reviewed commit, review .pr-review/new.diff:
-              the PR's files as changed since that commit (new-stat.txt lists
-              them). Use pr.diff and the surrounding code only for context.
-            - Otherwise review the whole PR in pr.diff. A previous review with
-              no last reviewed commit means the branch was rebased.
-
-            How to post:
-            1. Post each Critical or Major finding that is not Pre-existing as
-               an inline comment with
-               mcp__github_inline_comment__create_inline_comment: path, the
-               line in the PR's version of the file (it must fall inside a
-               hunk of pr.diff), a body with the severity and fix, and
-               confirmed: true. If a line is outside the diff, keep that
-               finding in the summary only.
-            2. Then publish the summary as a new comment with exactly this
-               command (do not edit existing comments; each review posts its
-               own):
-                 gh pr comment ${{ github.event.pull_request.number }} --body "..."
-               End the body with this line, exactly, so the next review knows
-               where to start:
-                 <!-- reviewed: ${{ github.event.pull_request.head.sha }} -->
+          allowed_bots: "claude[bot],github-actions[bot]"
+          prompt: ${{ steps.inputs.outputs.prompt }}
           claude_args: >-
-            --model claude-sonnet-5-5
-            --max-turns ${{ env.MAX_TURNS }}
-            --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git blame:*),mcp__github_inline_comment__create_inline_comment"
+            --model claude-sonnet-5-5 --max-turns ${{ matrix.role == 'general' && 50 || matrix.role == 'security' && 40 || 30 }}
+            --restricted --setting-sources user --strict-mcp-config --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*"
+            --json-schema '${{ steps.inputs.outputs.schema }}'
 
-      # show_full_output would publish the whole transcript on this public
-      # repo; the rejected calls alone show where turns are being wasted.
-      - name: Summarize rejected tool calls
+      - name: Identify uncovered files
+        id: coverage
+        if: steps.inputs.outputs.skip == 'false'
+        env:
+          REPORT: ${{ steps.first.outcome == 'success' && steps.first.outputs.structured_output || '' }}
+        run: node "$RUNNER_TEMP/review.mjs" followup
+
+      - name: Review remaining files once
+        id: second
+        if: steps.coverage.outputs.retry == 'true'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          github_token: ${{ github.token }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          allowed_bots: "claude[bot],github-actions[bot]"
+          prompt: >-
+            ${{ steps.inputs.outputs.prompt }}
+            This is the only follow-up. The manifest and diff now contain only outstanding files.
+          claude_args: >-
+            --model claude-sonnet-5-5 --max-turns 20
+            --restricted --setting-sources user --strict-mcp-config --tools "Read,Grep,Glob"
+            --allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*"
+            --json-schema '${{ steps.inputs.outputs.schema }}'
+
+      - name: Validate and publish coverage
+        id: publish
+        if: steps.inputs.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ steps.second.outcome == 'success' && steps.second.outputs.structured_output || '' }}
+        run: node "$RUNNER_TEMP/review.mjs" publish
+
+      - name: Require an explicit exemption or a published review
         if: always()
-        run: scripts/summarize-rejected-tool-calls.sh "$RUNNER_TEMP/claude-execution-output.json" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SKIP: ${{ steps.inputs.outputs.skip }}
+          PREPARED: ${{ steps.inputs.outcome }}
+          PUBLISHED: ${{ steps.publish.outcome }}
+        run: |
+          [[ "$PREPARED" == success && ( "$SKIP" == true || "$PUBLISHED" == success ) ]]
+
+  review-complete:
+    name: ${{ needs.policy.outputs.decision == 'metadata' && 'review-metadata' || 'review-complete' }}
+    if: always()
+    needs: [policy, review]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          POLICY: ${{ needs.policy.result }}
+          DECISION: ${{ needs.policy.outputs.decision }}
+          RESULT: ${{ needs.review.result }}
+        run: |
+          echo "Review policy $DECISION at $HEAD_SHA ($POLICY, reviewers $RESULT)" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$POLICY" == success ]] || exit 1
+          case "$DECISION" in
+            review) [[ "$RESULT" == success ]] ;;
+            draft|fork|dependabot|promotion|metadata) [[ "$RESULT" == skipped ]] ;;
+            *) exit 1 ;;
+          esac

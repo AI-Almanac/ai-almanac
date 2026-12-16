@@ -10,6 +10,16 @@ export function wrap(lon: number) {
 	return lon - 360 * Math.floor((lon + 180) / 360);
 }
 
+// Natural Earth shares vertices at ±180°. Keep each ring on one world copy.
+export function unwrapRing(line: GeoJSON.Position[]) {
+	let previous = line[0]?.[0];
+	return line.map(([lon, lat]) => {
+		if (Math.abs(lon - previous) > 180) lon = previous + wrap(lon - previous);
+		previous = lon;
+		return [lon, lat];
+	});
+}
+
 export function gridView(grid: RegularGrid): Viewport {
 	const { lon0, lat0, nx, ny, dlon, dlat } = grid;
 	return {
@@ -29,34 +39,38 @@ export function areaView(box: Bounds, dx: number, dy: number): Viewport {
 	};
 }
 
-export function zoomTo(home: Viewport, focus: Place, zoom: number): Viewport {
-	const width = home.width / zoom;
-	const height = home.height / zoom;
-	const limit = (offset: number, room: number) => Math.min(room, Math.max(-room, offset));
-	return {
-		lon:
-			home.width === 360
-				? wrap(focus.lon)
-				: wrap(home.lon + limit(wrap(focus.lon - home.lon), (home.width - width) / 2)),
-		lat: home.lat + limit(focus.lat - home.lat, (home.height - height) / 2),
-		width,
-		height
-	};
+/** Fit as much of each map as possible without stretching it. Sizes are in rem.
+ * Allow vertical scrolling when fitting every row would make the maps too small. */
+export function gridLayout(width: number, height: number, count: number, aspect: number) {
+	const gap = 1;
+	const caption = 2;
+	const maxColumns = Math.max(1, Math.min(count, Math.floor((width + gap) / 16)));
+	let best = { columns: 1, width: 0 };
+	for (let columns = 1; columns <= maxColumns; columns++) {
+		const rows = Math.max(1, Math.ceil(count / columns));
+		const room = (width - (columns - 1) * gap) / columns;
+		const rowHeight = (height - 1.25 - (rows - 1) * gap) / rows - caption;
+		const size = Math.min(room, rowHeight * aspect);
+		if (size > best.width) best = { columns, width: size };
+	}
+	if (best.width < Math.min(15, width)) {
+		return { columns: maxColumns, width: (width - (maxColumns - 1) * gap) / maxColumns };
+	}
+	return best;
 }
 
-// Match the plane's CSS perspective. The near edge stays full width and
-// the far edge contracts by 1 / (1 + depth). All screen coordinates are fractions.
-export function project(view: Viewport, place: Place, depth: number): Point | null {
-	const x = wrap(place.lon - view.lon) / view.width;
-	const y = 0.5 - (place.lat - view.lat) / view.height;
-	if (Math.abs(x) > 0.5 || y < 0 || y > 1) return null;
-	const w = 1 + depth * (1 - y);
-	return { x: 0.5 + x / w, y: y / w };
+// At MapLibre's default vertical field of view the camera is 1.5 screen
+// heights away. Match the clipped edges to parallel meridians at this pitch.
+export function stackPerspective(depth: number) {
+	const inset = depth / (2 * (1 + depth));
+	const pitch = (Math.atan((3 * depth) / (2 + depth)) * 180) / Math.PI;
+	return { inset, pitch };
 }
 
-export function locate(view: Viewport, point: Point, depth: number): Place | null {
-	const y = (point.y * (1 + depth)) / (1 + point.y * depth);
-	const x = (point.x - 0.5) * (1 + depth * (1 - y));
-	if (Math.abs(x) > 0.5 || y < 0 || y > 1) return null;
-	return { lon: wrap(view.lon + x * view.width), lat: view.lat + (0.5 - y) * view.height };
+export function markerPosition(point: Point, width: number, height: number, inset: number) {
+	const x = point.x / width;
+	const y = point.y / height;
+	const edge = inset * (1 - y);
+	if (y < 0 || y > 1 || x < edge || x > 1 - edge) return null;
+	return { x, y };
 }

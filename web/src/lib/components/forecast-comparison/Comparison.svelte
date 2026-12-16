@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { onMount, type Snippet } from 'svelte';
-	import { feature } from 'topojson-client';
-	import type { Topology, GeometryCollection } from 'topojson-specification';
-	import { outlineRings } from '#lib/map-fields/areaMask.js';
+	import { untrack, type Snippet } from 'svelte';
 	import { formatLatLon } from '#lib/geo/coordinates.js';
-	import { paintPlane, pathOf, type Plane } from './fields';
-	import { locate, project, wrap, zoomTo, type Place, type Viewport } from './viewport';
+	import type { Plane } from './fields';
+	import MapPlane from './MapPlane.svelte';
+	import { LinkedMaps } from './linkedMaps';
+	import { gridLayout, stackPerspective, type Place, type Viewport } from './viewport';
 
 	type Props = {
 		planes: Plane[];
@@ -17,127 +16,89 @@
 		message: string;
 	};
 	let { planes, home, title, close, choices, legend, message }: Props = $props();
-	let borders = $state.raw<Path2D>();
-	let borderError = $state(false);
-	let rem = $state(16);
-	onMount(() => {
-		rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-		import('world-atlas/countries-50m.json?raw')
-			.then(({ default: raw }) => {
-				const atlas: Topology<{ countries: GeometryCollection }> = JSON.parse(raw);
-				borders = pathOf(outlineRings(feature(atlas, atlas.objects.countries)));
-			})
-			.catch(() => (borderError = true));
-	});
-
+	const rem =
+		typeof document === 'undefined'
+			? 16
+			: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 	let stack = $state(true);
-	let pinned = $state(false);
+	let pinMode = $state<'free' | 'placing' | 'pinned'>('free');
+	const pinned = $derived(pinMode === 'pinned');
+	const placing = $derived(pinMode === 'placing');
 	let cursor = $state<Place>();
-	let focus = $state<Place>();
+	let center = $state.raw<Place>();
 	let zoom = $state(1);
 	let width = $state(0);
 	let height = $state(0);
 	let tilt = $state(30);
-	const depth = $derived(stack ? tilt / 100 : 0);
-	const view = $derived(home && zoomTo(home, focus ?? home, zoom));
-	const place = $derived(cursor ?? view);
-	const marker = $derived(view && place && project(view, place, depth));
-
-	const columns = $derived(
-		stack || width < 32 * rem
-			? 1
-			: (planes.length === 3 || planes.length > 4) && width >= 52 * rem
-				? 3
-				: 2
-	);
-	const rows = $derived(Math.max(1, Math.ceil(planes.length / columns)));
-	const aspect = $derived(view ? view.width / view.height : 2);
-	const maxWidth = $derived(
-		(width - (columns - 1) * rem) / columns - (stack ? Math.min(10.5 * rem, width * 0.29) : 0)
-	);
-	const maxHeight = $derived((height - rem * (rows + 0.25)) / rows - (stack ? 0 : 2 * rem));
+	const maps = new LinkedMaps((factor, location) => {
+		zoom = factor;
+		center = { ...location };
+	});
+	const perspective = $derived(stackPerspective(stack ? tilt / 100 : 0));
+	const place = $derived(cursor ?? center ?? home);
+	const marker = $derived.by(() => {
+		if (!center || !place) return null;
+		return maps.marker(place, perspective.inset);
+	});
+	const aspect = $derived(home ? home.width / home.height : 2);
+	const grid = $derived(gridLayout(width / rem, height / rem, planes.length, aspect));
+	const rows = $derived(Math.max(1, planes.length));
+	const stackWidth = $derived(width - Math.min(10.5 * rem, width * 0.29));
+	const stackHeight = $derived((height - rem * (rows + 0.25)) / rows);
 	const ratio = $derived(stack ? Math.max(2, aspect * (width < 36 * rem ? 1.55 : 2.25)) : aspect);
 	const w = $derived(
-		Math.max(1, Math.min(maxWidth, Math.max(stack ? 5 * rem : 8 * rem, maxHeight) * ratio))
+		Math.max(
+			1,
+			stack ? Math.min(stackWidth, Math.max(5 * rem, stackHeight) * ratio) : grid.width * rem
+		)
 	);
 	const h = $derived(Math.max(1, w / ratio));
 
-	function draw(canvas: HTMLCanvasElement, plane: Plane) {
-		if (!view) return;
-		const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-		canvas.width = Math.ceil(w * pixelRatio);
-		canvas.height = Math.ceil(h * pixelRatio);
-		paintPlane(canvas, view, plane, borders);
-	}
+	// Give Mercator room for high latitudes, even on a shallow stack.
+	const scale = $derived(Math.min(1, h / (home?.width === 360 ? w * 0.7 : w / aspect)));
+	$effect(() => {
+		const pitch = perspective.pitch;
+		const bounds = home;
+		if (bounds && w > 1 && h > 1) untrack(() => maps.layout(bounds, pitch));
+	});
 
 	function reset() {
-		zoom = 1;
-		focus = undefined;
 		cursor = undefined;
-		pinned = false;
+		pinMode = 'free';
+		maps.reset();
 	}
-	function changeZoom(next: number) {
-		if (!view) return;
-		focus = marker && place ? place : view;
-		zoom = next;
+
+	function select(location: Place, click: boolean) {
+		if (pinned) return;
+		cursor = location;
+		if (click && placing) pinMode = 'pinned';
 	}
-	function point(event: PointerEvent, camera = view) {
-		if (!camera) return null;
-		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-		return locate(
-			camera,
-			{ x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height },
-			depth
-		);
-	}
-	let drag:
-		{ view: Viewport; start: Place; id: number; x: number; y: number; moved: boolean } | undefined;
-	function down(event: PointerEvent) {
-		const start = point(event);
-		if (!view || !start || event.button !== 0 || !event.isPrimary) return;
-		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-		drag = { start, view, id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-	}
-	function move(event: PointerEvent) {
-		if (!drag) {
-			const next = point(event);
-			if (!pinned && next) cursor = next;
+
+	function key(event: KeyboardEvent) {
+		if (!place || event.ctrlKey || event.metaKey) return;
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			cursor = place;
+			pinMode = pinned ? 'free' : 'pinned';
 			return;
 		}
-		if (event.pointerId !== drag.id) return;
-		if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
-		drag.moved = true;
-		const end = point(event, drag.view);
-		if (end)
-			focus = {
-				lon: wrap(drag.view.lon + drag.start.lon - end.lon),
-				lat: drag.view.lat + drag.start.lat - end.lat
-			};
-	}
-	function up(event: PointerEvent) {
-		if (!drag || event.pointerId !== drag.id) return;
-		if (!drag.moved) {
-			cursor = drag.start;
-			pinned = !pinned;
+		if (['+', '=', '-'].includes(event.key)) {
+			event.preventDefault();
+			maps.zoomBy(event.key === '-' ? -1 : 1, marker ? place : undefined);
+			return;
 		}
-		drag = undefined;
-	}
-	function key(event: KeyboardEvent) {
-		if (!view || !place) return;
+		if (pinned) return;
 		const offsets: Record<string, number[]> = {
 			ArrowLeft: [-1, 0],
 			ArrowRight: [1, 0],
-			ArrowDown: [0, -1],
-			ArrowUp: [0, 1]
+			ArrowDown: [0, 1],
+			ArrowUp: [0, -1]
 		};
 		const step = offsets[event.key];
 		if (!step) return;
 		event.preventDefault();
-		const next = {
-			lon: wrap(place.lon + (view.width * step[0]) / 60),
-			lat: place.lat + (view.height * step[1]) / 60
-		};
-		if (project(view, next, depth)) cursor = next;
+		const next = maps.offset(place, step[0], step[1]);
+		if (next && maps.marker(next, perspective.inset)) cursor = next;
 	}
 </script>
 
@@ -163,24 +124,31 @@
 	</header>
 	<div class="tools">
 		<strong>{title}</strong>
-		{#if view && place}
+		{#if home && place}
+			<span class="coords">{formatLatLon(place.lat, place.lon)}</span>
 			<button
-				class="coords"
-				aria-label="Pin location"
-				aria-pressed={pinned}
-				onclick={() => {
-					cursor = place;
-					pinned = !pinned;
-				}}
+				class="pin"
+				aria-label={pinned ? 'Unpin location' : placing ? 'Cancel pin' : 'Pin location'}
+				aria-pressed={pinned || placing}
+				onclick={() => (pinMode = pinMode === 'free' ? 'placing' : 'free')}
 			>
-				{formatLatLon(place.lat, place.lon)} · {pinned ? 'Unpin' : 'Pin'}
+				{pinned ? 'Unpin' : placing ? 'Cancel pin' : 'Pin location'}
 			</button>
 			<div class="zoom">
-				<button aria-label="Zoom out" disabled={zoom === 1} onclick={() => changeZoom(zoom / 2)}>
+				<button
+					class="touch-zoom"
+					aria-label="Zoom out"
+					disabled={zoom === 1}
+					onclick={() => maps.zoomBy(-1, marker ? place : undefined)}
+				>
 					−
 				</button>
-				<span>{zoom}×</span>
-				<button aria-label="Zoom in" disabled={zoom === 32} onclick={() => changeZoom(zoom * 2)}>
+				<span>{Number(zoom.toFixed(2))}×</span>
+				<button
+					class="touch-zoom"
+					aria-label="Zoom in"
+					onclick={() => maps.zoomBy(1, marker ? place : undefined)}
+				>
 					+
 				</button>
 				<button onclick={reset}>{home?.width === 360 ? 'World' : 'Reset'}</button>
@@ -188,52 +156,28 @@
 		{/if}
 	</div>
 	<div class="scroll" bind:clientWidth={width} bind:clientHeight={height}>
-		{#if view && place && planes.length}
+		{#if home && place && planes.length}
 			<div
 				class="planes"
 				class:stack
-				style:--columns={columns}
+				style:--columns={grid.columns}
 				style:--w="{w / rem}rem"
 				style:--h="{h / rem}rem"
 			>
-				{#each planes as plane, i (plane.label)}
-					<div class="plane" class:selected={plane.selected}>
-						<div class="caption">
-							<span>{plane.label}</span>
-							<b>{plane.notice ?? plane.read?.(place) ?? '—'}</b>
-						</div>
-						<button
-							class="surface"
-							aria-label="{plane.label} map. {plane.notice ??
-								plane.read?.(place) ??
-								'No data'}. Use arrows to move and Enter to pin or release."
-							onpointerdown={down}
-							onpointermove={move}
-							onpointerup={up}
-							onpointercancel={() => (drag = undefined)}
-							onkeydown={key}
-							onclick={(e) => {
-								if (e.detail === 0) {
-									cursor = place;
-									pinned = !pinned;
-								}
-							}}
-						>
-							<canvas
-								{@attach (node) => draw(node, plane)}
-								style:transform="matrix3d(1,0,0,0,0,{1 + depth},0,{-depth / h},0,0,1,0,0,0,0,1)"
-							></canvas>
-							{#if marker}
-								<span
-									class="marker"
-									class:linked={stack && i < planes.length - 1}
-									class:pinned
-									style:left="{marker.x * 100}%"
-									style:top="{marker.y * 100}%"
-								></span>
-							{/if}
-						</button>
-					</div>
+				{#each planes as plane, i (i)}
+					<MapPlane
+						{plane}
+						{maps}
+						{place}
+						{marker}
+						inset={perspective.inset}
+						{scale}
+						{placing}
+						{pinned}
+						linked={stack && i < planes.length - 1}
+						{select}
+						{key}
+					/>
 				{/each}
 			</div>
 		{:else}
@@ -242,10 +186,14 @@
 	</div>
 	<footer>
 		{@render legend()}
-		<span class="hint">
-			{pinned && !marker ? 'Pin outside view' : 'Drag to pan · Click to pin'}
+		<span class="hint" class:important={placing || (pinned && !marker)} role="status">
+			{placing
+				? 'Select a location on any map'
+				: pinned && !marker
+					? 'Pin outside view'
+					: 'Drag to pan · Scroll to zoom'}
 		</span>
-		<span>{borderError ? 'Borders unavailable' : 'Natural Earth'}</span>
+		<span>Natural Earth</span>
 	</footer>
 </section>
 
@@ -265,8 +213,7 @@
 	footer,
 	.modes,
 	.zoom,
-	label,
-	.caption {
+	label {
 		display: flex;
 		align-items: center;
 		gap: 0.55rem;
@@ -278,7 +225,7 @@
 		padding: 0.5rem 0.85rem;
 	}
 	header {
-		padding-right: 3.4rem;
+		padding-right: calc(3.4rem + var(--exit-space, 0rem));
 		border-bottom: 0.0625rem solid var(--color-border-subtle);
 	}
 	.tools {
@@ -309,7 +256,7 @@
 		background: var(--color-accent);
 		color: white;
 	}
-	button:hover:not(:disabled, .surface, [aria-pressed='true']) {
+	button:hover:not(:disabled, [aria-pressed='true']) {
 		background: var(--color-accent-soft);
 	}
 	button:disabled {
@@ -321,8 +268,16 @@
 		gap: 0.2rem;
 		flex-wrap: nowrap;
 	}
+	.touch-zoom {
+		display: none;
+	}
+	@media (pointer: coarse) {
+		.touch-zoom {
+			display: block;
+		}
+	}
 	.zoom span {
-		min-width: 2rem;
+		min-width: 3.6rem;
 		text-align: center;
 	}
 	.scroll {
@@ -338,90 +293,23 @@
 		border-radius: 0.55rem;
 	}
 	.planes {
-		display: grid;
-		grid-template-columns: repeat(var(--columns), min-content);
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		width: calc(var(--columns) * (var(--w) + 1rem) - 1rem);
+		flex: none;
 		gap: 1rem;
 		margin: auto;
 		padding-block: 0.5rem;
 	}
-	.plane {
-		display: flex;
+	.planes.stack {
+		width: auto;
 		flex-direction: column;
+		flex-wrap: nowrap;
 	}
-	.stack .plane {
-		flex-direction: row-reverse;
-		align-items: center;
-	}
-	.caption {
-		width: var(--w);
-		justify-content: space-between;
-		min-height: 2rem;
-		gap: 0.15rem;
-		font-weight: 600;
-		color: var(--color-text-muted);
-	}
-	.caption b {
+	.important {
 		color: var(--color-text);
-		font-size: 1rem;
-		line-height: 1.15;
-	}
-	.stack .caption {
-		width: min(10rem, 27cqw);
-		padding-left: 1rem;
-		flex-direction: column;
-		align-items: flex-start;
-		line-height: 1.3;
-		overflow-wrap: anywhere;
-	}
-	.selected .caption span {
-		color: var(--color-accent);
-		font-weight: 750;
-	}
-	.surface {
-		position: relative;
-		width: var(--w);
-		height: var(--h);
-		padding: 0;
-		cursor: crosshair;
-		touch-action: none;
-		background: transparent;
-		flex-shrink: 0;
-	}
-	canvas {
-		width: 100%;
-		height: 100%;
-		transform-origin: center bottom;
-		border-radius: 0.3rem;
-		box-shadow:
-			0 0.12rem #698193,
-			0 0.24rem #182c3d,
-			0 0.45rem 0.6rem #0c19242b;
-	}
-	.marker {
-		position: absolute;
-		transform: translate(-50%, -50%);
-		z-index: 1;
-		width: 0.82rem;
-		height: 0.82rem;
-		border: 0.15rem solid white;
-		border-radius: 100%;
-		box-shadow:
-			0 0 0 0.12rem #142233,
-			inset 0 0 0 0.1rem #142233;
-		background: #ffe290;
-		pointer-events: none;
-	}
-	.pinned {
-		background: #ff925e;
-	}
-	.linked::after {
-		position: absolute;
-		content: '';
-		top: 100%;
-		left: 50%;
-		height: calc(var(--h) + 0.45rem);
-		border-left: 0.11rem dashed white;
-		filter: drop-shadow(0 0 0.07rem black);
+		font-weight: 700;
 	}
 	footer {
 		color: var(--color-text-muted);
@@ -439,7 +327,7 @@
 			gap: 0.3rem;
 		}
 		label,
-		.hint {
+		.hint:not(.important) {
 			display: none;
 		}
 		strong {
@@ -448,13 +336,6 @@
 		.coords {
 			margin-right: auto;
 			font-size: 0.7rem;
-		}
-		.stack .caption {
-			padding-left: 0.55rem;
-			font-size: 0.7rem;
-		}
-		.stack .caption b {
-			font-size: 0.84rem;
 		}
 	}
 </style>

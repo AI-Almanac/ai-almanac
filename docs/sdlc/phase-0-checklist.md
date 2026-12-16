@@ -35,23 +35,11 @@ Security → Code scanning after the first run on `develop`.
 
 ## 4. Branch rulesets
 
-Import `docs/sdlc/rulesets/develop-ruleset.json` and `main-ruleset.json`:
-Settings → Rules → Rulesets → New ruleset → Import a ruleset.
+For an existing deployment, follow the [staged review rollout](review-rollout.md).
+The JSON files in `docs/sdlc/rulesets/` describe target checks. Importing
+them into a live repository can lose bypasses or require undeployed checks.
+Inspect both effective rules and classic protection before changing either.
 
-```bash
-gh api -X POST repos/AI-Almanac/ai-almanac/rulesets \
-  --input docs/sdlc/rulesets/develop-ruleset.json
-gh api -X POST repos/AI-Almanac/ai-almanac/rulesets \
-  --input docs/sdlc/rulesets/main-ruleset.json
-```
-
-What they enforce (solo-tuned): PRs required on both branches with the
-`check-and-test` status check; no force pushes or deletion; no
-human-approval count (you self-merge); `main` additionally requires
-branches to be up to date before merging and allows merge commits only.
-When AI PR reviews land (Phase 2), their check contexts get added to the
-`develop` ruleset. If a legacy classic branch-protection rule exists on
-either branch, delete it after importing — rulesets replace it.
 
 ## 5. Blame hygiene (local, each clone)
 
