@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from ai_almanac.server.services import job_submission
@@ -659,15 +660,24 @@ def test_blend_params_rejects_bad_onset_definition(overrides: dict, fragment: st
     "case", json.loads((Path(__file__).parents[1] / "testdata/blend-calendar.json").read_text())
 )
 def test_blend_submission_matches_form_calendar(case: dict) -> None:
-    dates = case["input"]
-    first, last, onset = dates.get("first"), dates.get("last"), dates.get("onset")
-    errors = job_submission.onset_param_errors(None, first, onset, last)
+    fields = case["input"]
+    body = {
+        "training_years": "2019:2023",
+        "cv_holdout_years": "2024",
+        "threshold_mm": fields.get("threshold"),
+        "cutoff_month_day": fields.get("first"),
+        "issue_end_month_day": fields.get("last"),
+        "ref_onset_month_day": fields.get("onset"),
+    }
     if case["expected"] is None:
-        assert errors
+        with pytest.raises(ValidationError):
+            BlendParams.model_validate(body)
         return
 
-    assert not errors
-    resolved = job_submission.blend_dates(first, last, onset)
+    params = BlendParams.model_validate(body)
+    resolved = job_submission.blend_dates(
+        params.cutoff_month_day, params.issue_end_month_day, params.ref_onset_month_day
+    )
     assert {
         "first": resolved["cutoff_month_day"],
         "last": resolved["issue_end_month_day"],

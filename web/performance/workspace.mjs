@@ -95,7 +95,7 @@ function rainfall(model, key) {
 	return { body: codes };
 }
 
-export async function openWorkspace(page, build) {
+export async function openWorkspace(page, build, { run, responses = {} } = {}) {
 	const reads = [];
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -134,7 +134,8 @@ export async function openWorkspace(page, build) {
 				}
 			});
 		if (path === '/config/capabilities') return route.fulfill({ json: { chat: false } });
-		if (path === '/workspaces/sample') return route.fulfill({ json: workspace });
+		if (path === '/workspaces/sample') return route.fulfill({ json: { ...workspace, ...run } });
+		if (Object.hasOwn(responses, path)) return route.fulfill({ json: responses[path] });
 		if (path.endsWith('/summary'))
 			return route.fulfill({ status: 404, json: { detail: 'No summary' } });
 		if (path.endsWith('/events')) return route.fulfill({ status: 204 });

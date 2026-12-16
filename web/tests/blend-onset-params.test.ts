@@ -47,7 +47,7 @@ describe('blend onset params', () => {
 
 	it.each(calendarCases)('matches the submission calendar for $input', ({ input, expected }) => {
 		const form = {
-			thresholdMm: '',
+			thresholdMm: input.threshold ?? '',
 			cutoffMonthDay: input.first ?? '',
 			issueEndMonthDay: input.last ?? '',
 			refOnsetMonthDay: input.onset ?? ''

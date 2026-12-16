@@ -54,7 +54,7 @@ function drawClear(span: { from: number; to: number } | null) {
 	return { ctx, span };
 }
 
-it('keeps gaps in partial blend scores and marks isolated leads', () => {
+it('passes null scores, disabled gap spanning and enabled markers to uPlot', () => {
 	const values = [null, 0.78, null, 0.72, 0.88];
 	render(SkillCurveChart, {
 		props: {

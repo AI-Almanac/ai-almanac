@@ -15,6 +15,17 @@
     "input": { "first": "08-01", "last": "10-31", "onset": "11-02" },
     "expected": { "first": "08-01", "last": "10-31", "onset": "11-02" }
   },
+  {
+    "input": { "first": "06-15", "last": "07-31", "threshold": "25.5" },
+    "expected": { "first": "06-15", "last": "07-31", "onset": "06-15" }
+  },
+  { "input": { "first": "02-29" }, "expected": null },
+  { "input": { "first": "5-1" }, "expected": null },
+  { "input": { "last": "02-30" }, "expected": null },
+  { "input": { "onset": "invalid" }, "expected": null },
+  { "input": { "threshold": "0" }, "expected": null },
+  { "input": { "threshold": "-1" }, "expected": null },
+  { "input": { "threshold": "abc" }, "expected": null },
   { "input": { "last": "05-01" }, "expected": null },
   { "input": { "first": "08-01", "last": "02-01" }, "expected": null },
   { "input": { "onset": "04-15" }, "expected": null }
