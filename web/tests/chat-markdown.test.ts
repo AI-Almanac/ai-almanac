@@ -77,9 +77,10 @@ describe('a workspace link in a sentence', () => {
 	host.innerHTML = renderMarkdown('I plotted [a long figure title](artifact:onset-map).', {
 		openArtifactLinks: true
 	});
-	const link = host.querySelector('[data-artifact-ref]')!;
+	const link = host.querySelector('span[role="button"][data-artifact-ref]')!;
 
-	it('can be reached and opened from the keyboard', () => {
+	it('stays in the sentence and can be opened from the keyboard', () => {
+		expect(link.closest('p')?.textContent).toBe('I plotted a long figure title.');
 		expect(link.getAttribute('tabindex')).toBe('0');
 		expect(opensLink(new KeyboardEvent('keydown', { key: 'Enter' }))).toBe(true);
 		expect(opensLink(new KeyboardEvent('keydown', { key: ' ' }))).toBe(true);

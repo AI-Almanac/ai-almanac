@@ -446,7 +446,7 @@ def execute_job(job_id: str) -> None:
                     .where(jobs.c.id == job_id, jobs.c.worker_id == worker_id)
                     .values(heartbeat_at=_now())
                 )
-            time.sleep(1)
+            time.sleep(WORKLOAD_POLL_SECONDS)
 
         log_path = get_storage().log_path(job_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)

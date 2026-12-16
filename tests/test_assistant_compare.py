@@ -510,10 +510,10 @@ async def test_a_follow_up_message_continues_both_arms(
 
     resumed = await assistant_compare.resume_comparison(comparison_id, user_id)
     assert len(resumed.variants) == 2
+    denied = set(assistant_compare.COMPARE_DENIED_TOOLS)
+    assert {"submit_benchmark", "submit_blend", "cancel_run"} <= denied
     for variant in resumed.variants:
-        assert {"submit_benchmark", "submit_blend", "cancel_run"} <= set(
-            variant.ruleset.tool_policy.deny
-        )
+        assert denied <= set(variant.ruleset.tool_policy.deny)
 
     followup = await client.post(
         f"/assistant/comparisons/{comparison_id}/message",

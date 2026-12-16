@@ -93,8 +93,13 @@ async def test_workspace_events_send_jobs_then_only_unseen_artifacts(
             "GET", f"/workspaces/{wid}/events", headers=as_new_user, params=params
         ) as response:
             assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
             body = "".join([chunk async for chunk in response.aiter_text()])
         return [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+
+    other_user = {"X-Forwarded-User": "another-reader"}
+    denied = await client.get(f"/workspaces/{wid}/events", headers=other_user)
+    assert denied.status_code == 404
 
     first = await events()
     types = [event["type"] for event in first]
