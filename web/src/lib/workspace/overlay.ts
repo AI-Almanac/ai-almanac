@@ -25,28 +25,43 @@ function focusIsAdrift(node: HTMLElement): boolean {
 
 /** Keep a header editor within the viewport as its contents or trigger move. */
 export function placePopover(node: HTMLElement, opener: HTMLElement | null) {
-	if (!opener) return;
-	const gutter = 12;
-	const destroy = autoUpdate(opener, node, () => {
-		void computePosition(opener, node, {
-			strategy: 'fixed',
-			placement: 'bottom-start',
-			middleware: [
-				offset(6),
-				shift({ padding: gutter }),
-				size({
-					padding: gutter,
-					apply({ availableHeight }) {
-						node.style.maxHeight = `max(0rem, calc(${availableHeight}px - var(--popover-bottom, 0rem)))`;
-					}
-				})
-			]
-		}).then(({ x, y }) => {
-			node.style.left = `${x}px`;
-			node.style.top = `${y}px`;
+	let stop: (() => void) | undefined;
+	let revision = 0;
+	function destroy() {
+		revision++;
+		stop?.();
+		stop = undefined;
+	}
+
+	function update(target: HTMLElement | null) {
+		destroy();
+		if (!target) return;
+		const current = revision;
+		const gutter = 12;
+		stop = autoUpdate(target, node, () => {
+			void computePosition(target, node, {
+				strategy: 'fixed',
+				placement: 'bottom-start',
+				middleware: [
+					offset(6),
+					shift({ padding: gutter }),
+					size({
+						padding: gutter,
+						apply({ availableHeight }) {
+							if (current !== revision) return;
+							node.style.maxHeight = `max(0rem, calc(${availableHeight}px - var(--popover-bottom, 0rem)))`;
+						}
+					})
+				]
+			}).then(({ x, y }) => {
+				if (current !== revision) return;
+				node.style.left = `${x}px`;
+				node.style.top = `${y}px`;
+			});
 		});
-	});
-	return { destroy };
+	}
+	update(opener);
+	return { update, destroy };
 }
 
 export function overlay(node: HTMLElement, options: OverlayOptions) {

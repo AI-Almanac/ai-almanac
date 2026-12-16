@@ -245,6 +245,20 @@ describe('naming a run by what sets it apart', () => {
 			cache.mockImplementation((id) => (id === 'r-fuxi' ? fuxi : aifs));
 			expect(runTitle(run)).toContain('Coverage varies by model');
 			expect(runHeadline(run)).toBeNull();
+			const perfect = result('aifs', 'south');
+			perfect.windows[0].metrics.mean_mae = {
+				mean: 0,
+				min: 0,
+				max: 0,
+				p25: 0,
+				p50: 0,
+				p75: 0,
+				p90: 0,
+				unit: 'days'
+			};
+			cache.mockImplementation((id) => (id === 'r-fuxi' ? fuxi : perfect));
+			expect(runTitle(run)).not.toContain('Requested Shewa');
+			expect(runHeadline(run)).not.toBeNull();
 			cache.mockImplementation((id) =>
 				id === 'r-fuxi' ? fuxi : { ...aifs, windows: [{ ...aifs.windows[0], metrics: {} }] }
 			);

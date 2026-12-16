@@ -258,7 +258,7 @@ function benchmarkCoverage(run: Run) {
 	if (!window) return 'unknown';
 	const counts = metrics.map((result, index) => {
 		const row = modelWindow(result, jobs[index].model_name, window);
-		return row?.metrics.mean_mae ? metricCoverage(row, 'mean_mae') : null;
+		return row?.metrics.mean_mae != null ? metricCoverage(row, 'mean_mae') : null;
 	});
 	if (counts.some((item) => !item)) return 'unknown';
 	const first = counts[0];

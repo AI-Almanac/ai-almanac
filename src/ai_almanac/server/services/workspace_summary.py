@@ -297,8 +297,22 @@ def benchmark_model_names(jobs: list[dict]) -> dict[str, str]:
     }
 
 
+def benchmark_model_ids(jobs: list[dict]) -> dict[str, str]:
+    """For a custom reference, only the configured forecast can supply the score."""
+    return {
+        job["id"]: config["model_name"]
+        for job in jobs
+        if (config := job["config"]).get("model_name")
+        and (
+            config.get("ref_model") or (config.get("romp_params") or {}).get("ref_model_source_id")
+        )
+    }
+
+
 def benchmark_skill(
-    metrics_by_job: Mapping[str, JobMetrics | None], model_names: Mapping[str, str] | None = None
+    metrics_by_job: Mapping[str, JobMetrics | None],
+    model_names: Mapping[str, str] | None = None,
+    model_ids: Mapping[str, str] | None = None,
 ) -> BenchmarkSkill | None:
     """The model with the lowest mean onset error over the shortest lead window, by its
     display name in ``model_names`` (keyed by job id) where that has one."""
@@ -315,23 +329,29 @@ def benchmark_skill(
     for job_id, job_metrics in metrics_by_job.items():
         if job_metrics is None:
             return None
-        for row in job_metrics.windows:
-            if row.window != window or _MEAN_MAE not in row.metrics:
-                continue
-            cells = row.coverage_by_metric.get(_MEAN_MAE, row.coverage)
-            if row.model.lower() == _CLIMATOLOGY:
-                if not row.coverage_unavailable:
-                    baselines[job_id] = (row.metrics[_MEAN_MAE].mean, cells)
-            else:
-                if job_id in coverage:
-                    return None  # A custom reference makes the winning model ambiguous.
-                if row.coverage_unavailable:
-                    if len(metrics_by_job) > 1:
-                        return None
-                    unknown_sample = True
-                coverage[job_id] = cells
-                models.append((row.metrics[_MEAN_MAE].mean, row.model, job_id))
-    if not models or len(coverage) != len(metrics_by_job):
+        rows = [row for row in job_metrics.windows if row.window == window]
+        forecasts = [row for row in rows if row.model.lower() != _CLIMATOLOGY]
+        if len(forecasts) > 1 or job_id in (model_ids or {}):
+            name = (model_ids or {}).get(job_id) or (model_names or {}).get(job_id)
+            forecasts = [row for row in forecasts if row.model == name]
+        if len(forecasts) != 1 or _MEAN_MAE not in forecasts[0].metrics:
+            return None
+        forecast = forecasts[0]
+        if forecast.coverage_unavailable:
+            if len(metrics_by_job) > 1:
+                return None
+            unknown_sample = True
+        coverage[job_id] = forecast.coverage_by_metric.get(_MEAN_MAE, forecast.coverage)
+        models.append((forecast.metrics[_MEAN_MAE].mean, forecast.model, job_id))
+        for row in rows:
+            if (
+                row.model.lower() == _CLIMATOLOGY
+                and not row.coverage_unavailable
+                and _MEAN_MAE in row.metrics
+            ):
+                cells = row.coverage_by_metric.get(_MEAN_MAE, row.coverage)
+                baselines[job_id] = (row.metrics[_MEAN_MAE].mean, cells)
+    if not models:
         return None
     mae, model, job_id = min(models)
     if any(value != coverage[job_id] for value in coverage.values()):
@@ -443,7 +463,7 @@ async def _skill(jobs: list[dict]) -> BlendSkill | BenchmarkSkill | None:
         return None
     run = finished_benchmark_runs(jobs)[_run_key(benchmark)]
     by_job = {job["id"]: await _job_metrics(job) for job in run}
-    return benchmark_skill(by_job, benchmark_model_names(run))
+    return benchmark_skill(by_job, benchmark_model_names(run), benchmark_model_ids(run))
 
 
 async def job_headlines(workspace_id: str) -> dict[str, JobHeadline]:
@@ -466,7 +486,7 @@ async def job_headlines(workspace_id: str) -> dict[str, JobHeadline]:
             )
             for job in run
         }
-        best = benchmark_skill(cached, benchmark_model_names(run))
+        best = benchmark_skill(cached, benchmark_model_names(run), benchmark_model_ids(run))
         if best:
             headlines[best.job_id] = best
     return headlines

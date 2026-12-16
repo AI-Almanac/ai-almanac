@@ -208,6 +208,18 @@ def test_headline_requires_all_scores_and_compares_the_winners_own_baseline():
 def test_custom_reference_is_not_a_competing_forecast_model() -> None:
     job = _metrics("a", {"AIFS": {"mean_mae": 2}, "FuXi": {"mean_mae": 3}})
     assert summary.benchmark_skill({"a": job}) is None
+    skill = summary.benchmark_skill({"a": job}, {"a": "FuXi"})
+    assert skill and skill.model == "FuXi" and skill.mae_days == 3
+    assert skill.climatology_mae_days is None
+    ids = summary.benchmark_model_ids(
+        [{"id": "a", "config": {"model_name": "FuXi", "ref_model": "AIFS"}}]
+    )
+    renamed = summary.benchmark_skill({"a": job}, {"a": "FuXi operational"}, ids)
+    assert renamed and renamed.model == "FuXi operational" and renamed.mae_days == 3
+    reference_only = _metrics("a", {"AIFS": {"mean_mae": 2}})
+    assert summary.benchmark_skill({"a": reference_only}, {"a": "FuXi operational"}, ids) is None
+    del job.windows[1].metrics["mean_mae"]
+    assert summary.benchmark_skill({"a": job}, {"a": "FuXi"}) is None
 
 
 def test_benchmark_skill_is_the_lowest_onset_error_over_the_shortest_window() -> None:

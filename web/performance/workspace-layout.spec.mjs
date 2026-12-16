@@ -1,3 +1,4 @@
+import { OBSCURED_BY_LIGHTBOX } from '../src/lib/figure-lightbox.ts';
 import { test, expect } from '@playwright/test';
 import { makeSchedule } from '../tests/fixtures/schedules.ts';
 import { metricsFor, workspaceJob } from '../tests/fixtures/workspace.ts';
@@ -89,19 +90,19 @@ test('the benchmark map resizes and closes the topmost view on Escape', async ({
 	await expect(inspector).toBeHidden();
 	await expect(map).toHaveClass(/fullscreen/);
 	// Simulate the native modal over the map. The FigureLightbox test covers its class wiring.
-	await map.evaluate((node) => {
+	await map.evaluate((node, obscured) => {
 		const dialog = document.createElement('dialog');
 		dialog.setAttribute('aria-label', 'Figure preview');
-		node.classList.add('obscured-by-lightbox');
+		node.classList.add(obscured);
 		dialog.onclose = () => {
-			node.classList.remove('obscured-by-lightbox');
+			node.classList.remove(obscured);
 			dialog.remove();
 		};
 		document.body.append(dialog);
 		dialog.showModal();
-	});
+	}, OBSCURED_BY_LIGHTBOX);
 	await page.keyboard.press('Escape');
-	await expect(map).not.toHaveClass(/obscured-by-lightbox/);
+	await expect(map).not.toHaveClass(new RegExp(OBSCURED_BY_LIGHTBOX));
 	await expect(map).toHaveClass(/fullscreen/);
 	await page.keyboard.press('Escape');
 	await expect(map).not.toHaveClass(/fullscreen/);

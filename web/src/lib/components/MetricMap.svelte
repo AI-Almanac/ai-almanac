@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { watchFullscreen } from './metric-map/fullscreen.js';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
@@ -778,24 +779,9 @@
 	});
 
 	$effect(() => {
-		if (!shown) {
-			fullscreen = false;
-			return;
-		}
-		map?.resize();
-		if (!fullscreen) return;
-		function exitFullscreen(event: KeyboardEvent) {
-			if (
-				event.key !== 'Escape' ||
-				event.defaultPrevented ||
-				mapRoot?.classList.contains('obscured-by-lightbox')
-			)
-				return;
-			if (cellInspector.selected) cellInspector.close();
-			else fullscreen = false;
-		}
-		window.addEventListener('keydown', exitFullscreen);
-		return () => window.removeEventListener('keydown', exitFullscreen);
+		if (shown) map?.resize();
+		if (fullscreen)
+			return watchFullscreen(shown, mapRoot, cellInspector, () => (fullscreen = false));
 	});
 </script>
 
