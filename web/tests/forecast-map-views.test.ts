@@ -275,6 +275,25 @@ describe('ForecastMap layers', () => {
 	});
 });
 
+it('returns the live forecast to the workspace when the fullscreen dialog closes', async () => {
+	serve(ALL_VIEWS);
+	const { container } = render(ForecastMap, { jobId: 'job-1' });
+	const expand = await screen.findByRole('button', { name: 'View full screen' });
+	const dialog = container.querySelector('dialog')!;
+	// jsdom does not implement the native dialog methods.
+	dialog.showModal = () => dialog.setAttribute('open', '');
+	dialog.close = () => {
+		dialog.removeAttribute('open');
+		dialog.dispatchEvent(new Event('close'));
+	};
+	await fireEvent.click(expand);
+	expect(screen.getByRole('dialog', { name: 'Forecast map' }).contains(expand)).toBe(true);
+	await fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }));
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(screen.getByRole('button', { name: 'View full screen' })).toBe(expand);
+	expect(document.activeElement).toBe(expand);
+});
+
 it('compares both blends and historical chances on one scale, then returns to the original map', async () => {
 	api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) => {
 		const result = payload(view, ALL_VIEWS);
@@ -309,11 +328,35 @@ it('compares both blends and historical chances on one scale, then returns to th
 		expect(panel.getByText('20%')).toBeTruthy();
 		expect(panel.getByText('Traditional Climatology')).toBeTruthy();
 		expect(panel.getByText('12%')).toBeTruthy();
+		const map = panel.getByRole('button', { name: /^Week-level blend map/ });
+		vi.spyOn(map, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200));
+		Object.defineProperty(map, 'setPointerCapture', { value: vi.fn() });
+		const pointer = { button: 0, pointerId: 1, isPrimary: true, clientX: 200, clientY: 100 };
+		const wheel = (clientX: number, clientY: number) =>
+			new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX, clientY, deltaY: -360 });
+		const inside = wheel(200, 100);
+		await fireEvent(map, inside);
+		expect(inside.defaultPrevented).toBe(true);
+		expect(panel.getByText('2×')).toBeTruthy();
+		const corner = wheel(1, 1);
+		await fireEvent(map, corner);
+		expect(corner.defaultPrevented).toBe(false);
+		const outside = wheel(200, 100);
+		await fireEvent(panel.getByText('Grid'), outside);
+		expect(outside.defaultPrevented).toBe(false);
+
+		await fireEvent.pointerDown(map, pointer);
+		await fireEvent.pointerUp(map, pointer);
 		await fireEvent.click(panel.getByRole('button', { name: 'Pin location' }));
+		await fireEvent.pointerDown(map, pointer);
+		await fireEvent.pointerMove(map, { ...pointer, clientX: 250 });
+		await fireEvent.pointerUp(map, { ...pointer, clientX: 250 });
+		expect(panel.getByRole('button', { name: 'Cancel pin' })).toBeTruthy();
+		await fireEvent.pointerDown(map, pointer);
+		await fireEvent.pointerUp(map, pointer);
 		await fireEvent.click(panel.getByText('Grid'));
-		expect(panel.getByRole('button', { name: 'Pin location' }).getAttribute('aria-pressed')).toBe(
-			'true'
-		);
+		await fireEvent.click(panel.getByRole('button', { name: 'Unpin location' }));
+		expect(panel.getByRole('button', { name: 'Pin location' })).toBeTruthy();
 		await fireEvent.click(panel.getByText('Windows'));
 		expect(panel.getByText('after Jun 29')).toBeTruthy();
 		await fireEvent.click(panel.getByRole('button', { name: 'Back to single map' }));
