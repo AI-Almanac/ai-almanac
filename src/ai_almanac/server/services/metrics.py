@@ -22,7 +22,7 @@ from ai_almanac.server.db import get_db
 
 from .focus_area import CellCoverage, FocusArea, FocusUnits, ScoringGrid
 from .run_summaries import focus_area_of
-from .skill_area_summaries import METRIC_VARIABLES
+from .skill_files import METRIC_VARIABLES
 from .storage import StorageBackend
 
 logger = logging.getLogger(__name__)
