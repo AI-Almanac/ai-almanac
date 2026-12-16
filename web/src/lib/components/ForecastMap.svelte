@@ -173,6 +173,25 @@
 	let selectedBasemap = $state<BasemapStyleId>(opening.basemap ?? 'carto-dark');
 	let appliedBasemap: BasemapStyleId = opening.basemap ?? 'carto-dark';
 	let fullscreen = $state(false);
+	let mapRoot: HTMLDivElement;
+	let fullscreenDialog: HTMLDialogElement;
+	let fullscreenButton: HTMLButtonElement;
+
+	// The workspace stage is isolated. Move the live map into the browser's
+	// top layer so it keeps its camera, playback, comparison and pin.
+	function toggleFullscreen() {
+		if (fullscreen) return fullscreenDialog.close();
+		fullscreenDialog.append(mapRoot);
+		fullscreenDialog.showModal();
+		fullscreen = true;
+		fullscreenButton.focus({ preventScroll: true });
+	}
+
+	function leaveFullscreen() {
+		fullscreenDialog.after(mapRoot);
+		fullscreen = false;
+		fullscreenButton.focus({ preventScroll: true });
+	}
 	const isDark = $derived(isDarkBasemap(selectedBasemap));
 
 	function basemapStyle() {
@@ -2529,418 +2548,455 @@
 	</div>
 {/snippet}
 
-<div class="blend-map-wrap" class:fullscreen class:rainfall={!onsetOffered}>
-	<aside
-		bind:this={rail}
-		class="control-rail"
-		class:comparing={!!comparing}
-		class:collapsed
-		inert={collapsed || comparing !== null}
-		data-tour="forecast-controls"
-	>
-		<header class="rail-header">
-			<div class="rail-heading">
-				<span class="rail-title">{railTitle}</span>
-				{#each railSubtitles as line (line)}<span class="rail-subtitle">{line}</span>{/each}
-			</div>
-			<button
-				class="icon-btn"
-				aria-label="Hide controls"
-				title="Hide controls"
-				onclick={() => (collapsed = true)}
-			>
-				«
-			</button>
-		</header>
-		{#if forecastFacts?.onset_definition}
-			<details class="rail-about">
-				<summary>How onset is defined</summary>
-				<p>{forecastFacts.onset_definition}</p>
-			</details>
-		{/if}
-
-		<section class="rail-section">
-			<h3 class="section-title">Layers</h3>
-			<MapLayerList
-				layers={layerRows}
-				open={openLayer}
-				onToggle={setLayerVisible}
-				onOpen={(id) => (openLayer = id)}
-				settings={layerSettings}
-			/>
-		</section>
-
-		<section class="rail-section">
-			<h3 class="section-title">Map</h3>
-			<div class="setting inline">
-				<label class="setting-label" for="basemap-{uid}">Base map</label>
-				<select id="basemap-{uid}" class="rail-select" bind:value={selectedBasemap}>
-					{#each basemapChoices as style (style.id)}
-						<option value={style.id}>{style.label}</option>
-					{/each}
-				</select>
-			</div>
-			<div class="setting inline">
-				<span class="setting-label">View</span>
-				<div class="segmented">
-					{#each MAP_SHAPES as shape (shape)}
-						<button aria-pressed={mapShape === shape} onclick={() => (shapeChoice = shape)}>
-							{MAP_SHAPE_LABELS[shape]}
-						</button>
-					{/each}
+<div class="map-frame">
+	<dialog
+		bind:this={fullscreenDialog}
+		class="fullscreen-dialog"
+		aria-label="Forecast map"
+		onclose={leaveFullscreen}
+	></dialog>
+	<div bind:this={mapRoot} class="blend-map-wrap" class:fullscreen class:rainfall={!onsetOffered}>
+		<aside
+			bind:this={rail}
+			class="control-rail"
+			class:comparing={!!comparing}
+			class:collapsed
+			inert={collapsed || comparing !== null}
+			data-tour="forecast-controls"
+		>
+			<header class="rail-header">
+				<div class="rail-heading">
+					<span class="rail-title">{railTitle}</span>
+					{#each railSubtitles as line (line)}<span class="rail-subtitle">{line}</span>{/each}
 				</div>
-			</div>
-			{#if regionId}
+				<button
+					class="icon-btn"
+					aria-label="Hide controls"
+					title="Hide controls"
+					onclick={() => (collapsed = true)}
+				>
+					«
+				</button>
+			</header>
+			{#if forecastFacts?.onset_definition}
+				<details class="rail-about">
+					<summary>How onset is defined</summary>
+					<p>{forecastFacts.onset_definition}</p>
+				</details>
+			{/if}
+
+			<section class="rail-section">
+				<h3 class="section-title">Layers</h3>
+				<MapLayerList
+					layers={layerRows}
+					open={openLayer}
+					onToggle={setLayerVisible}
+					onOpen={(id) => (openLayer = id)}
+					settings={layerSettings}
+				/>
+			</section>
+
+			<section class="rail-section">
+				<h3 class="section-title">Map</h3>
 				<div class="setting inline">
-					<span class="setting-label">Borders</span>
+					<label class="setting-label" for="basemap-{uid}">Base map</label>
+					<select id="basemap-{uid}" class="rail-select" bind:value={selectedBasemap}>
+						{#each basemapChoices as style (style.id)}
+							<option value={style.id}>{style.label}</option>
+						{/each}
+					</select>
+				</div>
+				<div class="setting inline">
+					<span class="setting-label">View</span>
 					<div class="segmented">
-						{#each boundaryLevels as level (level)}
-							<button
-								aria-pressed={boundaries.visibleLevels.has(level)}
-								disabled={boundaries.loading.has(level)}
-								onclick={() => boundaries.toggle(level)}
-							>
-								{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
+						{#each MAP_SHAPES as shape (shape)}
+							<button aria-pressed={mapShape === shape} onclick={() => (shapeChoice = shape)}>
+								{MAP_SHAPE_LABELS[shape]}
 							</button>
 						{/each}
 					</div>
 				</div>
-				{#each boundaryLevels as level (level)}
-					{#if boundaries.errors[level]}
-						<p class="boundary-error">{boundaries.errors[level]}</p>
-					{/if}
-				{/each}
-				{#if boundaries.visibleLayers.length > 0}
-					<p class="legend-note">
-						Boundaries: geoBoundaries ({boundaries.visibleLayers.map((l) => l.label).join('; ')})
-					</p>
-				{/if}
-			{/if}
-		</section>
-
-		{#if onsetOffered}
-			<footer class="rail-footer">
-				<h3 class="section-title">Download</h3>
-				<div class="export-actions">
-					{#if exportContext}
-						<MapExportButton
-							map={() => map}
-							text={() => exportText(selectedDate ?? '')}
-							disabled={!data || !selectedDate}
-						/>
-					{/if}
-					<button
-						type="button"
-						class="export-btn"
-						disabled={!data || !selectedDate}
-						title="Download forecast briefing table as CSV"
-						onclick={exportCsv}
-					>
-						Export CSV
-					</button>
-					<button
-						type="button"
-						class="export-btn"
-						disabled={!data || !selectedDate || !mapReady || packingBriefing}
-						title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
-						onclick={exportBriefingPack}
-					>
-						{packingBriefing ? 'Building…' : 'Briefing pack'}
-					</button>
-				</div>
-				{#if briefingError}
-					<p class="briefing-error" role="alert">{briefingError}</p>
-				{/if}
-			</footer>
-		{/if}
-	</aside>
-
-	<div class="map-area" data-tour="forecast-map">
-		<div class="map-stage" class:comparing={!!comparing}>
-			{#if collapsed && !comparing}
-				<button
-					class="icon-btn rail-reopen"
-					aria-label="Show controls"
-					title="Show controls"
-					onclick={() => (collapsed = false)}
-				>
-					»
-				</button>
-			{/if}
-			<button
-				class="fullscreen-btn"
-				aria-label={fullscreen ? 'Exit full screen' : 'View full screen'}
-				title={fullscreen ? 'Exit full screen' : 'View full screen'}
-				onclick={() => (fullscreen = !fullscreen)}
-			>
-				{fullscreen ? '⤡' : '⤢'}
-			</button>
-			<div
-				class="map-host"
-				inert={!!comparing}
-				bind:this={mapHost}
-				bind:clientWidth={mapWidth}
-			></div>
-			{#if comparing}
-				<Comparison
-					home={comparisonHome}
-					planes={comparisonPlanes}
-					title={comparisonTitle}
-					message={comparisonMessage}
-					close={() => compare(null)}
-				>
-					{#snippet choices()}
-						{#if onsetLegendShown && (canCompareForecasts || canCompareRain)}
-							<div class="segmented">
-								{#if canCompareForecasts}
-									<button aria-pressed={comparing === 'blends'} onclick={() => compare('blends')}>
-										Forecasts
-									</button>
-								{/if}
-								<button aria-pressed={comparing === 'windows'} onclick={() => compare('windows')}>
-									Windows
-								</button>
-								{#if canCompareRain}
-									<button
-										aria-pressed={comparing === 'rainfall'}
-										onclick={() => compare('rainfall')}
-									>
-										Rainfall
-									</button>
-								{/if}
-							</div>
-						{/if}
-					{/snippet}
-					{#snippet legend()}
-						{#if comparing === 'rainfall' && primaryField}
-							<div class="comparison-bands">
-								<BandLegend bands={primaryField.overlay.style.bands[forecastUnit]} units="mm" />
-							</div>
-							{#if forecastUnit === 'day' && primaryField.data.readings.some((r) => r.frames?.descriptor.step.values.at(-1) === selectedBin + 1)}
-								<span>The final day may cover less than 24 hours.</span>
-							{/if}
-						{:else}
-							<div class="map-legend-ramp">
-								0% <div class="map-legend-bar" style:background={probGradient(reversed)}></div>
-								{fmtProb(comparisonMax)}
-							</div>
-							{#if comparisonIssue?.some((c) => c.passed) || otherIssue?.some((c) => c.passed)}<span>
-									Gray · Peak onset window passed
-								</span>{/if}
-							{#if boundaryError}<span>District borders unavailable · Showing centroids</span>{/if}
-						{/if}
-					{/snippet}
-				</Comparison>
-			{:else}
-				{#if canCompare && !stageNotice}
-					<button
-						class="compare-toggle"
-						onclick={() =>
-							compare(onsetLegendShown ? (canCompareForecasts ? 'blends' : 'windows') : 'rainfall')}
-					>
-						<span class="icon-[lucide--layers]" aria-hidden="true"></span>
-						{onsetLegendShown ? 'Compare onset' : 'Compare models'}
-					</button>
-				{/if}
-			{/if}
-			{#if !comparing && selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
-				<div
-					class="map-legend"
-					class:dark={isDark}
-					class:rail-collapsed={collapsed}
-					role="region"
-					aria-label="Map legend"
-				>
-					{#if onsetLegendShown}
-						<div class="map-legend-row">
-							<span class="map-legend-title">{inlineLegendTitle}</span>
-							{#if effectiveColorMode === 'change'}
-								<div class="map-legend-ramp">
-									<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
-									<div class="map-legend-bar-wrap">
-										<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
-										<span class="map-legend-mid">0%</span>
-									</div>
-									<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
-								</div>
-							{:else if effectiveColorMode === 'window'}
-								<div class="map-legend-ramp">
-									<span class="map-legend-end">0%</span>
-									<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
-									<span class="map-legend-end">{fmtProb(scaleMax)}</span>
-								</div>
-							{:else}
-								<div class="map-legend-ramp">
-									<span class="map-legend-end">Soonest</span>
-									<div class="map-legend-bar" style="background: {windowGradient(reversed)}"></div>
-									<span class="map-legend-end">Later</span>
-								</div>
-							{/if}
-						</div>
-						{#if effectiveColorMode === 'change' && hasNewToHorizon}
-							<div class="map-legend-note">
-								<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
-								<span>{noDeltaLabel}</span>
-							</div>
-						{/if}
-						{#if passedLegendLabel}
-							<div class="map-legend-note">
-								<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
-								<span>{passedLegendLabel}</span>
-							</div>
-						{/if}
-					{/if}
-					{#if heldField}
-						<span class="loading-issue" role="status">
-							Loading… Showing forecast issued {fmtDate(heldField.issued)}
-						</span>
-					{/if}
-					{#each fieldLegends as legend (legend.id)}
-						<div class="map-legend-row">
-							<span class="map-legend-title">{legend.title}</span>
-							{#if legend.bands}
-								<div class="map-legend-bands">
-									<BandLegend bands={legend.bands} units={legend.units} />
-								</div>
-							{/if}
-						</div>
-						{#if legend.finalDay}
-							<span class="map-legend-note">The final day may cover less than 24 hours.</span>
-						{/if}
-					{/each}
-				</div>
-			{/if}
-
-			{#if !comparing && selectedCell && data}
-				<CellInspector
-					point={selectedCell}
-					{bins}
-					issueDates={data.issue_dates}
-					{onsetName}
-					{selectedDate}
-					{soonestColor}
-					onClose={() => (selectedCellKey = null)}
-				/>
-			{/if}
-
-			{#if !comparing && stageNotice}
-				<div class="overlay {stageNotice.tone}">{stageNotice.text}</div>
-			{/if}
-
-			{#if !comparing && boundaryError && data && usesAdm3Polygons(data)}
-				<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
-			{/if}
-
-			{#if !comparing && tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
-				<MapTooltip
-					x={tooltipX}
-					y={tooltipY}
-					{mapWidth}
-					coords={formatLatLon(tooltipLat, tooltipLon)}
-				>
-					{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
-						{@const probs = tooltipProbs}
-						{@const peak = argmax(probs)}
-						{@const top = Math.max(0.01, probs[peak] ?? 0)}
-						<span class="tt-caption">{onsetName} timing</span>
-						<div class="tt-days">
-							{#each bins.labels as label, i (label)}
-								<div
-									class="tt-day"
-									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
-									class:later={i === bins.laterIndex}
-									title="{windowLabel(i)}: {fmtProb(probs[i] ?? 0)}"
+				{#if regionId}
+					<div class="setting inline">
+						<span class="setting-label">Borders</span>
+						<div class="segmented">
+							{#each boundaryLevels as level (level)}
+								<button
+									aria-pressed={boundaries.visibleLevels.has(level)}
+									disabled={boundaries.loading.has(level)}
+									onclick={() => boundaries.toggle(level)}
 								>
-									<div
-										class="tt-bar-fill"
-										style="height: {Math.max(
-											3,
-											((probs[i] ?? 0) / top) * 100
-										)}%; background: {windowColor(bins, i, reversed)}"
-									></div>
-								</div>
+									{opening.boundaryLabels?.[level] ?? BOUNDARY_LEVELS[level].label}
+								</button>
 							{/each}
 						</div>
-						<span class="tt-summary">
-							Most likely {windowLabel(peak)} · {fmtProb(probs[peak] ?? 0)}
-						</span>
-						{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
-							<span class="tt-summary">
-								{fieldPeriod} · {fmtProb(probs[selectedBin] ?? 0)}
+					</div>
+					{#each boundaryLevels as level (level)}
+						{#if boundaries.errors[level]}
+							<p class="boundary-error">{boundaries.errors[level]}</p>
+						{/if}
+					{/each}
+					{#if boundaries.visibleLayers.length > 0}
+						<p class="legend-note">
+							Boundaries: geoBoundaries ({boundaries.visibleLayers.map((l) => l.label).join('; ')})
+						</p>
+					{/if}
+				{/if}
+			</section>
+
+			{#if onsetOffered}
+				<footer class="rail-footer">
+					<h3 class="section-title">Download</h3>
+					<div class="export-actions">
+						{#if exportContext}
+							<MapExportButton
+								map={() => map}
+								text={() => exportText(selectedDate ?? '')}
+								disabled={!data || !selectedDate}
+							/>
+						{/if}
+						<button
+							type="button"
+							class="export-btn"
+							disabled={!data || !selectedDate}
+							title="Download forecast briefing table as CSV"
+							onclick={exportCsv}
+						>
+							Export CSV
+						</button>
+						<button
+							type="button"
+							class="export-btn"
+							disabled={!data || !selectedDate || !mapReady || packingBriefing}
+							title="Download a ZIP containing a printable bulletin, stamped map PNG, probability CSV, and metadata"
+							onclick={exportBriefingPack}
+						>
+							{packingBriefing ? 'Building…' : 'Briefing pack'}
+						</button>
+					</div>
+					{#if briefingError}
+						<p class="briefing-error" role="alert">{briefingError}</p>
+					{/if}
+				</footer>
+			{/if}
+		</aside>
+
+		<div class="map-area" data-tour="forecast-map">
+			<div class="map-stage" class:comparing={!!comparing}>
+				{#if collapsed && !comparing}
+					<button
+						class="icon-btn rail-reopen"
+						aria-label="Show controls"
+						title="Show controls"
+						onclick={() => (collapsed = false)}
+					>
+						»
+					</button>
+				{/if}
+				<button
+					bind:this={fullscreenButton}
+					class="fullscreen-btn"
+					aria-label={fullscreen ? 'Exit full screen' : 'View full screen'}
+					title={fullscreen ? 'Exit full screen (Esc)' : 'View full screen'}
+					onclick={toggleFullscreen}
+				>
+					<svg
+						width="1em"
+						height="1em"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						aria-hidden="true"
+					>
+						<path
+							d={fullscreen
+								? 'M3 9h6V3 M15 3v6h6 M3 15h6v6 M15 21v-6h6'
+								: 'M3 9V3h6 M15 3h6v6 M3 15v6h6 M15 21h6v-6'}
+						/>
+					</svg>
+					{#if fullscreen}<span>Exit<span class="exit-label">{' full screen'}</span></span>{/if}
+				</button>
+				<div
+					class="map-host"
+					inert={!!comparing}
+					bind:this={mapHost}
+					bind:clientWidth={mapWidth}
+				></div>
+				{#if comparing}
+					<Comparison
+						home={comparisonHome}
+						planes={comparisonPlanes}
+						title={comparisonTitle}
+						message={comparisonMessage}
+						close={() => compare(null)}
+					>
+						{#snippet choices()}
+							{#if onsetLegendShown && (canCompareForecasts || canCompareRain)}
+								<div class="segmented">
+									{#if canCompareForecasts}
+										<button aria-pressed={comparing === 'blends'} onclick={() => compare('blends')}>
+											Forecasts
+										</button>
+									{/if}
+									<button aria-pressed={comparing === 'windows'} onclick={() => compare('windows')}>
+										Windows
+									</button>
+									{#if canCompareRain}
+										<button
+											aria-pressed={comparing === 'rainfall'}
+											onclick={() => compare('rainfall')}
+										>
+											Rainfall
+										</button>
+									{/if}
+								</div>
+							{/if}
+						{/snippet}
+						{#snippet legend()}
+							{#if comparing === 'rainfall' && primaryField}
+								<div class="comparison-bands">
+									<BandLegend bands={primaryField.overlay.style.bands[forecastUnit]} units="mm" />
+								</div>
+								{#if forecastUnit === 'day' && primaryField.data.readings.some((r) => r.frames?.descriptor.step.values.at(-1) === selectedBin + 1)}
+									<span>The final day may cover less than 24 hours.</span>
+								{/if}
+							{:else}
+								<div class="map-legend-ramp">
+									0% <div class="map-legend-bar" style:background={probGradient(reversed)}></div>
+									{fmtProb(comparisonMax)}
+								</div>
+								{#if comparisonIssue?.some((c) => c.passed) || otherIssue?.some((c) => c.passed)}<span>
+										Gray · Peak onset window passed
+									</span>{/if}
+								{#if boundaryError}<span>
+										District borders unavailable · Showing centroids
+									</span>{/if}
+							{/if}
+						{/snippet}
+					</Comparison>
+				{:else}
+					{#if canCompare && !stageNotice}
+						<button
+							class="compare-toggle"
+							onclick={() =>
+								compare(
+									onsetLegendShown ? (canCompareForecasts ? 'blends' : 'windows') : 'rainfall'
+								)}
+						>
+							<span class="icon-[lucide--layers]" aria-hidden="true"></span>
+							{onsetLegendShown ? 'Compare onset' : 'Compare models'}
+						</button>
+					{/if}
+				{/if}
+				{#if !comparing && selectedDate && (onsetLegendShown || fieldLegends.length > 0)}
+					<div
+						class="map-legend"
+						class:dark={isDark}
+						class:rail-collapsed={collapsed}
+						role="region"
+						aria-label="Map legend"
+					>
+						{#if onsetLegendShown}
+							<div class="map-legend-row">
+								<span class="map-legend-title">{inlineLegendTitle}</span>
+								{#if effectiveColorMode === 'change'}
+									<div class="map-legend-ramp">
+										<span class="map-legend-end">-{fmtProb(deltaScale)}</span>
+										<div class="map-legend-bar-wrap">
+											<div class="map-legend-bar" style="background: {deltaGradient()}"></div>
+											<span class="map-legend-mid">0%</span>
+										</div>
+										<span class="map-legend-end">+{fmtProb(deltaScale)}</span>
+									</div>
+								{:else if effectiveColorMode === 'window'}
+									<div class="map-legend-ramp">
+										<span class="map-legend-end">0%</span>
+										<div class="map-legend-bar" style="background: {probGradient(reversed)}"></div>
+										<span class="map-legend-end">{fmtProb(scaleMax)}</span>
+									</div>
+								{:else}
+									<div class="map-legend-ramp">
+										<span class="map-legend-end">Soonest</span>
+										<div
+											class="map-legend-bar"
+											style="background: {windowGradient(reversed)}"
+										></div>
+										<span class="map-legend-end">Later</span>
+									</div>
+								{/if}
+							</div>
+							{#if effectiveColorMode === 'change' && hasNewToHorizon}
+								<div class="map-legend-note">
+									<span class="map-legend-swatch" style="background: {NO_DELTA_COLOR}"></span>
+									<span>{noDeltaLabel}</span>
+								</div>
+							{/if}
+							{#if passedLegendLabel}
+								<div class="map-legend-note">
+									<span class="map-legend-swatch" style="background: {ONSET_PASSED_COLOR}"></span>
+									<span>{passedLegendLabel}</span>
+								</div>
+							{/if}
+						{/if}
+						{#if heldField}
+							<span class="loading-issue" role="status">
+								Loading… Showing forecast issued {fmtDate(heldField.issued)}
 							</span>
 						{/if}
-					{:else if onsetDisplay.visible && tooltipProbs}
-						<span class="tt-caption">{onsetName} timing</span>
-						<div class="tt-spark">
-							{#each weekRanges as range, i (i)}
-								<div
-									class="tt-col"
-									class:active={effectiveColorMode !== 'expected' && i === selectedBin}
-								>
-									<div class="tt-bar-track">
+						{#each fieldLegends as legend (legend.id)}
+							<div class="map-legend-row">
+								<span class="map-legend-title">{legend.title}</span>
+								{#if legend.bands}
+									<div class="map-legend-bands">
+										<BandLegend bands={legend.bands} units={legend.units} />
+									</div>
+								{/if}
+							</div>
+							{#if legend.finalDay}
+								<span class="map-legend-note">The final day may cover less than 24 hours.</span>
+							{/if}
+						{/each}
+					</div>
+				{/if}
+
+				{#if !comparing && selectedCell && data}
+					<CellInspector
+						point={selectedCell}
+						{bins}
+						issueDates={data.issue_dates}
+						{onsetName}
+						{selectedDate}
+						{soonestColor}
+						onClose={() => (selectedCellKey = null)}
+					/>
+				{/if}
+
+				{#if !comparing && stageNotice}
+					<div class="overlay {stageNotice.tone}">{stageNotice.text}</div>
+				{/if}
+
+				{#if !comparing && boundaryError && data && usesAdm3Polygons(data)}
+					<div class="boundary-note">ADM3 boundaries unavailable; showing centroids.</div>
+				{/if}
+
+				{#if !comparing && tooltipVisible && !loading && (onsetDisplay.visible || tooltipReadings.length > 0)}
+					<MapTooltip
+						x={tooltipX}
+						y={tooltipY}
+						{mapWidth}
+						coords={formatLatLon(tooltipLat, tooltipLon)}
+					>
+						{#if onsetDisplay.visible && tooltipProbs && view.resolution === 'daily'}
+							{@const probs = tooltipProbs}
+							{@const peak = argmax(probs)}
+							{@const top = Math.max(0.01, probs[peak] ?? 0)}
+							<span class="tt-caption">{onsetName} timing</span>
+							<div class="tt-days">
+								{#each bins.labels as label, i (label)}
+									<div
+										class="tt-day"
+										class:active={effectiveColorMode !== 'expected' && i === selectedBin}
+										class:later={i === bins.laterIndex}
+										title="{windowLabel(i)}: {fmtProb(probs[i] ?? 0)}"
+									>
 										<div
 											class="tt-bar-fill"
 											style="height: {Math.max(
 												3,
-												(tooltipProbs[i] ?? 0) * 100
+												((probs[i] ?? 0) / top) * 100
 											)}%; background: {windowColor(bins, i, reversed)}"
 										></div>
 									</div>
-									<span class="tt-val">{fmtProb(tooltipProbs[i] ?? 0)}</span>
-									<span class="tt-lbl">{range}</span>
-								</div>
-							{/each}
-						</div>
-					{/if}
-					{#if onsetDisplay.visible && tooltipBaseline != null && tooltipProbs}
-						{@const bin = effectiveColorMode === 'expected' ? argmax(tooltipProbs) : selectedBin}
-						{@const gap = Math.round(100 * (tooltipProbs[bin] - tooltipBaseline))}
-						<span class="tt-summary">
-							{modelDisplayName('climatology')} · {windowLabel(bin)} · {fmtProb(tooltipBaseline)}
-						</span>
-						<span class="tt-shift">
-							Forecast vs baseline · {gap > 0 ? '+' : ''}{gap} percentage {Math.abs(gap) === 1
-								? 'point'
-								: 'points'}
-						</span>
-					{/if}
-					{#each tooltipReadings as { overlay, models } (overlay.id)}
-						<span class="tt-caption">{overlay.labels[forecastUnit]}</span>
-						<span class="tt-period">{fieldPeriod}</span>
-						<dl class="tt-models">
-							{#each models as model (model.id)}
-								<div>
-									<dt>{modelDisplayName(model.id)}</dt>
-									<dd>{model.reading ?? (model.loading ? 'Loading…' : 'No data')}</dd>
-								</div>
-							{/each}
-						</dl>
-					{/each}
-					{#if onsetDisplay.visible && tooltipShift && prevDate}
-						<span class="tt-shift">
-							{#if tooltipShift.delta === null}
-								{tooltipShift.isTail ? 'Horizon shifted — not comparable' : 'New to 4-week horizon'}
-							{:else}
-								Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
+								{/each}
+							</div>
+							<span class="tt-summary">
+								Most likely {windowLabel(peak)} · {fmtProb(probs[peak] ?? 0)}
+							</span>
+							{#if effectiveColorMode !== 'expected' && selectedBin !== peak}
+								<span class="tt-summary">
+									{fieldPeriod} · {fmtProb(probs[selectedBin] ?? 0)}
+								</span>
 							{/if}
-						</span>
-					{/if}
-				</MapTooltip>
+						{:else if onsetDisplay.visible && tooltipProbs}
+							<span class="tt-caption">{onsetName} timing</span>
+							<div class="tt-spark">
+								{#each weekRanges as range, i (i)}
+									<div
+										class="tt-col"
+										class:active={effectiveColorMode !== 'expected' && i === selectedBin}
+									>
+										<div class="tt-bar-track">
+											<div
+												class="tt-bar-fill"
+												style="height: {Math.max(
+													3,
+													(tooltipProbs[i] ?? 0) * 100
+												)}%; background: {windowColor(bins, i, reversed)}"
+											></div>
+										</div>
+										<span class="tt-val">{fmtProb(tooltipProbs[i] ?? 0)}</span>
+										<span class="tt-lbl">{range}</span>
+									</div>
+								{/each}
+							</div>
+						{/if}
+						{#if onsetDisplay.visible && tooltipBaseline != null && tooltipProbs}
+							{@const bin = effectiveColorMode === 'expected' ? argmax(tooltipProbs) : selectedBin}
+							{@const gap = Math.round(100 * (tooltipProbs[bin] - tooltipBaseline))}
+							<span class="tt-summary">
+								{modelDisplayName('climatology')} · {windowLabel(bin)} · {fmtProb(tooltipBaseline)}
+							</span>
+							<span class="tt-shift">
+								Forecast vs baseline · {gap > 0 ? '+' : ''}{gap} percentage {Math.abs(gap) === 1
+									? 'point'
+									: 'points'}
+							</span>
+						{/if}
+						{#each tooltipReadings as { overlay, models } (overlay.id)}
+							<span class="tt-caption">{overlay.labels[forecastUnit]}</span>
+							<span class="tt-period">{fieldPeriod}</span>
+							<dl class="tt-models">
+								{#each models as model (model.id)}
+									<div>
+										<dt>{modelDisplayName(model.id)}</dt>
+										<dd>{model.reading ?? (model.loading ? 'Loading…' : 'No data')}</dd>
+									</div>
+								{/each}
+							</dl>
+						{/each}
+						{#if onsetDisplay.visible && tooltipShift && prevDate}
+							<span class="tt-shift">
+								{#if tooltipShift.delta === null}
+									{tooltipShift.isTail
+										? 'Horizon shifted — not comparable'
+										: 'New to 4-week horizon'}
+								{:else}
+									Shift vs {fmtDate(prevDate)}: {fmtDelta(tooltipShift.delta)}
+								{/if}
+							</span>
+						{/if}
+					</MapTooltip>
+				{/if}
+			</div>
+
+			{#if !onsetOffered && (dateCount > 0 || showWindowPicker)}
+				{@render rainfallPlayer()}
+			{:else if dateCount > 0 || showWindowPicker}
+				<div class="time-dock">
+					{#if dateCount > 0}{@render issueTimeline()}{/if}
+					{#if showWindowPicker}{@render windowPicker()}{/if}
+				</div>
 			{/if}
 		</div>
-
-		{#if !onsetOffered && (dateCount > 0 || showWindowPicker)}
-			{@render rainfallPlayer()}
-		{:else if dateCount > 0 || showWindowPicker}
-			<div class="time-dock">
-				{#if dateCount > 0}{@render issueTimeline()}{/if}
-				{#if showWindowPicker}{@render windowPicker()}{/if}
-			</div>
-		{/if}
 	</div>
 </div>
 
 <style>
+	.map-frame {
+		display: contents;
+	}
+
 	.blend-map-wrap {
 		container: forecast-map / inline-size;
 		position: absolute;
@@ -2949,10 +3005,39 @@
 		background: var(--color-bg);
 	}
 
-	.blend-map-wrap.fullscreen {
+	.fullscreen-dialog {
 		position: fixed;
 		inset: 0;
-		z-index: 1000;
+		width: 100%;
+		height: 100%;
+		max-width: none;
+		max-height: none;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		overflow: hidden;
+		overscroll-behavior: contain;
+	}
+
+	.fullscreen {
+		--exit-space: 6.8rem;
+	}
+	.fullscreen .fullscreen-btn {
+		width: auto;
+		padding-inline: 0.6rem;
+		font-size: 0.8rem;
+		font-weight: 600;
+		gap: 0.35rem;
+		white-space: nowrap;
+		z-index: 4;
+	}
+	@container map-area (max-width: 36rem) {
+		.fullscreen .map-stage {
+			--exit-space: 2.5rem;
+		}
+		.exit-label {
+			display: none;
+		}
 	}
 
 	.map-area {
@@ -2975,6 +3060,7 @@
 	}
 	.comparing .map-host {
 		visibility: hidden;
+		opacity: 0;
 	}
 	.comparing .fullscreen-btn {
 		right: 0.7rem;
@@ -3730,7 +3816,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
-		max-width: calc(100% - 8rem);
+		max-width: calc(100% - 8rem - var(--exit-space, 0rem));
 		padding: 0.45rem 0.65rem;
 		border: 1px solid rgba(31, 43, 52, 0.14);
 		border-radius: 0.4rem;
@@ -3744,7 +3830,7 @@
 
 	.map-legend.rail-collapsed {
 		left: 3.4rem;
-		max-width: calc(100% - 9.5rem);
+		max-width: calc(100% - 9.5rem - var(--exit-space, 0rem));
 	}
 
 	@container map-area (max-width: 23rem) {

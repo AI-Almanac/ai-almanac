@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+	gridLayout,
 	gridView,
 	locate,
 	project,
+	zoomAround,
 	zoomTo
 } from '../src/lib/components/forecast-comparison/viewport';
 import {
@@ -16,6 +18,21 @@ import type { BlendForecastData } from '../src/lib/api';
 
 describe('linked forecast maps', () => {
 	const world = gridView({ lon0: 0, lat0: -90, dlon: 1, dlat: 1, nx: 360, ny: 181 });
+	it('fits larger maps in two rows when there is height to spare', () => {
+		const layout = gridLayout(73, 37.75, 3, 2);
+		expect(layout.columns).toBe(2);
+		expect(layout.width).toBeGreaterThan(30);
+		expect(gridLayout(90, 20, 3, 2).columns).toBe(3);
+		expect(gridLayout(23, 30, 3, 2)).toEqual({ columns: 1, width: 23 });
+	});
+	it.each([0, 0.65])('zooms about the pointer across the date line at depth %s', (depth) => {
+		const view = zoomTo(world, { lon: 179, lat: -16 }, 4);
+		const anchor = { lon: -177, lat: -18 };
+		const before = project(view, anchor, depth)!;
+		const after = project(zoomTo(world, zoomAround(view, anchor, 2), 8), anchor, depth)!;
+		expect(after.x).toBeCloseTo(before.x);
+		expect(after.y).toBeCloseTo(before.y);
+	});
 	it.each([0, 0.3, 0.65])('keeps the same point across the date line at depth %s', (depth) => {
 		const view = zoomTo(world, { lon: 179, lat: -16 }, 8);
 		const place = { lon: -177, lat: -18 };

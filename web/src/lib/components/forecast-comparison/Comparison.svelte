@@ -1,11 +1,21 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import { on } from 'svelte/events';
 	import { feature } from 'topojson-client';
 	import type { Topology, GeometryCollection } from 'topojson-specification';
 	import { outlineRings } from '#lib/map-fields/areaMask.js';
 	import { formatLatLon } from '#lib/geo/coordinates.js';
 	import { paintPlane, pathOf, type Plane } from './fields';
-	import { locate, project, wrap, zoomTo, type Place, type Viewport } from './viewport';
+	import {
+		gridLayout,
+		locate,
+		project,
+		wrap,
+		zoomAround,
+		zoomTo,
+		type Place,
+		type Viewport
+	} from './viewport';
 
 	type Props = {
 		planes: Plane[];
@@ -31,7 +41,9 @@
 	});
 
 	let stack = $state(true);
-	let pinned = $state(false);
+	let pinMode = $state<'free' | 'placing' | 'pinned'>('free');
+	const pinned = $derived(pinMode === 'pinned');
+	const placing = $derived(pinMode === 'placing');
 	let cursor = $state<Place>();
 	let focus = $state<Place>();
 	let zoom = $state(1);
@@ -43,22 +55,17 @@
 	const place = $derived(cursor ?? view);
 	const marker = $derived(view && place && project(view, place, depth));
 
-	const columns = $derived(
-		stack || width < 32 * rem
-			? 1
-			: (planes.length === 3 || planes.length > 4) && width >= 52 * rem
-				? 3
-				: 2
-	);
-	const rows = $derived(Math.max(1, Math.ceil(planes.length / columns)));
 	const aspect = $derived(view ? view.width / view.height : 2);
-	const maxWidth = $derived(
-		(width - (columns - 1) * rem) / columns - (stack ? Math.min(10.5 * rem, width * 0.29) : 0)
-	);
-	const maxHeight = $derived((height - rem * (rows + 0.25)) / rows - (stack ? 0 : 2 * rem));
+	const grid = $derived(gridLayout(width / rem, height / rem, planes.length, aspect));
+	const rows = $derived(Math.max(1, planes.length));
+	const stackWidth = $derived(width - Math.min(10.5 * rem, width * 0.29));
+	const stackHeight = $derived((height - rem * (rows + 0.25)) / rows);
 	const ratio = $derived(stack ? Math.max(2, aspect * (width < 36 * rem ? 1.55 : 2.25)) : aspect);
 	const w = $derived(
-		Math.max(1, Math.min(maxWidth, Math.max(stack ? 5 * rem : 8 * rem, maxHeight) * ratio))
+		Math.max(
+			1,
+			stack ? Math.min(stackWidth, Math.max(5 * rem, stackHeight) * ratio) : grid.width * rem
+		)
 	);
 	const h = $derived(Math.max(1, w / ratio));
 
@@ -74,14 +81,37 @@
 		zoom = 1;
 		focus = undefined;
 		cursor = undefined;
-		pinned = false;
+		pinMode = 'free';
 	}
-	function changeZoom(next: number) {
+
+	function changeZoom(next: number, anchor: Place) {
 		if (!view) return;
-		focus = marker && place ? place : view;
+		focus = zoomAround(view, anchor, next / zoom);
 		zoom = next;
 	}
-	function point(event: PointerEvent, camera = view) {
+
+	function wheel(event: WheelEvent) {
+		if (event.ctrlKey || event.metaKey || !event.deltaY || drag) return;
+		const anchor = point(event);
+		if (!anchor) return;
+		const unit =
+			event.deltaMode === WheelEvent.DOM_DELTA_LINE
+				? rem
+				: event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+					? h
+					: 1;
+		const next = Math.max(1, Math.min(32, zoom * 2 ** ((-event.deltaY * unit) / 360)));
+		if (next === zoom) return;
+		event.preventDefault();
+		changeZoom(next, anchor);
+		if (!pinned) cursor = anchor;
+	}
+
+	function listenForZoom(node: HTMLButtonElement) {
+		return on(node, 'wheel', wheel, { passive: false });
+	}
+
+	function point(event: PointerEvent | WheelEvent, camera = view) {
 		if (!camera) return null;
 		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
 		return locate(
@@ -116,14 +146,23 @@
 	}
 	function up(event: PointerEvent) {
 		if (!drag || event.pointerId !== drag.id) return;
-		if (!drag.moved) {
+		if (!drag.moved && !pinned) {
 			cursor = drag.start;
-			pinned = !pinned;
+			if (placing) pinMode = 'pinned';
 		}
 		drag = undefined;
 	}
 	function key(event: KeyboardEvent) {
 		if (!view || !place) return;
+		if (['+', '=', '-'].includes(event.key) && !event.ctrlKey && !event.metaKey) {
+			event.preventDefault();
+			changeZoom(
+				event.key === '-' ? Math.max(1, zoom / 2) : Math.min(32, zoom * 2),
+				marker ? place : view
+			);
+			return;
+		}
+		if (pinned) return;
 		const offsets: Record<string, number[]> = {
 			ArrowLeft: [-1, 0],
 			ArrowRight: [1, 0],
@@ -164,23 +203,31 @@
 	<div class="tools">
 		<strong>{title}</strong>
 		{#if view && place}
+			<span class="coords">{formatLatLon(place.lat, place.lon)}</span>
 			<button
-				class="coords"
-				aria-label="Pin location"
-				aria-pressed={pinned}
-				onclick={() => {
-					cursor = place;
-					pinned = !pinned;
-				}}
+				class="pin"
+				aria-label={pinned ? 'Unpin location' : placing ? 'Cancel pin' : 'Pin location'}
+				aria-pressed={pinned || placing}
+				onclick={() => (pinMode = pinMode === 'free' ? 'placing' : 'free')}
 			>
-				{formatLatLon(place.lat, place.lon)} · {pinned ? 'Unpin' : 'Pin'}
+				{pinned ? 'Unpin' : placing ? 'Cancel pin' : 'Pin location'}
 			</button>
 			<div class="zoom">
-				<button aria-label="Zoom out" disabled={zoom === 1} onclick={() => changeZoom(zoom / 2)}>
+				<button
+					class="touch-zoom"
+					aria-label="Zoom out"
+					disabled={zoom === 1}
+					onclick={() => changeZoom(Math.max(1, zoom / 2), marker ? place : view)}
+				>
 					−
 				</button>
-				<span>{zoom}×</span>
-				<button aria-label="Zoom in" disabled={zoom === 32} onclick={() => changeZoom(zoom * 2)}>
+				<span>{Number(zoom.toFixed(2))}×</span>
+				<button
+					class="touch-zoom"
+					aria-label="Zoom in"
+					disabled={zoom === 32}
+					onclick={() => changeZoom(Math.min(32, zoom * 2), marker ? place : view)}
+				>
 					+
 				</button>
 				<button onclick={reset}>{home?.width === 360 ? 'World' : 'Reset'}</button>
@@ -192,7 +239,7 @@
 			<div
 				class="planes"
 				class:stack
-				style:--columns={columns}
+				style:--columns={grid.columns}
 				style:--w="{w / rem}rem"
 				style:--h="{h / rem}rem"
 			>
@@ -204,9 +251,11 @@
 						</div>
 						<button
 							class="surface"
+							class:placing
+							{@attach listenForZoom}
 							aria-label="{plane.label} map. {plane.notice ??
 								plane.read?.(place) ??
-								'No data'}. Use arrows to move and Enter to pin or release."
+								'No data'}. Use arrows to move, plus and minus to zoom, and Enter to pin or release."
 							onpointerdown={down}
 							onpointermove={move}
 							onpointerup={up}
@@ -215,7 +264,7 @@
 							onclick={(e) => {
 								if (e.detail === 0) {
 									cursor = place;
-									pinned = !pinned;
+									pinMode = pinned ? 'free' : 'pinned';
 								}
 							}}
 						>
@@ -242,8 +291,12 @@
 	</div>
 	<footer>
 		{@render legend()}
-		<span class="hint">
-			{pinned && !marker ? 'Pin outside view' : 'Drag to pan · Click to pin'}
+		<span class="hint" class:important={placing || (pinned && !marker)} role="status">
+			{placing
+				? 'Select a location on any map'
+				: pinned && !marker
+					? 'Pin outside view'
+					: 'Drag to pan · Scroll to zoom'}
 		</span>
 		<span>{borderError ? 'Borders unavailable' : 'Natural Earth'}</span>
 	</footer>
@@ -278,7 +331,7 @@
 		padding: 0.5rem 0.85rem;
 	}
 	header {
-		padding-right: 3.4rem;
+		padding-right: calc(3.4rem + var(--exit-space, 0rem));
 		border-bottom: 0.0625rem solid var(--color-border-subtle);
 	}
 	.tools {
@@ -321,8 +374,16 @@
 		gap: 0.2rem;
 		flex-wrap: nowrap;
 	}
+	.touch-zoom {
+		display: none;
+	}
+	@media (pointer: coarse) {
+		.touch-zoom {
+			display: block;
+		}
+	}
 	.zoom span {
-		min-width: 2rem;
+		min-width: 3.6rem;
 		text-align: center;
 	}
 	.scroll {
@@ -338,11 +399,19 @@
 		border-radius: 0.55rem;
 	}
 	.planes {
-		display: grid;
-		grid-template-columns: repeat(var(--columns), min-content);
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		width: calc(var(--columns) * (var(--w) + 1rem) - 1rem);
+		flex: none;
 		gap: 1rem;
 		margin: auto;
 		padding-block: 0.5rem;
+	}
+	.planes.stack {
+		width: auto;
+		flex-direction: column;
+		flex-wrap: nowrap;
 	}
 	.plane {
 		display: flex;
@@ -382,10 +451,20 @@
 		width: var(--w);
 		height: var(--h);
 		padding: 0;
-		cursor: crosshair;
+		cursor: grab;
 		touch-action: none;
 		background: transparent;
 		flex-shrink: 0;
+	}
+	.surface.placing {
+		cursor: crosshair;
+	}
+	.surface:active {
+		cursor: grabbing;
+	}
+	.important {
+		color: var(--color-accent);
+		font-weight: 700;
 	}
 	canvas {
 		width: 100%;
@@ -439,7 +518,7 @@
 			gap: 0.3rem;
 		}
 		label,
-		.hint {
+		.hint:not(.important) {
 			display: none;
 		}
 		strong {

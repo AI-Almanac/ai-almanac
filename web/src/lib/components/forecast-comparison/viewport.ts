@@ -44,6 +44,34 @@ export function zoomTo(home: Viewport, focus: Place, zoom: number): Viewport {
 	};
 }
 
+/** Keep the place under the pointer at the same screen position while zooming. */
+export function zoomAround(view: Viewport, anchor: Place, factor: number): Place {
+	return {
+		lon: wrap(anchor.lon + wrap(view.lon - anchor.lon) / factor),
+		lat: anchor.lat + (view.lat - anchor.lat) / factor
+	};
+}
+
+/** Fit as much of each map as possible without stretching it. Sizes are in rem.
+ * Allow vertical scrolling when fitting every row would make the maps too small. */
+export function gridLayout(width: number, height: number, count: number, aspect: number) {
+	const gap = 1;
+	const caption = 2;
+	const maxColumns = Math.max(1, Math.min(count, Math.floor((width + gap) / 16)));
+	let best = { columns: 1, width: 0 };
+	for (let columns = 1; columns <= maxColumns; columns++) {
+		const rows = Math.max(1, Math.ceil(count / columns));
+		const room = (width - (columns - 1) * gap) / columns;
+		const rowHeight = (height - 1.25 - (rows - 1) * gap) / rows - caption;
+		const size = Math.min(room, rowHeight * aspect);
+		if (size > best.width) best = { columns, width: size };
+	}
+	if (best.width < Math.min(15, width)) {
+		return { columns: maxColumns, width: (width - (maxColumns - 1) * gap) / maxColumns };
+	}
+	return best;
+}
+
 // Match the plane's CSS perspective. The near edge stays full width and
 // the far edge contracts by 1 / (1 + depth). All screen coordinates are fractions.
 export function project(view: Viewport, place: Place, depth: number): Point | null {
