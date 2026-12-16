@@ -373,6 +373,18 @@ function findingText(f) {
   return '**' + f.severity + (f.preexisting ? ' · Pre-existing' : '') + '** ' + clean(f.detail);
 }
 
+// A retry can describe the same gap differently. Preserve separate reports
+// for different missing files, publication errors or finding locations.
+function partialKey({ role, base, head }, report) {
+  const locations = report.findings
+    .map(({ path, side, line, severity, preexisting }) =>
+      JSON.stringify([path, side, line, severity, preexisting]),
+    )
+    .sort();
+  const key = [role, base, head, [...report.missing].sort(), report.inlineError, locations];
+  return '<!-- partial-review ' + digest(JSON.stringify(key)) + ' -->';
+}
+
 export function render(state, report) {
   const { role, head, base } = state;
   const partial = report.missing.length > 0 || report.inlineError;
@@ -404,13 +416,13 @@ export function render(state, report) {
   lines.push('', '</details>');
   const body = lines.join('\n');
   return partial
-    ? body
+    ? body + '\n' + partialKey(state, report)
     : body + '\n' + marker(role) + base + ' ' + head + ' ' + digest(body) + ' -->';
 }
 
-function api(endpoint, payload, flags = []) {
+function api(endpoint, payload, flags = [], method = 'POST') {
   const args = ['api', 'repos/' + env.GITHUB_REPOSITORY + '/' + endpoint, ...flags];
-  if (payload) args.push('--method', 'POST', '--input', '-');
+  if (payload) args.push('--method', method, '--input', '-');
   return JSON.parse(
     execFileSync('gh', args, {
       encoding: 'utf8',
@@ -454,7 +466,7 @@ function postThreads(pull, head, comments) {
     }
     rejected.push(comment.path + ':' + comment.line + ' (' + comment.side + ')');
   }
-  if (rejected.length) return 'GitHub rejected ' + rejected.join(', ') + ' with HTTP 422.';
+  if (rejected.length) return 'GitHub rejected ' + rejected.sort().join(', ') + ' with HTTP 422.';
 }
 
 function publishInline(pull, head, findings) {
@@ -480,6 +492,21 @@ function publishInline(pull, head, findings) {
   if (pending.size) return postThreads(pull, head, [...pending.values()]);
 }
 
+function postSummary(state, report, body) {
+  if (report.inlineError || report.missing.length) {
+    const suffix = '\n' + partialKey(state, report);
+    const prior = read('comments.json').find(
+      (c) => Number.isSafeInteger(c.id) && c.body.endsWith(suffix),
+    );
+    if (prior) {
+      if (prior.body === body)
+        throw Error('Identical partial review already posted. See the existing PR comment.');
+      return api('issues/comments/' + prior.id, { body }, [], 'PATCH');
+    }
+  }
+  return api('issues/' + env.PR + '/comments', { body });
+}
+
 function publish() {
   const first = read('first.json');
   const retry = first.missing.length > 0;
@@ -494,12 +521,7 @@ function publish() {
   }
   if (report.inlineError) log('Inline publication incomplete. ' + clean(report.inlineError));
   const body = render(state, report);
-  if (
-    (report.inlineError || report.missing.length) &&
-    read('comments.json').some((comment) => comment.body === body)
-  )
-    throw Error('Identical partial review already posted. See the existing PR comment.');
-  const posted = api('issues/' + env.PR + '/comments', { body });
+  const posted = postSummary(state, report, body);
   if (posted.body !== body || posted.user.login !== 'github-actions[bot]')
     throw Error('Could not confirm review publication');
   log('[Review coverage](' + posted.html_url + ')');

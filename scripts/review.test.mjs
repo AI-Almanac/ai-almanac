@@ -264,7 +264,10 @@ case "$2" in
     tee inline ;;
   */issues/42/comments)
     if [[ -f fail-summary ]]; then exit 1; fi
-    jq '. + {user:{login:"github-actions[bot]"},html_url:"example"}' | tee posted ;;
+    jq '. + {id:123,user:{login:"github-actions[bot]"},html_url:"example"}' | tee posted ;;
+  */issues/comments/123)
+    [[ "$3" == --method && "$4" == PATCH ]] || exit 1
+    jq '. + {id:123,user:{login:"github-actions[bot]"},html_url:"example"}' | tee updated ;;
   *) exit 1 ;;
 esac
 `,
@@ -355,6 +358,18 @@ esac
   writeFileSync(join(dir, '.pr-review/comments.json'), JSON.stringify([get('posted')]));
   rmSync(join(dir, 'posted'));
   assert.throws(() => invoke('node', script, 'publish'), /Identical partial review/);
+  assert.throws(() => get('posted'), { code: 'ENOENT' });
+  env.REPORT = report(
+    focus,
+    [{ ...coverage('b.js'), evidence: 'Checked the input guard again on the new path.' }],
+    [{ ...finding, path: 'b.js', side: 'RIGHT', detail: 'This guard also rejects valid input.' }],
+  );
+  assert.throws(() => invoke('node', script, 'publish'), /Could not confirm inline/);
+  assert.match(
+    get('updated').body,
+    /Partial[\s\S]*rejects valid input[\s\S]*Checked the input guard/,
+  );
+  assert.doesNotMatch(get('updated').body, /coverage-v2/);
   assert.throws(() => get('posted'), { code: 'ENOENT' });
   rmSync(join(dir, 'inline'));
   writeFileSync(join(dir, 'server-error'), '');

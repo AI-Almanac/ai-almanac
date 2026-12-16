@@ -106,8 +106,8 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          a0988dc9556d648e902b8f13af16e1a3635c7049d3909a33b30dc2f5e714a71f  review.mjs
-          e461a77adaa844bcb7aa0afc25f94bdb59cb53643d8d84889984fbc9632bb082  prepare.sh
+          befb4f3069fe7ddd126337ef35c014c702bba7f4a42770287ff9ada6cbd50afe  review.mjs
+          80237451eb0f06578da493c16644a4fb5524474f0ee4a5f921fe22bb45af7b1e  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
             export BOOTSTRAP_VERIFIED=true

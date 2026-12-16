@@ -6,6 +6,6 @@ set -euo pipefail
 [[ "${PR:?}" =~ ^[0-9]+$ && "${HEAD_SHA:?}" == "$(git rev-parse HEAD)" ]]
 mkdir .pr-review
 gh api --paginate "repos/${GITHUB_REPOSITORY:?}/issues/$PR/comments" \
-  --jq '.[] | select(.user.login == "github-actions[bot]") | {body}' |
+  --jq '.[] | select(.user.login == "github-actions[bot]") | {id, body}' |
   jq -s . >.pr-review/comments.json
 node "$(dirname "$0")/review.mjs" prepare
