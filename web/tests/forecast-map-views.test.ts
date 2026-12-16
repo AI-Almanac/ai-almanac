@@ -274,3 +274,53 @@ describe('ForecastMap layers', () => {
 		expect(screen.queryByRole('button', { name: 'Jun 9–15 · Week 2' })).toBeNull();
 	});
 });
+
+it('compares both blends and historical chances on one scale, then returns to the original map', async () => {
+	api.getBlendForecast.mockImplementation(async (_job: string, view: BlendForecastView) => {
+		const result = payload(view, ALL_VIEWS);
+		if (view.model === 'weekly_model')
+			result.points[0].climatology = [[0.12, 0.13, 0.18, 0.24, 0.04]];
+		else result.points[0].probs = [[0.32, 0.18, 0.2, 0.2, 0.1]];
+		return result;
+	});
+	vi.stubGlobal(
+		'Path2D',
+		class {
+			rect() {}
+			moveTo() {}
+			lineTo() {}
+		}
+	);
+	const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+		isPointInPath: () => true,
+		save: vi.fn(),
+		restore: vi.fn(),
+		translate: vi.fn(),
+		scale: vi.fn(),
+		fill: vi.fn(),
+		stroke: vi.fn(),
+		fillRect: vi.fn()
+	} as unknown as CanvasRenderingContext2D);
+	try {
+		render(ForecastMap, { jobId: 'job-1' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Compare onset' }));
+		const panel = within(screen.getByRole('region', { name: 'Forecast comparison' }));
+		await panel.findByText('32%');
+		expect(panel.getByText('20%')).toBeTruthy();
+		expect(panel.getByText('Traditional Climatology')).toBeTruthy();
+		expect(panel.getByText('12%')).toBeTruthy();
+		await fireEvent.click(panel.getByRole('button', { name: 'Pin location' }));
+		await fireEvent.click(panel.getByText('Grid'));
+		expect(panel.getByRole('button', { name: 'Pin location' }).getAttribute('aria-pressed')).toBe(
+			'true'
+		);
+		await fireEvent.click(panel.getByText('Windows'));
+		expect(panel.getByText('after Jun 29')).toBeTruthy();
+		await fireEvent.click(panel.getByRole('button', { name: 'Back to single map' }));
+		expect(screen.queryByRole('region', { name: 'Forecast comparison' })).toBeNull();
+		expect(requestedViews()).toEqual(ALL_VIEWS.slice(0, 2));
+	} finally {
+		canvas.mockRestore();
+		vi.unstubAllGlobals();
+	}
+});

@@ -496,3 +496,23 @@ def test_trees_grow_as_many_at_once_as_the_memory_budget_holds(
     workflow, train_rows: int, cpus: int, jobs: int
 ) -> None:
     assert workflow._forest_jobs(train_rows, cpus, 48 * 2**30) == jobs
+
+
+def test_daily_csv_keeps_climatology_by_cell_and_date_outside_predictors(
+    workflow, tmp_path, monkeypatch
+) -> None:
+    forest = _fake_onset_forest()
+    forest.from_bytes = lambda _: object()
+    predict = forest.predict
+
+    def forecast(fitted, frame):
+        assert "clim_unc_p_onset_day_1" not in frame
+        return predict(fitted, frame)
+
+    forest.predict = forecast
+    monkeypatch.setitem(sys.modules, "onset_forest", forest)
+    path = tmp_path / "combined.pkl"
+    _combined().assign(clim_unc_p_onset_day_1=[0.3, 0.2, 0.1]).to_pickle(path)
+    rows = pd.read_csv(io.BytesIO(workflow._daily_onset_csv(b"model", _weekly(), path, 2020)))
+    assert rows["clim_unc_p_onset_day_1"].tolist() == [0.1, 0.2, 0.3]
+    assert rows["p_day_1"].tolist() == [0.25] * 3

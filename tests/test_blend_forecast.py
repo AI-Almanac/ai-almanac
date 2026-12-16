@@ -78,8 +78,8 @@ def test_each_view_caches_under_its_own_payload_name() -> None:
     names = [view.payload_name for view in SUPPORTED_VIEWS]
 
     assert len(set(names)) == len(names)
-    # The original weekly payload keeps its name so existing jobs are not rebuilt.
-    assert DEFAULT_VIEW.payload_name == "blend_forecast.v1.json"
+    # Bypass pre-climatology cached payloads for historical jobs.
+    assert DEFAULT_VIEW.payload_name == "blend_forecast.v2.json"
 
 
 def test_available_views_follow_the_csvs_present() -> None:
@@ -264,3 +264,33 @@ async def test_blend_forecast_rejects_unsupported_views(
 
     assert daily_weekly_blend.status_code == 422
     assert unknown_model.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_weekly_climatology_matches_blend_scoring_and_skips_missing_issues(
+    client, user_id: str, as_new_user: dict[str, str]
+) -> None:
+    # Logits for 20% earlier, four 10% weeks and 40% later. Conditional
+    # climatology is a separate predictor and must never be substituted.
+    csv = """id,time,cv_week1,prob_clim_mr_week1,prob_clim_mr_unc_earlier,prob_clim_mr_unc_week1,prob_clim_mr_unc_week2,prob_clim_mr_unc_week3,prob_clim_mr_unc_week4
+9_39,2024-06-01,0.7,0,-1.38629,-2.19722,-2.19722,-2.19722,-2.19722
+9_39,2024-06-08,0.8,0,0,0,NaN,0,0
+10_40,2024-06-08,0.6,0,0,0,0,0,0
+"""
+    job_id = await _forecast_job(user_id, (_WEEKLY_FILE, csv))
+    response = await client.get(f"/jobs/{job_id}/blend-forecast", headers=as_new_user)
+    first, second = response.json()["points"]
+    assert first["climatology"] == [[0.1, 0.1, 0.1, 0.1, 0.4], None]
+    assert second["climatology"] == [None, [0.2, 0.2, 0.2, 0.2, 0]]
+    assert first["probs"][0][0] == 0.7
+
+
+def test_day_level_climatology_starts_after_issue_and_preserves_the_tail() -> None:
+    headers = [f"clim_unc_p_onset_day_{day}" for day in range(29)]
+    values = [0.2, *([0.01] * 7), *([0.02] * 21)]
+    csv = f"id,time,{','.join(headers)}\n9_39,2024-06-01,{','.join(map(str, values))}\n"
+    daily = parse_blend_forecast(csv, DAILY_COLUMNS)["points"][0]
+    weekly = parse_blend_forecast(csv, WEEKLY_COLUMNS)["points"][0]
+    assert daily["climatology"] == [[*values[1:], 0.31]]
+    assert weekly["climatology"] == [[0.07, 0.14, 0.14, 0.14, 0.31]]
+    assert "climatology" not in parse_blend_forecast(_daily_csv(), DAILY_COLUMNS)["points"][0]

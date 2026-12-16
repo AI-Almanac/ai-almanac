@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -49,10 +50,10 @@ class ForecastView:
 
     @property
     def payload_name(self) -> str:
-        # The original weekly payload keeps its name so existing jobs are not rebuilt.
+        # Rebuild from the original CSV so previously cached jobs gain climatology too.
         if self == DEFAULT_VIEW:
-            return "blend_forecast.v1.json"
-        return f"blend_forecast.{self.model}.{self.resolution}.v1.json"
+            return "blend_forecast.v2.json"
+        return f"blend_forecast.{self.model}.{self.resolution}.v2.json"
 
     def as_dict(self) -> dict[str, str]:
         return {"model": self.model, "resolution": self.resolution}
@@ -104,6 +105,34 @@ def _probs(row: dict[str, str], columns: Sequence[str]) -> list[float]:
     return [round(float(row.get(col) or 0), _PROB_DECIMALS) for col in columns]
 
 
+_CLIM_LOGITS = ("prob_clim_mr_unc_earlier", *(f"prob_clim_mr_unc_week{i}" for i in range(1, 5)))
+_CLIM_DAYS = tuple(f"clim_unc_p_onset_day_{i}" for i in range(29))
+
+
+def _traditional_climatology(row: dict[str, str], *, daily: bool) -> list[float] | None:
+    """Match blend scoring: earlier mass counts toward the total, never week 1 or Later."""
+    weekly_logits = not daily and _CLIM_LOGITS[0] in row
+    keys = _CLIM_LOGITS if weekly_logits else _CLIM_DAYS
+    if keys[0] not in row:
+        return None
+    try:
+        values = [float(row[key]) for key in keys]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in values):
+        return None
+    if weekly_logits:
+        values = [1 / (1 + math.exp(-max(v, -700))) for v in values]
+    elif not all(0 <= v <= 1 for v in values):
+        return None
+    earlier, *bins = values
+    if not daily and not weekly_logits:
+        bins = [sum(bins[i : i + 7]) for i in range(0, 28, 7)]
+    total = earlier + sum(bins)
+    bins.append(max(0.0, 1 - total))
+    return [round(p / max(1.0, total), _PROB_DECIMALS) for p in bins]
+
+
 def _onset_threshold(row: dict[str, str]) -> float | None:
     try:
         return float(row.get("onset_threshold") or "")
@@ -122,6 +151,7 @@ def parse_blend_forecast(text: str, columns: Sequence[str]) -> dict:
     """Return ``issue_dates``, ``points`` (``columns`` probs per issue date) and ``onset_threshold``."""
     no_forecast = [0.0] * len(columns)
     probs_by_point: dict[str, dict[str, list[float]]] = {}
+    climatology: dict[str, dict[str, list[float]]] = {}
     coords_by_point: dict[str, tuple[float, float]] = {}
     issue_dates: dict[str, None] = {}  # insertion-ordered set
     onset_threshold: float | None = None
@@ -131,6 +161,9 @@ def parse_blend_forecast(text: str, columns: Sequence[str]) -> dict:
         if onset_threshold is None:
             onset_threshold = _onset_threshold(row)
         probs_by_point.setdefault(point_id, {})[date] = _probs(row, columns)
+        baseline = _traditional_climatology(row, daily=columns == DAILY_COLUMNS)
+        if baseline is not None:
+            climatology.setdefault(point_id, {})[date] = baseline
         if point_id not in coords_by_point:
             coords_by_point[point_id] = _point_coords(point_id, row)
 
@@ -142,6 +175,11 @@ def parse_blend_forecast(text: str, columns: Sequence[str]) -> dict:
                 "lat": coords_by_point[point_id][0],
                 "lon": coords_by_point[point_id][1],
                 "probs": [by_date.get(d, no_forecast) for d in issue_dates],
+                **(
+                    {"climatology": [climatology[point_id].get(d) for d in issue_dates]}
+                    if point_id in climatology
+                    else {}
+                ),
             }
             for point_id, by_date in probs_by_point.items()
         ],
