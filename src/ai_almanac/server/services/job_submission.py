@@ -9,6 +9,7 @@ surface the errors to an HTTP client.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import uuid
@@ -1163,16 +1164,54 @@ async def _open_step(row: dict, attribution: ledger.Attribution) -> None:
     )
 
 
+def _runner_for_config(config: dict):
+    if settings.job_runner == "aws_batch":
+        from ai_almanac.server.services.aws_runner import BatchUnavailable, validate_inputs
+
+        try:
+            validate_inputs(config)
+            return get_job_runner()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except BatchUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return get_job_runner()
+
+
+async def _dispatch(runner, request: ExecutionRequest, label: str) -> None:
+    try:
+        handle = await runner.submit(request)
+    except Exception as exc:
+        remote = runner.name == "aws_batch"
+        if remote:
+            logging.getLogger(__name__).error("Batch submission failed (%s)", type(exc).__name__)
+        message = "The remote job service could not start this run." if remote else str(exc)
+        async with get_db() as conn:
+            await conn.execute(
+                sa.update(jobs)
+                .where(jobs.c.id == request.job_id, jobs.c.status.in_(ACTIVE_STATUSES))
+                .values(
+                    status=sa.case((jobs.c.status == "canceling", "canceled"), else_="failed"),
+                    completed_at=datetime.now(UTC).isoformat(),
+                    error=sa.case((jobs.c.status == "canceling", None), else_=message),
+                )
+            )
+        raise HTTPException(
+            status_code=503 if remote else 400, detail=f"{label} submission failed: {message}"
+        ) from exc
+
+    await _record_submission(request.job_id, handle)
+
+
 async def _record_submission(job_id: str, handle: RunnerHandle) -> None:
     """Persist the runner handle once submit returns.
 
-    The local runner's supervisor advances status itself; a remote runner is
-    already executing once spawned, so its job moves to running — but only from
-    queued. A cancel that landed while submit was in flight must win, and the
-    handle must still be stored so the reconciler can cancel the remote call.
+    Local supervisors and Batch polling advance status separately. Modal calls
+    move to running when spawned, but only from queued. A concurrent cancellation
+    must win, with the handle still available to stop the remote call.
     """
     values: dict = {"runner_handle": handle.as_dict()}
-    if handle.runner != "local":
+    if handle.runner == "modal":
         values["status"] = sa.case((jobs.c.status == "queued", "running"), else_=jobs.c.status)
     async with get_db() as conn:
         await conn.execute(sa.update(jobs).where(jobs.c.id == job_id).values(**values))
@@ -1215,7 +1254,7 @@ async def create_blend_for_user(
 
     obs_dir = await _resolve_obs_dir(body.obs_dataset_id, user_id)
     obs_source = await data_source_service.get_source(body.obs_dataset_id)
-    on_modal = get_job_runner().name == "modal"
+    on_modal = settings.job_runner != "aws_batch" and get_job_runner().name == "modal"
     if blocked := blend_source_error(obs_source, on_modal=on_modal):
         raise HTTPException(status_code=422, detail=blocked)
 
@@ -1327,7 +1366,7 @@ async def create_blend_for_user(
         "warnings": warnings,
     }
 
-    runner = get_job_runner()
+    runner = _runner_for_config(config)
     async with get_db() as conn:
         await lock_for_update(conn)
         await conn.execute(sa.select(users.c.id).where(users.c.id == user_id).with_for_update())
@@ -1378,22 +1417,7 @@ async def create_blend_for_user(
         )
 
     await _open_step(row, attribution)
-    try:
-        handle = await runner.submit(ExecutionRequest(job_id=job_id))
-    except Exception as exc:
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(jobs)
-                .where(jobs.c.id == job_id)
-                .values(
-                    status="failed",
-                    completed_at=datetime.now(UTC).isoformat(),
-                    error=str(exc),
-                )
-            )
-        raise HTTPException(status_code=400, detail=f"Blend submission failed: {exc}") from exc
-
-    await _record_submission(job_id, handle)
+    await _dispatch(runner, ExecutionRequest(job_id=job_id), "Blend")
     return blend_row_to_out(row, user_id, {source["id"]: source for source in model_sources})
 
 
@@ -2050,7 +2074,7 @@ async def submit_forecast_job(
 
     job_id = str(uuid.uuid4())
     now = datetime.now(UTC).isoformat()
-    runner = get_job_runner()
+    runner = _runner_for_config(job.config)
     async with get_db() as conn:
         await lock_for_update(conn)
         await conn.execute(sa.select(users.c.id).where(users.c.id == user_id).with_for_update())
@@ -2113,22 +2137,9 @@ async def submit_forecast_job(
         )
 
     await _open_step(row, attribution)
-    try:
-        handle = await runner.submit(ExecutionRequest(job_id=job_id))
-    except Exception as exc:
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(jobs)
-                .where(jobs.c.id == job_id)
-                .values(
-                    status="failed",
-                    completed_at=datetime.now(UTC).isoformat(),
-                    error=str(exc),
-                )
-            )
-        raise HTTPException(status_code=400, detail=f"Forecast submission failed: {exc}") from exc
-
-    await _record_submission(job_id, handle)
+    await _dispatch(
+        runner, ExecutionRequest(job_id=job_id, resources=ResourceRequest(gpus=gpus)), "Forecast"
+    )
     return forecast_row_to_out(row, user_id)
 
 
@@ -2304,7 +2315,7 @@ def _require_stageable_training_files(
     blend_config: dict, obs_source: dict | None, sources_by_name: dict[str, dict | None]
 ) -> None:
     """A forecast reuses its blend's saved inputs, so they meet the same store rule as a new blend's."""
-    on_modal = get_job_runner().name == "modal"
+    on_modal = settings.job_runner != "aws_batch" and get_job_runner().name == "modal"
     training_files = _training_files(blend_config, obs_source, sources_by_name)
     if any(_modal_cannot_stage_for_blend(uri, on_modal=on_modal) for uri, _ in training_files):
         raise HTTPException(
@@ -2689,7 +2700,7 @@ async def create_job_for_user(
         config["ref_model_dir"] = ref_model_dir
         config["ref_model_config"] = ref_model_config
 
-    runner = get_job_runner()
+    runner = _runner_for_config(config)
     async with get_db() as conn:
         # On SQLite this takes the write lock up front; on PostgreSQL the
         # FOR UPDATE below serializes concurrent submissions per user.
@@ -2709,7 +2720,7 @@ async def create_job_for_user(
             raise HTTPException(status_code=429, detail="active job quota exceeded")
         runner_request = {
             "job_id": job_id,
-            "resources": {"gpus": 1},
+            "resources": {"gpus": 0 if runner.name == "aws_batch" else 1},
             "timeout_seconds": None,
         }
         result = await conn.execute(
@@ -2749,27 +2760,14 @@ async def create_job_for_user(
     # Remote runners (Modal) have no local workspace; only the local runner does.
     workspace = storage.job_dir(job_id) if storage.is_local else None
     await _open_step(row, attribution)
-    try:
-        handle = await runner.submit(
-            ExecutionRequest(
-                job_id=job_id,
-                workspace=workspace,
-                bundle_path=workspace,
-                resources=ResourceRequest(),
-            )
-        )
-    except Exception as exc:
-        async with get_db() as conn:
-            await conn.execute(
-                sa.update(jobs)
-                .where(jobs.c.id == job_id)
-                .values(
-                    status="failed",
-                    completed_at=datetime.now(UTC).isoformat(),
-                    error=str(exc),
-                )
-            )
-        raise HTTPException(status_code=400, detail=f"Job submission failed: {exc}") from exc
-
-    await _record_submission(job_id, handle)
+    await _dispatch(
+        runner,
+        ExecutionRequest(
+            job_id=job_id,
+            workspace=workspace,
+            bundle_path=workspace,
+            resources=ResourceRequest(gpus=runner_request["resources"]["gpus"]),
+        ),
+        "Job",
+    )
     return row_to_job_out(row, user_id, catalog)

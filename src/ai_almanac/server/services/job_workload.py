@@ -17,7 +17,11 @@ from ai_almanac.envs.manager import run_forecast as forecast_pixi_run
 from ai_almanac.paths import blending_env_dir, cache_dir
 from ai_almanac.server.services import stub_outputs
 from ai_almanac.server.services.bundle import build_job_env
-from ai_almanac.server.services.cloud_inputs import with_local_blend_copies, with_local_copies
+from ai_almanac.server.services.cloud_inputs import (
+    PreferredDownload,
+    with_local_blend_copies,
+    with_local_copies,
+)
 from ai_almanac.server.services.focus_area import materialize_focus_mask
 from ai_almanac.server.services.romp import write_romp_config
 from ai_almanac.server.services.storage import get_storage
@@ -42,12 +46,12 @@ def run_job_workload(job_id: str) -> None:
         _run_stub(job_id, config)
 
 
-def _run_pixi(job_id: str, config: dict) -> None:
+def _run_pixi(job_id: str, config: dict, *, prefer: PreferredDownload | None = None) -> None:
     storage = get_storage()
     output_dir_raw, figure_dir_raw = storage.job_output_uri(job_id)
     output_dir = Path(output_dir_raw)
     figure_dir = Path(figure_dir_raw)
-    config = materialize_focus_mask(with_local_copies(config), output_dir.parent)
+    config = materialize_focus_mask(with_local_copies(config, prefer=prefer), output_dir.parent)
     config_path = write_romp_config(job_id, config, output_dir, figure_dir)
     env = build_job_env(config, output_dir_raw, figure_dir_raw)
     process_env = os.environ.copy()
@@ -72,7 +76,7 @@ def _run_pixi(job_id: str, config: dict) -> None:
             )
 
 
-def _run_blend(job_id: str, config: dict) -> None:
+def _run_blend(job_id: str, config: dict, *, prefer: PreferredDownload | None = None) -> None:
     storage = get_storage()
     if not storage.is_local:
         raise RuntimeError("Local blend execution requires local storage")
@@ -80,7 +84,7 @@ def _run_blend(job_id: str, config: dict) -> None:
     output_dir = Path(output_dir_raw)
     config_path = output_dir.parent / "blend-config.json"
     config = {
-        **with_local_blend_copies(config),
+        **with_local_blend_copies(config, prefer=prefer),
         "cache_dir": str(cache_dir() / "blend-intermediates"),
     }
     config_path.write_text(json.dumps(config))
@@ -116,7 +120,13 @@ def _group_forecast_models_by_env(config: dict) -> dict[str, list[str]]:
     return groups
 
 
-def _run_forecast(job_id: str, config: dict) -> None:
+def _run_forecast(
+    job_id: str,
+    config: dict,
+    *,
+    trajectory_store: str | None = None,
+    prefer: PreferredDownload | None = None,
+) -> None:
     from ai_almanac.server.services import forecast_pipeline
 
     storage = get_storage()
@@ -128,7 +138,9 @@ def _run_forecast(job_id: str, config: dict) -> None:
     if forecast_pipeline.scores_against_blend(config):
         config = {
             **config,
-            "blend_config_snapshot": with_local_blend_copies(config["blend_config_snapshot"]),
+            "blend_config_snapshot": with_local_blend_copies(
+                config["blend_config_snapshot"], prefer=prefer
+            ),
         }
     config_path.write_text(json.dumps(config))
     staging_dir = output_dir.parent / "season-staging"
@@ -147,6 +159,42 @@ def _run_forecast(job_id: str, config: dict) -> None:
     # Inference: one subprocess per model-group environment (the AIFS families
     # can't share an env). Each stages its models' season files into staging_dir.
     groups = _group_forecast_models_by_env(config)
+    if trajectory_store:
+        _assemble_stored_forecast(config, trajectory_store, staging_dir, prefer)
+    else:
+        _run_forecast_groups(groups, entrypoint, config_path, staging_dir, process_env)
+
+    if forecast_pipeline.scores_against_blend(config):
+        _score_in_blending_env(entrypoint, config_path, staging_dir, output_dir, process_env)
+    else:
+        print("==> No blend to score against; publishing each model's season", flush=True)
+        forecast_pipeline.publish_season_files(
+            [member for members in groups.values() for member in members], staging_dir, output_dir
+        )
+    _publish_season_maps(job_id, [m for members in groups.values() for m in members], output_dir)
+    if trajectory_store is None:
+        _record_local_coverage(config)
+
+
+def _assemble_stored_forecast(
+    config: dict, store: str, staging_dir: Path, prefer: PreferredDownload | None
+) -> None:
+    from ai_almanac.server.services import forecast_pipeline
+
+    plan = forecast_pipeline.SeasonPlan.parse(config["season_plan"])
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    for run in plan.runs:
+        forecast_pipeline.assemble_season_netcdf(
+            store,
+            plan.key(run),
+            run,
+            staging_dir / "scratch" / run.member,
+            staging_dir / f"{run.member}.nc",
+            prefer=prefer,
+        )
+
+
+def _run_forecast_groups(groups, entrypoint, config_path, staging_dir, process_env) -> None:
     for env_name, model_ids in groups.items():
         print(f"==> Season inference [{env_name}]: {model_ids}", flush=True)
         process = forecast_pixi_run(
@@ -167,14 +215,8 @@ def _run_forecast(job_id: str, config: dict) -> None:
         )
         _stream_process(process)
 
-    if forecast_pipeline.scores_against_blend(config):
-        _score_in_blending_env(entrypoint, config_path, staging_dir, output_dir, process_env)
-    else:
-        print("==> No blend to score against; publishing each model's season", flush=True)
-        forecast_pipeline.publish_season_files(
-            [member for members in groups.values() for member in members], staging_dir, output_dir
-        )
-    _publish_season_maps(job_id, [m for members in groups.values() for m in members], output_dir)
+
+def _record_local_coverage(config: dict) -> None:
     # The rollout populated the shared trajectory store; record coverage so
     # later runs score against it GPU-free. Bookkeeping only — never fail an
     # otherwise-successful forecast over it.

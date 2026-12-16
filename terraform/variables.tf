@@ -175,9 +175,41 @@ variable "enable_run_code_sandbox" {
 # ---------------------------------------------------------------------------
 
 variable "job_runner" {
-  description = "Job runner backend: 'modal' (production) or 'docker' (local dev)"
-  type        = string
-  default     = "modal"
+  description = "Default job runner for deployments without a Batch override."
+  validation {
+    condition     = var.job_runner != "aws_batch"
+    error_message = "Configure AWS Batch per environment with aws_batch so rollbacks can retain routing."
+  }
+  type    = string
+  default = "modal"
+}
+
+variable "aws_batch" {
+  description = "Per-environment AWS stack outputs. Keep configured but disabled while draining jobs."
+  type = map(object({
+    enabled = optional(bool, false)
+    config = object({
+      region    = string
+      role_arn  = string
+      bucket    = string
+      cpu_queue = string
+      gpu_queue = string
+      benchmark = string
+      blend     = string
+      forecast  = string
+      rollout   = string
+    })
+  }))
+  default = {}
+  validation {
+    condition = alltrue([for env, entry in var.aws_batch :
+      contains(["staging", "prod"], env) &&
+      endswith(entry.config.role_arn, "/almanac-${env}-submit") &&
+      startswith(entry.config.bucket, "almanac-${env}-requests-") &&
+      alltrue([for value in values(entry.config) : length(trimspace(value)) > 0])
+    ])
+    error_message = "Use the complete cloud_run_config output for the matching staging or prod environment."
+  }
 }
 
 variable "code_sandbox" {

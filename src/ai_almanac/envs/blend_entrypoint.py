@@ -147,7 +147,11 @@ def run(config: dict, output_dir: Path, workflow: ModuleType) -> None:
     params = config.get("blend_params") or {}
     model_names = config["model_names"]
 
-    train_kwargs = {"cores": os.cpu_count() or 1}
+    worker_cores = os.environ.get("ALMANAC_TRAINING_CORES")
+    train_kwargs = {"cores": int(worker_cores or os.cpu_count() or 1)}
+    if worker_cores:
+        # The 64 GiB worker can hold the India table, but not one copy per fold.
+        train_kwargs["memory_budget_bytes"] = workflow.RUN_BLEND_WORKER_BUDGET_BYTES
     if params.get("formula_text"):
         train_kwargs["formula_text"] = params["formula_text"]
     years = {
@@ -185,12 +189,16 @@ def _train_day_level(workflow, combined_path, model_names, years, config, output
     import traceback
 
     print("==> Training the day-level blend", flush=True)
+    limits = {}
+    if cores := os.environ.get("ALMANAC_TRAINING_CORES"):
+        limits = {"cpus": int(cores), "memory_budget_bytes": workflow.RUN_BLEND_WORKER_BUDGET_BYTES}
     try:
         day_level = workflow.train_day_level_bundle(
             str(combined_path),
             model_names,
             cache_dir=config.get("cache_dir"),
             settings=(config.get("blend_params") or {}).get("day_level"),
+            **limits,
             **years,
         )
     except Exception:

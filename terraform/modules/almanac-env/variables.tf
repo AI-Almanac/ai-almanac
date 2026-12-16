@@ -132,6 +132,11 @@ variable "job_runner" {
   type = string
 }
 
+variable "aws_batch_config" {
+  type    = string
+  default = ""
+}
+
 variable "code_sandbox" {
   type = string
 }

@@ -624,7 +624,10 @@ async def ready():
     except Exception:
         checks["database"] = False
     checks["storage"] = _storage_ready()
-    checks["runner"] = bool(get_job_runner().name)
+    try:
+        checks["runner"] = bool(get_job_runner().name)
+    except RuntimeError:
+        checks["runner"] = False
     checks["auth"] = _auth_ready()
     return JSONResponse(
         {

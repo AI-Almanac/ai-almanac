@@ -3,8 +3,11 @@
 # Each entry defines an AI weather model available for live, on-demand
 # forecast generation (as opposed to `models.yaml`, which registers archived
 # benchmark/blend model data sources). Internal fields (earth2studio_class,
-# gpu, env, ensemble, nensemble) are used by the runners only and are stripped
+# gpu_memory_gb, env, ensemble, nensemble) are used by the runners only and are stripped
 # before the API returns this list to clients.
+# GPU memory follows Earth2Studio 1.0.0's recommended VRAM for each class.
+# Recheck https://nvidia.github.io/earth2studio/1.0.0/modules/models_px/
+# when upgrading or increasing the number of concurrent ensemble members.
 #
 # `env` names the execution environment that can run the model — the AIFS
 # families pin incompatible anemoi-models versions, so they live in separate
@@ -36,7 +39,7 @@ models:
     # GFS publishes none of the soil, skin-temperature or column-water fields
     # AIFS reads, so it starts only from IFS analyses.
     init_sources: [ifs]
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 0.25
     description: "ECMWF Artificial Intelligence Forecasting System (AIFS-Single v1)."
     training:
@@ -54,7 +57,7 @@ models:
     init_sources: [ifs]
     ensemble: true
     nensemble: 8
-    gpu: "A100-80GB"
+    gpu_memory_gb: 48
     resolution_deg: 0.25
     description: "ECMWF AIFS Ensemble v1 (reported as the ensemble mean)."
     training:
@@ -73,7 +76,7 @@ models:
     # ECMWF's open data first carried the wave-spectrum fields AIFS2 reads in
     # the 2026-05-12 18Z run, and each issue date also reads the previous 18Z.
     first_issue_dates: {ifs: 2026-05-13}
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 0.25
     description: "ECMWF AIFS-Single v2."
     training:
@@ -94,7 +97,7 @@ models:
     first_issue_dates: {ifs: 2026-05-13}
     ensemble: true
     nensemble: 8
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 0.25
     description: "ECMWF AIFS Ensemble v2 (reported as the ensemble mean)."
     training:
@@ -107,7 +110,7 @@ models:
     display_name: "GraphCast Small"
     earth2studio_class: "GraphCastSmall"
     env: base
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 1.0
     description: "Lower-resolution GraphCast variant."
     training:
@@ -119,7 +122,7 @@ models:
     display_name: "GraphCast Operational"
     earth2studio_class: "GraphCastOperational"
     env: base
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 0.25
     description: "Operational-resolution GraphCast global forecast model."
     training:
@@ -132,7 +135,7 @@ models:
     display_name: "GenCast Mini"
     earth2studio_class: "GenCastMini"
     env: base
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 1.0
     description: "Mini stochastic GenCast variant."
     training:
@@ -144,7 +147,7 @@ models:
     display_name: "FuXi"
     earth2studio_class: "FuXi"
     env: base
-    gpu: "A100-80GB"
+    gpu_memory_gb: 40
     resolution_deg: 0.25
     description: "FuXi medium-range global forecast model."
     training:

@@ -446,6 +446,13 @@ resource "google_cloud_run_v2_service" "backend" {
         name  = "JOB_RUNNER"
         value = var.job_runner
       }
+      dynamic "env" {
+        for_each = var.aws_batch_config == "" ? [] : [var.aws_batch_config]
+        content {
+          name  = "AWS_BATCH_CONFIG"
+          value = env.value
+        }
+      }
       env {
         name  = "CODE_SANDBOX"
         value = var.code_sandbox

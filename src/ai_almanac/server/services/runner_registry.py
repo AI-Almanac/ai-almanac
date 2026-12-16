@@ -11,6 +11,10 @@ from ai_almanac.settings import settings
 
 
 def get_job_runner():
+    if settings.job_runner == "aws_batch":
+        from ai_almanac.server.services.aws_runner import get_batch_runner
+
+        return get_batch_runner()
     if settings.job_runner == "modal":
         from ai_almanac.server.services.modal_runner import get_modal_runner
 

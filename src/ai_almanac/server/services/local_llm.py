@@ -419,7 +419,7 @@ def gpu_job_active() -> bool:
             )
         ).fetchall()
     for config_json, runner, heartbeat_at in rows:
-        if runner == "modal" or not heartbeat_is_fresh(heartbeat_at):
+        if runner in ("modal", "aws_batch") or not heartbeat_is_fresh(heartbeat_at):
             continue
         try:
             config = json.loads(config_json or "{}")

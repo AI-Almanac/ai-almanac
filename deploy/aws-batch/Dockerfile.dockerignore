@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!pixi.lock
+!README.md
+!src/
+!packages/
+!modal/blending_app.py
+**/__pycache__
+**/.env*
+**/*.pem
+**/.aws
+**/.git
+**/.pixi
+**/node_modules

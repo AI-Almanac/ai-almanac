@@ -57,18 +57,22 @@ class RerunJobRequest(BaseModel):
 def tool_unavailable_reason(name: str) -> str | None:
     from ai_almanac.settings import settings
 
+    # Page-chat tools still execute in Modal when weather jobs move to Batch.
+    modal_available = settings.job_runner == "modal" or (
+        settings.job_runner == "aws_batch" and settings.code_sandbox == "modal"
+    )
     if name == "run_code_sandbox":
         if not settings.enable_run_code_sandbox:
             return "run_code_sandbox is disabled by configuration"
-        if settings.job_runner != "modal":
-            return "run_code_sandbox is not available in local builds (requires a remote execution backend)"
+        if not modal_available:
+            return "run_code_sandbox requires a remote code sandbox"
         return None
 
     if name == "run_code":
         if not settings.enable_run_code:
             return "run_code is disabled by configuration"
-        if settings.job_runner != "modal":
-            return "run_code is not available in local builds (requires a remote execution backend)"
+        if not modal_available:
+            return "run_code requires a remote code sandbox"
         return None
 
     return None

@@ -32,6 +32,12 @@ def filesystem(scheme: str):
         import gcsfs
 
         # Without credentials gcsfs falls back to anonymous access, which reads public buckets.
+        if os.environ.get("ALMANAC_GOOGLE_AUDIENCE"):
+            from ai_almanac.server.services.aws_identity import google_credentials
+
+            return gcsfs.GCSFileSystem(
+                project=os.environ["GOOGLE_CLOUD_PROJECT"], token=google_credentials()
+            )
         return gcsfs.GCSFileSystem()
     if scheme == "s3":
         import s3fs

@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     # (default, local-first). `modal` submits the benchmark to a deployed Modal
     # app and reconciles status from Modal (used by Cloud Run deployments).
     job_runner: str = "local"
+    # Deployment-only routing. Keep this set when switching new runs back to Modal
+    # so in-flight Batch jobs can still be reconciled.
+    aws_batch_config: str = ""
     modal_app_name: str = "almanac-romp"
     modal_function_name: str = "run_benchmark"
     # Blend training runs in a separate Modal app (different image/dependencies);
