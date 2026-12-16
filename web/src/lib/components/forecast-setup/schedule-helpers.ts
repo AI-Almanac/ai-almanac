@@ -69,7 +69,7 @@ export function scheduleDisplayStatus(schedule: ForecastScheduleOut): ScheduleDi
 export function scheduleCadenceLine(
 	schedule: Pick<ForecastScheduleOut, 'cadence_description' | 'init_source'>
 ): string {
-	return `${schedule.cadence_description} · ${schedule.init_source.toUpperCase()}`;
+	return `${schedule.cadence_description} using\u00a0${schedule.init_source.toUpperCase()}`;
 }
 
 export function formatScheduleDay(iso: string | null | undefined): string {

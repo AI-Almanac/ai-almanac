@@ -92,6 +92,20 @@ describe('schedule editing helpers', () => {
 });
 
 describe('ScheduleCard', () => {
+	it('keeps the last error visible while checking why the next forecast is waiting', async () => {
+		const last_error = 'The previous forecast could not finish.';
+		const waiting_reason = 'Waiting for the latest weather observations.';
+		render(ScheduleCard, {
+			props: { schedule: makeSchedule({ last_error, waiting_reason }), compact: true }
+		});
+
+		const error = screen.getByRole('alert');
+		expect(error.textContent).toContain(last_error);
+		await fireEvent.click(screen.getByText('Waiting for weather data'));
+		expect(screen.getByText(waiting_reason).closest('details')?.open).toBe(true);
+		expect(error.textContent).toContain(last_error);
+	});
+
 	it('keeps known live model names visible outside the editor without showing unknown archive keys', async () => {
 		const card = render(ScheduleCard, {
 			props: { schedule: makeSchedule({ blend_id: null, model_source_ids: ['aifs', 'fuxi'] }) }

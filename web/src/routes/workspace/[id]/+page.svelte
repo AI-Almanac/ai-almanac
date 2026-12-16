@@ -673,6 +673,10 @@
 		min-width: 0;
 		min-height: 0;
 	}
+	/* A fullscreen map needs to cover the sticky navigation as well as the stage. */
+	.stage-content:has(:global(.map-root.fullscreen)) {
+		isolation: auto;
+	}
 	.assistant-zone {
 		flex: none;
 		width: var(--assistant-width);
@@ -716,6 +720,7 @@
 			min-height: 0;
 		}
 		.workspace-page.under-assistant-bar {
+			--popover-bottom: var(--assistant-bar-height);
 			padding-bottom: calc(var(--assistant-bar-height) + var(--space-4));
 		}
 		.workspace-shell {

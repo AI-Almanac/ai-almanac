@@ -83,7 +83,8 @@
 		onclick={() => (open ? closeMenu(false) : openMenu())}
 		onkeydown={openFromKeyboard}
 	>
-		<span aria-hidden="true">+</span>{#if !compact}&nbsp;New{/if}
+		<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 8h10M8 3v10" /></svg>
+		{#if !compact}New{/if}
 	</button>
 	{#if open}
 		<ul class="menu" role="menu" aria-label="New" onkeydown={moveWithin}>
@@ -110,6 +111,10 @@
 		display: flex;
 	}
 	.trigger {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-1);
 		padding: var(--space-1) var(--space-3);
 		border: 1px solid var(--color-accent-border);
 		border-radius: 0.35rem;
@@ -120,8 +125,16 @@
 		font-weight: 600;
 		cursor: pointer;
 	}
+	.trigger svg {
+		width: 1em;
+		height: 1em;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.75;
+		stroke-linecap: round;
+	}
 	.compact .trigger {
-		padding: var(--space-1) var(--space-2);
+		padding: var(--space-2);
 	}
 	.menu {
 		position: absolute;

@@ -181,8 +181,10 @@
 					{#each series as row (row.model)}
 						<tr class:blend-row={row.isBlend}>
 							<th scope="row" class="model-name" class:blend={row.isBlend}>
-								<i style={`background: ${colors.get(row.model)}`}></i>
-								{row.label}
+								<span class="series-name">
+									<i aria-hidden="true" style={`background: ${colors.get(row.model)}`}></i>
+									{row.label}
+								</span>
 							</th>
 							{#each metrics as m (m.key)}
 								<td style={cellStyle(row, m)} class:blend={row.isBlend}>
@@ -195,7 +197,7 @@
 			</table>
 		</div>
 		<p class="caption">
-			Shaded by skill against Traditional Climatology: green beats it, rust is worse.
+			Green means better skill than Traditional Climatology. Rust means worse.
 			{#if sharedObservations != null}
 				Each model has {sharedObservations.toLocaleString()} scored cases. A place can be scored more
 				than once in a year.
@@ -302,6 +304,7 @@
 	}
 
 	.overall {
+		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
@@ -334,17 +337,20 @@
 	}
 
 	/* Legend swatch, tying each row to its curve in the chart below. */
-	tbody th i {
-		display: inline-block;
-		width: 0.5rem;
-		height: 0.5rem;
-		margin-right: 0.3rem;
-		border-radius: 50%;
-		vertical-align: baseline;
+	.series-name {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
 	}
 
-	/* nowrap keeps every row one line tall; without it the longest label wraps and
-	   that row alone grows, which reads as an error rather than a long name. */
+	.series-name i {
+		flex: none;
+		margin-top: calc((1lh - 0.5rem) / 2);
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+	}
+
 	.model-name {
 		color: var(--color-text);
 		text-align: left;
@@ -416,10 +422,35 @@
 		color: var(--color-text);
 	}
 
+	@container (max-width: 29rem) {
+		.overall-scroll th,
+		.overall-scroll td {
+			padding-inline: var(--space-1);
+			line-height: 1.3;
+		}
+
+		.model-name {
+			white-space: normal;
+			text-wrap: pretty;
+		}
+
+		.series-name {
+			gap: var(--space-1);
+		}
+	}
+
+	@container (max-width: 18rem) {
+		.overall-scroll th,
+		.overall-scroll td {
+			padding-inline: 0.125rem;
+		}
+	}
+
 	.caption {
 		margin: 0;
 		color: var(--color-text-muted);
-		font-size: 0.7rem;
+		font-size: var(--text-size-caption);
+		text-wrap: pretty;
 		line-height: 1.45;
 	}
 

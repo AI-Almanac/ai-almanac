@@ -155,8 +155,8 @@
 	const extent = $derived(chosenExtent(coverage, area));
 	const targetNote = $derived(
 		usesBlend
-			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
-			: 'Runs each chosen model forward from the latest conditions on its own and shows its rainfall, without blending.'
+			? 'Combine the member forecasts using the blend’s trained weights.'
+			: 'See a separate rainfall forecast for each model you select.'
 	);
 	const blend = $derived(blends.find((candidate) => candidate.id === blendId) ?? null);
 	const runnable = $derived(runnableModels(blend, forecastModels));
@@ -380,7 +380,7 @@
 				</option>
 			{/each}
 		</select>
-		<p class="muted">The conditions each live rollout is initialized from.</p>
+		<p class="muted">Weather data used to start each forecast.</p>
 	</label>
 
 	{#if usesBlend && blend}
@@ -400,7 +400,7 @@
 				</p>
 			{/if}
 			{#if schedulingMode && runnable.length > 0 && !unlinked.length}
-				<p>
+				<p class="muted">
 					Every scheduled run uses all blend members ({runnable
 						.map((entry) => entry.model.display_name)
 						.join(', ')}).
@@ -535,10 +535,10 @@
 		/>
 
 		{#if scheduleKey && !currentPreview}
-			<p class="muted">Estimating schedule &amp; GPU load…</p>
+			<p class="muted">Estimating forecast dates and GPU time…</p>
 		{:else if preview && !valid}
 			<p class="error" role="alert">
-				No issue dates match this schedule. Change the dates or cadence.
+				No issue dates match this schedule. Change the dates or frequency.
 			</p>
 		{:else if preview}
 			{@const estimate = preview.resource_estimate}
@@ -552,23 +552,21 @@
 							{:else}
 								First issue: {formatScheduleDay(preview.first_issue_date)}
 								{#if preview.first_due_at}
-									· {preview.first_due_at.slice(11, 16)} UTC{/if}
+									at {preview.first_due_at.slice(11, 16)}&nbsp;UTC{/if}
 							{/if}
 						</span>{/if}
 					{#if estimate.remaining_runs != null}<span>
-							Est. runs: {estimate.remaining_runs}
+							{estimate.remaining_runs}
+							{estimate.remaining_runs === 1 ? 'planned run' : 'planned runs'}
 						</span>{/if}
 					<span>
-						~{estimate.gpu_minutes_per_run.toFixed(0)} min/run · {estimate.gpu_hours_per_week.toFixed(
+						About {estimate.gpu_minutes_per_run.toFixed(0)} min per run ({estimate.gpu_hours_per_week.toFixed(
 							1
-						)} GPU-hrs/wk
+						)} GPU hours per week)
 					</span>
 				</div>
 				{#if estimate.warning}
-					<div class="resource-warning" role="alert">
-						<strong>GPU load notice:</strong>
-						<span>{estimate.warning}</span>
-					</div>
+					<div class="resource-warning" role="alert">{estimate.warning}</div>
 				{/if}
 			</div>
 		{:else if currentPreview?.error}
@@ -658,6 +656,7 @@
 	}
 	.field {
 		display: flex;
+		min-width: 0;
 		flex-direction: column;
 		gap: 0.35rem;
 	}
@@ -669,6 +668,7 @@
 	}
 	.field input,
 	.field select {
+		min-width: 0;
 		padding: 0.55rem 0.65rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
@@ -758,9 +758,11 @@
 		color: var(--color-text-muted);
 	}
 	.preview-summary strong {
+		flex-basis: 100%;
 		color: var(--color-text);
 	}
 	.resource-warning {
+		font-size: var(--text-size-label);
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-1);

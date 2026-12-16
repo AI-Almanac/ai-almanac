@@ -172,7 +172,7 @@
 				area={coveredArea}
 				{isBlend}
 			/>
-			<p class="note">Changes apply from the next run; finished runs keep their settings.</p>
+			<p class="note">Changes apply to future forecasts.</p>
 		{:else if choicesFailure}
 			<p class="error" role="alert">
 				Couldn’t load the models and data sources: {choicesFailure}

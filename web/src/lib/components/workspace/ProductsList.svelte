@@ -177,6 +177,7 @@
 		cursor: pointer;
 	}
 	.find {
+		min-width: 0;
 		padding: var(--space-1) var(--space-2);
 		border: 1px solid var(--color-border);
 		border-radius: 0.35rem;
@@ -212,19 +213,23 @@
 		color: var(--color-text-muted);
 	}
 	.count {
-		font-weight: 400;
+		margin-left: auto;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
 		letter-spacing: 0;
-		color: var(--color-text-dim);
+		color: var(--color-text-muted);
 	}
 	.list {
 		display: flex;
 		flex-direction: column;
+		gap: var(--space-1);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	.none {
 		margin: 0;
+		overflow-wrap: anywhere;
 		padding: var(--space-2);
 		color: var(--color-text-muted);
 		font-size: var(--text-size-label);

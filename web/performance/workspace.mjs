@@ -95,7 +95,7 @@ function rainfall(model, key) {
 	return { body: codes };
 }
 
-export async function openWorkspace(page, build) {
+export async function openWorkspace(page, build, { schedules = [] } = {}) {
 	const reads = [];
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -133,7 +133,9 @@ export async function openWorkspace(page, build) {
 					capabilities: { can_use_workspaces: true }
 				}
 			});
-		if (path === '/config/capabilities') return route.fulfill({ json: { chat: false } });
+		if (path === '/config/capabilities')
+			return route.fulfill({ json: { chat: false, forecast_scheduling: schedules.length > 0 } });
+		if (path === '/forecast-schedules') return route.fulfill({ json: schedules });
 		if (path === '/workspaces/sample') return route.fulfill({ json: workspace });
 		if (path.endsWith('/summary'))
 			return route.fulfill({ status: 404, json: { detail: 'No summary' } });

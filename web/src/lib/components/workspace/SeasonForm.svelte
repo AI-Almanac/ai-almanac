@@ -77,7 +77,7 @@
 			</button>
 		{/if}
 	</div>
-	<p class="note">Runs already made keep the season they were made with.</p>
+	<p class="note">Existing runs keep their original season dates.</p>
 </form>
 
 <style>

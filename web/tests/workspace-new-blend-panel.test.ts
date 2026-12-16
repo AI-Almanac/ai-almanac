@@ -278,10 +278,10 @@ describe('a blend form whose sources could not be read', () => {
 		);
 		renderPanel();
 
-		expect(await screen.findByText(/could not be loaded: offline/)).toBeTruthy();
+		expect((await screen.findByRole('alert')).textContent).toContain('offline');
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
 		expect(await screen.findByPlaceholderText('e.g. India monsoon blend')).toBeTruthy();
-		expect(screen.queryByText(/could not be loaded/)).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

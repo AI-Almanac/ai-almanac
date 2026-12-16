@@ -65,7 +65,7 @@
 			</option>
 		{/each}
 	</select>
-	<p class="muted">The conditions each later run starts from.</p>
+	<p class="muted">Weather data used to start each forecast.</p>
 </label>
 
 {#if !isBlend}

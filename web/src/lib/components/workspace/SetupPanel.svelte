@@ -43,7 +43,7 @@
 	{#if loadFailure}
 		<!-- An empty form would look usable; this says why it is not and offers another go. -->
 		<p class="error" role="alert">
-			The choices for this form could not be loaded: {loadFailure}
+			Couldn’t load the options. {loadFailure}
 			{#if onRetry}<button type="button" class="retry" onclick={onRetry}>Try again</button>{/if}
 		</p>
 	{:else if loading}
@@ -63,7 +63,7 @@
 	}
 	.head {
 		display: flex;
-		align-items: flex-start;
+		align-items: baseline;
 		justify-content: space-between;
 		gap: var(--space-3);
 	}

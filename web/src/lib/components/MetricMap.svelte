@@ -781,12 +781,18 @@
 	});
 
 	$effect(() => {
-		fullscreen;
-		setTimeout(() => map?.resize(), 300);
-	});
-
-	$effect(() => {
-		if (shown) map?.resize();
+		if (!shown) {
+			fullscreen = false;
+			return;
+		}
+		map?.resize();
+		if (!fullscreen) return;
+		function exitFullscreen(event: KeyboardEvent) {
+			if (event.key !== 'Escape' || event.defaultPrevented || cellInspector.selected) return;
+			if (!mapRoot?.classList.contains('obscured-by-lightbox')) fullscreen = false;
+		}
+		window.addEventListener('keydown', exitFullscreen);
+		return () => window.removeEventListener('keydown', exitFullscreen);
 	});
 </script>
 
@@ -813,9 +819,16 @@
 		<button
 			class="fullscreen-btn"
 			onclick={() => (fullscreen = !fullscreen)}
+			aria-label={fullscreen ? 'Exit fullscreen' : 'Expand map'}
 			title={fullscreen ? 'Exit fullscreen' : 'Expand map'}
 		>
-			{#if fullscreen}⤡{:else}⤢{/if}
+			<svg viewBox="0 0 16 16" aria-hidden="true">
+				<path
+					d={fullscreen
+						? 'M2 6h4V2m4 0v4h4M2 10h4v4m4 0v-4h4'
+						: 'M2 6V2h4m4 0h4v4M2 10v4h4m4 0h4v-4'}
+				/>
+			</svg>
 		</button>
 
 		{#if exportContext}
@@ -852,17 +865,19 @@
 			/>
 		{/if}
 
-		<MetricMapLegend {visibleLayers} viewMode={lens.viewMode} {metricLabel} {windowLabelFor} />
+		<div class="map-key">
+			<MetricMapLegend {visibleLayers} viewMode={lens.viewMode} {metricLabel} {windowLabelFor} />
 
-		{#if boundaries.visibleLayers.length > 0}
-			<div class="boundary-attribution">
-				Boundaries: geoBoundaries
-				{#each boundaries.visibleLayers as boundaryLayer, i}
-					{#if i === 0}({:else};
-					{/if}{boundaryLayer.label}{#if i === boundaries.visibleLayers.length - 1}){/if}
-				{/each}
-			</div>
-		{/if}
+			{#if boundaries.visibleLayers.length > 0}
+				<div class="boundary-attribution">
+					Boundaries: geoBoundaries
+					{#each boundaries.visibleLayers as boundaryLayer, i}
+						{#if i === 0}({:else};
+						{/if}{boundaryLayer.label}{#if i === boundaries.visibleLayers.length - 1}){/if}
+					{/each}
+				</div>
+			{/if}
+		</div>
 
 		{#if cellInspector.selected}
 			<GridCellInspector
@@ -949,6 +964,7 @@
 	}
 
 	.map-stage {
+		container-type: inline-size;
 		position: relative;
 		order: 1;
 		flex: none;
@@ -1030,6 +1046,14 @@
 		justify-content: center;
 		color: #444;
 		transition: background-color 0.1s;
+	}
+	.fullscreen-btn svg {
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linejoin: round;
 	}
 	.fullscreen-btn:hover {
 		background: white;
@@ -1119,12 +1143,23 @@
 		display: none;
 	}
 
-	.boundary-attribution {
+	.map-key {
 		position: absolute;
-		left: 3rem;
-		bottom: 0.35rem;
+		inset: auto 3rem 0.4rem;
 		z-index: 20;
-		max-width: calc(100% - 6rem);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--space-1);
+		pointer-events: none;
+	}
+	.map-stage:has(:global(.maplibregl-ctrl-attrib[open])) .map-key {
+		bottom: 3.75rem;
+	}
+	.boundary-attribution {
+		max-width: 100%;
+		text-align: center;
+		text-wrap: balance;
 		padding: 0.18rem 0.4rem;
 		border-radius: 0.25rem;
 		background: rgba(255, 255, 255, 0.86);

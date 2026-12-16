@@ -297,6 +297,10 @@
 		background: var(--color-surface-muted);
 	}
 
+	.site-nav.compact {
+		background: var(--color-surface);
+	}
+
 	/* One row: both logos, smaller, then the links, with the actions at the end. */
 	.compact .nav-inner {
 		flex-flow: row wrap;
@@ -308,7 +312,9 @@
 
 	.compact .logo-row {
 		flex: none;
-		gap: var(--space-3);
+		flex-wrap: wrap;
+		max-width: 100%;
+		gap: var(--space-1) var(--space-3);
 	}
 
 	.compact .brand-logo {
@@ -362,6 +368,34 @@
 			flex-wrap: nowrap;
 			overflow-x: auto;
 			min-width: 0;
+		}
+		.compact .links {
+			container-type: inline-size;
+			flex: 1 1 0;
+			scroll-snap-type: x mandatory;
+			overscroll-behavior-x: contain;
+			scrollbar-width: thin;
+		}
+		.compact .links a {
+			flex: 0 0 100%;
+			padding-inline: 0.125rem;
+			scroll-snap-align: start;
+			text-align: center;
+		}
+		@container (min-width: 12rem) {
+			.compact .links a {
+				flex-basis: calc((100% - 0.125rem) / 2);
+			}
+		}
+		@container (min-width: 17.5rem) {
+			.compact .links a {
+				flex-basis: calc((100% - 0.25rem) / 3);
+			}
+		}
+		@container (min-width: 30rem) {
+			.compact .links a {
+				flex-basis: calc((100% - 0.5rem) / 5);
+			}
 		}
 		.benchmark .nav-row {
 			display: flex;

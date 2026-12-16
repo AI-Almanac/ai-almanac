@@ -19,7 +19,7 @@ export interface ForecastScheduling {
 }
 
 export const LOCAL_FORECAST_WARNING =
-	'This computer cannot run live forecasts. Use a Linux machine with a GPU or configure a remote runner.';
+	'This computer cannot run live forecasts. Use a Linux machine with a GPU or switch to remote execution.';
 
 export const SCHEDULING_CONTEXT = Symbol('forecast-scheduling');
 
