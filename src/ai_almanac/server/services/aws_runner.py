@@ -142,10 +142,23 @@ class BatchRunner:
         prepared = await asyncio.to_thread(self._prepare, request.job_id, config)
         if not await _claim_submission(request.job_id):
             async with get_db() as conn:
+                # No submitter or recovery lease ever owned this canceled request.
+                canceled = await conn.scalar(
+                    sa.update(jobs)
+                    .where(
+                        jobs.c.id == request.job_id,
+                        jobs.c.runner == RUNNER,
+                        jobs.c.status == "canceling",
+                        jobs.c.runner_handle.is_(None),
+                        jobs.c.heartbeat_at.is_(None),
+                    )
+                    .values(status="canceled", completed_at=datetime.now(UTC).isoformat())
+                    .returning(jobs.c.id)
+                )
                 completed = await conn.scalar(
                     sa.select(jobs.c.completed_at).where(jobs.c.id == request.job_id)
                 )
-            if completed:
+            if canceled or completed:
                 await self.retire_request(request.job_id)
             raise SubmissionSuperseded("The submission is no longer active.")
         try:

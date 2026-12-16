@@ -27,8 +27,8 @@ FROM runtime AS mirror
 ENTRYPOINT ["pixi", "run", "--as-is", "-e", "prod", "--", "python", "-m", "ai_almanac.server.services.aws_mirror"]
 
 FROM runtime AS cpu
-COPY --chown=worker deploy/aws-batch/benchmark.pixi.lock /opt/workloads/benchmark-env/pixi.lock
-COPY --chown=worker deploy/aws-batch/blending.pixi.lock /opt/workloads/blending-env/pixi.lock
+COPY --chown=worker deploy/aws-batch/benchmark/pixi.lock /opt/workloads/benchmark-env/pixi.lock
+COPY --chown=worker deploy/aws-batch/blending/pixi.lock /opt/workloads/blending-env/pixi.lock
 RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \
     PIXI_LOCKED=true pixi run --locked -e prod python -c 'import dask; from ai_almanac.envs.manager import ensure_env; ensure_env(include_forecast=False)'
 # The scoring entrypoint also imports the forecast registry.
@@ -43,7 +43,7 @@ CMD ["benchmark"]
 
 FROM runtime AS gpu
 ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-COPY --chown=worker deploy/aws-batch/forecast.pixi.lock /opt/workloads/forecast-env/pixi.lock
+COPY --chown=worker deploy/aws-batch/forecast/pixi.lock /opt/workloads/forecast-env/pixi.lock
 COPY --chown=worker src/ai_almanac/envs/forecast.pixi.toml /opt/workloads/forecast-env/pixi.toml
 # Build all incompatible AIFS environments without requiring a GPU on the builder.
 RUN --mount=type=cache,target=/home/worker/.cache,uid=10001 \

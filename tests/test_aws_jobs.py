@@ -357,6 +357,23 @@ def test_reference_threshold_and_mask_are_staged_from_cloud(tmp_path, monkeypatc
     assert result["romp_params"]["thresh_file"] == str(tmp_path / "threshold.nc")
 
 
+@pytest.mark.parametrize("leased", [False, True])
+async def test_cancellation_before_dispatch_retires_only_unclaimed_input(
+    user_id, monkeypatch, leased
+):
+    runner = _runner()
+    clients = Clients(batch=Mock(), s3=Mock())
+    monkeypatch.setattr(runner.identity, "clients", lambda: clients)
+    job_id = insert_job(user_id, BENCHMARK, status="queued", runner="aws_batch")
+    if leased:
+        assert await aws_runner._claim_submission(job_id)
+    await job_manager.signal_cancel(job_id)
+    await job_submission._dispatch(runner, ExecutionRequest(job_id=job_id), "Benchmark")
+    assert (await _row(job_id))["status"] == ("canceling" if leased else "canceled")
+    assert clients.s3.put_object_tagging.call_count == (0 if leased else 1)
+    clients.batch.submit_job.assert_not_called()
+
+
 @pytest.mark.parametrize("prepare_failed", [True, False])
 async def test_recovered_job_keeps_its_lease_and_manifest_after_late_dispatch(
     user_id, monkeypatch, prepare_failed

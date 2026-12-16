@@ -5,7 +5,7 @@
 !src/
 !packages/
 !modal/blending_app.py
-!deploy/aws-batch/*.pixi.lock
+!deploy/aws-batch/*/pixi.lock
 **/__pycache__
 **/.env*
 **/*.pem

@@ -56,8 +56,8 @@ run "worker_plan" {
   assert {
     condition = alltrue([for model in local.models :
       local.model_vram[model.id] >= model.gpu_memory_gb &&
-      (!try(model.ensemble && model.nensemble_batch > 1 && model.nensemble > 1, false) ||
-      local.model_vram[model.id] >= 80)
+      (!try(model.ensemble, false) || coalesce(try(model.nensemble_batch, null), 1) <= 1 ||
+      coalesce(try(model.nensemble, null), 8) <= 1 || local.model_vram[model.id] >= 80)
     ])
     error_message = "Parallel ensemble members require an 80 GB or larger host."
   }
