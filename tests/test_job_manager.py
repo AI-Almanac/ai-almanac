@@ -7,14 +7,16 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
 from sqlalchemy import text
+from typer.testing import CliRunner
 
 
 @pytest.fixture(autouse=True)
-def _no_detached_supervisors(monkeypatch: pytest.MonkeyPatch) -> None:
+def _local_supervision(monkeypatch: pytest.MonkeyPatch) -> None:
     """reconcile_jobs relaunches queued rows; a real launch spawns a detached
     supervisor that outlives the test. Tests that care about launches patch over this."""
     from ai_almanac.server.services import job_manager
@@ -23,6 +25,7 @@ def _no_detached_supervisors(monkeypatch: pytest.MonkeyPatch) -> None:
         pass
 
     monkeypatch.setattr(job_manager, "launch_job", no_launch)
+    monkeypatch.setattr(job_manager, "WORKLOAD_POLL_SECONDS", 0.01)
 
 
 def _now() -> str:
@@ -263,37 +266,47 @@ async def test_reconcile_leaves_healthy_jobs_alone(
 
 
 @pytest.mark.asyncio
-async def test_supervisor_runs_stub_workload_to_completion(user_id: str) -> None:
-    from ai_almanac.server.services.job_manager import execute_job
+async def test_supervisor_command_loads_the_saved_job_config(user_id: str, tmp_path: Path) -> None:
+    from ai_almanac.cli import app
+    from ai_almanac.server.services import job_manager, job_workload
 
-    job_id = await _insert_job(
-        user_id,
-        "queued",
-        config={"model_name": "supervisor-test"},
-    )
-    await asyncio.to_thread(execute_job, job_id)
+    config = {"model_name": "supervisor-test"}
+    job_id = await _insert_job(user_id, "queued", config=config)
 
-    from ai_almanac.server.db import get_db
+    # Feed the supervisor's actual arguments to the CLI without generating demo outputs.
+    with patch.object(subprocess, "Popen") as launch:
+        job_manager._start_workload(job_id, tmp_path / "workload.log")
+    command = launch.call_args.args[0]
+    assert command[:3] == [sys.executable, "-m", "ai_almanac"]
+    with patch.object(job_workload, "_run_stub") as run:
+        result = CliRunner().invoke(app, command[3:])
 
-    async with get_db() as conn:
-        row = (
-            (
-                await conn.execute(
-                    text("SELECT status, exit_code FROM jobs WHERE id = :id"),
-                    {"id": job_id},
-                )
-            )
-            .mappings()
-            .one()
-        )
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with(job_id, config)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_completes_a_successful_workload(
+    user_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ai_almanac.server.services import job_manager
+
+    def start_workload(_job_id: str, _log_path: Path) -> subprocess.Popen:
+        return subprocess.Popen([sys.executable, "-c", "raise SystemExit(0)"])
+
+    monkeypatch.setattr(job_manager, "_start_workload", start_workload)
+    job_id = await _insert_job(user_id, "queued", config={"model_name": "supervisor-test"})
+
+    await asyncio.to_thread(job_manager.execute_job, job_id)
+
+    row = await _job_row(job_id)
     assert row["status"] == "complete"
     assert row["exit_code"] == 0
+    assert row["error"] is None
 
 
 def _start_unending_workload(_job_id: str, _log_path: Path) -> subprocess.Popen:
-    """A workload that only stops when signalled. The stub workload finishes in
-    about two supervisor polls, so a cancel that lands after the first poll would
-    race its natural exit and the job would end ``complete``."""
+    """Only stop when signalled so a cancellation cannot race a natural exit."""
     return subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(300)"],
         start_new_session=True,

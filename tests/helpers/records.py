@@ -11,8 +11,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import text
+from starlette.datastructures import Headers
 
 from ai_almanac.paths import database_path
+from ai_almanac.server.auth import _resolve_identity
 
 BENCHMARK_CONFIG = {
     "model_name": "AIFS",
@@ -30,6 +32,11 @@ BENCHMARK_CONFIG = {
     "model_files": {"aifs": ["/data/aifs/2008.nc", "/data/aifs/2009.nc"]},
     "storage_key": "abc",
 }
+
+
+async def sign_in(headers: dict[str, str]) -> str:
+    user = await _resolve_identity(Headers(headers))
+    return user.id
 
 
 def benchmark_config(years: tuple[int, int] = (1998, 2024), **romp_params: object) -> dict:

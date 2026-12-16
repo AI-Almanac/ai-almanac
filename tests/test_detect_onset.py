@@ -8,10 +8,11 @@ checked against the real analysis environment, outside this suite.
 
 from __future__ import annotations
 
-import os
-import subprocess
+import json
+import runpy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,46 +24,37 @@ from ai_almanac.settings import settings
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import workspace_with_session
 
-STAND_IN_ROMP = """
-import numpy as np
 
 class _FirstWetDay:
     lookahead = 0
+
     def label(self):
         return "first wet day"
+
     def __call__(self, rain, thresh, *, dim):
         return rain > thresh
 
-def resolve_rule(onset_rule=None, onset_rule_params=None, **cfg):
-    return _FirstWetDay()
 
-def first_onset_index(mask, dim):
+def _first_onset_index(mask, dim):
     cond = mask.fillna(False).astype(bool)
     return cond.argmax(dim).where(cond.any(dim), -1).astype(int)
-"""
 
 
 @pytest.fixture
-def sandbox_with_stand_in_romp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rules = tmp_path / "romp" / "momp" / "stats"
-    rules.mkdir(parents=True)
-    for package in (rules.parent, rules):
-        (package / "__init__.py").write_text("")
-    (rules / "onset_rule.py").write_text(STAND_IN_ROMP)
-    romp_root = str(tmp_path / "romp")
+def sandbox_with_stand_in_romp(monkeypatch: pytest.MonkeyPatch) -> None:
+    rules = SimpleNamespace(
+        resolve_rule=lambda rule, params: _FirstWetDay(), first_onset_index=_first_onset_index
+    )
+    monkeypatch.setitem(sys.modules, "momp.stats.onset_rule", rules)
 
-    def run(script, *, env, readable, writable, timeout, allowed_domains=()):
-        launcher = (
-            f"import runpy, sys; sys.path.insert(0, {romp_root!r}); runpy.run_path({str(script)!r})"
-        )
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", launcher],
-            env={"PATH": os.environ.get("PATH", ""), **env},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        return code_sandbox.SandboxedRun(proc.returncode, proc.stdout, proc.stderr)
+    def run(script, *, env, **kwargs):
+        # Run only the shipped onset module in-process, never arbitrary sandbox code.
+        assert analysis.detect_onset_script() in script.read_text()
+        with monkeypatch.context() as patch:
+            patch.setenv("ARTIFACT_DIR", env["ARTIFACT_DIR"])
+            module = runpy.run_module("ai_almanac.server.sandbox_scripts.detect_onset")
+            result = module["compute"](json.loads(env["WORKSPACE_INPUTS"]))
+        return code_sandbox.SandboxedRun(0, json.dumps({"ok": True, "result": result}), "")
 
     monkeypatch.setattr(settings, "code_sandbox", "srt")
     monkeypatch.setattr(code_sandbox, "run_python", run)
@@ -137,10 +129,11 @@ async def test_onset_days_and_a_window_table_come_back_from_the_sandbox(
     assert found["onset"]["latest_share_with_onset"] == 0.75
     labels = {a["label"]: a for a in found["workspace_artifacts"]}
     assert set(labels) == {"fuxi_onset_days", "fuxi_onset_windows"}
-    days = xr.open_dataset(ledger.local_path(await workspaces.resolve(wid, "fuxi_onset_days")))
-    assert np.array_equal(
-        days["onset_day"].isel(time=0).values, [[5, 20], [np.nan, 5]], equal_nan=True
-    )
+    artifact = await workspaces.resolve(wid, "fuxi_onset_days")
+    with xr.open_dataset(ledger.local_path(artifact)) as days:
+        assert np.array_equal(
+            days["onset_day"].isel(time=0).values, [[5, 20], [np.nan, 5]], equal_nan=True
+        )
 
     [step] = [
         s
@@ -178,6 +171,9 @@ async def test_an_opened_archive_is_read_by_its_issue_dates_and_named_by_its_mod
         "FuXi_onset_days",
         "FuXi_onset_windows",
     }
+    artifact = await workspaces.resolve(wid, "FuXi_onset_days")
+    with xr.open_dataset(ledger.local_path(artifact)) as days:
+        assert days["onset_day"].isel(time=0).values[0, 0] == 3
 
 
 @pytest.mark.asyncio

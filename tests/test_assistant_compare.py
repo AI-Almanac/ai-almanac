@@ -22,7 +22,9 @@ import sqlalchemy as sa
 from pydantic_ai.models.test import TestModel
 
 from ai_almanac.server.db import get_db
-from ai_almanac.server.services import assistant_compare, rulesets
+from ai_almanac.server.services import assistant_compare, llm, rulesets
+
+pytestmark = pytest.mark.usefixtures("cached_packaged_rulesets")
 
 
 def _sse_events(body: str) -> list[dict]:
@@ -35,8 +37,11 @@ def _sse_events(body: str) -> list[dict]:
 
 @pytest.fixture
 def stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The scripted model only returns text. Keep a real tool for the comparison denylist.
+    monkeypatch.setattr(llm, "_toolsets_for_scope", lambda scope: [llm._run_control_toolset()])
     monkeypatch.setattr(
-        "ai_almanac.server.services.llm._build_model",
+        llm,
+        "_build_model",
         lambda: TestModel(call_tools=[], custom_output_text="Comparison answer."),
     )
 
@@ -342,8 +347,6 @@ async def test_a_blind_comparison_never_names_its_arms(
     stub_model: None,
     exposed_pair: None,
 ) -> None:
-    await rulesets.seed_packaged_rulesets()
-
     res = await client.post(
         "/assistant/compare/blind",
         headers=as_new_user,
@@ -378,7 +381,6 @@ async def test_the_arm_order_is_shuffled_and_revealed_by_the_vote(
 ) -> None:
     """The endpoint really applies the shuffle: force it to reverse and the
     candidate lands in arm 0, as the vote response reveals."""
-    await rulesets.seed_packaged_rulesets()
     monkeypatch.setattr("ai_almanac.server.routers.assistant.random.shuffle", list.reverse)
 
     res = await client.post(
@@ -495,9 +497,8 @@ async def test_a_follow_up_message_continues_both_arms(
     as_new_user: dict[str, str],
     stub_model: None,
     exposed_pair: None,
+    user_id: str,
 ) -> None:
-    await rulesets.seed_packaged_rulesets()
-
     first = await client.post(
         "/assistant/compare/blind",
         headers=as_new_user,
@@ -506,6 +507,13 @@ async def test_a_follow_up_message_continues_both_arms(
     started = _sse_events(first.text)[0]
     comparison_id = started["comparison_id"]
     session_ids = {variant["session_id"] for variant in started["variants"]}
+
+    resumed = await assistant_compare.resume_comparison(comparison_id, user_id)
+    assert len(resumed.variants) == 2
+    for variant in resumed.variants:
+        assert {"submit_benchmark", "submit_blend", "cancel_run"} <= set(
+            variant.ruleset.tool_policy.deny
+        )
 
     followup = await client.post(
         f"/assistant/comparisons/{comparison_id}/message",
@@ -555,28 +563,6 @@ async def test_a_follow_up_message_continues_both_arms(
     assert rated == 2
 
 
-@pytest.mark.asyncio
-async def test_a_follow_up_arm_still_lacks_the_submit_tools(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    stub_model: None,
-    exposed_pair: None,
-    user_id: str,
-) -> None:
-    await rulesets.seed_packaged_rulesets()
-
-    first = await client.post(
-        "/assistant/compare/blind",
-        headers=as_new_user,
-        json={"message": "hi", "ruleset_ids": ["builtin", "unconstrained"]},
-    )
-    comparison_id = _sse_events(first.text)[0]["comparison_id"]
-
-    resumed = await assistant_compare.resume_comparison(comparison_id, user_id)
-    for variant in resumed.variants:
-        assert set(assistant_compare.COMPARE_DENIED_TOOLS) <= set(variant.ruleset.tool_policy.deny)
-
-
 # --- feature flag -----------------------------------------------------------
 #
 # Comparisons cost two model replies each, so an operator can switch the whole
@@ -613,6 +599,7 @@ async def test_every_comparison_route_is_absent_when_the_feature_is_off(
     res = await client.request(method, path, headers=as_new_user, json=payload)
 
     assert res.status_code == 404, f"{method} {path} returned {res.status_code}"
+    assert res.json()["detail"] == "Not found"
 
 
 @pytest.mark.asyncio
@@ -657,6 +644,7 @@ async def test_the_admins_audience_gates_users_but_not_admins(
     assert user_body["compare_available"] is False
     gone = await client.post("/assistant/comparisons/abc/vote", headers=user_headers, json={})
     assert gone.status_code == 404
+    assert gone.json()["detail"] == "Not found"
 
 
 @pytest.mark.asyncio

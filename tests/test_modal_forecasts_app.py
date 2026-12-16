@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import io
 import sys
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
+from tests.helpers.files import mark_trajectory_stored
 
 _APP_PATH = Path(__file__).parents[1] / "modal" / "forecasts_app.py"
 
@@ -104,9 +108,7 @@ class _FakeRollouts:
         plan = self.pipeline.SeasonPlan.parse(config["season_plan"])
         key = plan.key(plan.run(member))
         for issue_date in issue_dates:
-            self.pipeline.write_stored_trajectory(
-                self.store, key, dt.date.fromisoformat(issue_date), _trajectory()
-            )
+            mark_trajectory_stored(self.store, key, dt.date.fromisoformat(issue_date))
 
 
 def _trajectory():
@@ -177,7 +179,7 @@ def season(forecasts_app, monkeypatch, tmp_path):
     def store(model_id: str, *issue_dates):
         key = pipeline.TrajectoryKey(model_id, "gfs")
         for issue_date in issue_dates:
-            pipeline.write_stored_trajectory(tmp_path, key, issue_date, _trajectory())
+            mark_trajectory_stored(tmp_path, key, issue_date)
 
     return SimpleNamespace(
         app=forecasts_app,
@@ -285,24 +287,29 @@ class _FakeBucket:
 
 
 @pytest.fixture
-def published(season, monkeypatch):
-    """publish_season against a real assembly, with uploads recorded."""
+def output_bucket(season, monkeypatch):
     from google.cloud import storage
 
+    bucket = _FakeBucket()
+    monkeypatch.setattr(storage, "Client", lambda: bucket)
+    monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
+    return bucket
+
+
+@pytest.fixture
+def published(season, monkeypatch, output_bucket):
+    """Exercise real assembly and the map writer when checking the published map."""
     from ai_almanac.server.services.forecast_pipeline import assemble_season_netcdf
 
     monkeypatch.setattr(
         season.app._load_pipeline(), "assemble_season_netcdf", assemble_season_netcdf
     )
-    bucket = _FakeBucket()
-    monkeypatch.setattr(storage, "Client", lambda: bucket)
-    monkeypatch.setattr(season.app, "_write_gcp_credentials_from_secret", lambda: None)
     pipeline = season.app._load_pipeline()
     key = pipeline.TrajectoryKey("fuxi", "gfs")
     for seed, issue_date in enumerate((MAY_4, MAY_7, MAY_11)):
         rain = _trajectory().copy(data=np.random.default_rng(seed).gamma(0.5, 8.0, (2, 2, 2)))
         pipeline.write_stored_trajectory(season.store_root, key, issue_date, rain.astype("float32"))
-    return bucket
+    return output_bucket
 
 
 def test_a_raw_season_is_published_with_its_map_and_hands_nothing_on(season, published):
@@ -325,8 +332,15 @@ def test_a_season_whose_map_fails_to_upload_is_still_published_without_a_root(se
     assert "job-1/derived/maps/v1/raw/fuxi/zarr.json" not in published.written
 
 
-def test_a_raw_season_that_fails_to_upload_fails(season, published):
-    published.fails = lambda name: name.startswith("job-1/output/")
+@pytest.fixture
+def file_uploads(season, monkeypatch, output_bucket):
+    season.store("fuxi", MAY_4, MAY_7, MAY_11)
+    monkeypatch.setattr(season.app, "_publish_season_map", lambda *_: None)
+    return output_bucket
+
+
+def test_a_raw_season_that_fails_to_upload_fails(season, file_uploads):
+    file_uploads.fails = lambda name: name.startswith("job-1/output/")
 
     with pytest.raises(ConnectionError):
         season.app.publish_season.local("job-1", "fuxi", season.config(FUXI_ONLY), "outputs")
@@ -335,21 +349,20 @@ def test_a_raw_season_that_fails_to_upload_fails(season, published):
 _SCORED = {"blend_config_snapshot": {"model_names": ["fuxi"]}}
 
 
-def test_a_scored_season_hands_its_bundle_to_the_blend(season, published):
-    assert season.app.publish_season.local(
-        "job-1", "fuxi", season.config(FUXI_ONLY) | _SCORED, "outputs"
-    )
-
-
-def test_a_scored_season_still_reaches_the_blend_when_its_upload_fails(season, published):
-    published.fails = lambda name: True
+@pytest.mark.parametrize("upload_fails", [False, True], ids=["published", "upload-failed"])
+def test_a_scored_season_hands_its_bundle_to_the_blend(season, file_uploads, upload_fails):
+    file_uploads.fails = lambda name: upload_fails
 
     bundle = season.app.publish_season.local(
         "job-1", "fuxi", season.config(FUXI_ONLY) | _SCORED, "outputs"
     )
 
-    assert bundle
-    assert published.written == []
+    assert file_uploads.written == (
+        [] if upload_fails else ["job-1/output/fuxi_season_forecast.nc"]
+    )
+    with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
+        assert archive.getnames() == ["2020.nc"]
+        assert archive.extractfile("2020.nc").read() == b"season"
 
 
 def test_assembly_refuses_a_season_the_store_is_missing_dates_for(season):
@@ -491,9 +504,7 @@ def test_the_gpu_skips_dates_another_job_stored_after_the_sweep(
         init_source="gfs",
         today=MAY_11,
     )
-    pipeline.write_stored_trajectory(
-        tmp_path, pipeline.TrajectoryKey("fuxi", "gfs"), MAY_4, _trajectory()
-    )
+    mark_trajectory_stored(tmp_path, pipeline.TrajectoryKey("fuxi", "gfs"), MAY_4)
 
     forecasts_app._season_rollouts_impl(
         "fuxi", {"season_plan": plan.to_dict()}, ["2020-05-04", "2020-05-07"]

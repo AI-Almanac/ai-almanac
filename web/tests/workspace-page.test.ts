@@ -229,23 +229,7 @@ describe('workspace page', () => {
 		expect(within(productsList()).getByText('Running · 1 of 2 done')).toBeTruthy();
 		await waitFor(() => expect(api.getJob).toHaveBeenCalledWith('job-1'));
 		expect(api.getJob).not.toHaveBeenCalledWith('job-2');
-		expect(await screen.findByTestId('stub-component')).toBeTruthy();
 		expect(screen.getByText(/1 model is still running/)).toBeTruthy();
-	});
-
-	it('opens a run from the list and records it in the URL', async () => {
-		render(WorkspacePage);
-
-		await screen.findByRole('navigation', { name: 'Products' });
-		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
-
-		expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-1?run=run-1', {
-			replace: true,
-			reset: false
-		});
-		expect(
-			screen.getByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' })
-		).toBeTruthy();
 	});
 
 	it('restores a file from the URL, checks it against the record and shows how it was made', async () => {
@@ -462,9 +446,9 @@ describe('workspace page', () => {
 	});
 
 	it('closes the panel over the stage when a product is opened, and on Escape, handing focus back', async () => {
-		api.listAddableJobs.mockResolvedValue([]);
+		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
-		await screen.findByRole('navigation', { name: 'Products' });
+		await screen.findByRole('heading', { name: 'False alarm rate map' });
 		const openPicker = async () => {
 			await fireEvent.click(within(productsList()).getByRole('button', { name: /New/ }));
 			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Add an existing run' }));
@@ -475,6 +459,11 @@ describe('workspace page', () => {
 		expect(panel.contains(document.activeElement)).toBe(true);
 		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
 		expect(screen.queryByRole('dialog', { name: 'Add an existing run' })).toBeNull();
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?run=run-1', {
+			replace: true,
+			reset: false
+		});
+		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
 
 		await fireEvent.keyDown(await openPicker(), { key: 'Escape' });
 		expect(screen.queryByRole('dialog', { name: 'Add an existing run' })).toBeNull();

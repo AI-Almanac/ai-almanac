@@ -390,14 +390,10 @@ describe('RunDetail for a scheduled raw forecast', () => {
 		});
 	}
 
-	it('maps the rainfall of a forecast that has no onset map', async () => {
+	it('shows rainfall and schedule controls for a forecast with no onset map', async () => {
 		renderRun();
 		await waitFor(() => expect(api.getRainfallMapSources).toHaveBeenCalledWith('fc-raw'));
 		expect(api.getBlendForecast).not.toHaveBeenCalled();
-	});
-
-	it('shows the schedule of a forecast that has no onset map', () => {
-		renderRun();
 		expect(screen.getByRole('button', { name: 'Update forecast' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
 	});

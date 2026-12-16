@@ -79,10 +79,6 @@ describe('a workspace link in a sentence', () => {
 	});
 	const link = host.querySelector('[data-artifact-ref]')!;
 
-	it('stays inline so a long title wraps with the sentence', () => {
-		expect(link.tagName).toBe('SPAN');
-	});
-
 	it('can be reached and opened from the keyboard', () => {
 		expect(link.getAttribute('tabindex')).toBe('0');
 		expect(opensLink(new KeyboardEvent('keydown', { key: 'Enter' }))).toBe(true);

@@ -277,9 +277,7 @@ export class BenchmarkSetupForm {
 	applySpec = (nextSpec: BenchmarkRunSpec, nextValidation?: BenchmarkValidation | null) => {
 		this.spec = nextSpec;
 		this.validation = nextValidation ?? this.validation;
-		if ((nextSpec.dataset_id ?? '') !== this.selectedDatasetId) {
-			void this.loadModels(nextSpec.dataset_id ?? '');
-		}
+		const datasetChanged = (nextSpec.dataset_id ?? '') !== this.selectedDatasetId;
 		this.selectedRegionId = nextSpec.region_id ?? '';
 		this.selectedDatasetId = nextSpec.dataset_id ?? '';
 		this.selectedModelIds = nextSpec.model_ids;
@@ -289,6 +287,7 @@ export class BenchmarkSetupForm {
 			Object.entries(advanced).filter(([key]) => key !== 'per_model_params')
 		) as Record<string, SharedParamValue>;
 		this.perModelOverrides = (advanced.per_model_params as ModelOverrides | null) ?? {};
+		if (datasetChanged) return this.loadModels(this.selectedDatasetId);
 	};
 
 	/**
@@ -494,8 +493,8 @@ export class BenchmarkSetupForm {
 		this.selectedDatasetId = id;
 		this.setRegionId(this.datasets.find((item) => item.id === id)?.region ?? '');
 		this.dropUnavailableModels();
-		void this.loadModels(id);
 		this.markManualConfigDirty();
+		return this.loadModels(id);
 	};
 
 	/** Whether a model can be scored against the selected observations without regridding. */

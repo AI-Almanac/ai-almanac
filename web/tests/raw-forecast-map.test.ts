@@ -341,7 +341,10 @@ describe('a forecast without a blend', () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
+		await waitFor(() =>
+			expect(maplibre.instances[0].addLayer).toHaveBeenCalledWith(expect.anything(), 'labels')
+		);
+		expect(store.frames).toHaveBeenCalledWith('tp', 1);
 		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
 		await waitFor(() => expect(day.max).toBe('2'));
 		expect(day.getAttribute('aria-valuetext')).toBe('Jun 9 · Init +1 day');
@@ -571,14 +574,6 @@ describe('a forecast without a blend', () => {
 
 		await screen.findByText('The map service is down.');
 		expect(screen.queryByText('This forecast has no rainfall to map.')).toBeNull();
-	});
-
-	it('draws the rainfall beneath the place names', async () => {
-		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
-		await shown();
-		const map = maplibre.instances[0];
-
-		await waitFor(() => expect(map.addLayer).toHaveBeenCalledWith(expect.anything(), 'labels'));
 	});
 
 	it('draws the borders it opens with', async () => {

@@ -13,6 +13,8 @@ from ai_almanac.server.services import rulesets
 from ai_almanac.server.services.chat_state import ChatScope
 from ai_almanac.server.services.llm import _instructions_for_ruleset
 
+pytestmark = pytest.mark.usefixtures("cached_packaged_rulesets")
+
 
 @pytest.mark.asyncio
 async def test_listing_reports_the_packaged_rulesets_and_which_is_active(

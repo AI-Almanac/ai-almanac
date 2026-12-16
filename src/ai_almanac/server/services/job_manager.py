@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = ("queued", "starting", "running", "canceling")
 TERMINAL_STATUSES = ("complete", "failed", "canceled")
+WORKLOAD_POLL_SECONDS = 1.0
 # ~5 minutes of failed Modal polls at the reconciler's 5 s tick.
 UNKNOWN_POLL_ESCALATION = 60
 
@@ -475,7 +476,7 @@ def execute_job(job_id: str) -> None:
                 _terminate_process_group(pgid, workload.pid)
                 break
             _heartbeat(engine, job_id, worker_id)
-            time.sleep(1)
+            time.sleep(WORKLOAD_POLL_SECONDS)
 
         try:
             exit_code = workload.wait(timeout=10)

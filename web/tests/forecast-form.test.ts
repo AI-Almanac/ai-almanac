@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Blend, ForecastCheck, ForecastModel } from '../src/lib/api';
 import { checkForecast } from '../src/lib/api/forecasts';
@@ -201,8 +201,17 @@ describe('what a passed check says', () => {
 	});
 });
 
-describe('ForecastForm season', () => {
-	beforeEach(() => vi.mocked(checkForecast).mockReset());
+describe('ForecastForm checks', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.mocked(checkForecast)
+			.mockReset()
+			.mockResolvedValue({
+				models: [],
+				can_run: true
+			} as unknown as ForecastCheck);
+	});
+	afterEach(() => vi.useRealTimers());
 
 	const ifs = { id: 'ifs', display_name: 'IFS (ECMWF)' };
 	const aifs2 = { id: 'aifs2', display_name: 'AIFS2', init_sources: ['ifs'] } as ForecastModel;
@@ -219,8 +228,8 @@ describe('ForecastForm season', () => {
 		summary: 'Re-forecast of Rainy season 2026, which ran from 1 May 2026 to 31 July 2026.'
 	};
 
-	function renderForm(startSeasonYear: number | null = 2026) {
-		return render(ForecastForm, {
+	async function checkSeason(startSeasonYear: number | null = 2026) {
+		render(ForecastForm, {
 			blends: [aifsBlend],
 			forecastModels: [aifs2],
 			initSources: [ifs],
@@ -230,6 +239,7 @@ describe('ForecastForm season', () => {
 			onSubmitted: vi.fn(),
 			onCancel: vi.fn()
 		});
+		await vi.runOnlyPendingTimersAsync();
 	}
 
 	it('forecasts the workspace’s season year and shows where the models’ init data starts it', async () => {
@@ -240,14 +250,12 @@ describe('ForecastForm season', () => {
 			starts_for_init_data: { model: 'AIFS2', date: '2026-05-13' }
 		} as unknown as ForecastCheck);
 
-		renderForm();
+		await checkSeason();
 
 		expect((screen.getByRole('combobox', { name: /^Season/ }) as HTMLInputElement).value).toBe(
 			'2026'
 		);
-		await waitFor(() =>
-			expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-05-13')
-		);
+		expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-05-13');
 		expect(screen.getByText(/AIFS2 has IFS \(ECMWF\) data from/)).toBeTruthy();
 		expect(vi.mocked(checkForecast)).toHaveBeenCalledOnce();
 		expect(vi.mocked(checkForecast)).toHaveBeenCalledWith(
@@ -262,9 +270,9 @@ describe('ForecastForm season', () => {
 			can_run: true
 		} as unknown as ForecastCheck);
 
-		renderForm(null);
+		await checkSeason(null);
 
-		await waitFor(() => expect(vi.mocked(checkForecast)).toHaveBeenCalled());
+		expect(checkForecast).toHaveBeenCalledOnce();
 		expect(vi.mocked(checkForecast).mock.lastCall?.[0]).not.toHaveProperty('season_year');
 	});
 
@@ -276,25 +284,15 @@ describe('ForecastForm season', () => {
 			reason: 'Rainy season 2027 has not started.'
 		} as unknown as ForecastCheck);
 
-		renderForm();
+		await checkSeason();
 
-		expect(await screen.findByRole('alert')).toHaveProperty(
+		expect(screen.getByRole('alert')).toHaveProperty(
 			'textContent',
 			'Rainy season 2027 has not started.'
 		);
 		expect(
 			(screen.getByRole('button', { name: 'Run forecast' }) as HTMLButtonElement).disabled
 		).toBe(true);
-	});
-});
-
-describe('ForecastForm area covered', () => {
-	beforeEach(() => {
-		vi.mocked(checkForecast).mockReset();
-		vi.mocked(checkForecast).mockResolvedValue({
-			models: [],
-			can_run: true
-		} as unknown as ForecastCheck);
 	});
 
 	async function chooseModelsOnly(area: typeof ethiopia | null) {
@@ -310,22 +308,44 @@ describe('ForecastForm area covered', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'AIFS' }));
 	}
 
-	function lastCheckedExtent() {
-		return vi.mocked(checkForecast).mock.lastCall?.[0].params?.extent;
+	async function checkedExtent() {
+		await vi.runOnlyPendingTimersAsync();
+		expect(checkForecast).toHaveBeenCalledOnce();
+		return vi.mocked(checkForecast).mock.calls[0][0].params?.extent;
 	}
 
 	it('covers the workspace’s study area by default', async () => {
 		await chooseModelsOnly(ethiopia);
 
 		expect(screen.getByText('Covers your study area: Ethiopia.')).toBeTruthy();
-		await waitFor(() => expect(lastCheckedExtent()).toEqual(ethiopia));
+		expect(await checkedExtent()).toEqual(ethiopia);
 	});
 
-	it('covers the whole world once Global is chosen', async () => {
+	it('checks only the latest area when Global is chosen before the study area check starts', async () => {
 		await chooseModelsOnly(ethiopia);
 		await fireEvent.click(screen.getByRole('tab', { name: 'Global' }));
 
-		await waitFor(() => expect(lastCheckedExtent()).toBe('global'));
+		expect(await checkedExtent()).toBe('global');
+	});
+
+	it('keeps the global check when a slower study area check finishes', async () => {
+		const earlier = Promise.withResolvers<ForecastCheck>();
+		vi.mocked(checkForecast)
+			.mockReturnValueOnce(earlier.promise)
+			.mockResolvedValueOnce({
+				models: [],
+				can_run: false,
+				reason: 'Global unavailable.'
+			} as unknown as ForecastCheck);
+		await chooseModelsOnly(ethiopia);
+		expect(await checkedExtent()).toEqual(ethiopia);
+		await fireEvent.click(screen.getByRole('tab', { name: 'Global' }));
+		await vi.runOnlyPendingTimersAsync();
+
+		earlier.resolve({ models: [], can_run: true } as unknown as ForecastCheck);
+		await vi.runOnlyPendingTimersAsync();
+
+		expect(screen.getByRole('alert').textContent).toBe('Global unavailable.');
 	});
 
 	it('covers the whole world when there is no study area', async () => {
@@ -333,6 +353,6 @@ describe('ForecastForm area covered', () => {
 
 		expect(screen.queryByRole('tab', { name: 'Study area' })).toBeNull();
 		expect(screen.getByText(/Covers the whole world/)).toBeTruthy();
-		await waitFor(() => expect(lastCheckedExtent()).toBe('global'));
+		expect(await checkedExtent()).toBe('global');
 	});
 });

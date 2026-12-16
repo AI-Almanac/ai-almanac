@@ -92,9 +92,15 @@ async def _stored_settings(job_id: str) -> dict:
     return json.loads(row)["romp_params"]
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
+@pytest.mark.asyncio
+async def test_settings_that_could_escape_romps_config_are_rejected(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+    subtests: pytest.Subtests,
+) -> None:
+    sources = await _register_sources(client)
+    for field, value in [
         ("init_days", f"0) or {CODE} or (1"),
         ("members", f"0), {CODE}, (1"),
         ("start_date", f"2019-05-01) or {CODE} or ("),
@@ -108,21 +114,13 @@ async def _stored_settings(job_id: str) -> dict:
         ("nc_mask", f'gs://bucket/mask.nc"\n{CODE}\n#'),
         ("thresh_file", "/data/thresh.nc'"),
         ("ref_model_dir", "gs://bucket/../other"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_settings_that_could_escape_romps_config_are_rejected(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    launched: list[str],
-    field: str,
-    value: str,
-) -> None:
-    response = await _submit(client, as_new_user, {"region": "ethiopia", field: value})
-
-    assert response.status_code == 422
-    assert field in json.dumps(response.json()["detail"])
-    assert launched == []
+    ]:
+        with subtests.test(field=field):
+            params = {"region": "ethiopia", field: value}
+            response = await _post_job(client, as_new_user, sources, params=params)
+            assert response.status_code == 422, response.text
+            assert field in json.dumps(response.json()["detail"])
+            assert launched == []
 
 
 @pytest.mark.asyncio
@@ -331,9 +329,15 @@ async def test_a_benchmark_carries_its_models_file_pattern_to_the_scoring_engine
     assert (await _stored_settings(response.json()["id"]))["file_pattern"] == "my_model_{}.nc"
 
 
-@pytest.mark.parametrize(
-    ("bad_params", "expected_fragment"),
-    [
+@pytest.mark.asyncio
+async def test_romp_params_boundary_validation_returns_422(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    launched: list[str],
+    subtests: pytest.Subtests,
+) -> None:
+    sources = await _register_sources(client)
+    cases = [
         ({"onset_percentage_threshold": 0.0}, "onset_percentage_threshold"),
         ({"onset_percentage_threshold": 1.2}, "onset_percentage_threshold"),
         ({"mok": "02-30"}, "mok"),
@@ -387,21 +391,14 @@ async def test_a_benchmark_carries_its_models_file_pattern_to_the_scoring_engine
             },
             "last verification window",
         ),
-    ],
-)
-@pytest.mark.asyncio
-async def test_romp_params_boundary_validation_returns_422(
-    client: httpx.AsyncClient,
-    as_new_user: dict[str, str],
-    launched: list[str],
-    bad_params: dict,
-    expected_fragment: str,
-) -> None:
-    response = await _submit(client, as_new_user, {"region": "ethiopia", **bad_params})
-
-    assert response.status_code == 422, response.text
-    assert expected_fragment in json.dumps(response.json()["detail"])
-    assert launched == []
+    ]
+    for bad_params, expected_fragment in cases:
+        with subtests.test(params=bad_params):
+            params = {"region": "ethiopia", **bad_params}
+            response = await _post_job(client, as_new_user, sources, params=params)
+            assert response.status_code == 422, response.text
+            assert expected_fragment in json.dumps(response.json()["detail"])
+            assert launched == []
 
 
 @pytest.mark.asyncio
