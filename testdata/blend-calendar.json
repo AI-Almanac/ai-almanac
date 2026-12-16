@@ -1,0 +1,21 @@
+[
+  {
+    "input": {},
+    "expected": { "first": "05-01", "last": "07-31", "onset": "06-01" }
+  },
+  {
+    "input": { "first": "04-15" },
+    "expected": { "first": "04-15", "last": "07-31", "onset": "06-01" }
+  },
+  {
+    "input": { "first": "08-01", "last": "10-31" },
+    "expected": { "first": "08-01", "last": "10-31", "onset": "08-01" }
+  },
+  {
+    "input": { "first": "08-01", "last": "10-31", "onset": "11-02" },
+    "expected": { "first": "08-01", "last": "10-31", "onset": "11-02" }
+  },
+  { "input": { "last": "05-01" }, "expected": null },
+  { "input": { "first": "08-01", "last": "02-01" }, "expected": null },
+  { "input": { "onset": "04-15" }, "expected": null }
+]

@@ -8,6 +8,7 @@ publishes; the shell at the bottom reads those rows. A headline that cannot be r
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
@@ -425,15 +426,18 @@ async def _blend_skill_of(blend: dict) -> BlendSkill | None:
         weekly = [
             a for a in artifacts if not a["filename"].startswith(blend_summaries.DAY_LEVEL_PREFIX)
         ]
-        pooled = await blend_summaries.read_summary(blend["id"], weekly, "pooled")
     except Exception:
-        logger.warning("Could not read the pooled summary of blend %s", blend["id"])
+        logger.warning("Could not list the summaries of blend %s", blend["id"])
         return None
-    try:
-        yearly = await blend_summaries.read_summary(blend["id"], weekly, "yearly")
-    except Exception:
-        logger.warning("Could not read the annual scores of blend %s", blend["id"])
-        yearly = ""
+
+    async def read(table: blend_summaries.SummaryTable) -> str:
+        try:
+            return await blend_summaries.read_summary(blend["id"], weekly, table)
+        except Exception:
+            logger.warning("Could not read the %s summary of blend %s", table, blend["id"])
+            return ""
+
+    pooled, yearly = await asyncio.gather(read("pooled"), read("yearly"))
     return blend_skill(blend, pooled, yearly)
 
 

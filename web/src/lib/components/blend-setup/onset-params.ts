@@ -2,8 +2,7 @@
 // `onset_param_errors` in server/services/job_submission.py so the form can
 // refuse before the server does; the server remains the authority.
 
-// Workflow defaults, used as placeholders. Mirror `build_lat_lon_intermediates_bundle`
-// in modal/blending_app.py.
+// The form and job_submission.blend_dates share calendar cases in testdata/blend-calendar.json.
 export const ONSET_DEFAULTS = {
 	threshold_mm: 20,
 	cutoff_month_day: '05-01',

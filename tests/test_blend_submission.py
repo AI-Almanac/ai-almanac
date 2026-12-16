@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -652,6 +653,26 @@ def test_blend_params_accepts_legacy_mok_month_day_alias() -> None:
 def test_blend_params_rejects_bad_onset_definition(overrides: dict, fragment: str) -> None:
     with pytest.raises(ValueError, match=fragment):
         job_submission.BlendParams(training_years="2019:2024", cv_holdout_years="2024", **overrides)
+
+
+@pytest.mark.parametrize(
+    "case", json.loads((Path(__file__).parents[1] / "testdata/blend-calendar.json").read_text())
+)
+def test_blend_submission_matches_form_calendar(case: dict) -> None:
+    dates = case["input"]
+    first, last, onset = dates.get("first"), dates.get("last"), dates.get("onset")
+    errors = job_submission.onset_param_errors(None, first, onset, last)
+    if case["expected"] is None:
+        assert errors
+        return
+
+    assert not errors
+    resolved = job_submission.blend_dates(first, last, onset)
+    assert {
+        "first": resolved["cutoff_month_day"],
+        "last": resolved["issue_end_month_day"],
+        "onset": resolved["ref_onset_month_day"],
+    } == case["expected"]
 
 
 def test_late_blend_dates_are_frozen_in_the_forecast_snapshot() -> None:

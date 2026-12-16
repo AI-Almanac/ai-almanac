@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import calendarCases from '../../testdata/blend-calendar.json';
+
 import {
 	isMonthDay,
 	issueDates,
@@ -43,17 +45,30 @@ describe('blend onset params', () => {
 		).toBeNull();
 	});
 
+	it.each(calendarCases)('matches the submission calendar for $input', ({ input, expected }) => {
+		const form = {
+			thresholdMm: '',
+			cutoffMonthDay: input.first ?? '',
+			issueEndMonthDay: input.last ?? '',
+			refOnsetMonthDay: input.onset ?? ''
+		};
+		if (!expected) {
+			expect(onsetParamsError(form)).not.toBeNull();
+			return;
+		}
+
+		expect(onsetParamsError(form)).toBeNull();
+		expect(issueDates(form)).toMatchObject(expected);
+	});
+
 	it('checks a single date override against the other field default', () => {
 		expect(onsetParamsError({ ...blank, refOnsetMonthDay: '04-15' })).toMatch(
 			/before the first issue date 05-01/
 		);
 		expect(onsetParamsError({ ...blank, cutoffMonthDay: '06-15' })).toBeNull();
 		const late = { ...blank, cutoffMonthDay: '08-01', issueEndMonthDay: '10-31' };
-		expect(issueDates(late).onset).toBe('08-01');
-		expect(onsetParamsError({ ...late, refOnsetMonthDay: '11-02' })).toBeNull();
 		expect(onsetParamsError({ ...late, issueEndMonthDay: '02-01' })).toMatch(/one calendar year/);
 		expect(onsetParamsError({ ...late, issueEndMonthDay: '08-01' })).toMatch(/later than/);
-		expect(onsetParamsError({ ...blank, cutoffMonthDay: '04-15' })).toBeNull();
 	});
 
 	it('only sends fields the user filled in, trimmed and typed', () => {

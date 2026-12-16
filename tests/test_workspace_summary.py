@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import date
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -76,6 +78,25 @@ def test_blend_headline_only_counts_scored_weekly_years() -> None:
     assert summary.blend_skill(job, pooled, gap).holdout_years == (
         "2015–2016, 2018–2020 (cross-validation) · 2021 (true holdout)"
     )
+
+
+@pytest.mark.asyncio
+async def test_blend_reads_overlap_and_keep_pooled_skill_when_annual_scores_fail(monkeypatch):
+    job = _job("blend", {"blend_params": {"cv_holdout_years": "2015:2020"}})
+    both_started = asyncio.Barrier(2)
+
+    async def read_summary(job_id, artifacts, table):
+        await both_started.wait()
+        if table == "yearly":
+            raise OSError("Annual summary unavailable")
+        return _POOLED_CSV
+
+    monkeypatch.setattr(summary, "list_job_artifacts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(summary.blend_summaries, "read_summary", read_summary)
+
+    skill = await asyncio.wait_for(summary._blend_skill_of(job), timeout=2)
+    assert skill is not None and skill.rps_skill == 0.1152
+    assert skill.holdout_years == "Planned 2015–2020 (cross-validation)"
 
 
 def test_season_summary_tracks_phase_chosen_year_and_country_defaults() -> None:
