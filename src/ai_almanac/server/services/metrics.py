@@ -20,6 +20,9 @@ from pydantic import BaseModel
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
+from .focus_area import CellCoverage, FocusArea, FocusUnits, area_indices, cell_coverage
+from .run_summaries import focus_area_of
+from .skill_area_summaries import METRIC_VARIABLES
 from .storage import StorageBackend
 
 logger = logging.getLogger(__name__)
@@ -55,6 +58,8 @@ class WindowMetrics(BaseModel):
     model: str
     tolerance_days: int | None
     metrics: dict[str, MetricStats]
+    coverage: CellCoverage | None = None
+    coverage_by_metric: dict[str, CellCoverage] = {}
     onset_rule: str | None = None
     onset_rule_params: dict[str, Any] | None = None
     onset_rule_fingerprint: str | None = None
@@ -231,6 +236,8 @@ def compute_job_metrics(
     lat_max: float | None = None,
     lon_min: float | None = None,
     lon_max: float | None = None,
+    *,
+    area: FocusArea | None = None,
 ) -> JobMetrics:
     """Aggregate spatial_metrics_*.nc and e2s_spatial_metrics_*.nc files into stats."""
     try:
@@ -244,6 +251,8 @@ def compute_job_metrics(
     windows: list[WindowMetrics] = []
     grid_info: GridInfo | None = None
     actual_bbox: dict | None = None
+    indices = None
+    previous_grid = None
 
     for nc_file in nc_files:
         ds = _open_nc(storage, nc_file)
@@ -283,6 +292,17 @@ def compute_job_metrics(
         tolerance_days = int(ds.attrs["tolerance_days"]) if "tolerance_days" in ds.attrs else None
         provenance = _parse_provenance_attrs(ds.attrs)
 
+        scored = None
+        per_metric = {}
+        skill_variables = set(ds.data_vars).intersection(METRIC_VARIABLES.values())
+        if area is not None and "lat" in ds.coords and "lon" in ds.coords:
+            lat, lon = ds.lat.values, ds.lon.values
+            grid = (lat.tobytes(), lon.tobytes())
+            if grid != previous_grid:
+                indices = area_indices(area, lat.astype(float), lon.astype(float))
+                previous_grid = grid
+            scored = np.zeros((lat.size, lon.size), dtype=bool)
+
         metrics: dict[str, MetricStats] = {}
         for var in ds.data_vars:
             arr = ds[var].values.astype(float)
@@ -290,6 +310,16 @@ def compute_job_metrics(
             if len(valid) == 0:
                 continue
             var_str = str(var)
+            if (
+                indices
+                and scored is not None
+                and not _is_annual_mae(var_str)
+                and set(ds[var].dims) == {"lat", "lon"}
+            ):
+                finite = np.isfinite(arr if ds[var].dims[0] == "lat" else arr.T)
+                if not skill_variables or var_str in skill_variables:
+                    scored |= finite
+                per_metric[var_str] = cell_coverage(indices, finite)
             metrics[var_str] = MetricStats(
                 mean=float(np.mean(valid)),
                 min=float(np.min(valid)),
@@ -301,12 +331,15 @@ def compute_job_metrics(
                 unit=UNIT_MAP.get(var_str, "days"),
             )
         ds.close()
+        coverage = cell_coverage(indices, scored) if indices and scored is not None else None
         windows.append(
             WindowMetrics(
                 window=window_label,
                 model=model,
                 tolerance_days=tolerance_days,
                 metrics=metrics,
+                coverage=coverage,
+                coverage_by_metric={k: v for k, v in per_metric.items() if v != coverage},
                 **provenance,
             )
         )
@@ -517,14 +550,20 @@ def cached_job_metrics(value: object) -> JobMetrics | None:
         return None
 
 
-async def job_metrics(job_id: str, cache: object = None) -> JobMetrics:
+async def job_metrics(
+    job_id: str, cache: object = None, *, config: dict | None = None
+) -> JobMetrics:
     """A finished job's whole-grid metrics: ``cache`` (its row's ``metrics_cache``) when
     it holds them, else computed now and cached so the next read is free."""
     from .storage import get_storage
 
-    if cached := cached_job_metrics(cache):
+    area = focus_area_of(config or {})
+    if isinstance(area, FocusUnits) and not area.geometry:
+        area = None
+    cached = cached_job_metrics(cache)
+    if cached and (not area or not cached.grid or any(w.coverage for w in cached.windows)):
         return cached
-    computed = await asyncio.to_thread(compute_job_metrics, job_id, get_storage())
+    computed = await asyncio.to_thread(compute_job_metrics, job_id, get_storage(), area=area)
     async with get_db() as conn:
         await conn.execute(
             sa.update(tables.jobs)

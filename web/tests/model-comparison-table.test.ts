@@ -39,7 +39,21 @@ describe('the models side by side', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Days 16–30' }));
 
 		expect(onWindowChange).toHaveBeenCalledWith('16-30');
-		expect(screen.getByText(/Region-wide means for days 1–15/)).toBeTruthy();
+		expect(screen.getByText(/Means over scored cells for days 1–15/)).toBeTruthy();
+	});
+
+	it('warns when only part of the requested area contributed scores', () => {
+		const coverage = { cells: 7, by_area: { 'South West Shewa': 7, 'West Shewa': 0 } };
+		const partial = metrics.map((job) => ({
+			...job,
+			windows: job.windows.map((row) => ({ ...row, coverage }))
+		}));
+		renderTable({ metrics: partial, initialWindow: '1-15' });
+
+		expect(
+			screen.getByText(/South West Shewa only · 7 cells. No scored cells in West Shewa/)
+		).toBeTruthy();
+		expect(screen.queryByText(/Region-wide means/)).toBeNull();
 	});
 
 	it('marks no best value and says why when the runs cannot be ranked', () => {

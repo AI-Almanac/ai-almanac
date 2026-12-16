@@ -137,15 +137,13 @@
 	let cadenceKind = $state<StandaloneCadence>('weekly');
 	let cadenceWeekdays = $state<number[]>([0]);
 	let leadDay = $state<number>(45);
-	// svelte-ignore state_referenced_locally
-	const initialDates = defaultSeasonDates(defaultSeasonWindow);
-	let startDate = $state(initialDates.startDate);
-	let endDate = $state(initialDates.endDate);
+	const openedAt = new Date();
+	const dates = $derived(defaultSeasonDates(defaultSeasonWindow, openedAt, seasonYear));
+	let startDate = $derived(dates.startDate);
+	let endDate = $derived(dates.endDate);
 	let noEndDate = $state(false);
 
-	let preview = $state<ForecastSchedulePreviewOut | null>(null);
-	let previewLoading = $state(false);
-	let previewError = $state<string | null>(null);
+	let scheduleAnswer = $state<({ key: string } & Settled<ForecastSchedulePreviewOut>) | null>(null);
 
 	// The latest check and the request it answered; a check of an older request is not shown.
 	let answered = $state<({ key: string } & Settled<ForecastCheck>) | null>(null);
@@ -207,6 +205,13 @@
 		seasonWindow: defaultSeasonWindow
 	});
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
+	const scheduleKey = $derived(
+		schedulingMode && validSchedule
+			? JSON.stringify(buildSchedulePreviewRequest(scheduleFields))
+			: null
+	);
+	const currentPreview = $derived(scheduleAnswer?.key === scheduleKey ? scheduleAnswer : null);
+	const preview = $derived(currentPreview?.value);
 	const validOnce = $derived(canSubmit(fields, blend));
 	const requestKey = $derived(JSON.stringify(forecastRequest(fields)));
 	const current = $derived(answered?.key === requestKey ? answered : null);
@@ -216,7 +221,9 @@
 		currentCheck?.can_run ? checkSummary(currentCheck, forecastModels) : null
 	);
 	const valid = $derived(
-		schedulingMode ? validSchedule : validOnce && currentCheck?.can_run !== false
+		schedulingMode
+			? Boolean(preview?.first_issue_date && preview.resource_estimate.remaining_runs !== 0)
+			: validOnce && currentCheck?.can_run !== false
 	);
 
 	// Some models can't start from every source (AIFS needs IFS), so the pick
@@ -259,21 +266,14 @@
 
 	// Live schedule preview (debounced) to surface cadence & GPU resource warnings.
 	$effect(() => {
-		if (!schedulingMode || !validSchedule) {
-			preview = null;
-			previewError = null;
-			previewLoading = false;
+		const key = scheduleKey;
+		if (!key) {
+			scheduleAnswer = null;
 			return;
 		}
-		const req = buildSchedulePreviewRequest(scheduleFields);
-		previewLoading = true;
 		return debouncedLoad(
-			() => previewForecastSchedule(req),
-			(outcome) => {
-				preview = outcome.value;
-				previewError = outcome.error;
-				previewLoading = false;
-			}
+			() => previewForecastSchedule(JSON.parse(key)),
+			(outcome) => (scheduleAnswer = { key, ...outcome })
 		);
 	});
 
@@ -470,9 +470,9 @@
 			/>
 		{/if}
 		<p class="muted">
-			{checkedSeason && !schedulingMode
-				? checkedSeason.summary
-				: 'Choose an earlier season to forecast it again.'}
+			{schedulingMode
+				? 'Choose the season to schedule. For a past season, use Run once.'
+				: (checkedSeason?.summary ?? 'Choose an earlier season to forecast it again.')}
 		</p>
 	</label>
 
@@ -523,15 +523,26 @@
 			locked={basis === 'blend'}
 		/>
 
-		{#if previewLoading}
+		{#if scheduleKey && !currentPreview}
 			<p class="muted">Estimating schedule &amp; GPU load…</p>
+		{:else if preview && !valid}
+			<p class="error" role="alert">
+				No issue dates match this schedule. Change the dates or cadence.
+			</p>
 		{:else if preview}
 			{@const estimate = preview.resource_estimate}
 			<div class="preview">
 				<div class="preview-summary">
 					<strong>{preview.cadence_description}</strong>
 					{#if preview.first_issue_date}<span>
-							First issue: {formatScheduleDay(preview.first_issue_date)}
+							{#if preview.starts_immediately}
+								On save, check for {formatScheduleDay(preview.first_issue_date)} data and run immediately
+								if available.
+							{:else}
+								First issue: {formatScheduleDay(preview.first_issue_date)}
+								{#if preview.first_due_at}
+									· {preview.first_due_at.slice(11, 16)} UTC{/if}
+							{/if}
 						</span>{/if}
 					{#if estimate.remaining_runs != null}<span>
 							Est. runs: {estimate.remaining_runs}
@@ -549,8 +560,8 @@
 					</div>
 				{/if}
 			</div>
-		{:else if previewError}
-			<p class="muted">{previewError}</p>
+		{:else if currentPreview?.error}
+			<p class="error" role="alert">{currentPreview.error}</p>
 		{/if}
 	{:else if validOnce}
 		{#if currentCheck && !currentCheck.can_run}

@@ -88,6 +88,22 @@ describe('BenchmarkSetupForm', () => {
 		api.updateChatBenchmarkConfig.mockReset();
 	});
 
+	it.each([
+		{ level: 'adm2' as const, units: ['West Shewa', 'South West Shewa'], iso: 'ETH' },
+		{ lat_min: 8, lat_max: 10, lon_min: 37, lon_max: 39 }
+	])('keeps the workspace scoring area when the first observations set a region', async (area) => {
+		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
+		const form = setupForm();
+		form.datasets = [dataset({ id: 'rain', region: 'ethiopia' }), dataset()];
+		await form.startFrom({ datasetId: '', modelIds: [], sharedParams: { focus_area: area } });
+		await form.setDatasetId('rain');
+		form.toggleModel('fuxi');
+		expect(form.sharedAdvancedParams.focus_area).toEqual(area);
+		expect(form.selectedRegionId).toBe('ethiopia');
+		await form.setDatasetId('obs-india');
+		expect(form.sharedAdvancedParams.focus_area).toEqual(area);
+	});
+
 	it('offers the models that have data where the chosen observations do', async () => {
 		api.getModelsScoredWith.mockResolvedValue([modelConfig()]);
 		const form = setupForm();

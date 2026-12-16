@@ -371,8 +371,9 @@ async def test_internal_tick_endpoint_auth(
 
 @pytest.mark.asyncio
 async def test_preview_and_crud_lifecycle(
-    client: httpx.AsyncClient, create: CreateSchedule
+    client: httpx.AsyncClient, create: CreateSchedule, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _freeze(monkeypatch, BEFORE_MAY)
     window = {
         "models": ["src-fuxi"],
         "params": {"extent": "global"},
@@ -882,7 +883,10 @@ async def test_concurrent_fires_submit_once(
 
 
 @pytest.mark.asyncio
-async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncClient) -> None:
+async def test_preview_packaged_live_model_without_archive(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze(monkeypatch, BEFORE_MAY)
     resp = await client.post(
         "/forecast-schedules/preview",
         json={
@@ -919,6 +923,85 @@ async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused
         "Schedule it from IFS (ECMWF) instead."
     )
     assert submitted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blend", [False, True])
+async def test_schedule_preview_and_creation_agree_on_the_selected_season(
+    client: httpx.AsyncClient, submitted: list[str], monkeypatch: pytest.MonkeyPatch, blend: bool
+) -> None:
+    _freeze(monkeypatch, datetime(2026, 12, 16, tzinfo=UTC))
+    basis = (
+        {"blend_id": "blend-1"}
+        if blend
+        else {
+            "models": ["src-fuxi"],
+            "params": {"extent": "global"},
+            "cadence_kind": "weekly",
+            "cadence_weekdays": [0],
+        }
+    )
+    plan = {
+        **basis,
+        "season": KIREMT.model_dump(),
+        "season_year": 2027,
+        "start_date": "2027-05-01",
+        "end_date": "2027-07-31",
+    }
+    for path in ("/forecast-schedules/preview", "/forecast-schedules"):
+        for wrong in [
+            {"start_date": "2026-05-01", "end_date": "2026-07-31"},
+            {"end_date": "2028-07-31"},
+            {"season_year": 2026, "start_date": "2026-05-01", "end_date": "2026-07-31"},
+        ]:
+            rejected = await client.post(path, json={**plan, **wrong})
+            assert rejected.status_code == 422
+            assert "season" in rejected.json()["detail"].lower()
+    assert (await client.get("/forecast-schedules")).json() == []
+    empty = {**plan, "end_date": "2027-05-02"}
+    preview = (await client.post("/forecast-schedules/preview", json=empty)).json()
+    assert preview["first_issue_date"] is None
+    assert preview["resource_estimate"]["remaining_runs"] == 0
+    assert (await client.post("/forecast-schedules", json=empty)).status_code == 422
+
+    preview = (await client.post("/forecast-schedules/preview", json=plan)).json()
+    assert preview["first_issue_date"] == "2027-05-03"
+    assert not preview["starts_immediately"]
+    assert preview["resource_estimate"]["remaining_runs"] == (26 if blend else 13)
+    made = (await client.post("/forecast-schedules", json=plan)).json()
+    assert made["next_issue_date"] == preview["first_issue_date"]
+    assert submitted == []
+    edited = await client.patch(
+        f"/forecast-schedules/{made['id']}", json={"end_date": "2028-01-01"}
+    )
+    assert edited.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_preview_counts_the_one_immediate_catchup_and_remaining_dates(
+    client: httpx.AsyncClient,
+    submitted: list[str],
+    upstream: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _freeze(monkeypatch, datetime(2027, 5, 18, 12, tzinfo=UTC))
+    plan = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "weekly",
+        "cadence_weekdays": [0],
+        "season": KIREMT.model_dump(),
+        "season_year": 2027,
+        "start_date": "2027-05-01",
+        "end_date": "2027-05-31",
+    }
+    preview = (await client.post("/forecast-schedules/preview", json=plan)).json()
+    assert preview["first_issue_date"] == "2027-05-17"
+    assert preview["starts_immediately"]
+    assert preview["resource_estimate"]["remaining_runs"] == 3
+    saved = (await client.post("/forecast-schedules", json=plan)).json()
+    assert saved["last_run_issue_date"] == preview["first_issue_date"]
+    assert submitted == [saved["active_job_id"]]
 
 
 @pytest.mark.asyncio

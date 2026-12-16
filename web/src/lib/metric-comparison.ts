@@ -3,6 +3,7 @@
  * metrics across, for one lead-time window, with climatology as the yardstick.
  */
 import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
+import { metricCoverage, sameCoverage } from './benchmark-coverage';
 import {
 	formatMetricValue,
 	isAnnualMaeMetric,
@@ -30,7 +31,12 @@ export type ComparisonRow = {
 	cells: ComparisonCell[];
 };
 
-export type Comparison = { window: string; columns: ComparisonColumn[]; rows: ComparisonRow[] };
+export type Comparison = {
+	window: string;
+	columns: ComparisonColumn[];
+	rows: ComparisonRow[];
+	unequalCoverage: boolean;
+};
 
 const CLIMATOLOGY = 'climatology';
 
@@ -118,9 +124,17 @@ export function compareModels(
 		const lower = lowerIsBetter(metric, definitions);
 		return { metric, label: metricLabel(metric, definitions), unit, lowerIsBetter: lower };
 	});
+	let unequalCoverage = false;
 	const best = columns.map((column) => {
 		if (column.lowerIsBetter === null) return null;
 		const contenders = [...rows.map((r) => r.w), ...(baselineCompetes ? [climatology] : [])];
+		const coverage = contenders.flatMap((w) =>
+			w?.metrics[column.metric] ? [metricCoverage(w, column.metric)] : []
+		);
+		if (coverage.some((item) => !sameCoverage(item, coverage[0]))) {
+			unequalCoverage = true;
+			return null;
+		}
 		const values = contenders.flatMap((w) => w?.metrics[column.metric]?.mean ?? []);
 		if (values.length === 0) return null;
 		return column.lowerIsBetter ? Math.min(...values) : Math.max(...values);
@@ -141,6 +155,7 @@ export function compareModels(
 	return {
 		window,
 		columns,
+		unequalCoverage,
 		rows: [
 			...rows
 				.map((r) => ({

@@ -477,12 +477,15 @@ export class BenchmarkSetupForm {
 		return value !== undefined ? (value as T) : fallback;
 	};
 
-	// The region is a label for where the run is scored; an area picked for one
-	// region means nothing in another.
+	// A dataset's filing region can change without changing the chosen scoring area.
 	setRegionId = (id: string) => {
 		if (id === this.selectedRegionId) return;
+		const area = focusAreaParam(this.sharedAdvancedParams.focus_area);
+		const iso = this.selectedRegion?.boundary_iso;
+		if (area && 'units' in area && !area.iso && iso) {
+			this.sharedAdvancedParams = { ...this.sharedAdvancedParams, focus_area: { ...area, iso } };
+		}
 		this.selectedRegionId = id;
-		this.sharedAdvancedParams = { ...this.sharedAdvancedParams, focus_area: null };
 		this.markManualConfigDirty();
 	};
 

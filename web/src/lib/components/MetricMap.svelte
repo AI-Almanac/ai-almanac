@@ -4,6 +4,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import '#lib/maplibre-worker.js';
 	import { type Job, type JobMetrics } from '#lib/api/index.js';
+	import { coverageWords, mapCoverage, sameCoverage } from '#lib/benchmark-coverage.js';
 	import { getCachedJobGrid, getCachedJobGridOptional } from '#lib/benchmarks.svelte.js';
 	import { onsetComparison, type MapTarget } from '#lib/benchmark-comparison.js';
 	import ComparisonWarning from './ComparisonWarning.svelte';
@@ -422,13 +423,38 @@
 		const selection = normalizeLensSelection();
 		const model = selectedModelRun(selection, activeRuns);
 		const reference = comparedWith(selection);
+		const coverageOf = (run: RunDef, window: string) =>
+			mapCoverage(
+				jobMetrics,
+				run.jobId,
+				run.modelName === 'climatology',
+				window,
+				selection.selectedMetric
+			);
+		const coverage = model && coverageOf(model, selection.selectedWindow);
+		const different =
+			reference &&
+			coverage &&
+			!sameCoverage(
+				coverage,
+				coverageOf(
+					reference,
+					selection.viewMode === 'baseline'
+						? selection.selectedWindow
+						: selection.selectedReferenceWindow
+				)
+			);
 		return mapTitle({
 			metric: selection.selectedMetric,
 			metricLabel: metricLabel(selection.selectedMetric),
 			model: model ? modelRunLabel(model) : '',
 			window: windowLabelFor(selection.selectedWindow),
 			reference: reference ? modelRunLabel(reference) : null,
-			area: context.area,
+			area: different
+				? 'Coverage differs between layers'
+				: coverage
+					? coverageWords(coverage)
+					: context.area,
 			years: context.years
 		});
 	}

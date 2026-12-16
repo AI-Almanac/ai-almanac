@@ -8,6 +8,7 @@
 	 * spans full width with no empty placeholder chrome.
 	 */
 	import { untrack } from 'svelte';
+	import { coverageNotice } from '#lib/benchmark-coverage.js';
 	import type { Job, JobMetrics, JobSkillScores, MetricDefinition } from '#lib/api/index.js';
 	import { getCachedJobMetrics, getCachedJobSkillScores } from '#lib/benchmarks.svelte.js';
 	import { modelColor } from '#lib/chart-colors.js';
@@ -345,6 +346,11 @@
 			the fix that makes probabilistic runs emit results.
 		</p>
 	{:else}
+		{@const coverage = coverageNotice(
+			stableJobs.flatMap((job) => metricsByJob[job.id] ?? []),
+			effectiveWindow
+		)}
+		{#if coverage}<strong>{coverage}</strong>{/if}
 		<div class="topbar">
 			<LeadWindowRail
 				{windows}

@@ -180,6 +180,27 @@ describe('naming a run by what sets it apart', () => {
 	];
 	const runsOf = (...jobs: WorkspaceJob[][]) => groupByRun(jobs.flat(), []).runs;
 	const leadsOf = (runs: ReturnType<typeof runsOf>) => runListLabels(runs).map((name) => name.lead);
+
+	it('names the scored subset in product and stage titles without changing the requested area', () => {
+		const requested = ['West Shewa', 'South West Shewa'];
+		const [run] = runsOf(
+			benchmark('r', {
+				area_of_interest: requested,
+				headline: {
+					kind: 'benchmark',
+					job_id: 'r',
+					model: 'FuXi',
+					mae_days: 4.4,
+					climatology_mae_days: 12.6,
+					window: '1-7',
+					coverage: { cells: 7, by_area: { 'West Shewa': 0, 'South West Shewa': 7 } }
+				}
+			})
+		);
+		expect(runTitle(run)).toContain('South West Shewa only · 7 cells');
+		expect(runListLabels([run])[0].lead).toContain('South West Shewa only · 7 cells');
+		expect(run.jobs[0].area_of_interest).toEqual(requested);
+	});
 	const namesByRun = (...jobs: WorkspaceJob[][]) => {
 		const runs = runsOf(...jobs);
 		const names = runListLabels(runs);

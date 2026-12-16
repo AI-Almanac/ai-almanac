@@ -1,6 +1,9 @@
 import type { ForecastSummary, WorkspaceArtifact, WorkspaceJob } from '#lib/api/workspaces.js';
 import { modelDisplayName } from '#lib/model-names.js';
 import { runTime } from '#lib/run-status.js';
+import { coverageWords, metricCoverage, sameCoverage } from '#lib/benchmark-coverage.js';
+import { cachedMetricsFor } from '#lib/benchmarks.svelte.js';
+import { headlineWindow } from '#lib/metric-comparison.js';
 import { groupByTurn, type Analysis } from './analyses';
 import {
 	FULL_NAME,
@@ -235,12 +238,33 @@ function saysAnything(scope: WorkspaceJob['scope']): boolean {
 	return Boolean(scope.place || scope.years || scope.lead_days);
 }
 
+function benchmarkAreas(run: Run): string[] | null {
+	const requested = run.jobs.find((job) => job.area_of_interest?.length)?.area_of_interest ?? null;
+	if (!requested || runKind(run) !== 'benchmark') return requested;
+	const headline = runSummary(run);
+	if (headline?.kind === 'benchmark' && headline.coverage)
+		return [coverageWords(headline.coverage)];
+	const rows = run.jobs
+		.flatMap((job) => cachedMetricsFor(job.id)?.windows ?? [])
+		.filter((row) => row.model !== 'climatology' && row.coverage);
+	const window = headlineWindow(rows.map((row) => row.window));
+	const counts = rows
+		.filter((row) => row.window === window)
+		.map((row) => metricCoverage(row, 'mean_mae'));
+	const first = counts[0];
+	if (first)
+		return counts.every((item) => sameCoverage(first, item))
+			? [coverageWords(first)]
+			: ['Coverage varies by model'];
+	return headline?.kind === 'benchmark' ? [`Requested ${requested.join(', ')}`] : requested;
+}
+
 function runNaming(run: Run): RunNaming {
 	const isBlend = runKind(run) === 'blend';
 	return {
 		ownName: isBlend ? blendNames(run).join(', ') || null : null,
 		scope: run.jobs.map((job) => job.scope).find(saysAnything) ?? NO_SCOPE,
-		areas: run.jobs.find((job) => job.area_of_interest?.length)?.area_of_interest ?? null,
+		areas: benchmarkAreas(run),
 		onset: run.jobs.find((job) => job.onset_definition)?.onset_definition ?? null,
 		models: isBlend ? [] : runModels(run)
 	};

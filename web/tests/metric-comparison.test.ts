@@ -45,6 +45,19 @@ function metrics(jobId: string, model: string, mae: number, far: number): JobMet
 	};
 }
 
+it('withholds a best value only for the metric with unequal reported coverage', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	const full = { cells: 7, by_area: { 'South West Shewa': 7 } };
+	for (const result of [a, b]) result.windows[1].coverage = full;
+	b.windows[1].coverage_by_metric = {
+		false_alarm_rate: { cells: 4, by_area: { 'South West Shewa': 4 } }
+	};
+	const table = compareModels(jobs, [a, b], '1-15', metricMap(definitions));
+	expect(table.unequalCoverage).toBe(true);
+	expect(table.rows[0].cells.map((cell) => cell.best)).toEqual([true, false]);
+});
+
 const jobs = [
 	{ id: 'j-fuxi', model_name: 'fuxi', model_display_name: 'FuXi' },
 	{ id: 'j-aifs', model_name: 'aifs', model_display_name: 'AIFS' }

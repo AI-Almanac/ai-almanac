@@ -32,6 +32,7 @@ from ai_almanac.server.services import (
 )
 from ai_almanac.server.services.artifact_store import get_artifact_store
 from ai_almanac.server.services.artifacts import list_job_artifacts
+from ai_almanac.server.services.benchmark_coverage import BenchmarkCoverageRequest
 from ai_almanac.server.services.blend_cells import BlendCellMetrics
 from ai_almanac.server.services.blend_forecast import (
     SUPPORTED_VIEWS,
@@ -45,6 +46,7 @@ from ai_almanac.server.services.blend_forecast import (
     parse_forecast_view,
 )
 from ai_almanac.server.services.events import audit
+from ai_almanac.server.services.focus_area import CellCoverage
 from ai_almanac.server.services.job_manager import (
     ACTIVE_STATUSES,
     signal_cancel,
@@ -53,6 +55,7 @@ from ai_almanac.server.services.job_submission import (
     JobCreate,
     JobOut,
     create_job_for_user,
+    preview_benchmark_coverage,
     row_to_job_out,
 )
 from ai_almanac.server.services.ledger import Attribution
@@ -120,6 +123,11 @@ async def list_models(user: CurrentUser, dataset_id: str | None = None):
     if dataset_id:
         return await load_models_scored_with(dataset_id, user_id=user.id, is_admin=user.is_admin)
     return await load_model_registry(user_id=user.id, is_admin=user.is_admin)
+
+
+@router.post("/coverage", response_model=CellCoverage)
+async def benchmark_coverage(body: BenchmarkCoverageRequest, user: CurrentUser):
+    return await preview_benchmark_coverage(body, user.id)
 
 
 @router.post("", response_model=JobOut, status_code=status.HTTP_201_CREATED)
@@ -451,7 +459,9 @@ async def get_metrics(
     bbox = (lat_min, lat_max, lon_min, lon_max)
     try:
         if all(bound is None for bound in bbox):
-            return await job_metrics(job_id, job["metrics_cache"])
+            return await job_metrics(
+                job_id, job["metrics_cache"], config=json.loads(job["config_json"] or "{}")
+            )
         return await asyncio.to_thread(compute_job_metrics, job_id, get_storage(), *bbox)
     except Exception as e:
         logger.exception("Error computing metrics for job %s", job_id)

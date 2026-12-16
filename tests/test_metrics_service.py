@@ -12,6 +12,7 @@ import xarray as xr
 from sqlalchemy import text
 
 from ai_almanac.server.db import get_db
+from ai_almanac.server.services.focus_area import FocusUnits
 from ai_almanac.server.services.metrics import (
     build_job_grids,
     compute_job_cell,
@@ -61,6 +62,37 @@ def write_metrics_file(
         attrs={"model": model, "verification_window": window},
     )
     ds.to_netcdf(output / filename)
+
+
+def test_result_coverage_uses_finite_cells_on_the_frozen_outlines(tmp_path: Path) -> None:
+    def zone(name, west):
+        ring = [[west, 9], [west + 1, 9], [west + 1, 12], [west, 12], [west, 9]]
+        return {
+            "properties": {"name": name},
+            "geometry": {"type": "Polygon", "coordinates": [ring]},
+        }
+
+    area = FocusUnits(
+        level="adm2",
+        units=["West Shewa", "South West Shewa"],
+        geometry={"features": [zone("West Shewa", 39.5), zone("South West Shewa", 40.5)]},
+    )
+    write_metrics_file(
+        tmp_path,
+        "job",
+        "spatial_metrics_aifs_1-7.nc",
+        "aifs",
+        "1-7",
+        {
+            "mean_mae": np.array([[np.nan, 3.0], [np.nan, 5.0]]),
+            "false_alarm_rate": np.array([[np.nan, 0.3], [np.nan, np.nan]]),
+        },
+    )
+    row = compute_job_metrics("job", FakeStorage(tmp_path), area=area).windows[0]
+    assert row.coverage is not None and row.coverage.cells == 2
+    assert row.coverage.by_area == {"West Shewa": 0, "South West Shewa": 2}
+    assert row.coverage_by_metric["false_alarm_rate"].cells == 1
+    assert row.metrics["mean_mae"].mean == 4.0
 
 
 def test_compute_job_metrics_includes_e2s_all_window_units(tmp_path: Path) -> None:

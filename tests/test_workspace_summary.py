@@ -120,6 +120,22 @@ def test_setup_names_the_observations_and_deduplicates_models_with_display_names
     assert summary.most_common_region(jobs) == "ethiopia"
 
 
+def test_headline_names_scored_places_and_does_not_rank_different_coverage() -> None:
+    from ai_almanac.server.services.focus_area import CellCoverage
+
+    a = _metrics("a", {"AIFS": {"mean_mae": 5.0}})
+    b = _metrics("b", {"FuXi": {"mean_mae": 4.0}})
+    selected = CellCoverage(cells=7, by_area={"South West Shewa": 7, "West Shewa": 0})
+    for result in (a, b):
+        result.windows[0].coverage = selected
+    headline = summary.benchmark_skill({"a": a, "b": b})
+    assert headline and headline.coverage == selected and headline.model == "FuXi"
+    b.windows[0].coverage_by_metric["mean_mae"] = CellCoverage(
+        cells=4, by_area={"South West Shewa": 4, "West Shewa": 0}
+    )
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+
+
 def test_benchmark_skill_is_the_lowest_onset_error_over_the_shortest_window() -> None:
     metrics = {
         "job-aifs": _metrics(

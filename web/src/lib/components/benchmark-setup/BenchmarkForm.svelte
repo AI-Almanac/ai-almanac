@@ -7,8 +7,17 @@
 		Region,
 		RompDefaults
 	} from '#lib/api/index.js';
-	import { isFocusUnits, type BboxExtent, type FocusAreaValue } from '#lib/api/jobs.js';
+	import {
+		isFocusUnits,
+		previewBenchmarkCoverage,
+		type BboxExtent,
+		type CellCoverage,
+		type FocusAreaValue
+	} from '#lib/api/jobs.js';
 	import FocusAreaMap from '#lib/components/FocusAreaMap.svelte';
+	import { coveredPlaces, uncoveredPlaces } from '#lib/benchmark-coverage.js';
+	import { studyAreaWords } from '#lib/workspace/study-area.js';
+	import { debouncedLoad, type Settled } from '../forecast-setup/debounced-load';
 	import { regionCountry } from '#lib/places.js';
 	import AdvancedRompConfigPanel from './AdvancedRompConfigPanel.svelte';
 	import type { BenchmarkSetupForm, BenchmarkStart } from './setup-form.svelte';
@@ -106,6 +115,43 @@
 	const focusArea = $derived(
 		(form.sharedAdvancedParams.focus_area as FocusAreaValue | null | undefined) ?? null
 	);
+	const coverageKey = $derived(
+		focusArea && form.selectedDatasetId && form.selectedModelIds.length
+			? JSON.stringify({
+					dataset_id: form.selectedDatasetId,
+					model_ids: [
+						...new Set(
+							[...form.selectedModelIds, form.sharedAdvancedParams.ref_model_source_id].filter(
+								(id): id is string => typeof id === 'string' && id !== ''
+							)
+						)
+					],
+					region: form.selectedRegionId || null,
+					focus_area: focusArea
+				})
+			: null
+	);
+	let checked = $state<({ key: string } & Settled<CellCoverage>) | null>(null);
+	const answer = $derived(checked?.key === coverageKey ? checked : null);
+	const coverage = $derived(answer?.value);
+	const missing = $derived(coverage ? uncoveredPlaces(coverage) : []);
+	const covered = $derived(coverage ? coveredPlaces(coverage) : []);
+	const canRun = $derived(form.canRun && (!coverageKey || (!!coverage && !missing.length)));
+	$effect(() => {
+		const key = coverageKey;
+		if (!key || settingsOpen || checked?.key === key) return;
+		return debouncedLoad(
+			() => previewBenchmarkCoverage(JSON.parse(key)),
+			(outcome) => (checked = { key, ...outcome })
+		);
+	});
+
+	function useCoveredPlaces() {
+		if (isFocusUnits(focusArea) && covered.length) {
+			form.setSharedParam('focus_area', { ...focusArea, units: covered });
+		}
+	}
+
 	const regionExtent = $derived.by((): BboxExtent | null => {
 		const r = form.selectedRegion;
 		if (!r || r.lat_min == null || r.lat_max == null || r.lon_min == null || r.lon_max == null)
@@ -124,19 +170,26 @@
 	<div class="review-header">
 		<div class="state-row">
 			<p class="eyebrow">Current setup</p>
-			<span class="state-pill" class:runnable={form.runState === 'runnable'}>
-				{form.runState === 'runnable'
-					? 'Ready to run'
-					: form.runState === 'running'
-						? 'Starting'
-						: missingSteps.length > 0
-							? `${missingSteps.length} step${missingSteps.length === 1 ? '' : 's'} left`
-							: 'Needs info'}
+			<span class="state-pill" class:runnable={canRun && !form.submitting}>
+				{form.submitting
+					? 'Starting'
+					: missing.length || answer?.error
+						? 'Review area'
+						: canRun
+							? 'Ready to run'
+							: coverageKey && !answer
+								? 'Checking area'
+								: missingSteps.length > 0
+									? `${missingSteps.length} step${missingSteps.length === 1 ? '' : 's'} left`
+									: 'Needs info'}
 			</span>
 		</div>
 		<h2>Benchmark plan</h2>
 		<p>
-			{#if chatAvailable}
+			{#if missing.length}
+				No shared grid centres in <strong>{listPhrase(missing)}</strong>. Adjust the area below or
+				change the data.
+			{:else if chatAvailable}
 				Describe the benchmark you want in the chat and the assistant will fill this plan in — or
 				configure it yourself.
 			{:else}
@@ -222,14 +275,41 @@
 		<p class="form-error">{form.error}</p>
 	{/if}
 
+	{#if coverageKey && !answer}
+		<p class="run-hint" role="status">Checking grid cells in the selected area…</p>
+	{:else if answer?.error}
+		<p class="form-error" role="alert">{answer.error}</p>
+		<button class="slot-action" type="button" onclick={() => (checked = null)}>Check again</button>
+	{:else if coverage}
+		<p class="run-hint" role="status">
+			{#each Object.entries(coverage.by_area) as [name, count], i}
+				{i ? ' · ' : ''}{name} ({count} {count === 1 ? 'cell' : 'cells'})
+			{/each}
+		</p>
+		{#if missing.length}
+			<p class="form-error" role="alert">
+				Review the boundary for {listPhrase(missing)} or choose data with a different grid.
+			</p>
+			{#if covered.length && isFocusUnits(focusArea)}
+				<button type="button" class="slot-action" onclick={useCoveredPlaces}>
+					Use {studyAreaWords({ ...focusArea, units: covered })} only
+				</button>
+			{/if}
+		{/if}
+	{/if}
 	<div class="run-footer">
+		{#if !coverage && !coverageKey}
+			<p class="run-hint">
+				Scoring area · {studyAreaWords(focusArea, 'Everywhere the chosen data covers')}
+			</p>
+		{/if}
 		{#if !form.canRun && missingSteps.length > 0 && !form.submitting}
 			<p class="run-hint">To run, choose {listPhrase(missingSteps)}.</p>
 		{/if}
 		<button
 			class="run-button"
 			type="button"
-			disabled={!form.canRun || form.submitting}
+			disabled={!canRun || form.submitting}
 			onclick={form.runBenchmark}
 		>
 			{form.submitting ? 'Starting run...' : 'Run benchmark'}

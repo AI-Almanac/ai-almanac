@@ -9,13 +9,15 @@ const api = vi.hoisted(() => ({
 	getForecastModels: vi.fn(),
 	getInitSources: vi.fn(),
 	createForecast: vi.fn(),
-	checkForecast: vi.fn()
+	checkForecast: vi.fn(),
+	previewForecastSchedule: vi.fn()
 }));
 vi.mock('../src/lib/api', async () => {
 	const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
 	return { ...actual, ...api };
 });
 
+import { SCHEDULING_CONTEXT } from '../src/lib/components/forecast-setup/scheduling-context';
 import NewForecastPanel from '../src/lib/components/workspace/NewForecastPanel.svelte';
 import { workspaceJob } from './fixtures/workspace';
 
@@ -74,6 +76,55 @@ describe('NewForecastPanel', () => {
 		expect(
 			(screen.getByRole('button', { name: 'Run forecast' }) as HTMLButtonElement).disabled
 		).toBe(true);
+	});
+
+	it('waits for a matching schedule preview and moves both dates on a season change', async () => {
+		api.previewForecastSchedule.mockImplementation(async ({ end_date }) => ({
+			first_issue_date: end_date === '2027-05-02' ? null : '2027-05-03',
+			resource_estimate: {
+				gpu_minutes_per_run: 24,
+				gpu_hours_per_week: 0.4,
+				remaining_runs: end_date === '2027-05-02' ? 0 : 13
+			}
+		}));
+		render(NewForecastPanel, {
+			context: new Map([[SCHEDULING_CONTEXT, { enabled: true, workspaceId: 'workspace' }]]),
+			props: {
+				jobs: blendJobs,
+				seasonYear: 2027,
+				seasonWindow: { name: 'Kiremt', starts: '05-01', ends: '07-31' },
+				onStarted: vi.fn(),
+				onCancel: vi.fn()
+			}
+		});
+		await fireEvent.click(await screen.findByText('Schedule automatic updates'));
+		await fireEvent.click(await screen.findByLabelText('AIFS'));
+		const submit = screen.getByRole('button', { name: 'Create schedule' }) as HTMLButtonElement;
+		const start = screen.getByLabelText('Start date') as HTMLInputElement;
+		const end = screen.getByLabelText('End date') as HTMLInputElement;
+		expect([start.value, end.value]).toEqual(['2027-05-01', '2027-07-31']);
+		expect(submit.disabled).toBe(true);
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await fireEvent.input(end, { target: { value: '2027-05-02' } });
+		expect(submit.disabled).toBe(true);
+		await screen.findByText(/No issue dates match/);
+		expect(submit.disabled).toBe(true);
+		await fireEvent.change(screen.getByRole('combobox', { name: /Season/ }), {
+			target: { value: 'other' }
+		});
+		await fireEvent.input(screen.getByLabelText('Year the season starts'), {
+			target: { value: '2028' }
+		});
+		expect([start.value, end.value]).toEqual(['2028-05-01', '2028-07-31']);
+		await waitFor(() =>
+			expect(api.previewForecastSchedule).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					season_year: 2028,
+					start_date: '2028-05-01',
+					end_date: '2028-07-31'
+				})
+			)
+		);
 	});
 
 	it('runs the forecast for the workspace’s season year and hands it to the workspace', async () => {

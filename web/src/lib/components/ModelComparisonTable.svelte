@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
+	import { coverageNotice } from '#lib/benchmark-coverage.js';
 	import {
 		compareModels,
 		comparisonWindows,
@@ -56,6 +57,7 @@
 			? compareModels(jobs, metrics, window, metricMap(definitions), { baselineCompetes })
 			: null
 	);
+	const coverage = $derived(window && coverageNotice(metrics, window));
 	const columnGroups = $derived.by((): ColumnGroup[] => {
 		if (!comparison) return [];
 		return DOMAIN_ORDER.map((domain) => ({
@@ -139,9 +141,12 @@
 			</table>
 		</div>
 		<figcaption>
-			Region-wide means for {windowLabel(comparison.window).toLowerCase()}.
+			{#if coverage}<strong>{coverage}</strong>{/if}
+			Means over scored cells for {windowLabel(comparison.window).toLowerCase()}.
 			{#if !comparable}
 				Model rankings are hidden because the onset definitions differ.
+			{:else if comparison.unequalCoverage}
+				Rankings are hidden for metrics whose coverage differs between models.
 			{:else if baselineCompetes}
 				Bold marks the best value on each metric, climatology included; the last row is the
 				climatology baseline.

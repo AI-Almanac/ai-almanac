@@ -96,6 +96,21 @@ describe('schedule-helpers', () => {
 		).toEqual({ startDate: '2026-12-01', endDate: '2027-02-28' });
 	});
 
+	it('uses the selected start year for Kiremt and for seasons that cross New Year', () => {
+		const now = new Date('2026-12-16T00:00:00Z');
+		const kiremt = { name: 'Kiremt', starts: '05-01', ends: '07-31' };
+		expect(defaultSeasonDates(kiremt, now, 2027)).toEqual({
+			startDate: '2027-05-01',
+			endDate: '2027-07-31'
+		});
+		expect(
+			defaultSeasonDates({ name: 'Winter', starts: '11-01', ends: '02-15' }, now, 2027)
+		).toEqual({
+			startDate: '2027-11-01',
+			endDate: '2028-02-15'
+		});
+	});
+
 	it('builds an open-ended standalone schedule request', () => {
 		const fields = {
 			...settings({ noEndDate: true }),

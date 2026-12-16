@@ -101,6 +101,18 @@ def country_of(area: FocusArea | None, region: Mapping | None = None) -> str | N
     return (region or {}).get("boundary_iso") or None
 
 
+_NAME_FIELDS = ("shapeName", "ADM2_EN", "ADM3_EN", "adm3_name", "name", "NAME")
+
+
+def unit_name(feature: dict) -> str | None:
+    properties = feature.get("properties") or {}
+    for field in _NAME_FIELDS:
+        value = properties.get(field)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
 def outline_features(area: FocusUnits) -> list[dict]:
     """The GeoJSON features of the units' outlines attached at submission; none before."""
     return (area.geometry or {}).get("features") or []
@@ -195,24 +207,64 @@ def longitudes_from(lon: np.ndarray, west: float) -> np.ndarray:
     return (lon - west) % 360 + west
 
 
-def write_focus_mask(area: FocusArea, path: Path, lat: np.ndarray, lon: np.ndarray) -> Path:
-    """Write a 0/1 NetCDF mask on the given grid that is 1 inside the area.
+class CellCoverage(BaseModel):
+    """Distinct cell centres in the selection, and the count inside each outline."""
 
-    ROMP aligns the mask to the data with an exact label match, so the mask
-    must sit on the data grid itself rather than on a grid of our choosing. The
-    grid keeps its own longitude labels; only the comparison with the area wraps.
-    """
+    cells: int
+    by_area: dict[str, int]
+
+    def require_all(self) -> None:
+        missing = [name for name, count in self.by_area.items() if count == 0]
+        if missing:
+            raise ValueError(
+                f"No grid cells fall inside {', '.join(missing)}. "
+                "Review the boundary, change the data or remove the uncovered area."
+            )
+
+
+def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str, np.ndarray]:
+    """Flattened indices keep many small places from each retaining a full grid mask."""
     if isinstance(area, FocusBox):
         inside_lat = (lat >= area.lat_min) & (lat <= area.lat_max)
         inside_lon = longitudes_from(lon, area.lon_min) <= area.lon_max
-        inside = inside_lat[:, None] & inside_lon[None, :]
-    else:
-        if not area.geometry:
-            raise ValueError("Area of interest outlines were not attached at submission")
-        # Outlines from geoBoundaries are drawn -180..180.
-        inside = cells_inside(area.geometry, lat, longitudes_from(lon, -180.0))
-    if not inside.any():
-        raise ValueError("No grid cells fall inside the area of interest")
+        return {area_label(area): np.flatnonzero(inside_lat[:, None] & inside_lon[None, :])}
+    if not outline_features(area):
+        raise ValueError("Area of interest outlines were not attached at submission")
+    wrapped = longitudes_from(lon, -180.0)
+    if area.level == "adm0":
+        return {area_label(area): np.flatnonzero(cells_inside(area.geometry or {}, lat, wrapped))}
+    indices = {}
+    for feature in outline_features(area):
+        name = unit_name(feature)
+        if not name or name in indices:
+            raise ValueError("Each selected area needs a distinct, named outline.")
+        indices[name] = np.flatnonzero(cells_inside_shape(feature["geometry"], lat, wrapped))
+    if len(indices) != len(area.units):
+        raise ValueError("One or more selected areas have no outline.")
+    return indices
+
+
+def cell_coverage(indices: dict[str, np.ndarray], scored: np.ndarray | None = None) -> CellCoverage:
+    """Count each cell once, even when two boundaries overlap."""
+    if scored is not None:
+        valid = scored.ravel()
+        indices = {name: ids[valid[ids]] for name, ids in indices.items()}
+    counts = {name: int(ids.size) for name, ids in indices.items()}
+    total = (
+        int(np.unique(np.concatenate(list(indices.values()))).size)
+        if len(indices) > 1
+        else sum(counts.values())
+    )
+    return CellCoverage(cells=total, by_area=counts)
+
+
+def write_focus_mask(area: FocusArea, path: Path, lat: np.ndarray, lon: np.ndarray) -> Path:
+    """Write a mask on the original grid, preserving its exact coordinate labels."""
+    indices = area_indices(area, lat, lon)
+    cell_coverage(indices).require_all()
+    inside = np.zeros((lat.size, lon.size), dtype=bool)
+    for ids in indices.values():
+        inside.flat[ids] = True
     mask = xr.DataArray(
         inside.astype("i1"),
         dims=("lat", "lon"),
@@ -229,7 +281,11 @@ def data_grid(data_dir: Path) -> tuple[np.ndarray, np.ndarray]:
     if sample is None:
         raise FileNotFoundError(f"No NetCDF files in {data_dir} to derive the mask grid")
     with netcdf.open_dataset(sample) as ds:
-        return _coord(ds, "lat"), _coord(ds, "lon")
+        return grid_coordinates(ds)
+
+
+def grid_coordinates(ds: xr.Dataset) -> tuple[np.ndarray, np.ndarray]:
+    return _coord(ds, "lat"), _coord(ds, "lon")
 
 
 def _coord(ds: xr.Dataset, prefix: str) -> np.ndarray:

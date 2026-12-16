@@ -27,7 +27,7 @@ from . import blend_summaries, derived_outputs, metrics, workspace_display, work
 from .area_summaries import WEEKLY_COLUMNS
 from .artifacts import list_job_artifacts
 from .blend_forecast import WEEKLY_PROBABILITIES_CSV
-from .focus_area import country_of
+from .focus_area import CellCoverage, country_of
 from .forecast_pipeline import PlanError, SeasonPlan
 from .metrics import JobMetrics
 from .region_catalog import get_region
@@ -108,6 +108,7 @@ class BenchmarkSkill(BaseModel):
     mae_days: float
     climatology_mae_days: float | None
     window: str
+    coverage: CellCoverage | None = None
 
 
 JobHeadline = BlendSkill | BenchmarkSkill | ForecastSummary
@@ -305,6 +306,7 @@ def benchmark_skill(
     if window is None:
         return None
     models: list[tuple[float, str, str]] = []
+    coverage: dict[str, CellCoverage | None] = {}
     climatology: float | None = None
     for job_id, job_metrics in metrics_by_job.items():
         for row in job_metrics.windows:
@@ -313,14 +315,18 @@ def benchmark_skill(
             if row.model.lower() == _CLIMATOLOGY:
                 climatology = row.metrics[_MEAN_MAE].mean
             else:
+                coverage[job_id] = row.coverage_by_metric.get(_MEAN_MAE, row.coverage)
                 models.append((row.metrics[_MEAN_MAE].mean, row.model, job_id))
     if not models:
         return None
     mae, model, job_id = min(models)
+    if any(value != coverage[job_id] for value in coverage.values()):
+        return None
     return BenchmarkSkill(
         job_id=job_id,
         model=(model_names or {}).get(job_id, model),
         mae_days=round(mae, 1),
+        coverage=coverage[job_id],
         climatology_mae_days=None if climatology is None else round(climatology, 1),
         window=window,
     )
@@ -393,7 +399,7 @@ async def _blend_skill_of(blend: dict) -> BlendSkill | None:
 
 async def _job_metrics(job: dict) -> JobMetrics | None:
     try:
-        return await metrics.job_metrics(job["id"], job.get("metrics_cache"))
+        return await metrics.job_metrics(job["id"], job.get("metrics_cache"), config=job["config"])
     except Exception:
         logger.warning("Could not compute metrics of job %s for the summary", job["id"])
         return None

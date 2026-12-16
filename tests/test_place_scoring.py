@@ -234,6 +234,61 @@ async def _submit(client, headers, monkeypatch: pytest.MonkeyPatch, place: dict,
     )
 
 
+def test_a_shifted_model_grid_is_checked_per_place(monkeypatch) -> None:
+    import numpy as np
+
+    from ai_almanac.server.services import benchmark_coverage
+
+    area = _outlined(
+        FocusUnits(level="adm2", units=["A", "B"]),
+        _square("A", 0.9, 1.1, -2.1, -1.9),
+        _square("B", 0.9, 1.1, -1.1, -0.9),
+    )
+    grids = iter(
+        [
+            (np.array([2.0, 1.0]), np.array([-2.0, -1.0])),
+            (np.array([1.0, 2.0]), np.array([-2.0, -0.75])),
+        ]
+    )
+    monkeypatch.setattr(benchmark_coverage, "_source_grid", lambda _: next(grids))
+    checked = benchmark_coverage.common_cells(area, [{}, {}])
+    assert checked.by_area == {"A": 1, "B": 0}
+
+
+@pytest.mark.asyncio
+async def test_each_zone_needs_a_shared_grid_centre_before_submission(
+    client, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    west = _square("West Shewa", 8.10, 8.11, 38.10, 38.11)
+    south = _square("South West Shewa", 8.10, 8.70, 38.10, 38.70)
+
+    async def boundary(iso: str, level: str) -> dict:
+        return {"geojson": {"type": "FeatureCollection", "features": [south, west]}}
+
+    monkeypatch.setattr(boundaries, "load_boundary", boundary)
+    obs_id, model_id = await _ethiopia_sources(client)
+    area = {
+        "level": "adm2",
+        "units": ["West Shewa", "South West Shewa"],
+        "iso": "ETH",
+        "geometry": {"features": [south]},
+    }
+    plan = {"dataset_id": obs_id, "model_ids": [model_id], "focus_area": area}
+    checked = await client.post("/jobs/coverage", headers=as_new_user, json=plan)
+    assert checked.status_code == 200, checked.text
+    assert checked.json() == {"cells": 4, "by_area": {"West Shewa": 0, "South West Shewa": 4}}
+    posted = await client.post(
+        "/jobs",
+        headers=as_new_user,
+        json={"dataset_id": obs_id, "model_name": model_id, "params": {"focus_area": area}},
+    )
+    assert posted.status_code == 422
+    assert "inside West Shewa" in posted.json()["detail"]
+    area["units"] = ["South West Shewa"]
+    result = await client.post("/jobs/coverage", headers=as_new_user, json=plan)
+    assert result.json() == {"cells": 4, "by_area": {"South West Shewa": 4}}
+
+
 @pytest.mark.asyncio
 async def test_a_run_in_a_place_romp_does_not_know_is_recorded_under_the_place(
     client, as_new_user: dict[str, str], monkeypatch: pytest.MonkeyPatch
