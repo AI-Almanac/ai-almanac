@@ -69,6 +69,33 @@ def test_data_reaches_an_area_only_when_every_source_has_data_in_it() -> None:
     assert coverage.reaches({"display_name": "No box of its own"}, monsoon)
 
 
+def test_only_sources_known_to_have_no_data_in_an_area_are_missing_from_it() -> None:
+    gauges = _source("Highland gauges", "ethiopia", ETHIOPIA)
+    monsoon = _source("Monsoon hindcasts", "india", INDIA)
+    unknown = _source("Older hindcasts", "ethiopia", None)
+    on_0_360 = _source("GraphCast", None, _on_0_360(ETHIOPIA))
+
+    missing = coverage.missing_from(ETHIOPIA, [gauges, monsoon, unknown, on_0_360])
+
+    assert [source["name"] for source in missing] == ["Monsoon hindcasts"]
+
+
+def test_extents_share_the_part_of_an_area_they_all_cover() -> None:
+    north = {"lat_min": 9.0, "lat_max": 20.0, "lon_min": 30.0, "lon_max": 50.0}
+    south = {"lat_min": -5.0, "lat_max": 6.0, "lon_min": 30.0, "lon_max": 50.0}
+
+    assert coverage.shared_within(ETHIOPIA, [north, None]) == {**ETHIOPIA, "lat_min": 9.0}
+    assert coverage.shared_within(ETHIOPIA, [None]) == ETHIOPIA
+    assert coverage.shared_within(ETHIOPIA, [north, south]) is None
+
+
+def test_extents_share_an_area_across_the_antimeridian() -> None:
+    pacific = {"lat_min": -10.0, "lat_max": 10.0, "lon_min": 170.0, "lon_max": 190.0}
+    just_east = {"lat_min": -10.0, "lat_max": 10.0, "lon_min": -175.0, "lon_max": -160.0}
+
+    assert coverage.shared_within(pacific, [just_east]) == {**pacific, "lon_min": 185.0}
+
+
 def test_models_are_offered_for_the_chosen_observations_wherever_they_were_filed() -> None:
     catalog = CatalogSnapshot(
         regions=(),

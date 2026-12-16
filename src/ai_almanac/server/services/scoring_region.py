@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .coverage import box_of, overlap
+from .coverage import overlap, shared_within
 from .focus_area import FocusArea, FocusUnits, area_bounds, area_label, country_of
 
 ROMP_REGION_BY_COUNTRY = {"ETH": "Ethiopia", "IND": "India"}
@@ -25,10 +25,8 @@ def place_of(area: FocusArea | None) -> FocusUnits | None:
 
 
 def _require_data_where(place: FocusUnits, *source_bounds: object) -> None:
-    """Refuse a place the data does not reach. A source whose extent is not known yet
-    cannot be checked and is taken to reach it."""
-    known = [box for bounds in source_bounds if (box := box_of(bounds))]
-    if overlap(area_bounds(place), *known) is None:
+    """Refuse a place the data does not reach."""
+    if shared_within(area_bounds(place), source_bounds) is None:
         raise PlaceNotScorable(
             f"{area_label(place)} does not overlap the selected observation and forecast data."
         )

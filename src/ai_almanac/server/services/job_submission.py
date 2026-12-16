@@ -12,7 +12,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, NamedTuple, Self
@@ -1204,6 +1204,31 @@ def blend_source_error(source: Mapping, *, on_modal: bool) -> str | None:
     return blend_pattern_error(source) or blend_input_error(source, on_modal=on_modal)
 
 
+def area_data_error(area: FocusArea | None, sources: Sequence[Mapping]) -> str | None:
+    """Why the sources have no data in the area of interest; None when they may.
+
+    Only extents are compared: an area inside a source's box but between its grid
+    points, or over cells with no values, still gets through.
+    """
+    if area is None:
+        return None
+    box = area_bounds(area)
+    if outside := data_coverage.missing_from(box, sources):
+        names = ", ".join(source["name"] for source in outside)
+        verb = "has" if len(outside) == 1 else "have"
+        return (
+            f"{names} {verb} no data in {area_label(area)}. "
+            "Choose an area the observations and models cover."
+        )
+    extents = [data_coverage.bounds_of(source) for source in sources]
+    if data_coverage.shared_within(box, extents) is None:
+        return (
+            f"The observations and models share no data in {area_label(area)}. "
+            "Choose an area they all cover."
+        )
+    return None
+
+
 async def create_blend_for_user(
     body: BlendCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> BlendOut:
@@ -1304,7 +1329,10 @@ async def create_blend_for_user(
     region_id = obs_source.get("region") if obs_source else None
     region_def = (await load_catalog()).region(region_id or "")
     blend_params = await _with_unit_outlines(body.params.model_dump(exclude_none=True), region_def)
-    country = country_of(_focus_area(blend_params), region_def)
+    focus_area = _focus_area(blend_params)
+    if area_error := area_data_error(focus_area, [obs_source, *model_sources]):
+        raise HTTPException(status_code=400, detail=area_error)
+    country = country_of(focus_area, region_def)
     config = {
         "job_type": "blend",
         "modal_app": settings.modal_blending_app_name,
