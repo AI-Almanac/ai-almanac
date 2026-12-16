@@ -243,6 +243,17 @@ class CellCoverage(BaseModel):
             )
 
 
+def named_outlines(area: FocusUnits) -> dict[str, dict] | None:
+    """Older results can have a usable mask without one named outline per selected place."""
+    outlines = {}
+    for feature in outline_features(area):
+        name = unit_name(feature)
+        if not name or name in outlines or not feature.get("geometry"):
+            return None
+        outlines[name] = feature["geometry"]
+    return outlines if len(outlines) == len(area.units) else None
+
+
 def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str, np.ndarray]:
     """Flattened indices keep many small places from each retaining a full grid mask."""
     if isinstance(area, FocusBox):
@@ -254,15 +265,13 @@ def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str,
     wrapped = longitudes_from(lon, -180.0)
     if area.level == "adm0":
         return {area_label(area): np.flatnonzero(cells_inside(area.geometry or {}, lat, wrapped))}
-    indices = {}
-    for feature in outline_features(area):
-        name = unit_name(feature)
-        if not name or name in indices:
-            raise ValueError("Each selected area needs a distinct, named outline.")
-        indices[name] = np.flatnonzero(cells_inside_shape(feature["geometry"], lat, wrapped))
-    if len(indices) != len(area.units):
-        raise ValueError("One or more selected areas have no outline.")
-    return indices
+    outlines = named_outlines(area)
+    if not outlines:
+        raise ValueError("Each selected area needs a distinct, named outline.")
+    return {
+        name: np.flatnonzero(cells_inside_shape(shape, lat, wrapped))
+        for name, shape in outlines.items()
+    }
 
 
 def _distinct_indices(indices: dict[str, np.ndarray]) -> np.ndarray:

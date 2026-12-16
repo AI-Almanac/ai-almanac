@@ -20,7 +20,14 @@ from pydantic import BaseModel
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
-from .focus_area import CellCoverage, FocusArea, FocusUnits, ScoringGrid
+from .focus_area import (
+    CellCoverage,
+    FocusArea,
+    FocusUnits,
+    ScoringGrid,
+    named_outlines,
+    outline_features,
+)
 from .run_summaries import focus_area_of
 from .skill_files import METRIC_VARIABLES
 from .storage import StorageBackend
@@ -59,6 +66,7 @@ class WindowMetrics(BaseModel):
     tolerance_days: int | None
     metrics: dict[str, MetricStats]
     coverage: CellCoverage | None = None
+    coverage_unavailable: bool = False
     coverage_by_metric: dict[str, CellCoverage] = {}
     onset_rule: str | None = None
     onset_rule_params: dict[str, Any] | None = None
@@ -245,6 +253,9 @@ def compute_job_metrics(
     except ImportError as exc:
         raise RuntimeError("numpy/xarray not available on this server") from exc
 
+    scoped = area is not None
+    if _legacy_mask(area):
+        area = None
     nc_files = _get_nc_files(storage, job_id)
     has_bbox = any(v is not None for v in (lat_min, lat_max, lon_min, lon_max))
 
@@ -337,6 +348,7 @@ def compute_job_metrics(
                 tolerance_days=tolerance_days,
                 metrics=metrics,
                 coverage=coverage,
+                coverage_unavailable=scoped and coverage is None,
                 coverage_by_metric={k: v for k, v in per_metric.items() if v != coverage},
                 **provenance,
             )
@@ -535,6 +547,13 @@ def compute_job_cell(
 # ---------------------------------------------------------------------------
 
 
+def _legacy_mask(area: FocusArea | None) -> bool:
+    """A saved mask can supply scores without enough information to reconstruct coverage."""
+    return isinstance(area, FocusUnits) and (
+        not outline_features(area) or (area.level != "adm0" and not named_outlines(area))
+    )
+
+
 def cached_job_metrics(value: object, *, area: FocusArea | None = None) -> JobMetrics | None:
     """A job row's ``metrics_cache`` as metrics; None when unset or unreadable."""
     if not value:
@@ -544,10 +563,11 @@ def cached_job_metrics(value: object, *, area: FocusArea | None = None) -> JobMe
             result = JobMetrics.model_validate_json(value)
         else:
             result = JobMetrics.model_validate(value)
-        if (
-            area
-            and result.grid
-            and any(not row.coverage or not row.coverage.cell_signature for row in result.windows)
+        if area and (_legacy_mask(area) or not result.grid):
+            for row in result.windows:
+                row.coverage_unavailable = True
+        elif area and any(
+            not row.coverage or not row.coverage.cell_signature for row in result.windows
         ):
             return None
         return result
@@ -564,8 +584,6 @@ async def job_metrics(
     from .storage import get_storage
 
     area = focus_area_of(config or {})
-    if isinstance(area, FocusUnits) and not area.geometry:
-        area = None
     cached = cached_job_metrics(cache, area=area)
     if cached:
         return cached

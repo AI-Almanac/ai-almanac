@@ -15,6 +15,7 @@ import re
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -924,17 +925,31 @@ def visible_to(source: Mapping, user_id: str) -> bool:
     return source.get("owner_id") in (None, user_id) or source.get("visibility") == "shared"
 
 
-def list_source_files(source: Mapping) -> list[str]:
-    """The files of a registered source that match its file pattern: local paths or gs:// URIs.
+@dataclass(frozen=True)
+class SourceFiles:
+    """A registered location and file pattern checked against the owner's access."""
 
-    Raises UnreadableFiles when the saved path or pattern no longer parses, or when the files
-    lie somewhere the source's owner may not read from."""
-    path = readable_location(source)
-    glob = file_glob(source_file_pattern(source["kind"], source.get("metadata") or {}))
-    if isinstance(path, LocalPath):
-        return [str(file) for file in sorted(path.directory.glob(glob)) if file.is_file()]
-    objects = _cloud_files(path, glob, admin_registered=registered_by_admin(source))
-    return [obj.uri for obj in objects]
+    path: DataPath
+    glob: str
+    admin_registered: bool
+
+    @classmethod
+    def from_source(cls, source: Mapping) -> SourceFiles:
+        path = readable_location(source)
+        pattern = source_file_pattern(source["kind"], source.get("metadata") or {})
+        return cls(path, file_glob(pattern), registered_by_admin(source))
+
+    def list_files(self) -> list[str]:
+        if isinstance(self.path, LocalPath):
+            return [
+                str(file) for file in sorted(self.path.directory.glob(self.glob)) if file.is_file()
+            ]
+        objects = _cloud_files(self.path, self.glob, admin_registered=self.admin_registered)
+        return [obj.uri for obj in objects]
+
+
+def list_source_files(source: Mapping) -> list[str]:
+    return SourceFiles.from_source(source).list_files()
 
 
 @contextmanager

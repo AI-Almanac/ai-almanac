@@ -32,6 +32,7 @@ export function sameCoverage(a?: CellCoverage | null, b?: CellCoverage | null) {
 }
 
 export function rowsShareCoverage(rows: (WindowMetrics | undefined)[], metric: string) {
+	if (rows.some((row) => row?.metrics[metric] && row.coverage_unavailable)) return false;
 	const coverage = rows.flatMap((row) =>
 		row?.metrics[metric] ? [metricCoverage(row, metric)] : []
 	);
@@ -55,6 +56,13 @@ export function modelWindow(
 }
 
 export function coverageNotice(metrics: JobMetrics[], window: string) {
+	if (
+		metrics.some((job) =>
+			job.windows.some((row) => row.window === window && row.coverage_unavailable)
+		)
+	) {
+		return 'The original run did not record which cells were scored.';
+	}
 	const rows = metrics.flatMap((job) =>
 		job.windows.filter((row) => row.window === window && row.coverage)
 	);

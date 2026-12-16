@@ -2502,7 +2502,9 @@ async def preview_benchmark_coverage(
         sources.append(source)
     region = (await load_catalog()).region(body.region or sources[0].get("region") or "")
     params = await _with_unit_outlines({"focus_area": body.focus_area.model_dump()}, region)
-    return await benchmark_coverage.check_coverage(parse_focus_area(params["focus_area"]), sources)
+    return await benchmark_coverage.check_coverage(
+        parse_focus_area(params["focus_area"]), sources, preview=True
+    )
 
 
 async def create_job_for_user(

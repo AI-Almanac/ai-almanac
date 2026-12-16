@@ -352,7 +352,7 @@
 		)}
 		{#if coverage}<strong>{coverage}</strong>{/if}
 		{#if portrait.rows.some((row) => row.unequalCoverage?.includes(effectiveWindow))}
-			<p>Rankings and skill shading are hidden where the scored cells differ.</p>
+			<p>Rankings and skill shading are hidden where the scored cells differ or are unknown.</p>
 		{/if}
 		<div class="topbar">
 			<LeadWindowRail

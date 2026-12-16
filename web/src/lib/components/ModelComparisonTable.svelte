@@ -147,7 +147,7 @@
 			{#if !comparable}
 				Model rankings are hidden because the onset definitions differ.
 			{:else if comparison.unequalCoverage}
-				Rankings are hidden for metrics whose coverage differs between models.
+				Rankings are hidden where the models cannot be compared on the same cells.
 			{:else if baselineCompetes}
 				Bold values lead each column, including the climatology baseline.
 			{:else}

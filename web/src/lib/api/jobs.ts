@@ -298,6 +298,7 @@ export function previewBenchmarkCoverage(body: BenchmarkCoverageRequest) {
 
 export type WindowMetrics = {
 	coverage?: CellCoverage | null;
+	coverage_unavailable?: boolean;
 	coverage_by_metric?: Record<string, CellCoverage>;
 	window: string;
 	model: string;

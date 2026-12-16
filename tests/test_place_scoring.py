@@ -234,6 +234,64 @@ async def _submit(client, headers, monkeypatch: pytest.MonkeyPatch, place: dict,
     )
 
 
+def test_cloud_grid_previews_reuse_only_the_current_registration(monkeypatch):
+    from unittest.mock import Mock
+
+    import xarray as xr
+
+    from ai_almanac.server.services import benchmark_coverage, object_store
+    from ai_almanac.server.services.data_paths import CloudPath
+
+    source = {
+        "id": "test-grid",
+        "name": "Rain",
+        "owner_id": "user",
+        "kind": "obs",
+        "updated_at": "v1",
+        "path": "s3://rain-grid/observations",
+    }
+    area = FocusBox(lat_min=8, lat_max=10, lon_min=37, lon_max=39)
+    listing = Mock(return_value=[CloudPath.parse("s3://rain-grid/observations/2000.nc")])
+    monkeypatch.setattr(object_store, "list_files", listing)
+    sample = Mock(side_effect=lambda _: xr.Dataset(coords={"lat": [9.0], "lon": [38.0]}))
+    monkeypatch.setattr(object_store, "open_nc_metadata", sample)
+    clock = Mock(return_value=120)
+    monkeypatch.setattr(benchmark_coverage, "time", Mock(monotonic=clock))
+    for _ in range(3):
+        assert benchmark_coverage.common_cells(area, [source], preview=True).cells == 1
+    assert listing.call_count == sample.call_count == 1
+    source["updated_at"] = "v2"
+    benchmark_coverage.common_cells(area, [source], preview=True)
+    clock.return_value += 60
+    benchmark_coverage.common_cells(area, [source], preview=True)
+    assert listing.call_count == sample.call_count == 3
+    benchmark_coverage.common_cells(area, [source])
+    assert listing.call_count == sample.call_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "status"), [(TimeoutError, 503), (ValueError, 422), (FileNotFoundError, 422)]
+)
+async def test_grid_checks_keep_source_errors_private_and_distinguish_outages(
+    monkeypatch, failure, status
+):
+    from fastapi import HTTPException
+
+    from ai_almanac.server.services import benchmark_coverage
+
+    def unavailable(*args, **kwargs):
+        raise failure("private path")
+
+    monkeypatch.setattr(benchmark_coverage, "_source_grid", unavailable)
+    with pytest.raises(HTTPException) as error:
+        await benchmark_coverage.check_coverage(FocusBox(**DATA), [{}])
+    assert error.value.status_code == status
+    assert "private path" not in error.value.detail
+    if status == 503:
+        assert "try again" in error.value.detail.lower()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_lon", [[-2.0000004, -1.0000004], [-2.0, -1.0000004]])
 async def test_coverage_rejects_inexact_alignment_even_with_one_shared_cell(
@@ -250,7 +308,9 @@ async def test_coverage_rejects_inexact_alignment_even_with_one_shared_cell(
     )
     grids = iter([[-2.0, -1.0], model_lon])
     monkeypatch.setattr(
-        benchmark_coverage, "_source_grid", lambda _: (np.array([1.0]), np.array(next(grids)))
+        benchmark_coverage,
+        "_source_grid",
+        lambda _, **kwargs: (np.array([1.0]), np.array(next(grids))),
     )
     with pytest.raises(HTTPException) as error:
         await benchmark_coverage.check_coverage(area, [{}, {}])
@@ -274,7 +334,7 @@ def test_a_shifted_model_grid_is_checked_per_place(monkeypatch) -> None:
             (np.array([1.0, 2.0]), np.array([-2.0, -0.75])),
         ]
     )
-    monkeypatch.setattr(benchmark_coverage, "_source_grid", lambda _: next(grids))
+    monkeypatch.setattr(benchmark_coverage, "_source_grid", lambda _, **kwargs: next(grids))
     checked = benchmark_coverage.common_cells(area, [{}, {}])
     assert checked.by_area == {"A": 1, "B": 0}
 

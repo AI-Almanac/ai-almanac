@@ -311,6 +311,7 @@ def benchmark_skill(
     models: list[tuple[float, str, str]] = []
     coverage: dict[str, CellCoverage | None] = {}
     baselines: dict[str, tuple[float, CellCoverage | None]] = {}
+    unknown_sample = False
     for job_id, job_metrics in metrics_by_job.items():
         if job_metrics is None:
             return None
@@ -319,10 +320,15 @@ def benchmark_skill(
                 continue
             cells = row.coverage_by_metric.get(_MEAN_MAE, row.coverage)
             if row.model.lower() == _CLIMATOLOGY:
-                baselines[job_id] = (row.metrics[_MEAN_MAE].mean, cells)
+                if not row.coverage_unavailable:
+                    baselines[job_id] = (row.metrics[_MEAN_MAE].mean, cells)
             else:
                 if job_id in coverage:
                     return None  # A custom reference makes the winning model ambiguous.
+                if row.coverage_unavailable:
+                    if len(metrics_by_job) > 1:
+                        return None
+                    unknown_sample = True
                 coverage[job_id] = cells
                 models.append((row.metrics[_MEAN_MAE].mean, row.model, job_id))
     if not models or len(coverage) != len(metrics_by_job):
@@ -330,7 +336,7 @@ def benchmark_skill(
     mae, model, job_id = min(models)
     if any(value != coverage[job_id] for value in coverage.values()):
         return None
-    baseline = baselines.get(job_id)
+    baseline = None if unknown_sample else baselines.get(job_id)
     climatology = baseline[0] if baseline and baseline[1] == coverage[job_id] else None
     return BenchmarkSkill(
         job_id=job_id,

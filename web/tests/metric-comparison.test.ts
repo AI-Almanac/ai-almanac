@@ -45,6 +45,18 @@ function metrics(jobId: string, model: string, mae: number, far: number): JobMet
 	};
 }
 
+it('keeps individual scores but withholds rankings for older masked runs with unknown coverage', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	for (const row of [...a.windows, ...b.windows]) row.coverage_unavailable = true;
+	const table = compareModels(jobs, [a, b], '1-15', metricMap(definitions), {
+		baselineCompetes: true
+	});
+	expect(table.unequalCoverage).toBe(true);
+	expect(table.rows.flatMap((row) => row.cells).some((cell) => cell.best)).toBe(false);
+	expect(table.rows.flatMap((row) => row.cells).map((cell) => cell.value)).toContain(4);
+});
+
 it('withholds a best value only for the metric with unequal reported coverage', () => {
 	const a = metrics('j-aifs', 'aifs', 4, 0.2);
 	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);

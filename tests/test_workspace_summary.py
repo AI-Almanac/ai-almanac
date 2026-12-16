@@ -11,7 +11,7 @@ import pytest
 from ai_almanac.server.services import workspace_display
 from ai_almanac.server.services import workspace_summary as summary
 from ai_almanac.server.services.forecast_pipeline import ArchiveLayout, ForecastModel, plan_season
-from ai_almanac.server.services.metrics import JobMetrics
+from ai_almanac.server.services.metrics import GridInfo, JobMetrics
 from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.server.services.workspace_settings import WorkspaceSettings
 from tests.helpers.records import insert_job
@@ -118,6 +118,51 @@ def test_setup_names_the_observations_and_deduplicates_models_with_display_names
     assert setup.observations == "CHIRPS Ethiopia"
     assert setup.models == ["AIFS v2", "fuxi", "Graphcast 0.25"]
     assert summary.most_common_region(jobs) == "ethiopia"
+
+
+@pytest.mark.asyncio
+async def test_headline_uses_legacy_mask_scores_but_waits_for_scoped_cache_refresh(monkeypatch):
+    area = {"level": "adm2", "units": ["Shewa"]}
+    job = _job("benchmark", {"romp_params": {"focus_area": area}})
+    cached = _metrics(job["id"], {"AIFS": {"mean_mae": 3}, "climatology": {"mean_mae": 6}})
+    cached.grid = GridInfo(lats=[9.0], lons=[38.0])
+    job["metrics_cache"] = cached.model_dump(mode="json")
+
+    async def jobs(_workspace_id):
+        return [job]
+
+    monkeypatch.setattr(summary, "_linked_jobs", jobs)
+    headlines = await summary.job_headlines("workspace")
+    assert headlines[job["id"]].mae_days == 3
+    assert headlines[job["id"]].coverage is None
+    assert headlines[job["id"]].climatology_mae_days is None
+    job["config"]["romp_params"]["focus_area"] = {
+        "lat_min": 8,
+        "lat_max": 10,
+        "lon_min": 37,
+        "lon_max": 39,
+    }
+    assert await summary.job_headlines("workspace") == {}
+
+
+@pytest.mark.asyncio
+async def test_unknown_legacy_samples_never_produce_a_winner(monkeypatch):
+    jobs = []
+    for model, lon, score in [("AIFS", 38.0, 3), ("FuXi", 39.0, 5)]:
+        area = {"level": "adm2", "units": ["Shewa"]}
+        job = _job("benchmark", {"romp_params": {"focus_area": area}}, run_id="comparison")
+        job["id"] = model
+        cached = _metrics(model, {model: {"mean_mae": score}, "climatology": {"mean_mae": 8}})
+        cached.grid = GridInfo(lats=[9], lons=[lon])
+        job["metrics_cache"] = cached.model_dump(mode="json")
+        jobs.append(job)
+
+    async def linked(_workspace_id):
+        return jobs
+
+    monkeypatch.setattr(summary, "_linked_jobs", linked)
+    assert await summary.job_headlines("workspace") == {}
+    assert await summary._skill(jobs) is None
 
 
 def test_headline_names_scored_places_and_does_not_rank_different_coverage() -> None:

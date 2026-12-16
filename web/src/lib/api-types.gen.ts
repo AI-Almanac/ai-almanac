@@ -5357,6 +5357,11 @@ export interface components {
             };
             coverage?: components["schemas"]["CellCoverage"] | null;
             /**
+             * Coverage Unavailable
+             * @default false
+             */
+            coverage_unavailable: boolean;
+            /**
              * Coverage By Metric
              * @default {}
              */
