@@ -370,7 +370,7 @@ function findingText(f) {
 
 export function render(state, report) {
   const { role, head, base } = state;
-  const partial = report.missing.length > 0 || report.inlineFailed;
+  const partial = report.missing.length > 0 || report.inlineError;
   const findings = report.findings.toSorted(
     (a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity),
   );
@@ -380,8 +380,7 @@ export function render(state, report) {
     'Head `' + head + '`',
     '',
   ];
-  if (report.inlineFailed)
-    lines.push('Inline findings could not be published. Rerun the review to finish posting them.');
+  if (report.inlineError) lines.push('Inline publication incomplete. ' + clean(report.inlineError));
   if (report.missing.length) {
     if (report.invalid) lines.push('The reviewer returned no usable report.');
     lines.push('Still needs review: ' + report.missing.map(clean).join(', '));
@@ -411,12 +410,47 @@ function api(endpoint, payload, flags = []) {
     execFileSync('gh', args, {
       encoding: 'utf8',
       input: JSON.stringify(payload),
+      stdio: 'pipe',
       maxBuffer: 32 * 1024 * 1024,
     }),
   );
 }
 
 const inlineKey = ({ path, side, line, body }) => JSON.stringify([path, side, line, body]);
+
+// Keep raw GitHub responses and subprocess arguments out of public logs.
+function failureReason(error) {
+  const status = error.stderr?.match(/\bHTTP (\d{3})\b/)?.[1];
+  if (status) return 'HTTP ' + status;
+  if (Number.isInteger(error.status)) return 'gh exit ' + error.status;
+  return error instanceof SyntaxError ? 'invalid JSON response' : 'unexpected response';
+}
+
+function postThreads(pull, head, comments) {
+  const post = (batch) =>
+    api(pull + '/reviews', { commit_id: head, event: 'COMMENT', comments: batch });
+  try {
+    post(comments);
+    return;
+  } catch (error) {
+    if (failureReason(error) !== 'HTTP 422') throw error;
+  }
+
+  // Reviews are atomic. Isolate a bad anchor without losing the other threads.
+  const rejected = [];
+  for (const comment of comments) {
+    if (comments.length > 1) {
+      try {
+        post([comment]);
+        continue;
+      } catch (error) {
+        if (failureReason(error) !== 'HTTP 422') throw error;
+      }
+    }
+    rejected.push(comment.path + ':' + comment.line + ' (' + comment.side + ')');
+  }
+  if (rejected.length) return 'GitHub rejected ' + rejected.join(', ') + ' with HTTP 422.';
+}
 
 function publishInline(pull, head, findings) {
   const pending = new Map();
@@ -438,8 +472,7 @@ function publishInline(pull, head, findings) {
     )
       pending.delete(inlineKey({ ...c, line: c.original_line ?? c.line }));
   }
-  if (pending.size)
-    api(pull + '/reviews', { commit_id: head, event: 'COMMENT', comments: [...pending.values()] });
+  if (pending.size) return postThreads(pull, head, [...pending.values()]);
 }
 
 function publish() {
@@ -450,16 +483,17 @@ function publish() {
   const pull = 'pulls/' + env.PR;
   if (api(pull).head.sha !== state.head) throw Error('Superseded PR head');
   try {
-    publishInline(pull, state.head, report.findings);
-  } catch {
-    report.inlineFailed = true;
+    report.inlineError = publishInline(pull, state.head, report.findings);
+  } catch (error) {
+    report.inlineError = 'Could not read or post review threads (' + failureReason(error) + ').';
   }
+  if (report.inlineError) log('Inline publication incomplete. ' + clean(report.inlineError));
   const body = render(state, report);
   const posted = api('issues/' + env.PR + '/comments', { body });
   if (posted.body !== body || posted.user.login !== 'github-actions[bot]')
     throw Error('Could not confirm review publication');
   log('[Review coverage](' + posted.html_url + ')');
-  if (report.inlineFailed) throw Error('Could not confirm inline findings');
+  if (report.inlineError) throw Error('Could not confirm inline findings. See the job summary.');
   if (report.missing.length) throw Error('Incomplete review after one follow-up');
 }
 

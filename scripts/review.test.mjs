@@ -247,6 +247,15 @@ case "$2" in
     fi ;;
   */pulls/42/reviews)
     if [[ -f fail-inline ]]; then exit 1; fi
+    if [[ -f reject-b ]]; then
+      cat > batch
+      if jq -e 'any(.comments[]; .path == "b.js")' batch >/dev/null; then
+        echo 'gh: private diagnostic (HTTP 422)' >&2
+        exit 1
+      fi
+      tee inline < batch
+      exit 0
+    fi
     echo post >> attempts
     tee inline ;;
   */issues/42/comments)
@@ -327,6 +336,24 @@ esac
   assert.match(posted.body, /coverage-v2/);
   assert.equal(posted.body.match(/b\.js:1/g).length, 1);
   assert.doesNotMatch(posted.body, /- partial/);
+  rmSync(join(dir, 'inline'));
+  writeFileSync(join(dir, 'reject-b'), '');
+  env.REPORT = report(focus, undefined, [{ ...finding, path: 'b.js', side: 'RIGHT' }]);
+  assert.throws(() => invoke('node', script, 'publish'), /Could not confirm inline/);
+  assert.deepEqual(
+    get('inline').comments.map((c) => c.path),
+    ['a.js'],
+  );
+  assert.match(get('posted').body, /Partial[\s\S]*b\.js:1 \(RIGHT\) with HTTP 422/);
+  assert.doesNotMatch(get('posted').body, /coverage-v2|private diagnostic/);
+  assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /private diagnostic/);
+  rmSync(join(dir, 'reject-b'));
+  invoke('node', script, 'publish');
+  assert.deepEqual(
+    get('inline').comments.map((c) => c.path),
+    ['b.js'],
+  );
+  assert.match(get('posted').body, /coverage-v2/);
   prepare();
   env.REPORT = '';
   invoke('node', script, 'followup');

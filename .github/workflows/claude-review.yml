@@ -94,8 +94,9 @@ jobs:
         run: |
           set -euo pipefail
           revision=$BASE_SHA
-          # Until both target branches have the validator, accept only the
-          # exact checksummed bundle when bootstrapping from a PR.
+          # pull_request uses the workflow on the PR merge ref. Hotfixes where
+          # both sides predate this bundle still use main's old security workflow.
+          # The rollout PR carries these pinned files together with this workflow.
           git cat-file -e "$BASE_SHA^{commit}"
           if ! git cat-file -e "$BASE_SHA:scripts/review.mjs" 2>/dev/null; then
             revision=$HEAD_SHA
@@ -105,7 +106,7 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          5076765756a7ae2a97bdd3e676acecdd972079cfc65902b46dbec203297393a9  review.mjs
+          e1f03b19b472b985c47dbdbb7ee361b33c6a0e6a85169a0828f580bcd57d2f54  review.mjs
           e461a77adaa844bcb7aa0afc25f94bdb59cb53643d8d84889984fbc9632bb082  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
