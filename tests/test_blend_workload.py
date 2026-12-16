@@ -139,6 +139,23 @@ def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
         assert day_level_calls == []
 
 
+def test_calendar_entry_points_forward_the_saved_config(monkeypatch):
+    workflow = _load_workflow()
+    calls = []
+    monkeypatch.setattr(
+        workflow, "run_blend", SimpleNamespace(local=lambda *args: calls.append(args))
+    )
+    monkeypatch.setattr(
+        workflow,
+        "score_live_forecast_bundle",
+        SimpleNamespace(local=lambda *args: calls.append(args)),
+    )
+    config = {"blend_params": {"fixed_cutoff_month_day": "05-20"}}
+    workflow.run_blend_with_calendar.local("train", config, "out")
+    workflow.score_live_forecast_with_calendar.local("live", config, {}, 2026, "out")
+    assert calls == [("train", config, "out"), ("live", config, {}, 2026, "out")]
+
+
 def test_intermediate_prep_kwargs_reads_legacy_mok_month_day() -> None:
     intermediate_prep_kwargs = _load_workflow()._intermediate_prep_kwargs
 

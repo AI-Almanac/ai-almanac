@@ -3329,7 +3329,7 @@ export interface components {
              * @description Season to forecast; defaults to this year's. A past year is a re-forecast.
              */
             season_year?: number | null;
-            /** @description Season to forecast over. A blend starts on the onset search start it was trained on and takes only this season's name and end. */
+            /** @description Season to forecast over. For new blends, only issue dates within both the requested season and the training window are eligible. */
             season?: components["schemas"]["SeasonWindow"] | null;
             /** Run Id */
             run_id?: string | null;

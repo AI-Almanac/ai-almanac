@@ -487,8 +487,8 @@ async def run_forecast(
       against that model's benchmark skill for the region, and say when it has none here.
 
     `season_year` defaults to the current season; a past year re-forecasts an ended season.
-    `season` is the season (a name and the dates it starts and ends); a blend starts on the
-    onset search start it was trained on. `extent` is where a forecast from
+    `season` sets the name, start and end of the forecast season. For new blends, it can
+    narrow the training issue window. `extent` is where a forecast from
     `models` covers: `"global"` for the whole world, or an area; left unset it is the
     workspace's study area. A blend always covers its own area and takes no `extent`. Call
     `check_forecast` first: a

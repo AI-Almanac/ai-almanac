@@ -430,6 +430,36 @@ def test_a_failed_volume_commit_does_not_hide_the_rollout_error(
         )
 
 
+@pytest.mark.parametrize("scorer", [None, "score_live_forecast_with_calendar"])
+def test_forecast_dispatch_uses_the_blends_scoring_contract(forecasts_app, monkeypatch, scorer):
+    calls = []
+
+    def lookup(app, name):
+        return SimpleNamespace(remote=lambda *args: calls.append((app, name, args[1])))
+
+    monkeypatch.setattr(forecasts_app.modal.Function, "from_name", lookup)
+    snapshot = {"modal_app": "almanac-blending"}
+    if scorer:
+        snapshot["modal_score_function"] = scorer
+    failures = {}
+    forecasts_app._score_against_blend(
+        "job",
+        {"blend_config_snapshot": snapshot},
+        SimpleNamespace(season=2026),
+        {},
+        "out",
+        failures,
+    )
+    assert not failures
+    assert calls == [
+        (
+            "almanac-blending",
+            scorer or "score_live_forecast_bundle",
+            {**snapshot, "gcs_cache_bucket": None},
+        )
+    ]
+
+
 def test_run_forecast_fails_a_job_queued_without_a_season_plan(forecasts_app, monkeypatch):
     """A job submitted before season plans existed fails with a clear reason
     instead of starting any season work."""

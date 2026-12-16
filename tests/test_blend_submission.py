@@ -66,7 +66,8 @@ async def test_create_blend_persists_blend_routing_config(
     assert row["job_type"] == "blend"
     assert row["runner"] == "modal"
     config = json.loads(row["config_json"])
-    assert config["modal_function"] == "run_blend"
+    assert config["modal_function"] == "run_blend_with_calendar"
+    assert config["modal_score_function"] == "score_live_forecast_with_calendar"
     assert config["model_names"] == ["gencast", "aifs"]
     # training 2019:2024 ∪ cv 2024 → the staging years, resolved server-side.
     assert config["forecast_years"] == [2019, 2020, 2021, 2022, 2023, 2024]
@@ -645,6 +646,7 @@ def test_blend_params_accepts_legacy_mok_month_day_alias() -> None:
         ({"ref_onset_month_day": "04-15"}, "before the first issue date 05-01"),
         ({"cutoff_month_day": "12-01", "issue_end_month_day": "02-28"}, "one calendar year"),
         ({"issue_end_month_day": "02-30"}, "MM-DD"),
+        ({"cutoff_month_day": "08-01", "issue_end_month_day": "08-01"}, "later than"),
     ],
 )
 def test_blend_params_rejects_bad_onset_definition(overrides: dict, fragment: str) -> None:
@@ -663,6 +665,25 @@ def test_late_blend_dates_are_frozen_in_the_forecast_snapshot() -> None:
     job_submission._score_through(snapshot, shorter)
     assert snapshot["blend_params"] == {**params, "issue_end_month_day": "10-15"}
     assert params["issue_end_month_day"] == "10-31"
+
+
+def test_forecast_season_can_only_narrow_new_blends_without_moving_onset() -> None:
+    from fastapi import HTTPException
+
+    params = job_submission.blend_dates("08-01", "10-31", "08-10")
+    snapshot = {"blend_params": params}
+    requested = job_submission.SeasonWindow(name="Fall", starts="09-01", ends="11-30")
+    window = job_submission._blend_window(snapshot, requested)
+    assert (window.name, window.starts, window.ends) == ("Fall", "09-01", "10-31")
+    job_submission._score_through(snapshot, window)
+    assert snapshot["blend_params"] == params
+    assert params["cutoff_month_day"] == "08-01"
+    assert params["ref_onset_month_day"] == params["fixed_cutoff_month_day"] == "08-10"
+    for start in ("10-31", "11-01"):
+        with pytest.raises(HTTPException) as exc:
+            job_submission._blend_window(snapshot, requested.model_copy(update={"starts": start}))
+        assert exc.value.status_code == 409
+        assert "overlapping" in exc.value.detail
 
 
 @pytest.mark.asyncio

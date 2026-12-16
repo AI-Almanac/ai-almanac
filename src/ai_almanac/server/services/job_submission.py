@@ -595,7 +595,9 @@ def onset_param_errors(
         return errors
     dates = blend_dates(cutoff_month_day, issue_end_month_day, ref_onset_month_day)
     first = dates["cutoff_month_day"]
-    if dates["issue_end_month_day"] < first:
+    if dates["issue_end_month_day"] == first:
+        errors.append("The last issue date must be later than the first issue date.")
+    elif dates["issue_end_month_day"] < first:
         errors.append(
             f"Last issue date {dates['issue_end_month_day']} is before the first issue date "
             f"{first}. Choose dates within one calendar year."
@@ -1355,7 +1357,8 @@ async def create_blend_for_user(
     config = {
         "job_type": "blend",
         "modal_app": settings.modal_blending_app_name,
-        "modal_function": "run_blend",
+        "modal_function": "run_blend_with_calendar",
+        "modal_score_function": "score_live_forecast_with_calendar",
         "blend_name": body.name,
         "obs_dir": obs_dir,
         "obs_file_pattern": _file_pattern(obs_source),
@@ -1686,8 +1689,8 @@ class ForecastCreate(BaseModel):
     season: SeasonWindow | None = Field(
         default=None,
         description=(
-            "Season to forecast over. A blend starts on the onset search start it was "
-            "trained on and takes only this season's name and end."
+            "Season to forecast over. For new blends, only issue dates within both "
+            "the requested season and the training window are eligible."
         ),
     )
     run_id: str | None = None

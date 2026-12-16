@@ -53,6 +53,7 @@ export function onsetParamsError(input: OnsetParamsInput): string | null {
 	if (!isMonthDay(first)) return 'First issue date must use MM-DD, e.g. 05-01.';
 	if (!isMonthDay(last)) return 'Last issue date must use MM-DD, e.g. 07-31.';
 	if (!isMonthDay(onset)) return 'Earliest onset date must use MM-DD, e.g. 06-01.';
+	if (last === first) return 'The last issue date must be later than the first issue date.';
 	if (last < first)
 		return `Last issue date ${last} is before the first issue date ${first}. Choose dates within one calendar year.`;
 	if (onset < first) return `Earliest onset date ${onset} is before the first issue date ${first}.`;

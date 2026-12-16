@@ -448,6 +448,47 @@ async def test_invalid_schedule_settings_are_unprocessable(
 
 
 @pytest.mark.asyncio
+async def test_schedule_stays_inside_the_blends_issue_window(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, submitted: list[str]
+) -> None:
+    _freeze(monkeypatch, BEFORE_MAY)
+    snapshot = {"blend_params": job_submission.blend_dates("08-01", "10-31", "08-10")}
+
+    async def resolve(body, user_id):
+        return job_submission.ForecastBasis(
+            model_names=["fuxi"],
+            forecast_model_ids=["fuxi"],
+            sources_by_name={"fuxi": _fake_model_source()},
+            window=job_submission._blend_window(snapshot, body.season),
+            dataset_id="obs-1",
+            region_id="ethiopia",
+            blend_fields={"blend_id": body.blend_id, "blend_config_snapshot": snapshot},
+            subject="This blend",
+        )
+
+    monkeypatch.setattr(job_submission, "resolve_forecast_basis", resolve)
+    body = {
+        "blend_id": "fall",
+        "season": {"name": "Fall", "starts": "09-01", "ends": "11-30"},
+        "season_year": 2026,
+        "start_date": "2026-07-01",
+        "end_date": "2026-11-30",
+    }
+    for path, status in (("/forecast-schedules/preview", 200), ("/forecast-schedules", 201)):
+        response = await client.post(path, json=body)
+        assert response.status_code == status, response.text
+        result = response.json()
+        assert (result["start_date"], result["end_date"]) == ("2026-09-01", "2026-10-31")
+    url = f"/forecast-schedules/{result['id']}"
+    assert (await client.patch(url, json={"end_date": "2026-11-01"})).status_code == 422
+    assert (await client.patch(url, json={"end_date": "2026-10-15"})).status_code == 200
+    outside = await client.post(
+        "/forecast-schedules/preview", json={**body, "start_date": "2026-11-01"}
+    )
+    assert outside.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_create_schedule_from_source_forecast_and_blend_lock(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, submitted: list[str]
 ) -> None:

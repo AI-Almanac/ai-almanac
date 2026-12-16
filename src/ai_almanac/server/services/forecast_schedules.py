@@ -505,6 +505,14 @@ def _schedule_window(
     if is_blend:
         season_start, season_end = basis.window.issue_dates_in(season_year)
         start, end = body.start_date or season_start, body.end_date or season_end
+        snapshot = basis.blend_fields["blend_config_snapshot"]
+        if (snapshot.get("blend_params") or {}).get("fixed_cutoff_month_day"):
+            # The form supplies workspace dates, which can extend past the training window.
+            start, end = max(start, season_start), min(end, season_end)
+            if end < start:
+                raise ScheduleValidationError(
+                    "The schedule falls outside the blend's issue window."
+                )
     else:
         start, end = body.start_date or today, body.end_date
     if end is not None and end < start:
@@ -596,6 +604,13 @@ def _edited_end_date(body: ScheduleUpdateRequest, row: dict) -> date | None:
         raise ScheduleValidationError("Blend-backed schedules need the season's end date.")
     if body.end_date is not None and body.end_date < date.fromisoformat(row["start_date"]):
         raise ScheduleValidationError("end_date cannot be before start_date.")
+    if row["blend_id"] and body.end_date and body.end_date != _end_date(row):
+        window = SeasonWindow.model_validate(row["season_window_json"])
+        _, last_issue = window.issue_dates_in(row["season_year"])
+        if body.end_date > last_issue:
+            raise ScheduleValidationError(
+                f"This blend schedule's season ends on {last_issue.isoformat()}. Choose an earlier end date."
+            )
     return body.end_date
 
 

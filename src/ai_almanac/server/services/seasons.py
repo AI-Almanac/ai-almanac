@@ -243,15 +243,22 @@ def _next_season_start(window: SeasonWindow, today: date) -> date:
 
 
 def blend_season_window(blend_params: Mapping, requested: SeasonWindow | None) -> SeasonWindow:
-    """The season a blend forecast runs over. It starts on the onset search start the
-    blend was trained on; the name and end come from the request when one is given.
-    A blend scores one calendar year at a time, so its season can't run into the
-    next. Raises ValueError when the combination is not a season it can forecast."""
+    """A requested season can narrow a trained issue window within one year."""
     starts = blend_params.get("cutoff_month_day") or DEFAULT_SEASON_START
-    named = {"name": requested.name, "ends": requested.ends} if requested else {}
+    ends = blend_params.get("issue_end_month_day") or DEFAULT_SEASON_END
+    if requested:
+        if blend_params.get("fixed_cutoff_month_day"):
+            starts = max(starts, requested.starts)
+            ends = min(ends, requested.ends)
+            if starts >= ends:
+                raise ValueError(
+                    "the season and the blend need at least two overlapping issue dates"
+                )
+        else:
+            # Preserve the requested end and original search start of older schedules.
+            ends = requested.ends
     window = SeasonWindow(
-        **{"ends": blend_params.get("issue_end_month_day") or DEFAULT_SEASON_END, **named},
-        starts=starts,
+        starts=starts, ends=ends, **({"name": requested.name} if requested else {})
     )
     if window.crosses_new_year:
         raise ValueError(

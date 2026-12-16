@@ -52,6 +52,7 @@ describe('blend onset params', () => {
 		expect(issueDates(late).onset).toBe('08-01');
 		expect(onsetParamsError({ ...late, refOnsetMonthDay: '11-02' })).toBeNull();
 		expect(onsetParamsError({ ...late, issueEndMonthDay: '02-01' })).toMatch(/one calendar year/);
+		expect(onsetParamsError({ ...late, issueEndMonthDay: '08-01' })).toMatch(/later than/);
 		expect(onsetParamsError({ ...blank, cutoffMonthDay: '04-15' })).toBeNull();
 	});
 

@@ -811,13 +811,23 @@ def _cached_pickle(cache_dir: str | None, scope: str, key_material: dict, comput
     return obj, False
 
 
-@app.function(
-    image=blending_image,
-    cpu=(RUN_BLEND_CPU, 8),
-    memory=RUN_BLEND_MEMORY,
-    timeout=21600,  # 6h ceiling. The build/train phases run via .local() in THIS container, so this is the only timeout that applies; billed on actual runtime, not the ceiling.
-    secrets=[gcp_secret],
-)
+_BLEND_CONTAINER = {
+    "image": blending_image,
+    "cpu": (RUN_BLEND_CPU, 8),
+    "memory": RUN_BLEND_MEMORY,
+    "timeout": 21600,
+    "secrets": [gcp_secret],
+}
+
+
+# Older deployments silently ignore the member cutoff. New jobs require named
+# entry points that only exist on runners which honor the stored calendar.
+@app.function(**_BLEND_CONTAINER)
+def run_blend_with_calendar(job_id: str, config: dict, outputs_bucket: str) -> dict:
+    return run_blend.local(job_id, config, outputs_bucket)
+
+
+@app.function(**_BLEND_CONTAINER)
 def run_blend(job_id: str, config: dict, outputs_bucket: str) -> dict:
     """Stage obs + forecasts from gs:// or s3://, build intermediates, train the weekly
     blend, and publish weights/summary artifacts to
@@ -3996,13 +4006,20 @@ def _blend_artifact(client, blend_output_uri: str, filename: str) -> bytes | Non
     return blob.download_as_bytes() if blob.exists() else None
 
 
-@app.function(
-    image=blending_image,
-    cpu=(RUN_BLEND_CPU, 8),
-    memory=RUN_BLEND_MEMORY,
-    timeout=21600,
-    secrets=[gcp_secret],
-)
+@app.function(**_BLEND_CONTAINER)
+def score_live_forecast_with_calendar(
+    job_id: str,
+    blend_config: dict,
+    live_forecast_bundles: dict[str, bytes],
+    live_year: int,
+    outputs_bucket: str,
+) -> None:
+    score_live_forecast_bundle.local(
+        job_id, blend_config, live_forecast_bundles, live_year, outputs_bucket
+    )
+
+
+@app.function(**_BLEND_CONTAINER)
 def score_live_forecast_bundle(
     job_id: str,
     blend_config: dict,
