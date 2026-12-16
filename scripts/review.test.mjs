@@ -250,6 +250,10 @@ case "$2" in
     if [[ -f reject-b ]]; then
       cat > batch
       if jq -e 'any(.comments[]; .path == "b.js")' batch >/dev/null; then
+        if [[ -f server-error ]] && jq -e '.comments | length == 1' batch >/dev/null; then
+          echo 'gh: private diagnostic (HTTP 500)' >&2
+          exit 1
+        fi
         echo 'gh: private diagnostic (HTTP 422)' >&2
         exit 1
       fi
@@ -293,7 +297,9 @@ esac
     invoke('bash', shell);
   }
   const get = (name) => JSON.parse(readFileSync(join(dir, name)));
+  env.BOOTSTRAP_VERIFIED = 'true';
   prepare();
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /verified all three bootstrap/);
   const state = get('.pr-review/scope.json');
   const patch = readFileSync(join(dir, '.pr-review/review.diff'), 'utf8');
   assert.match(patch, /LEFT 1 \| -old/);
@@ -346,7 +352,17 @@ esac
   );
   assert.match(get('posted').body, /Partial[\s\S]*b\.js:1 \(RIGHT\) with HTTP 422/);
   assert.doesNotMatch(get('posted').body, /coverage-v2|private diagnostic/);
+  writeFileSync(join(dir, '.pr-review/comments.json'), JSON.stringify([get('posted')]));
+  rmSync(join(dir, 'posted'));
+  assert.throws(() => invoke('node', script, 'publish'), /Identical partial review/);
+  assert.throws(() => get('posted'), { code: 'ENOENT' });
+  rmSync(join(dir, 'inline'));
+  writeFileSync(join(dir, 'server-error'), '');
+  assert.throws(() => invoke('node', script, 'publish'), /Could not confirm inline/);
+  assert.match(get('posted').body, /Partial[\s\S]*HTTP 500/);
+  assert.doesNotMatch(get('posted').body, /coverage-v2|private diagnostic/);
   assert.doesNotMatch(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /private diagnostic/);
+  rmSync(join(dir, 'server-error'));
   rmSync(join(dir, 'reject-b'));
   invoke('node', script, 'publish');
   assert.deepEqual(
