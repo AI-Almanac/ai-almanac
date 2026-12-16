@@ -608,21 +608,26 @@ async def list_sources(
     *,
     user_id: str | None = None,
     is_admin: bool = False,
+    source_ids: list[str] | None = None,
 ) -> list[dict]:
-    """Return all data sources, optionally filtered by kind."""
+    """Return all data sources, optionally filtered by kind and ID."""
     async with get_db() as conn:
         clauses: list[str] = []
-        params: dict[str, str] = {}
+        params: dict[str, object] = {}
         if kind is not None:
             clauses.append("kind = :kind")
             params["kind"] = kind
         if user_id is not None and not is_admin:
             clauses.append("(owner_id = :uid OR visibility = 'shared')")
             params["uid"] = user_id
+        if source_ids is not None:
+            clauses.append("id IN :ids")
+            params["ids"] = source_ids
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        result = await conn.execute(
-            text(f"SELECT * FROM data_sources{where} ORDER BY kind, name"), params
-        )
+        query = text(f"SELECT * FROM data_sources{where} ORDER BY kind, name")
+        if source_ids is not None:
+            query = query.bindparams(bindparam("ids", expanding=True))
+        result = await conn.execute(query, params)
         return [_row_dict(row) for row in result.mappings().fetchall()]
 
 

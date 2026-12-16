@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { makeSchedule } from '../tests/fixtures/schedules.ts';
+import { metricsFor, workspaceJob } from '../tests/fixtures/workspace.ts';
 import { openWorkspace } from './workspace.mjs';
 
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
@@ -20,6 +21,92 @@ const schedule = makeSchedule({
 	end_date: '2027-07-31',
 	next_issue_date: '2027-05-03',
 	next_due_at: '2027-05-03T04:00:00Z'
+});
+
+test('the benchmark map resizes and closes the topmost view on Escape', async ({ page }) => {
+	const job = workspaceJob({ id: 'aifs', run_id: 'latest' });
+	const grid = {
+		job_id: job.id,
+		model: 'aifs',
+		window: '1-7',
+		metric: 'mean_mae',
+		lats: [9, 10],
+		lons: [38, 39],
+		values: [
+			[3, 4],
+			[5, 6]
+		],
+		min: 3,
+		max: 6,
+		unit: 'days'
+	};
+	const { errors } = await openWorkspace(page, 'build', {
+		jobs: [job],
+		responses: {
+			'/jobs/aifs': { ...job, params: {} },
+			'/jobs/aifs/metrics': metricsFor('aifs', 'aifs', { '1-7': 4.5 }),
+			'/jobs/aifs/grids': { job_id: job.id, grids: [grid] },
+			'/jobs/aifs/cell': {
+				job_id: job.id,
+				model: 'aifs',
+				window: '1-7',
+				lat: 9,
+				lon: 38,
+				requested_lat: 9,
+				requested_lon: 38,
+				metrics: { mean_mae: { model: 3, baseline: 5, delta: -2, unit: 'days' } },
+				mae_series: []
+			}
+		}
+	});
+	const map = page.locator('.map-root:visible').first();
+	const canvas = map.locator('canvas.maplibregl-canvas');
+	async function expectSized() {
+		await map.evaluate(async (node) => {
+			await Promise.all(node.getAnimations().map((animation) => animation.finished));
+		});
+		await expect
+			.poll(() =>
+				canvas.evaluate((el) => {
+					const stage = el.closest('.map-stage');
+					return Math.max(
+						Math.abs(stage.clientWidth - el.width / devicePixelRatio),
+						Math.abs(stage.clientHeight - el.height / devicePixelRatio)
+					);
+				})
+			)
+			.toBeLessThanOrEqual(1);
+	}
+	await expect(canvas).toBeVisible();
+	await expectSized();
+	await map.getByRole('button', { name: 'Expand map' }).click();
+	await expect(map).toHaveClass(/fullscreen/);
+	await expectSized();
+	await canvas.click();
+	const inspector = page.getByRole('dialog', { name: 'Grid cell metrics' });
+	await expect(inspector).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(inspector).toBeHidden();
+	await expect(map).toHaveClass(/fullscreen/);
+	// Simulate the native modal over the map. The FigureLightbox test covers its class wiring.
+	await map.evaluate((node) => {
+		const dialog = document.createElement('dialog');
+		dialog.setAttribute('aria-label', 'Figure preview');
+		node.classList.add('obscured-by-lightbox');
+		dialog.onclose = () => {
+			node.classList.remove('obscured-by-lightbox');
+			dialog.remove();
+		};
+		document.body.append(dialog);
+		dialog.showModal();
+	});
+	await page.keyboard.press('Escape');
+	await expect(map).not.toHaveClass(/obscured-by-lightbox/);
+	await expect(map).toHaveClass(/fullscreen/);
+	await page.keyboard.press('Escape');
+	await expect(map).not.toHaveClass(/fullscreen/);
+	await expectSized();
+	expect(errors).toEqual([]);
 });
 
 test('a long schedule stays readable and editable inside the workspace', async ({ page }) => {

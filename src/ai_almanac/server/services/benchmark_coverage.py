@@ -17,6 +17,7 @@ from .data_paths import CloudPath
 from .focus_area import (
     CellCoverage,
     FocusArea,
+    OutlineError,
     area_indices,
     canonical_longitudes,
     cell_coverage,
@@ -89,7 +90,7 @@ async def check_coverage(
 ) -> CellCoverage:
     try:
         return await asyncio.to_thread(common_cells, area, sources, preview=preview)
-    except _MisalignedGrid as exc:
+    except (_MisalignedGrid, OutlineError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (ValueError, FileNotFoundError) as exc:
         logger.warning("Invalid benchmark grid or source", exc_info=True)

@@ -60,6 +60,10 @@ export type BlendCreate = {
 	run_id?: string;
 };
 
+export async function getBlend(id: string): Promise<Blend> {
+	return request<Blend>(`/blends/${encodeURIComponent(id)}`);
+}
+
 export async function listBlends(): Promise<Blend[]> {
 	return request<Blend[]>('/blends');
 }

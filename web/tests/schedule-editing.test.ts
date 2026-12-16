@@ -97,18 +97,16 @@ describe('schedule editing helpers', () => {
 it('keeps the source picker hidden until the trained blend can be read', async () => {
 	vi.spyOn(api, 'getForecastModels').mockResolvedValue(FORECAST_MODELS);
 	vi.spyOn(api, 'getInitSources').mockResolvedValue(INIT_SOURCES as api.InitSource[]);
-	vi.spyOn(api, 'listBlends')
+	vi.spyOn(api, 'getBlend')
 		.mockRejectedValueOnce(new Error('Offline'))
-		.mockResolvedValue([
-			{
-				id: 'blend-1',
-				name: 'Kiremt blend',
-				status: 'complete',
-				created_at: '2026-02-25T00:00:00Z',
-				model_names: ['aifs'],
-				forecast_models: { aifs: 'aifs2' }
-			}
-		]);
+		.mockResolvedValue({
+			id: 'blend-1',
+			name: 'Kiremt blend',
+			status: 'complete',
+			created_at: '2026-02-25T00:00:00Z',
+			model_names: ['aifs'],
+			forecast_models: { aifs: 'aifs2' }
+		});
 	try {
 		render(ScheduleDetail, {
 			context: new Map([[SCHEDULING_CONTEXT, { enabled: true, schedules: [], refresh: vi.fn() }]]),
@@ -118,6 +116,7 @@ it('keeps the source picker hidden until the trained blend can be read', async (
 		expect(screen.queryByRole('option', { name: 'GFS (NOAA)' })).toBeNull();
 		await fireEvent.click(retry);
 		expect(await screen.findByText('Kiremt blend')).toBeTruthy();
+		expect(api.getBlend).toHaveBeenCalledWith('blend-1');
 		expect((screen.getByRole('option', { name: 'GFS (NOAA)' }) as HTMLOptionElement).disabled).toBe(
 			true
 		);

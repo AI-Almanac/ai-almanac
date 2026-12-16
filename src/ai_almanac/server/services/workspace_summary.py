@@ -462,7 +462,7 @@ async def job_headlines(workspace_id: str) -> dict[str, JobHeadline]:
     for run in finished_benchmark_runs(jobs).values():
         cached = {
             job["id"]: metrics.cached_job_metrics(
-                job.get("metrics_cache"), area=focus_area_of(job["config"])
+                job.get("metrics_cache"), area=focus_area_of(job["config"]), allow_unsigned=True
             )
             for job in run
         }

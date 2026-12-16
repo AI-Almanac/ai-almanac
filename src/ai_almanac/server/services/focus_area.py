@@ -243,6 +243,10 @@ class CellCoverage(BaseModel):
             )
 
 
+class OutlineError(ValueError):
+    """A selected place has no unambiguous boundary for scoring."""
+
+
 def named_outlines(area: FocusUnits) -> dict[str, dict] | None:
     """Older results can have a usable mask without one named outline per selected place."""
     outlines = {}
@@ -261,13 +265,13 @@ def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str,
         inside_lon = longitudes_from(lon, area.lon_min) <= area.lon_max
         return {area_label(area): np.flatnonzero(inside_lat[:, None] & inside_lon[None, :])}
     if not outline_features(area):
-        raise ValueError("Area of interest outlines were not attached at submission")
+        raise OutlineError("Area of interest outlines were not attached at submission")
     wrapped = longitudes_from(lon, -180.0)
     if area.level == "adm0":
         return {area_label(area): np.flatnonzero(cells_inside(area.geometry or {}, lat, wrapped))}
     outlines = named_outlines(area)
     if not outlines:
-        raise ValueError("Each selected area needs a distinct, named outline.")
+        raise OutlineError("Each selected area needs a distinct, named outline.")
     return {
         name: np.flatnonzero(cells_inside_shape(shape, lat, wrapped))
         for name, shape in outlines.items()

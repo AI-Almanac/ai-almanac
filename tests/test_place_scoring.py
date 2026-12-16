@@ -234,6 +234,60 @@ async def _submit(client, headers, monkeypatch: pytest.MonkeyPatch, place: dict,
     )
 
 
+@pytest.mark.asyncio
+async def test_coverage_reports_missing_boundaries_separately_from_grid_failures(monkeypatch):
+    import numpy as np
+    from fastapi import HTTPException
+
+    from ai_almanac.server.services import benchmark_coverage
+
+    monkeypatch.setattr(
+        benchmark_coverage,
+        "_source_grid",
+        lambda source, **kwargs: (np.array([9.0]), np.array([38.0])),
+    )
+    place = FocusUnits(level="adm2", units=["A"])
+    for area in [place, _outlined(place, _square("A", 8, 10, 37, 39), _square("A", 9, 11, 37, 39))]:
+        with pytest.raises(HTTPException) as error:
+            await benchmark_coverage.check_coverage(area, [{}])
+        assert error.value.status_code == 422
+        assert "outline" in error.value.detail
+
+
+@pytest.mark.asyncio
+async def test_coverage_bounds_the_request_and_requires_visible_ready_sources(
+    client, as_new_user, monkeypatch
+):
+    from ai_almanac.server.services import data_sources
+
+    obs_id, model_id = await _ethiopia_sources(client)
+    plan = {"dataset_id": obs_id, "model_ids": [model_id], "focus_area": DATA}
+    oversized = await client.post(
+        "/jobs/coverage",
+        headers=as_new_user,
+        json={**plan, "model_ids": [f"model-{i}" for i in range(33)]},
+    )
+    assert oversized.status_code == 422
+    assert (
+        oversized.json()["detail"]
+        == "Choose at most 32 models for an area check, including the reference model."
+    )
+
+    original = data_sources.get_source
+    override = {"owner_id": "another-user", "visibility": "private"}
+
+    async def get_source(source_id):
+        source = await original(source_id)
+        return {**source, **override} if source_id == model_id else source
+
+    monkeypatch.setattr(data_sources, "get_source", get_source)
+    private = await client.post("/jobs/coverage", headers=as_new_user, json=plan)
+    assert private.status_code == 404
+    override = {"status": "invalid"}
+    pending = await client.post("/jobs/coverage", headers=as_new_user, json=plan)
+    assert pending.status_code == 409
+
+
 def test_cloud_grid_previews_reuse_only_the_current_registration(monkeypatch):
     from unittest.mock import Mock
 

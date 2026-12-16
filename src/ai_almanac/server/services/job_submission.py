@@ -2486,6 +2486,11 @@ async def preview_benchmark_coverage(
 ):
     sources = []
     model_ids = dict.fromkeys(body.model_ids)
+    if len(model_ids) > 32:
+        raise HTTPException(
+            status_code=422,
+            detail="Choose at most 32 models for an area check, including the reference model.",
+        )
     if body.dataset_id in model_ids:
         raise HTTPException(status_code=404, detail="Data source not found")
     for source_id in [body.dataset_id, *model_ids]:

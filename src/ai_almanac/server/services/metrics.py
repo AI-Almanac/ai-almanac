@@ -554,7 +554,9 @@ def _legacy_mask(area: FocusArea | None) -> bool:
     )
 
 
-def cached_job_metrics(value: object, *, area: FocusArea | None = None) -> JobMetrics | None:
+def cached_job_metrics(
+    value: object, *, area: FocusArea | None = None, allow_unsigned: bool = False
+) -> JobMetrics | None:
     """A job row's ``metrics_cache`` as metrics; None when unset or unreadable."""
     if not value:
         return None
@@ -563,13 +565,18 @@ def cached_job_metrics(value: object, *, area: FocusArea | None = None) -> JobMe
             result = JobMetrics.model_validate_json(value)
         else:
             result = JobMetrics.model_validate(value)
-        if area and (_legacy_mask(area) or not result.grid):
-            for row in result.windows:
-                row.coverage_unavailable = True
-        elif area and any(
-            not row.coverage or not row.coverage.cell_signature for row in result.windows
-        ):
-            return None
+        if area:
+            unusable = _legacy_mask(area) or not result.grid
+            unsigned = any(
+                not row.coverage or not row.coverage.cell_signature for row in result.windows
+            )
+            if unsigned and not (unusable or allow_unsigned):
+                return None
+            if unusable or unsigned:
+                for row in result.windows:
+                    row.coverage_unavailable = True
+                    row.coverage = None
+                    row.coverage_by_metric = {}
         return result
     except (TypeError, ValueError):
         logger.warning("Ignoring invalid persisted metrics cache")

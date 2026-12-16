@@ -5,7 +5,7 @@
 		failureMessage,
 		getForecastModels,
 		getInitSources,
-		listBlends,
+		getBlend,
 		type Blend,
 		updateForecastSchedule,
 		type ForecastModel,
@@ -96,9 +96,9 @@
 			getForecastModels(),
 			getInitSources(),
 			isBlend ? [] : listDataSources('model'),
-			isBlend ? listBlends() : []
+			schedule.blend_id ? getBlend(schedule.blend_id) : undefined
 		]);
-		const blend = settled(blends, []).find((entry) => entry.id === schedule.blend_id);
+		const blend = settled(blends, undefined);
 		choicesFailure =
 			failureOf(models, sources, blends) ??
 			(isBlend && !blend ? 'The trained blend is unavailable.' : null);

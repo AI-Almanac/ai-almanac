@@ -121,7 +121,7 @@ def test_setup_names_the_observations_and_deduplicates_models_with_display_names
 
 
 @pytest.mark.asyncio
-async def test_headline_uses_legacy_mask_scores_but_waits_for_scoped_cache_refresh(monkeypatch):
+async def test_headline_preserves_single_scores_without_claiming_comparable_coverage(monkeypatch):
     area = {"level": "adm2", "units": ["Shewa"]}
     job = _job("benchmark", {"romp_params": {"focus_area": area}})
     cached = _metrics(job["id"], {"AIFS": {"mean_mae": 3}, "climatology": {"mean_mae": 6}})
@@ -142,7 +142,10 @@ async def test_headline_uses_legacy_mask_scores_but_waits_for_scoped_cache_refre
         "lon_min": 37,
         "lon_max": 39,
     }
-    assert await summary.job_headlines("workspace") == {}
+    headlines = await summary.job_headlines("workspace")
+    assert headlines[job["id"]].mae_days == 3
+    assert headlines[job["id"]].coverage is None
+    assert headlines[job["id"]].climatology_mae_days is None
 
 
 @pytest.mark.asyncio
