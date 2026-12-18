@@ -1,6 +1,13 @@
 import { LngLat } from 'maplibre-gl';
 import type { Map as MapLibreMap } from 'maplibre-gl';
-import { markerPosition, wrap, type Place, type Viewport } from './viewport';
+import {
+	stackPerspective,
+	markerPosition,
+	wrap,
+	type Place,
+	type Point,
+	type Viewport
+} from './viewport';
 
 export function coordinates(map: MapLibreMap, place: Place): [number, number] {
 	const lon = map.getCenter().lng;
@@ -20,23 +27,47 @@ export class LinkedMaps {
 
 	constructor(private changed: (zoom: number, center: Place) => void) {}
 
+	bounds() {
+		const map = this.first();
+		if (!map?.getBounds) return null;
+		const bounds = map.getBounds();
+		// Only the near edge spans the full width of the clipped stack.
+		const { clientWidth, clientHeight } = map.getContainer();
+		return {
+			west: this.pitch ? map.unproject([0, clientHeight]).lng : bounds.getWest(),
+			east: this.pitch ? map.unproject([clientWidth, clientHeight]).lng : bounds.getEast(),
+			south: bounds.getSouth(),
+			north: bounds.getNorth()
+		};
+	}
+
+	moveTo(place: Place) {
+		this.center = { lon: wrap(place.lon), lat: Math.max(-85, Math.min(85, place.lat)) };
+		this.synchronize();
+	}
+
 	private first(): MapLibreMap | undefined {
 		return this.maps.values().next().value;
 	}
 
 	connect(map: MapLibreMap) {
 		this.maps.add(map);
-		map.on('move', () => {
+		const onMove = () => {
 			if (this.syncing || this.pending !== undefined || !this.center) return;
 			const { lng, lat } = map.getCenter();
 			this.center = { lon: wrap(lng), lat };
 			this.zoom = 2 ** (map.getZoom() - this.initialZoom);
 			this.synchronize(map);
-		});
+		};
+		map.on('move', onMove);
 		if (this.home) this.layout(this.home, this.pitch);
 		return () => {
+			map.off('move', onMove);
 			this.maps.delete(map);
-			if (!this.maps.size && this.pending !== undefined) cancelAnimationFrame(this.pending);
+			if (!this.maps.size && this.pending !== undefined) {
+				cancelAnimationFrame(this.pending);
+				this.pending = undefined;
+			}
 		};
 	}
 
@@ -59,7 +90,7 @@ export class LinkedMaps {
 		}
 	}
 
-	layout(home: Viewport, pitch: number) {
+	layout(home: Viewport, pitch = 0) {
 		if (
 			!this.home ||
 			(['lon', 'lat', 'width', 'height'] as const).some((k) => this.home![k] !== home[k])
@@ -89,13 +120,13 @@ export class LinkedMaps {
 				[lon - width / 2, Math.max(-85, lat - height / 2)],
 				[lon + width / 2, Math.min(85, lat + height / 2)]
 			]);
-			const flatZoom =
-				width === 360 ? Math.log2(first.getContainer().clientWidth / 512) : (camera?.zoom ?? 0);
-			// Leave room for the near edge of the tilted map.
-			this.initialZoom = Math.max(
-				-2,
-				flatZoom - Math.log2(1 + Math.tan((this.pitch * Math.PI) / 180) / 3)
-			);
+			const { compression, inset } = stackPerspective(this.pitch);
+			const horizontalZoom = Math.log2((first.getContainer().clientWidth / 512) * (360 / width));
+			const fitZoom =
+				width === 360
+					? horizontalZoom
+					: Math.min(horizontalZoom, (camera?.zoom ?? 0) - Math.log2(compression));
+			this.initialZoom = Math.max(-2, fitZoom + Math.log2(1 - inset));
 			const focus = camera?.center && LngLat.convert(camera.center);
 			this.center ??= width === 360 || !focus ? home : { lon: focus.lng, lat: focus.lat };
 			for (const map of this.maps) map.setMinZoom(this.initialZoom);
@@ -130,7 +161,15 @@ export class LinkedMaps {
 		return { lon: wrap(lng), lat };
 	}
 
-	marker(place: Place, inset: number) {
+	at(point: Point) {
+		const map = this.first();
+		if (!map) return;
+		const { clientWidth, clientHeight } = map.getContainer();
+		const { lng, lat } = map.unproject([point.x * clientWidth, point.y * clientHeight]);
+		return { lon: wrap(lng), lat };
+	}
+
+	marker(place: Place, inset = 0) {
 		const map = this.first();
 		if (!map) return null;
 		const { clientWidth, clientHeight } = map.getContainer();

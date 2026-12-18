@@ -131,14 +131,14 @@ def describe_cadence(cadence: CadenceSpec, lead_day: int) -> str:
     """Short human-readable summary of a schedule's cadence and horizon."""
     names = " & ".join(_WEEKDAY_NAMES[d] for d in cadence.weekdays)
     if cadence.kind == "daily":
-        return f"Daily, {lead_day}-day rollout"
+        return f"Daily, {lead_day}-day forecast"
     if cadence.kind == "weekly":
-        return f"Weekly ({names}), {lead_day}-day rollout"
+        return f"Weekly ({names}), {lead_day}-day forecast"
     if cadence.kind == "weekdays":
-        return f"Weekdays ({names}), {lead_day}-day rollout"
+        return f"{names}, {lead_day}-day forecast"
     if cadence.month_days:
-        return f"Follows blend archive calendar, {lead_day}-day rollout"
-    return f"Follows blend cadence ({names}), {lead_day}-day rollout"
+        return f"Blend issue dates, {lead_day}-day forecast"
+    return f"Blend issue days ({names}), {lead_day}-day forecast"
 
 
 def date_matches_cadence(candidate: date, cadence: CadenceSpec) -> bool:

@@ -37,6 +37,7 @@ async def test_source_validation_does_not_persist_and_returns_inferred_metadata(
     assert draft["status"] == "ready"
     assert draft["metadata"]["init_days"] == "2,5"
     assert draft["metadata"]["init_days_source"] == "inferred"
+    assert draft["metadata"]["init_sample_year"] == 1998
     after = await client.get("/data-sources")
     assert after.json() == before.json()
 
@@ -703,19 +704,17 @@ def test_cloud_paths_without_a_plain_bucket_and_folder_are_refused(raw: str) -> 
     ("path", "store"),
     [("gs://bucket/ethiopia/obs", "gcs"), ("s3://open-data/ethiopia/obs", "s3")],
 )
-async def test_a_cloud_path_registers_unmangled_and_reports_its_store(
+async def test_a_cloud_path_registers_canonically_and_reports_its_store(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, path: str, store: str
 ) -> None:
     from tests.range_read_fs import serve_cloud_objects
 
     serve_cloud_objects(monkeypatch, _OBS_ROOT, path)
 
-    created = await client.post("/data-sources", json=_obs_body("Cloud obs", path=path))
+    created = await client.post("/data-sources", json=_obs_body("Cloud obs", path=f" {path}/ "))
     assert created.status_code == 201
     row = created.json()
     assert (row["path"], row["location_type"], row["status"]) == (path, store, "ready")
-
-    await client.delete(f"/data-sources/{row['id']}")
 
 
 @pytest.mark.asyncio
@@ -887,18 +886,6 @@ async def test_a_file_pattern_outside_the_sources_folder_is_refused(
     assert "relative name" in response.text
 
 
-@pytest.mark.asyncio
-async def test_normal_bucket_paths_are_stored_canonically(
-    client: httpx.AsyncClient,
-) -> None:
-    response = await client.post(
-        "/data-sources", json=_obs_body("Canonical", path=" gs://bucket/ethiopia/obs/ ")
-    )
-
-    assert response.status_code == 201
-    assert response.json()["path"] == "gs://bucket/ethiopia/obs"
-
-
 @pytest.mark.parametrize("bucket", [_OUTPUTS_BUCKET, _UPLOADS_BUCKET])
 @pytest.mark.parametrize("endpoint", ["/data-sources", "/data-sources/validate"])
 @pytest.mark.asyncio
@@ -920,12 +907,15 @@ async def test_a_users_source_in_a_platform_bucket_is_refused(
 async def test_a_user_cannot_move_a_source_into_a_platform_bucket(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.range_read_fs import serve_cloud_objects
+
     _proxy_users(monkeypatch)
     _platform_buckets(monkeypatch)
-    created = await client.post(
-        "/data-sources", json=_obs_body("Mine", path="gs://alice-bucket/obs"), headers=_ALICE
-    )
+    path = "gs://alice-bucket/obs"
+    serve_cloud_objects(monkeypatch, _OBS_ROOT, path)
+    created = await client.post("/data-sources", json=_obs_body("Mine", path=path), headers=_ALICE)
     assert created.status_code == 201
+    assert created.json()["status"] == "ready"
 
     body = _obs_body("Mine", path=f"gs://{_OUTPUTS_BUCKET}/jobs")
     del body["kind"]

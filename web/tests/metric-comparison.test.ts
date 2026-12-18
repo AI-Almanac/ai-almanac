@@ -45,6 +45,44 @@ function metrics(jobId: string, model: string, mae: number, far: number): JobMet
 	};
 }
 
+it('keeps individual scores but withholds rankings for older masked runs with unknown coverage', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	for (const row of [...a.windows, ...b.windows]) row.coverage_unavailable = true;
+	const table = compareModels(jobs, [a, b], '1-15', metricMap(definitions), {
+		baselineCompetes: true
+	});
+	expect(table.unequalCoverage).toBe(true);
+	expect(table.rows.flatMap((row) => row.cells).some((cell) => cell.best)).toBe(false);
+	expect(table.rows.flatMap((row) => row.cells).map((cell) => cell.value)).toContain(4);
+});
+
+it('withholds a best value only for the metric with unequal reported coverage', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	const full = { cells: 7, by_area: { 'South West Shewa': 7 } };
+	for (const result of [a, b]) result.windows[1].coverage = full;
+	b.windows[1].coverage_by_metric = {
+		false_alarm_rate: { cells: 4, by_area: { 'South West Shewa': 4 } }
+	};
+	const table = compareModels(jobs, [a, b], '1-15', metricMap(definitions));
+	expect(table.unequalCoverage).toBe(true);
+	expect(table.rows[0].cells.map((cell) => cell.best)).toEqual([true, false]);
+});
+
+it('does not rank disjoint cells or count a custom reference as a second model', () => {
+	const a = metrics('j-aifs', 'aifs', 4, 0.2);
+	const b = metrics('j-fuxi', 'fuxi', 6, 0.3);
+	const cells = { cells: 1, by_area: { Shewa: 1 } };
+	a.windows[1].coverage = { ...cells, cell_signature: 'north' };
+	b.windows[1].coverage = { ...cells, cell_signature: 'south' };
+	b.windows.unshift({ ...a.windows[1] });
+	const result = compareModels(jobs, [a, b], '1-15', metricMap(definitions));
+	expect(result.unequalCoverage).toBe(true);
+	expect(result.rows.filter((row) => row.model === 'FuXi')).toHaveLength(1);
+	expect(result.rows.flatMap((row) => row.cells).some((cell) => cell.best)).toBe(false);
+});
+
 const jobs = [
 	{ id: 'j-fuxi', model_name: 'fuxi', model_display_name: 'FuXi' },
 	{ id: 'j-aifs', model_name: 'aifs', model_display_name: 'AIFS' }

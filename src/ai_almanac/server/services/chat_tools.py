@@ -59,7 +59,10 @@ class BenchmarkAdvancedParams(BaseModel):
     ref_model: RompName | None = None
     ref_model_dir: DataPath | None = None
     ref_model_source_id: str | None = None
-    focus_area: FocusArea | None = None
+    focus_area: FocusArea | None = PydanticField(
+        default=None,
+        description="Omit to inherit the workspace area. Set null to use the whole region.",
+    )
     onset_percentage_threshold: float | None = None
     mok: str | None = None
     fallback_date: str | None = None

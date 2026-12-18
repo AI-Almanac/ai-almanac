@@ -1,7 +1,8 @@
 /**
- * The workspace's products as one list: runs and analyses, grouped by kind,
+ * The workspace's products as one list: runs, schedules and analyses, grouped by kind,
  * found by name, and mapped to what the stage shows for each.
  */
+import type { ForecastScheduleOut } from '#lib/api/forecast-schedules.js';
 import type { AnalysisHeading, Analysis } from './analyses';
 import { OVERVIEW, type CanvasView } from './canvas-view';
 import {
@@ -31,6 +32,7 @@ type ProductBase = {
 export type RunProduct = ProductBase & {
 	kind: RunKind;
 	run: Run;
+	schedule?: ForecastScheduleOut;
 	/** What the run shares with its siblings, beneath the label that sets it apart. */
 	context: string | null;
 };
@@ -39,11 +41,13 @@ export type AnalysisProduct = ProductBase & {
 	analysis: Analysis;
 	heading: AnalysisHeading;
 };
-export type Product = RunProduct | AnalysisProduct;
+type ScheduleProduct = ProductBase & { kind: 'schedule'; schedule: ForecastScheduleOut };
+export type Product = RunProduct | AnalysisProduct | ScheduleProduct;
 
 export type ProductGroup = { kind: ProductKind; title: string; products: Product[] };
 
 const runProductKey = (runKey: string) => `run:${runKey}`;
+const scheduleProductKey = (id: string) => `schedule:${id}`;
 const analysisProductKey = (analysisKey: string) => `analysis:${analysisKey}`;
 
 function runCreatedAt(run: Run): string {
@@ -81,20 +85,67 @@ export function analysisProducts(
 	return analyses.map((analysis) => analysisProduct(analysis, headingOf(analysis)));
 }
 
+/** Give each schedule a single entry, even before its first forecast arrives. */
+function scheduledForecasts(
+	runs: RunProduct[],
+	schedules: readonly ForecastScheduleOut[]
+): Product[] {
+	if (!schedules.length) return runs;
+	const bySchedule = new Map<string, RunProduct>();
+	const byJob = new Map<string, RunProduct>();
+	for (const product of runs) {
+		for (const job of product.run.jobs) {
+			if (job.schedule_id) bySchedule.set(job.schedule_id, product);
+			else byJob.set(job.id, product);
+		}
+	}
+
+	const products: Product[] = [...runs];
+	for (const schedule of schedules) {
+		const forecast =
+			bySchedule.get(schedule.id) ??
+			(schedule.last_job_id && byJob.get(schedule.last_job_id)) ??
+			(schedule.source_forecast_id && byJob.get(schedule.source_forecast_id));
+		if (forecast && !forecast.schedule) {
+			forecast.schedule = schedule;
+			forecast.label = schedule.name;
+		} else {
+			products.push({
+				kind: 'schedule',
+				key: scheduleProductKey(schedule.id),
+				name: schedule.name,
+				label: schedule.name,
+				createdAt: schedule.created_at,
+				schedule
+			});
+		}
+	}
+	return products;
+}
+
 /** Benchmarks, blends, forecasts, then analyses; kinds with nothing in them are left out. */
 export function productGroups(
 	results: WorkspaceResults,
-	headingOf: (analysis: Analysis) => AnalysisHeading
+	headingOf: (analysis: Analysis) => AnalysisHeading,
+	schedules: readonly ForecastScheduleOut[] = []
 ): ProductGroup[] {
 	const runGroups: ProductGroup[] = runsByKind(results.runs).map((section) => {
 		const labels =
 			section.kind === 'forecast' ? forecastListNames(section.runs) : runListLabels(section.runs);
+		const products = section.runs.map((run, index) => runProduct(run, section.kind, labels[index]));
 		return {
 			kind: section.kind,
 			title: section.title,
-			products: section.runs.map((run, index) => runProduct(run, section.kind, labels[index]))
+			products: section.kind === 'forecast' ? scheduledForecasts(products, schedules) : products
 		};
 	});
+	if (schedules.length && !runGroups.some((group) => group.kind === 'forecast')) {
+		runGroups.push({
+			kind: 'forecast',
+			title: 'Forecasts',
+			products: scheduledForecasts([], schedules)
+		});
+	}
 	const analyses = analysisProducts(results.analyses, headingOf);
 	if (analyses.length === 0) return runGroups;
 	return [...runGroups, { kind: 'analysis', title: 'Analyses', products: analyses }];
@@ -127,6 +178,7 @@ function analysisFiles(product: AnalysisProduct) {
 
 /** What the stage shows for a product: a run's own view, or an analysis's first result. */
 export function productView(product: Product): CanvasView | null {
+	if (product.kind === 'schedule') return { kind: 'schedule', scheduleId: product.schedule.id };
 	if (product.kind !== 'analysis') return { kind: 'run', runKey: product.run.key };
 	const lead = analysisFiles(product)[0];
 	return lead ? { kind: 'file', artifactId: lead.id, runKey: null } : null;
@@ -138,6 +190,7 @@ export function productView(product: Product): CanvasView | null {
  * replaces that file a moment later counts as an arrival of its own.
  */
 function arrivalMark(product: Product): string | null {
+	if (product.kind === 'schedule') return null;
 	if (product.kind !== 'analysis') return product.key;
 	const lead = analysisFiles(product)[0];
 	if (!lead) return null;
@@ -178,8 +231,8 @@ export function stageView(
 	if (opened.kind !== 'overview') return opened;
 	if (followed) return followed;
 	if (results.runs.length > 0) return OVERVIEW;
-	const analysis = products.find((product) => product.kind === 'analysis');
-	return (analysis && productView(analysis)) ?? OVERVIEW;
+	const first = products.find((product) => product.kind === 'analysis') ?? products[0];
+	return (first && productView(first)) ?? OVERVIEW;
 }
 
 function analysisHolding(artifactId: string, results: WorkspaceResults): Analysis | null {
@@ -204,7 +257,7 @@ function productKeyOfFile(artifactId: string, results: WorkspaceResults): string
 
 /** The product the stage is showing, for the list to highlight. */
 export function shownProductKey(view: CanvasView, results: WorkspaceResults): string | null {
-	if (view.kind === 'schedule') return null;
+	if (view.kind === 'schedule') return scheduleProductKey(view.scheduleId);
 	if (view.kind === 'run') return runProductKey(view.runKey);
 	if (view.kind === 'file') {
 		return view.runKey ? runProductKey(view.runKey) : productKeyOfFile(view.artifactId, results);

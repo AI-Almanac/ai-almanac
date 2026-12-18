@@ -99,10 +99,30 @@ def test_unit_outlines_rasterise_by_cell_centre_with_holes_cut_out() -> None:
     assert not inside[0, 0] and not inside[4, 4]
 
 
+def test_mask_does_not_silently_score_a_subset_of_the_selected_zones(tmp_path: Path) -> None:
+    grid = np.arange(0.0, 3.0, 1.0)
+    units = ["West Shewa", "South West Shewa"]
+    outlines = {
+        "features": [
+            _square("West Shewa", 0.1, 0.2, 0.1, 0.2),
+            _square("South West Shewa", 0.5, 1.5, 0.5, 1.5),
+        ]
+    }
+    area = FocusUnits(level="adm2", units=units, geometry=boundaries.select_units(outlines, units))
+    with pytest.raises(ValueError, match="inside West Shewa"):
+        write_focus_mask(area, tmp_path / "m.nc", grid, grid)
+    assert not (tmp_path / "m.nc").exists()
+
+
 def test_units_mask_needs_attached_outlines(tmp_path: Path) -> None:
     grid = np.arange(0.0, 3.0, 1.0)
     with pytest.raises(ValueError, match="not attached"):
         write_focus_mask(FocusUnits(level="adm2", units=["X"]), tmp_path / "m.nc", grid, grid)
+
+
+def test_saved_unit_aliases_resolve_to_one_requested_outline() -> None:
+    area = FocusUnits(level="adm2", units=[" West Shewa ", "WEST SHEWA", "West-Shewa"])
+    assert area.units == ["West Shewa"]
 
 
 def test_select_units_matches_names_loosely_and_rejects_unknown_ones() -> None:

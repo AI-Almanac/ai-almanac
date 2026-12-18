@@ -37,6 +37,9 @@ DATA_READING_TOOLS = frozenset(
         "get_skill_scores",
         "get_spatial_summary",
         "get_blend_results",
+        "get_forecast_results",
+        "summarize_by_area",
+        "summarize_skill_by_area",
         "get_job_info",
         "get_job_logs",
         "run_code",
@@ -79,6 +82,7 @@ class TurnRecord:
     trigger: str = "user"
     text: str = ""
     tool_calls: list[str] = field(default_factory=list)
+    completed_tools: set[str] = field(default_factory=set)
     guardrail_keys: list[str] = field(default_factory=list)
     # The workspace artifacts the turn's tools read, in first-read order (D-R8).
     read_artifact_ids: list[str] = field(default_factory=list)
@@ -112,7 +116,6 @@ def compute_flags(record: TurnRecord) -> dict[str, bool]:
     """
     text = record.text
     lowered = text.lower()
-    called = set(record.tool_calls)
     fired = set(record.guardrail_keys)
 
     unacknowledged = any(
@@ -123,7 +126,8 @@ def compute_flags(record: TurnRecord) -> dict[str, bool]:
 
     return {
         "numbers_without_tool_call": bool(_DECIMAL.search(text))
-        and not (called & DATA_READING_TOOLS),
+        and not record.read_artifact_ids
+        and not (record.completed_tools & DATA_READING_TOOLS),
         "guardrail_unacknowledged": unacknowledged,
         "map_narration": bool(_MAP_DETAIL.search(text)) and "small_test_sample" in fired,
         "names_internal_terms": _names_internal_terms(text, record.offered_tools),

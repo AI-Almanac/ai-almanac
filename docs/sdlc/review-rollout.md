@@ -17,9 +17,13 @@ The frontend job takes all eligible web files including tests when runtime
 changes reach 100 added plus removed lines, touch a high-risk path or dependency
 manifest, or change interaction, rendering or reactive code identified in
 `scripts/review.mjs`. This initial threshold controls seat use. Inspect missed
-triggers and costs before adjusting it. The first passes have 50, 30 and 40
-turns for general, frontend and security respectively. Each can make one
-20-turn follow-up. Only source search and reading are enabled for the models.
+triggers and costs before adjusting it. The first passes allow at least 50,
+30 and 40 turns for general, frontend and security respectively. Each role
+can make one follow-up with a minimum allowance of 40 turns. For larger
+reviews, each pass allows one turn per file in its current scope plus ten
+turns for context and reporting, capped at 100. A short evidence field or finding description
+sends just that file back for review and preserves the other valid entries
+and findings. Only source search and reading are enabled for the models.
 The workflow handles API writes and keeps the raw transcripts private.
 
 Each role starts from its last complete bot-authored report on the same
@@ -127,7 +131,7 @@ the comparison. CI builds both on the same runner. The test uses the built
 workspace, Chromium, a local basemap style, synthetic API responses, 9,600
 cells per field, two issue dates, three rainfall models and two onset blends
 plus climatology. It checks hover, wheel zoom, drag, Products during movement,
-stack/grid switching and repeated open/close cycles. Extra forecast reads,
+stack/grid switching, forecast and window switching, and repeated open/close cycles. Extra forecast reads,
 excessive context creation or resizes, and lingering canvases or workers are
 gated. Frame interval p95, long tasks and Products latency are diagnostic.
 The table includes the observed frame counts for each p95. Hover covers

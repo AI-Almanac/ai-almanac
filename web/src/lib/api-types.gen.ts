@@ -470,6 +470,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/blends/{blend_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Blend */
+        get: operations["get_blend_blends__blend_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/sessions": {
         parameters: {
             query?: never;
@@ -1141,6 +1158,23 @@ export interface paths {
         get: operations["list_models_jobs_models_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Benchmark Coverage */
+        post: operations["benchmark_coverage_jobs_coverage_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2338,6 +2372,17 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** BenchmarkCoverageRequest */
+        BenchmarkCoverageRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Model Ids */
+            model_ids: string[];
+            /** Focus Area */
+            focus_area: components["schemas"]["FocusBox"] | components["schemas"]["FocusUnits"];
+            /** Region */
+            region?: string | null;
+        };
         /** BenchmarkRunSpec */
         BenchmarkRunSpec: {
             /**
@@ -2405,6 +2450,7 @@ export interface components {
             climatology_mae_days: number | null;
             /** Window */
             window: string;
+            coverage?: components["schemas"]["CellCoverage"] | null;
         };
         /** BenchmarkSubmitOut */
         BenchmarkSubmitOut: {
@@ -2866,6 +2912,20 @@ export interface components {
             /** Source Session Id */
             source_session_id?: string | null;
             scope?: components["schemas"]["ChatScope"] | null;
+        };
+        /**
+         * CellCoverage
+         * @description Distinct cell centres in the selection, and the count inside each outline.
+         */
+        CellCoverage: {
+            /** Cells */
+            cells: number;
+            /** By Area */
+            by_area: {
+                [key: string]: number;
+            };
+            /** Cell Signature */
+            cell_signature?: string | null;
         };
         /** CellMaePoint */
         CellMaePoint: {
@@ -4745,6 +4805,11 @@ export interface components {
             first_issue_date?: string | null;
             /** First Due At */
             first_due_at?: string | null;
+            /**
+             * Starts Immediately
+             * @default false
+             */
+            starts_immediately: boolean;
             resource_estimate: components["schemas"]["ResourceEstimate"];
         };
         /** SchedulePreviewRequest */
@@ -5331,6 +5396,19 @@ export interface components {
             /** Metrics */
             metrics: {
                 [key: string]: components["schemas"]["MetricStats"];
+            };
+            coverage?: components["schemas"]["CellCoverage"] | null;
+            /**
+             * Coverage Unavailable
+             * @default false
+             */
+            coverage_unavailable: boolean;
+            /**
+             * Coverage By Metric
+             * @default {}
+             */
+            coverage_by_metric: {
+                [key: string]: components["schemas"]["CellCoverage"];
             };
             /** Onset Rule */
             onset_rule?: string | null;
@@ -6337,11 +6415,43 @@ export interface operations {
             };
         };
     };
+    get_blend_blends__blend_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                blend_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlendOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_chat_sessions_get: {
         parameters: {
             query?: {
                 scope_kind?: string | null;
                 scope_key?: string | null;
+                turn_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -7676,6 +7786,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    benchmark_coverage_jobs_coverage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BenchmarkCoverageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CellCoverage"];
                 };
             };
             /** @description Validation Error */

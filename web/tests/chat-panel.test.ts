@@ -95,6 +95,64 @@ describe('ChatPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 	}
 
+	it('keeps the retry action available when renaming a disconnected conversation', async () => {
+		await renderIdleChat();
+		api.sendChatMessage.mockImplementation(async function* () {
+			yield { type: 'text_delta', turn_id: 'reply', content: 'Checking' };
+			throw new Error('Offline');
+		});
+		api.getChatSession.mockRejectedValue(new Error('Offline'));
+		api.updateChatSession.mockResolvedValue(baseSession({ title: 'New title' }));
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			await ask('Are the results ready?');
+			await vi.advanceTimersByTimeAsync(120_000);
+		} finally {
+			vi.useRealTimers();
+		}
+		const check = await screen.findByRole('button', { name: 'Check again' });
+		await fireEvent.click(screen.getByTitle('Rename chat'));
+		await fireEvent.input(screen.getByDisplayValue('Session 1'), {
+			target: { value: 'New title' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText('New title');
+		api.getChatSession.mockResolvedValue(sessionDetail([]));
+		await fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+		await waitFor(() => expect(check.isConnected).toBe(false));
+		expect((screen.getByRole('textbox') as HTMLTextAreaElement).disabled).toBe(false);
+		expect(api.sendChatMessage).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps the transcript still while collapsed and reveals the completed reply on reopening', async () => {
+		const gate = deferred<void>();
+		api.sendChatMessage.mockImplementation(async function* () {
+			yield { type: 'text_delta', turn_id: 'reply', content: 'First words' };
+			await gate.promise;
+			yield {
+				type: 'done',
+				turn: {
+					id: 'reply',
+					role: 'assistant',
+					content: 'First words and the rest',
+					created_at: ''
+				}
+			};
+		});
+		const view = await renderIdleChat();
+		await ask('Explain this.');
+		await screen.findByText('First words');
+		await view.rerender({ visible: false });
+		gate.resolve();
+		await waitFor(() =>
+			expect((screen.getByRole('textbox') as HTMLTextAreaElement).disabled).toBe(false)
+		);
+		expect(screen.queryByText('First words and the rest')).toBeNull();
+		expect(screen.getByText('First words')).toBeTruthy();
+		await view.rerender({ visible: true });
+		await screen.findByText('First words and the rest');
+	});
+
 	it('reports when the assistant starts and stops working', async () => {
 		const gate = deferred<void>();
 		api.sendChatMessage.mockImplementation(async function* () {
@@ -137,6 +195,18 @@ describe('ChatPanel', () => {
 		await ask('Run the forecast.');
 
 		await waitFor(() => expect(onWorkingChange.mock.calls).toEqual([[true], [false]]));
+	});
+
+	it('keeps the unsent question in the composer after a refusal', async () => {
+		api.sendChatMessage.mockImplementation(async function* () {
+			yield { type: 'error', error_type: 'session_busy' };
+		});
+		await renderIdleChat();
+		await ask('When does the rainy season start?');
+		await screen.findByText(/still replying/);
+		expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+			'When does the rainy season start?'
+		);
 	});
 
 	it('reloads authoritative session state after a send failure', async () => {

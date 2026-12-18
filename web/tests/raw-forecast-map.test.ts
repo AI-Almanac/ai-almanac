@@ -38,6 +38,10 @@ const maplibre = vi.hoisted(() => {
 		fitBounds: ReturnType<typeof vi.fn>;
 	};
 	class FakeMap {
+		touchZoomRotate = { disableRotation: vi.fn() };
+		setVerticalFieldOfView = vi.fn();
+		canvas = document.createElement('canvas');
+		getCanvas = () => this.canvas;
 		handlers = new Map<string, ((...args: unknown[]) => void)[]>();
 		layers = new Set(['labels']);
 		addLayer = vi.fn((layer: { id: string }) => this.layers.add(layer.id));
@@ -296,15 +300,24 @@ describe('a forecast without a blend', () => {
 		);
 		if (product.kind !== 'forecast') throw new Error('Expected a forecast');
 		await detail.rerender({ run: product.run });
-		await fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'aifs2' } });
+		const model = await screen.findByLabelText('Model');
 		const nextDay = screen.getByRole('button', { name: 'Next forecast day' });
-		await waitFor(() => expect(nextDay.hasAttribute('disabled')).toBe(false));
-		await fireEvent.click(nextDay);
-		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
+		vi.useFakeTimers();
+		try {
+			await fireEvent.change(model, { target: { value: 'aifs2' } });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(nextDay.hasAttribute('disabled')).toBe(false);
+			await fireEvent.click(nextDay);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(previous.frames).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 		map.setProjection.mockClear();
 		map.jumpTo.mockClear();
 		map.addLayer.mockClear();
 		await fireEvent.click(screen.getByRole('button', { name: 'Previous issue date' }));
+		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
 		expect(issued.value).toBe('2026-12-14');
 		expect(screen.getByRole('status').textContent).toContain('Showing forecast issued Dec 15');
 		expect(screen.getByLabelText('Model')).toBeTruthy();
@@ -337,11 +350,81 @@ describe('a forecast without a blend', () => {
 		).toHaveLength(1);
 	});
 
+	async function scheduledComparison(earlierModel?: Promise<FieldFrames>) {
+		const issues = new Map([
+			['2026-12-14', workspaceJob({ id: 'earlier', job_type: 'forecast' })],
+			['2026-12-15', workspaceJob({ id: 'latest', job_type: 'forecast' })]
+		]);
+		api.getRainfallMapSources.mockImplementation(async (id: string) =>
+			['fuxi', 'aifs'].map((model) => ({
+				...source(model),
+				url: '/jobs/' + id + '/maps/v1/raw/' + model
+			}))
+		);
+		stores.openFieldStore.mockImplementation(async (url: string) => {
+			const earlier = url.includes('/earlier/');
+			const store = fakeStore();
+			store.issueDays = [Date.parse(earlier ? '2026-12-14' : '2026-12-15') / 86400000];
+			const daily = frames('tp', REGIONAL);
+			if (url.endsWith('/fuxi')) {
+				const missing = earlier && earlierModel ? 1 : 2;
+				daily.codes.fill(0, missing * 4, (missing + 1) * 4);
+			}
+			store.frames.mockReturnValue(
+				earlier && earlierModel && url.endsWith('/aifs') ? earlierModel : Promise.resolve(daily)
+			);
+			return store;
+		});
+		render(ForecastMap, { jobId: 'latest', blended: false, initialView: {}, issueJobs: issues });
+		maplibre.instances[0].emit('style.load');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Compare' }));
+		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
+		await waitFor(() => expect(day.max).toBe('2'));
+		const issued = screen.getByLabelText('Forecast issued') as HTMLSelectElement;
+		return { day, issued };
+	}
+
+	it('plays scheduled issues when only the second model reaches the selected day', async () => {
+		const { day, issued } = await scheduledComparison();
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		expect(day.value).toBe('2');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Play issue dates' }));
+			await vi.advanceTimersByTimeAsync(1550);
+			expect(issued.value).toBe('2026-12-14');
+			expect(day.value).toBe('2');
+			await vi.advanceTimersByTimeAsync(1550);
+			expect(issued.value).toBe('2026-12-15');
+			expect(day.value).toBe('2');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('uses one axis for the point chart and day slider while the next issue loads', async () => {
+		const pending = Promise.withResolvers<FieldFrames>();
+		const { day, issued } = await scheduledComparison(pending.promise);
+		await fireEvent.change(issued, { target: { value: '2026-12-14' } });
+		const chart = await screen.findByRole('slider', { name: 'Choose forecast period' });
+		expect(day.disabled).toBe(true);
+		expect(chart.getAttribute('aria-valuemax')).toBe('3');
+		await fireEvent.keyDown(chart, { key: 'End' });
+		pending.resolve(frames('tp', REGIONAL));
+		await waitFor(() => expect(day.disabled).toBe(false));
+		expect(day.value).toBe('2');
+		expect(chart.getAttribute('aria-valuenow')).toBe('3');
+	});
+
 	it('opens on day 1 of rainfall for the latest issue date, with no onset chances', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
 
-		await waitFor(() => expect(store.frames).toHaveBeenCalledWith('tp', 1));
+		await waitFor(() =>
+			expect(maplibre.instances[0].addLayer).toHaveBeenCalledWith(expect.anything(), 'labels')
+		);
+		expect(store.frames).toHaveBeenCalledWith('tp', 1);
 		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
 		await waitFor(() => expect(day.max).toBe('2'));
 		expect(day.getAttribute('aria-valuetext')).toBe('Jun 9 · Init +1 day');
@@ -377,6 +460,44 @@ describe('a forecast without a blend', () => {
 			await vi.advanceTimersByTimeAsync(200);
 			expect(day.value).toBe('0');
 			await fireEvent.click(screen.getByRole('button', { name: 'Pause forecast days' }));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('loops over the selected available days, including the last one, and allows scrubbing outside', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		const days = frames('tp', REGIONAL);
+		days.descriptor.step.values = [1, 2, 3, 4, 5, 6, 7];
+		days.steps = 7;
+		days.codes = new Uint8Array(28).fill(100);
+		days.codes.fill(0, 8, 12);
+		store.frames.mockResolvedValue(days);
+		await shown();
+		const day = (await screen.findByLabelText('Forecast day')) as HTMLInputElement;
+		const start = await screen.findByLabelText('Forecast day loop start');
+		const end = screen.getByLabelText('Forecast day loop end');
+		expect(start.getAttribute('aria-valuetext')).toBe('Jun 9');
+		expect(end.getAttribute('aria-valuetext')).toBe('Jun 15');
+		await fireEvent.keyDown(start, { key: 'ArrowRight' });
+		await fireEvent.keyDown(end, { key: 'Home' });
+		expect(start.getAttribute('aria-valuetext')).toBe('Jun 10');
+		expect(end.getAttribute('aria-valuetext')).toBe('Jun 12');
+		await fireEvent.input(day, { target: { value: '5' } });
+		expect(day.getAttribute('aria-valuetext')).toContain('Jun 15');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Play forecast days' }));
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 10');
+			await vi.advanceTimersByTimeAsync(1600);
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 12');
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 10');
+			await fireEvent.click(screen.getByRole('button', { name: 'Reset to full rollout' }));
+			expect(screen.getByRole('button', { name: 'Play forecast days' })).toBeTruthy();
+			expect(start.getAttribute('aria-valuetext')).toBe('Jun 9');
+			expect(end.getAttribute('aria-valuetext')).toBe('Jun 15');
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 9');
 		} finally {
 			vi.useRealTimers();
 		}
@@ -510,6 +631,90 @@ describe('a forecast without a blend', () => {
 		);
 	});
 
+	async function hoverGlobal(lng: number, wait = 200) {
+		maplibre.instances[0].emit('mousemove', { point: { x: lng, y: 9 }, lngLat: { lng, lat: 9 } });
+		await vi.advanceTimersByTimeAsync(wait);
+	}
+
+	it('reports no coverage outside a regional model on the globe, then loads it inside', async () => {
+		store = fakeStore(WORLD);
+		const regional = fakeStore(REGIONAL);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/aifs') ? regional : store
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			await hoverGlobal(10);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'No data']);
+			expect(regional.frames).not.toHaveBeenCalled();
+			await hoverGlobal(38);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '38 mm']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('waits for the tile under the pointer and distinguishes a missing cell from a pending tile', async () => {
+		store = fakeStore(WORLD);
+		const other = fakeStore(WORLD);
+		const west = frames('tp', REGIONAL);
+		west.codes[3] = 0;
+		const east = frames('tp', { ...REGIONAL, lon0: 39 });
+		east.codes.fill(255);
+		const pending = Promise.withResolvers<FieldFrames>();
+		other.frames.mockResolvedValueOnce(west).mockReturnValueOnce(pending.promise);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/aifs') ? other : store
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			await hoverGlobal(38);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '38 mm']);
+			await hoverGlobal(38.5);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'No data']);
+			await hoverGlobal(39, 50);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'Loading…']);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'Loading…']);
+			pending.resolve(east);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '≥ 250 mm']);
+			expect(other.frames).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('reuses every model’s current tile when there are more models than cached stores', async () => {
+		store = fakeStore(WORLD);
+		const models = ['fuxi', 'aifs', 'graphcast', 'pangu', 'ifs'];
+		api.getRainfallMapSources.mockResolvedValue(models.map(source));
+		const other = fakeStore(WORLD);
+		other.frames.mockResolvedValue(frames('tp', REGIONAL));
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/fuxi') ? store : other
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			for (const lng of [38, 38.5, 38]) {
+				await hoverGlobal(lng);
+				expect(tooltipRows().map(([, reading]) => reading)).toEqual(models.map(() => '38 mm'));
+			}
+			expect(stores.openFieldStore).toHaveBeenCalledTimes(5);
+			expect(other.frames).toHaveBeenCalledTimes(4);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps weekly totals when a model fails or its daily totals arrive late', async () => {
 		const pending = Promise.withResolvers<FieldFrames>();
 		const other = fakeStore();
@@ -571,14 +776,6 @@ describe('a forecast without a blend', () => {
 
 		await screen.findByText('The map service is down.');
 		expect(screen.queryByText('This forecast has no rainfall to map.')).toBeNull();
-	});
-
-	it('draws the rainfall beneath the place names', async () => {
-		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
-		await shown();
-		const map = maplibre.instances[0];
-
-		await waitFor(() => expect(map.addLayer).toHaveBeenCalledWith(expect.anything(), 'labels'));
 	});
 
 	it('draws the borders it opens with', async () => {

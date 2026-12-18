@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { overlay } from '#lib/workspace/overlay.js';
+	import { overlay, placePopover } from '#lib/workspace/overlay.js';
 
 	interface Props {
 		/** What the setting is, e.g. "Season"; it names the popover. */
@@ -44,8 +44,10 @@
 		onclick={toggle}
 	>
 		<span class="name">{label}</span>
-		{@render value()}
-		<span class="edit" aria-hidden="true">✎</span>
+		<span class="value">{@render value()}</span>
+		<svg class="edit" aria-hidden="true" viewBox="0 0 16 16">
+			<path d="m2 14 3.5-.75L14 4.75 11.25 2l-8.5 8.5L2 14ZM9.5 3.75l2.75 2.75" />
+		</svg>
 	</button>
 	{#if open}
 		<div
@@ -53,6 +55,7 @@
 			class:wide
 			role="dialog"
 			aria-label={label}
+			use:placePopover={opener}
 			use:overlay={{ onClose: close, opener, closeOnOutsideClick: true }}
 		>
 			{@render children(close)}
@@ -62,12 +65,13 @@
 
 <style>
 	.setting {
-		position: relative;
 		display: inline-flex;
+		min-width: 0;
 	}
 	.trigger {
 		display: inline-flex;
-		align-items: baseline;
+		align-items: center;
+		min-width: 0;
 		gap: var(--space-1);
 		padding: 0;
 		border: 0;
@@ -76,7 +80,12 @@
 		font: inherit;
 		cursor: pointer;
 	}
+	.value {
+		min-width: 0;
+		text-align: left;
+	}
 	.name {
+		flex: none;
 		color: var(--color-text-muted);
 		font-size: var(--text-size-caption);
 		font-weight: 600;
@@ -88,17 +97,25 @@
 		text-decoration: underline;
 	}
 	.edit {
-		color: var(--color-accent);
+		flex: none;
+		width: 1em;
+		height: 1em;
+		fill: none;
+		stroke: var(--color-accent);
+		stroke-width: 1.5;
+		stroke-linejoin: round;
 	}
 	.popover {
-		position: absolute;
-		top: calc(100% + var(--space-2));
+		position: fixed;
+		top: 0;
 		left: 0;
 		z-index: 30;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		width: min(22rem, 90vw);
+		width: min(22rem, calc(100vw - 2rem));
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: var(--space-4);
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;
@@ -106,7 +123,10 @@
 		box-shadow: var(--shadow-soft);
 		white-space: normal;
 	}
+	.popover > :global(*) {
+		flex-shrink: 0;
+	}
 	.popover.wide {
-		width: min(40rem, 90vw);
+		width: min(40rem, calc(100vw - 2rem));
 	}
 </style>

@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from ai_almanac.envs.manager import forecast_platform_supported
 from ai_almanac.server.auth import CurrentUser
 from ai_almanac.server.routers.feedback import feedback_enabled
 from ai_almanac.server.services import guardrails, onset_rules
@@ -112,6 +113,8 @@ async def capabilities(user: CurrentUser) -> dict[str, bool]:
         "chat": chat,
         "day_level_blend": settings.enable_day_level_blend,
         "forecast_scheduling": settings.forecast_scheduling_allowed(user.is_admin),
+        "local_forecast_unsupported": settings.job_runner == "local"
+        and not forecast_platform_supported(),
     }
 
 

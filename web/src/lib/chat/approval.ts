@@ -46,7 +46,7 @@ export type PendingApproval =
 			toolName: string;
 			params: Record<string, unknown>;
 			facts: ApprovalFact[];
-			validation: null;
+			validation: { warnings: string[] } | null;
 	  };
 
 const APPROVAL_REQUESTS = new Set<ChatEvent['type']>([
@@ -65,15 +65,20 @@ export function isApprovalRequest(event: ChatEvent): event is ChatApprovalReques
  */
 export function approvalFromRequest(request: ChatApprovalRequest): PendingApproval {
 	switch (request.type) {
-		case 'tool_approval_request':
+		case 'tool_approval_request': {
+			const warnings = (request.metadata?.validation as { warnings?: unknown } | undefined)
+				?.warnings;
 			return {
 				kind: 'step',
 				toolCallId: request.tool_call.id,
 				toolName: request.tool_call.name,
 				params: (request.metadata?.params as Record<string, unknown>) ?? {},
 				facts: approvalFacts(request.metadata?.display),
-				validation: null
+				validation: Array.isArray(warnings)
+					? { warnings: warnings.filter((item): item is string => typeof item === 'string') }
+					: null
 			};
+		}
 		case 'benchmark_approval_request':
 			return {
 				kind: 'benchmark',

@@ -208,10 +208,12 @@
 		<header class="canvas-head">
 			<div class="run-heading">
 				<div class="run-name">
-					<p class="eyebrow">{RUN_KIND_LABEL[runKind(openRun)]}</p>
+					<div class="run-meta">
+						<p class="eyebrow">{RUN_KIND_LABEL[runKind(openRun)]}</p>
+						<RunStatusIndicator run={openRun} />
+					</div>
 					<h2>{runTitle(openRun)}</h2>
 				</div>
-				<RunStatusIndicator run={openRun} />
 				<div class="run-actions">
 					{#if updatable}
 						<button
@@ -254,11 +256,13 @@
 	<div class="canvas-body">
 		{#if openSchedule}
 			{#key openSchedule.id}
-				<ScheduleDetail
-					schedule={openSchedule}
-					area={workspace.settings.study_area ?? null}
-					onDeleted={() => onNavigate({ kind: 'overview' })}
-				/>
+				<div class="kept-view">
+					<ScheduleDetail
+						schedule={openSchedule}
+						area={workspace.settings.study_area ?? null}
+						onDeleted={() => onNavigate({ kind: 'overview' })}
+					/>
+				</div>
 			{/key}
 		{/if}
 		<!-- One view per product: nothing chosen for one run carries to the next. The views
@@ -276,6 +280,7 @@
 					{#if run}
 						<RunDetail
 							{run}
+							onStage={onShow}
 							workspaceId={workspace.id}
 							initialWindow={entry.window}
 							headerUpdateJobId={forecastUpdate?.jobId}
@@ -310,7 +315,7 @@
 					made.
 				</p>
 			{:else}
-				<p class="muted">This result is not in the workspace (yet). It may still be on its way.</p>
+				<p class="muted">This result isn’t available in the workspace yet.</p>
 			{/if}
 		{/if}
 	</div>
@@ -334,6 +339,16 @@
 		padding-bottom: 0.6rem;
 		border-bottom: 1px solid var(--color-border-subtle);
 	}
+	@media (max-width: 70rem), (max-height: 46rem) {
+		.canvas:has(.kept-view:not(.away) :global([data-forecast-comparison])) .run-actions {
+			display: none;
+		}
+	}
+	@media (max-height: 45rem) and (max-width: 65.625rem) {
+		.canvas:has(.kept-view:not(.away) :global([data-forecast-comparison])) .canvas-head {
+			display: none;
+		}
+	}
 	.run-heading {
 		display: flex;
 		flex: 1 1 100%;
@@ -344,8 +359,16 @@
 	}
 	.run-name {
 		display: flex;
+		flex: 1 1 min(24rem, 100%);
 		flex-direction: column;
+		gap: 0.15rem;
 		min-width: 0;
+	}
+	.run-meta {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-3);
 	}
 	.eyebrow {
 		margin: 0;
@@ -359,6 +382,8 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: 1.05rem;
+		line-height: 1.35;
+		text-wrap: balance;
 		overflow-wrap: anywhere;
 	}
 	.canvas-body {

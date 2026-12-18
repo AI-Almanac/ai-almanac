@@ -55,8 +55,10 @@ export type FieldStore = {
 	issueDays: number[];
 	grid: RegularGrid;
 	descriptors: Map<string, FieldDescriptor>;
-	frames(variable: string, issueIndex: number): Promise<FieldFrames>;
+	frames(variable: string, issueIndex: number, point?: GridPoint): Promise<FieldFrames>;
 };
+
+export type GridPoint = { lon: number; lat: number };
 
 export class MapStoreError extends Error {}
 
@@ -118,12 +120,12 @@ function nearGrid(grid: RegularGrid, lon: number): number {
 }
 
 /** The column whose cell holds a longitude; may fall outside 0..nx-1 on a grid that does not wrap. */
-function columnOf(grid: RegularGrid, lon: number): number {
+export function columnOf(grid: RegularGrid, lon: number): number {
 	const i = Math.round((nearGrid(grid, lon) - grid.lon0) / grid.dlon);
 	return wrapsLongitude(grid) ? ((i % grid.nx) + grid.nx) % grid.nx : i;
 }
 
-function rowOf(grid: RegularGrid, lat: number): number {
+export function rowOf(grid: RegularGrid, lat: number): number {
 	return Math.round((lat - grid.lat0) / grid.dlat);
 }
 
@@ -139,6 +141,13 @@ export function decodeCode(code: number, encoding: FieldEncoding): number | null
 	return encoding.min + shaped * (encoding.max - encoding.min);
 }
 
+/** Index within a single lead, or -1 outside the grid (including a cropped tooltip tile). */
+export function cellIndex(grid: RegularGrid, lon: number, lat: number): number {
+	const i = columnOf(grid, lon);
+	const j = rowOf(grid, lat);
+	return i < 0 || j < 0 || i >= grid.nx || j >= grid.ny ? -1 : j * grid.nx + i;
+}
+
 /** The value of the cell containing (lon, lat) at a step; null outside the grid or where missing. */
 export function valueAt(
 	frames: FieldFrames,
@@ -147,10 +156,9 @@ export function valueAt(
 	step: number
 ): number | null {
 	const { nx, ny } = frames.grid;
-	const i = columnOf(frames.grid, lon);
-	const j = rowOf(frames.grid, lat);
-	if (i < 0 || j < 0 || i >= nx || j >= ny || step < 0 || step >= frames.steps) return null;
-	return decodeCode(frames.codes[step * nx * ny + j * nx + i], frames.descriptor.encoding);
+	const cell = cellIndex(frames.grid, lon, lat);
+	if (cell < 0 || step < 0 || step >= frames.steps) return null;
+	return decodeCode(frames.codes[step * nx * ny + cell], frames.descriptor.encoding);
 }
 
 /** Whether a step has any value: a rollout too short to fill a lead week leaves it empty. */
@@ -203,6 +211,9 @@ export async function openFieldStore(
 		variables.map((name, k) => [name, parseDescriptor(name, groups[k].attrs)])
 	);
 	const cache = frameCache<FieldFrames>(FRAME_CACHE_BYTES, (frames) => frames.codes.byteLength);
+	// A tooltip needs one spatial tile across the leads. Keep its last tile without
+	// displacing a full issue that the reader may be about to return to.
+	const tiles = frameCache<FieldFrames>(1, () => 1);
 	const openCodes = (variable: string) =>
 		zarr.open(root.resolve(`${variable}/0`), { kind: 'array' });
 	const arrays = new Map<string, ReturnType<typeof openCodes>>();
@@ -217,24 +228,53 @@ export async function openFieldStore(
 		return array;
 	}
 
-	async function read(variable: string, issueIndex: number): Promise<FieldFrames> {
+	async function read(
+		variable: string,
+		issueIndex: number,
+		point?: GridPoint
+	): Promise<FieldFrames> {
 		const descriptor = descriptors.get(variable);
 		if (!descriptor) throw new MapStoreError(`This map has no ${variable} layer.`);
-		const chunk = await zarr.get(await codesArray(variable), [issueIndex, null, null, null]);
-		return {
-			descriptor,
-			grid,
-			codes: chunk.data as Uint8Array | Uint16Array,
-			steps: chunk.shape[0]
-		};
+		const array = await codesArray(variable);
+		const [, , height, width] = array.chunks;
+		const key = `${variable}/${issueIndex}`;
+		if (!point || (height >= grid.ny && width >= grid.nx)) {
+			return cache.get(key, async () => {
+				const chunk = await zarr.get(array, [issueIndex, null, null, null]);
+				return {
+					descriptor,
+					grid,
+					codes: chunk.data as FieldFrames['codes'],
+					steps: chunk.shape[0]
+				};
+			});
+		}
+		const cell = cellIndex(grid, point.lon, point.lat);
+		if (cell < 0) throw new MapStoreError('This point is outside the forecast.');
+		const x = Math.floor((cell % grid.nx) / width) * width;
+		const y = Math.floor(cell / grid.nx / height) * height;
+		const nx = Math.min(width, grid.nx - x);
+		const ny = Math.min(height, grid.ny - y);
+		return tiles.get(`${key}/${y}/${x}`, async () => {
+			const chunk = await zarr.get(array, [
+				issueIndex,
+				null,
+				zarr.slice(y, y + ny),
+				zarr.slice(x, x + nx)
+			]);
+			return {
+				descriptor,
+				grid: { ...grid, lon0: lons[x], lat0: lats[y], nx, ny },
+				codes: chunk.data as FieldFrames['codes'],
+				steps: chunk.shape[0]
+			};
+		});
 	}
 
 	return {
 		issueDays,
 		grid,
 		descriptors,
-		frames(variable, issueIndex) {
-			return cache.get(`${variable}/${issueIndex}`, () => read(variable, issueIndex));
-		}
+		frames: read
 	};
 }

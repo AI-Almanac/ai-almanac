@@ -6,7 +6,14 @@
  * on the network.
  */
 import { mapStoreFetch, mapStoreUrl, type RainfallMapSource } from '#lib/api/index.js';
-import { openFieldStore, type FieldFrames, type FieldStore } from '#lib/map-fields/fieldStore.js';
+import {
+	cellIndex,
+	openFieldStore,
+	wrapsLongitude,
+	type FieldFrames,
+	type FieldStore,
+	type GridPoint
+} from '#lib/map-fields/fieldStore.js';
 import { frameCache } from '#lib/map-fields/frameCache.js';
 import { storeIssueOrder } from '#lib/map-fields/onsetFrames.js';
 import { dayToIso } from '#lib/onset.js';
@@ -35,22 +42,42 @@ type ReadDates = { field: string; byIssue: ReadonlyMap<number, FieldFrames> };
 
 const fieldName = (key: FieldKey) => `${key.url}|${key.variable}`;
 
-/** One lazy read per model and issue, shared by every pointer position and lead. */
-function comparisonModel(source: RainfallMapSource, read: () => Promise<FieldFrames | null>) {
+/** A full comparison supersedes any pending tooltip tile for this model and issue. */
+function comparisonModel(
+	source: RainfallMapSource,
+	read: (point?: GridPoint) => Promise<FieldFrames | null>
+) {
 	let frames = $state.raw<FieldFrames | null>();
+	let sample = $state.raw<{ point: GridPoint; tile: FieldFrames | null }>();
+	let request = 0;
 	let started = false;
+
+	function readingAt({ lon, lat }: GridPoint) {
+		if (frames !== undefined || !sample) return frames;
+		const { point, tile } = sample;
+		if (!tile) return point.lon === lon && point.lat === lat ? null : undefined;
+		return cellIndex(tile.grid, lon, lat) >= 0 ? tile : undefined;
+	}
+
 	return {
 		source,
 		get frames() {
 			return frames;
 		},
-		load() {
+		readingAt,
+		async load(point?: GridPoint) {
 			if (started) return;
-			started = true;
-			read().then(
-				(result) => (frames = result),
-				() => (frames = null)
-			);
+			// Returning to the current tile also supersedes a pending read elsewhere.
+			const current = ++request;
+			if (point && readingAt(point)) return;
+			started = !point;
+			const result = await read(point).catch(() => null);
+			if (current !== request) return;
+			if (point) sample = { point, tile: result };
+			else {
+				sample = undefined;
+				frames = result;
+			}
 		}
 	};
 }
@@ -160,24 +187,32 @@ export class ForecastOverlay {
 		if (!iso || !variable) return [];
 		return this.sources
 			.filter((source) => source !== this.source)
-			.map((source) => comparisonModel(source, () => this.framesFor(source, iso, variable)));
+			.map((source) =>
+				comparisonModel(source, (point) => this.framesFor(source, iso, variable, point))
+			);
 	});
 
-	readonly readings = $derived.by(() => {
-		const { lead } = this.wanted();
-		if (!this.drawn || !this.source || !lead) return [];
+	// A short or missing lead in one model must not gate the other models' series.
+	readonly series = $derived.by(() => {
+		if (!this.shown || !this.source || !this.variable) return [];
+		const first = this.frames ?? (this.gap === 'loading' ? undefined : null);
 		return [
-			{ source: this.source, frames: this.frames, frame: this.frame },
-			...this.comparisons.map(({ source, frames }) => ({
-				source,
-				frames,
-				frame: frames ? leadFrame(frames, lead) : -1
-			}))
+			{ source: this.source, frames: first },
+			...this.comparisons.map(({ source, frames }) => ({ source, frames }))
 		];
 	});
 
-	loadComparisons() {
-		if (this.drawn) this.comparisons.forEach((model) => model.load());
+	modelReadings(point?: GridPoint) {
+		const { lead } = this.wanted();
+		return this.series.map((model, i) => {
+			const frames = point && i > 0 ? this.comparisons[i - 1].readingAt(point) : model.frames;
+			return { source: model.source, frames, frame: frames && lead ? leadFrame(frames, lead) : -1 };
+		});
+	}
+	readonly readings = $derived(this.modelReadings());
+
+	loadComparisons(point?: GridPoint) {
+		if (this.shown) this.comparisons.forEach((model) => void model.load(point));
 	}
 
 	// A scheduled issue has its own store. Keep only a small working set, since
@@ -190,25 +225,48 @@ export class ForecastOverlay {
 		);
 	}
 
-	private async framesFor(source: RainfallMapSource, iso: string, variable: string) {
+	private async framesFor(
+		source: RainfallMapSource,
+		iso: string,
+		variable: string,
+		point?: GridPoint
+	) {
 		const store = await this.open(source);
 		const index = storeIssueOrder(store.issueDays, [iso])[0];
-		return index >= 0 ? store.frames(variable, index) : null;
+		if (index < 0) return null;
+		if (point && (!this.active() || cellIndex(store.grid, point.lon, point.lat) < 0)) return null;
+		return point && wrapsLongitude(store.grid)
+			? store.frames(variable, index, point)
+			: store.frames(variable, index);
+	}
+
+	/** Daily values at the selected issue are independent of the visible layer and window. */
+	dailyModels(iso: string): {
+		source: RainfallMapSource;
+		readonly frames: FieldFrames | null | undefined;
+		load(): void;
+	}[] {
+		const variable = this.overlay.variables.day;
+		return this.allSources()
+			.filter((source) => source.variables.includes(variable))
+			.map((source) => comparisonModel(source, () => this.framesFor(source, iso, variable)));
 	}
 
 	async prefetch(sources: RainfallMapSource[], iso: string, variable: string) {
 		const available = sourcesWith(this.overlay, sources);
 		const source = available.find((s) => s.model_id === this.model) ?? available[0];
-		if (source) await this.framesFor(source, iso, variable);
+		if (source && this.active()) await this.framesFor(source, iso, variable);
 	}
 
 	constructor(
 		readonly overlay: MapOverlay,
 		/** Every model's map store for the forecast; the overlay keeps those that hold it. */
 		private readonly allSources: () => RainfallMapSource[],
-		private readonly wanted: () => OverlayWanted
+		private readonly wanted: () => OverlayWanted,
+		private readonly active: () => boolean = () => true
 	) {
 		$effect(() => {
+			if (!this.active()) return;
 			const source = this.source;
 			if (!this.shown || !source || this.opened?.url === source.url) return;
 			let current = true;
@@ -221,6 +279,7 @@ export class ForecastOverlay {
 		});
 
 		$effect(() => {
+			if (!this.active()) return;
 			const store = this.store;
 			const field = this.field;
 			const issue = this.storeIssue;
@@ -237,7 +296,9 @@ export class ForecastOverlay {
 
 	/** Read the dates around the shown one once it is in, so they never slow its first draw. */
 	private readAhead(store: FieldStore, field: FieldKey, issue: number, next: number): void {
-		for (const near of prefetchOrder(issue, store.issueDays.length, next)) {
+		// A global daily issue can be tens of MB. Only prefetch a known playback target.
+		const radius = wrapsLongitude(store.grid) ? 0 : PREFETCH_RADIUS;
+		for (const near of prefetchOrder(issue, store.issueDays.length, next, radius)) {
 			this.readDate(store, field, near).catch(() => undefined);
 		}
 	}

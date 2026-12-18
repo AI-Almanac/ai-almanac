@@ -258,24 +258,33 @@ describe('buildForecastBriefingCsv', () => {
 });
 
 describe('forecastBriefingFilename', () => {
-	it('slugifies the area name and includes date and resolution', () => {
-		expect(forecastBriefingFilename('Oromia, Ethiopia', '2025-05-15', 'weekly')).toBe(
-			'oromia-ethiopia-forecast-2025-05-15-weekly.csv'
+	const weekly = { model: 'weekly_model', resolution: 'weekly' } as const;
+	const daily = { model: 'daily_model', resolution: 'daily' } as const;
+
+	it('keeps the selected window and blend distinct for the same issue', () => {
+		const file = (window: string, model: 'daily_model' | 'weekly_model') =>
+			forecastBriefingFilename(null, '2025-06-08', { ...weekly, model }, window, 'zip');
+		expect(file('Week 2', 'weekly_model')).toBe(
+			'onset-briefing-pack-2025-06-08-weekly-week-2-week-level-blend.zip'
 		);
-		expect(forecastBriefingFilename('São Paulo / South', '2025-06-01', 'daily')).toBe(
-			'sao-paulo-south-forecast-2025-06-01-daily.csv'
+		expect(file('Week 3', 'weekly_model')).not.toBe(file('Week 2', 'weekly_model'));
+		expect(file('Week 3', 'daily_model')).toBe(
+			'onset-briefing-pack-2025-06-08-weekly-week-3-day-level-blend.zip'
 		);
 	});
 
-	it('falls back to "onset" when area is null, undefined, or has no alphanumerics', () => {
-		expect(forecastBriefingFilename(null, '2025-05-15', 'weekly')).toBe(
-			'onset-forecast-2025-05-15-weekly.csv'
+	it('uses a safe area name for the selected CSV', () => {
+		expect(
+			forecastBriefingFilename('Oromia, Ethiopia', '2025-05-15', weekly, 'Week 1', 'csv')
+		).toBe('oromia-ethiopia-forecast-2025-05-15-weekly-week-1-week-level-blend.csv');
+		expect(forecastBriefingFilename('São Paulo / South', '2025-06-01', daily, 'Day 9', 'csv')).toBe(
+			'sao-paulo-south-forecast-2025-06-01-daily-day-9-day-level-blend.csv'
 		);
-		expect(forecastBriefingFilename(undefined, '2025-05-15', 'daily')).toBe(
-			'onset-forecast-2025-05-15-daily.csv'
-		);
-		expect(forecastBriefingFilename('  ---  ', '2025-05-15', 'weekly')).toBe(
-			'onset-forecast-2025-05-15-weekly.csv'
+	});
+
+	it.each([null, undefined, '  ---  '])('uses onset for an empty area (%s)', (area) => {
+		expect(forecastBriefingFilename(area, '2025-05-15', weekly, 'Later', 'csv')).toBe(
+			'onset-forecast-2025-05-15-weekly-later-week-level-blend.csv'
 		);
 	});
 });

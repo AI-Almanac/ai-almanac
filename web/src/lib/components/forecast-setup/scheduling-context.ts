@@ -8,12 +8,18 @@ import type { ForecastScheduleOut } from '#lib/api/forecast-schedules.js';
 export interface ForecastScheduling {
 	/** Whether the current user can create and manage schedules. */
 	readonly enabled: boolean;
+	readonly localForecastUnsupported?: boolean;
 	readonly schedules: ForecastScheduleOut[];
 	/** The workspace new schedules join; null outside a workspace. */
 	readonly workspaceId: string | null;
 	/** Reads the schedules again after one was created or changed. */
 	refresh(): Promise<void>;
+	/** Open a newly saved schedule that has no issue to show yet. */
+	onCreated?(schedule: ForecastScheduleOut): void;
 }
+
+export const LOCAL_FORECAST_WARNING =
+	'This computer cannot run live forecasts. Use a Linux machine with a GPU or switch to remote execution.';
 
 export const SCHEDULING_CONTEXT = Symbol('forecast-scheduling');
 

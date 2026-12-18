@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import {
 	getJobs,
 	getJob,
@@ -21,7 +22,12 @@ import { isActiveStatus } from './run-status';
 
 // Module-level cache so metrics survive component unmount/remount.
 // Only caches the no-bbox baseline fetch — bbox-filtered requests always go to the server.
-const _metricsCache = new Map<string, JobMetrics>();
+const _metricsCache = new SvelteMap<string, JobMetrics>();
+
+/** A workspace title can follow scores already loaded by the stage without starting a read. */
+export function cachedMetricsFor(jobId: string): JobMetrics | undefined {
+	return _metricsCache.get(jobId);
+}
 
 /** Drop cached results for a job whose status changed or that was removed. */
 export function invalidateJobCaches(jobId: string): void {
@@ -36,7 +42,7 @@ export function invalidateJobCaches(jobId: string): void {
 
 export async function getCachedJobMetrics(jobId: string, bbox?: BboxFilter): Promise<JobMetrics> {
 	if (!bbox) {
-		const hit = _metricsCache.get(jobId);
+		const hit = untrack(() => _metricsCache.get(jobId));
 		if (hit) return hit;
 		const data = await getJobMetrics(jobId);
 		_metricsCache.set(jobId, data);

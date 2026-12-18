@@ -1,5 +1,6 @@
 import { failureMessage } from '#lib/api/core.js';
 import {
+	getDatasets,
 	getModelsScoredWith,
 	getOnsetRules,
 	submitChatBenchmark,
@@ -277,9 +278,7 @@ export class BenchmarkSetupForm {
 	applySpec = (nextSpec: BenchmarkRunSpec, nextValidation?: BenchmarkValidation | null) => {
 		this.spec = nextSpec;
 		this.validation = nextValidation ?? this.validation;
-		if ((nextSpec.dataset_id ?? '') !== this.selectedDatasetId) {
-			void this.loadModels(nextSpec.dataset_id ?? '');
-		}
+		const datasetChanged = (nextSpec.dataset_id ?? '') !== this.selectedDatasetId;
 		this.selectedRegionId = nextSpec.region_id ?? '';
 		this.selectedDatasetId = nextSpec.dataset_id ?? '';
 		this.selectedModelIds = nextSpec.model_ids;
@@ -289,6 +288,7 @@ export class BenchmarkSetupForm {
 			Object.entries(advanced).filter(([key]) => key !== 'per_model_params')
 		) as Record<string, SharedParamValue>;
 		this.perModelOverrides = (advanced.per_model_params as ModelOverrides | null) ?? {};
+		if (datasetChanged) return this.loadModels(this.selectedDatasetId);
 	};
 
 	/**
@@ -330,6 +330,21 @@ export class BenchmarkSetupForm {
 			this.seedOverride(modelId, this.defaultModelOverride(modelId, fetchedModels));
 		}
 	}
+
+	observationsAdded = async (id: string) => {
+		const previous = this.selectedDatasetId;
+		try {
+			const datasets = await getDatasets();
+			if (!datasets.some((dataset) => dataset.id === id)) {
+				this.error = 'The new observations are not ready to use. Check the record in Data.';
+				return;
+			}
+			this.datasets = datasets;
+			if (this.selectedDatasetId === previous) await this.setDatasetId(id);
+		} catch (e) {
+			this.error = `Observations were added. Could not refresh the benchmark choices. ${failureMessage(e)}`;
+		}
+	};
 
 	/** Reload the models offered with the chosen observations, and select a newly added one if it fits. */
 	modelAdded = async (id: string) => {
@@ -478,12 +493,15 @@ export class BenchmarkSetupForm {
 		return value !== undefined ? (value as T) : fallback;
 	};
 
-	// The region is a label for where the run is scored; an area picked for one
-	// region means nothing in another.
+	// A dataset's filing region can change without changing the chosen scoring area.
 	setRegionId = (id: string) => {
 		if (id === this.selectedRegionId) return;
+		const area = focusAreaParam(this.sharedAdvancedParams.focus_area);
+		const iso = this.selectedRegion?.boundary_iso;
+		if (area && 'units' in area && !area.iso && iso) {
+			this.sharedAdvancedParams = { ...this.sharedAdvancedParams, focus_area: { ...area, iso } };
+		}
 		this.selectedRegionId = id;
-		this.sharedAdvancedParams = { ...this.sharedAdvancedParams, focus_area: null };
 		this.markManualConfigDirty();
 	};
 
@@ -492,10 +510,13 @@ export class BenchmarkSetupForm {
 	setDatasetId = (id: string) => {
 		if (id === this.selectedDatasetId) return;
 		this.selectedDatasetId = id;
-		this.setRegionId(this.datasets.find((item) => item.id === id)?.region ?? '');
+		const dataset = this.datasets.find((item) => item.id === id);
+		this.setRegionId(dataset?.region ?? '');
+		if (dataset?.obs_file_pattern)
+			this.setSharedParam('obs_file_pattern', dataset.obs_file_pattern);
 		this.dropUnavailableModels();
-		void this.loadModels(id);
 		this.markManualConfigDirty();
+		return this.loadModels(id);
 	};
 
 	/** Whether a model can be scored against the selected observations without regridding. */

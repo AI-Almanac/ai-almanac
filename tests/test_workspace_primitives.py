@@ -95,11 +95,13 @@ async def test_a_run_made_elsewhere_is_found_by_its_name_and_added(
 @pytest.mark.asyncio
 async def test_finding_runs_never_shows_another_users_runs(client, as_new_user, user_id) -> None:
     workspace, session = await workspace_with_session(client, as_new_user)
-    insert_job("someone-else", {"blend_name": "Their blend"}, job_type="blend")
+    config = {"blend_name": "Amhara blend"}
+    owned = insert_job(user_id, config, job_type="blend")
+    insert_job("someone-else", config, job_type="blend")
 
     found = await workspace_tools.find_runs(tool_ctx(user_id, session["id"], workspace["id"]))
 
-    assert all(run["name"] != "Their blend" for run in found["runs"])
+    assert [run["job_id"] for run in found["runs"]] == [owned]
 
 
 _FORECAST_CSV = """id,time,cv_week1,cv_week2,cv_week3,cv_week4,cv_later,lat,lon

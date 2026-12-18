@@ -2,9 +2,11 @@ import { resolve, sep } from 'node:path';
 
 const issues = ['2025-06-01', '2025-06-08'];
 const models = ['fuxi', 'aifs', 'graphcast'];
-const axis = (start, n) => Array.from({ length: n }, (_, i) => start + i * 0.25);
+const axis = (start, n, spacing = 0.25) => Array.from({ length: n }, (_, i) => start + i * spacing);
 const lat = axis(-2, 80);
 const lon = axis(28, 120);
+const globalLat = axis(-90, 181, 1);
+const globalLon = axis(-180, 360, 1);
 const views = ['weekly_model', 'daily_model'].map((model) => ({ model, resolution: 'weekly' }));
 
 const date = '2025-06-09T00:00:00Z';
@@ -58,11 +60,15 @@ function onset(model) {
 
 // Serve the same Zarr v3 metadata and raw chunk bytes as the map store protocol.
 // This exercises the real fetch, decoding, frame cache and rendering paths.
-function rainfall(model, key) {
+function rainfall(model, key, shortFirstModel, globalGrid) {
 	const group = (attributes) => ({ json: { zarr_format: 3, node_type: 'group', attributes } });
 	if (key === 'zarr.json') return group({ format: 'almanac-fields/1' });
 	const [name, part] = key.split('/');
-	const coords = { issue: issues.map((d) => Date.parse(d) / 86400000), lat, lon }[name];
+	const rows = globalGrid ? globalLat : lat;
+	const columns = globalGrid ? globalLon : lon;
+	const coords = { issue: issues.map((d) => Date.parse(d) / 86400000), lat: rows, lon: columns }[
+		name
+	];
 	const weeks = name === 'tp_week';
 	const steps = weeks ? 4 : 28;
 	if (!coords && part === 'zarr.json')
@@ -71,7 +77,8 @@ function rainfall(model, key) {
 			encoding: { dtype: 'uint8', transform: 'linear', min: 0, max: 254 },
 			step: { unit: weeks ? 'week' : 'day', values: Array.from({ length: steps }, (_, i) => i + 1) }
 		});
-	const shape = coords ? [coords.length] : [issues.length, steps, lat.length, lon.length];
+	const shape = coords ? [coords.length] : [issues.length, steps, rows.length, columns.length];
+	const tile = globalGrid ? [128, 128] : [rows.length, columns.length];
 	if (key.endsWith('zarr.json'))
 		return {
 			json: {
@@ -81,7 +88,7 @@ function rainfall(model, key) {
 				shape,
 				chunk_grid: {
 					name: 'regular',
-					configuration: { chunk_shape: coords ? shape : [1, ...shape.slice(1)] }
+					configuration: { chunk_shape: coords ? shape : [1, steps, ...tile] }
 				},
 				chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
 				fill_value: 0,
@@ -90,14 +97,41 @@ function rainfall(model, key) {
 			}
 		};
 	if (coords) return { body: Buffer.from(Float64Array.from(coords).buffer) };
-	const codes = Buffer.alloc(steps * lat.length * lon.length);
-	for (let i = 0; i < codes.length; i++) codes[i] = 1 + ((i + models.indexOf(model) * 17) % 150);
+	const codes = Buffer.alloc(steps * tile[0] * tile[1]);
+	if (globalGrid) {
+		// Distinguish the same cell offset in neighbouring tiles and in different models.
+		const [row, column] = key.split('/').slice(-2).map(Number);
+		codes.fill(1 + 10 * (models.indexOf(model) + 1) + row * 3 + column);
+	} else {
+		for (let i = 0; i < codes.length; i++) codes[i] = 1 + ((i + models.indexOf(model) * 17) % 150);
+	}
+	if (shortFirstModel && model === models[0]) codes.fill(0, (steps - 1) * tile[0] * tile[1]);
 	return { body: codes };
 }
 
-export async function openWorkspace(page, build, { run, responses = {} } = {}) {
+export async function openWorkspace(
+	page,
+	build,
+	{
+		blended = true,
+		globalGrid = false,
+		jobs = [{ ...workspace.jobs[0], blended }],
+		artifacts = workspace.artifacts,
+		schedules = [],
+		responses = {},
+		secondProduct = false,
+		shortFirstModel = false
+	} = {}
+) {
 	const reads = [];
 	const errors = [];
+	const other = {
+		...workspace.jobs[0],
+		id: 'previous',
+		run_id: 'earlier',
+		status: 'failed',
+		scope: { ...workspace.jobs[0].scope, place: 'West Africa' }
+	};
 	page.on('pageerror', (error) => errors.push(error.message));
 	await page.route('**/*', async (route) => {
 		const url = new URL(route.request().url());
@@ -123,7 +157,7 @@ export async function openWorkspace(page, build, { run, responses = {} } = {}) {
 		if (path === '/jobs/forecast/blend-forecast')
 			return route.fulfill({ json: onset(url.searchParams.get('model')) });
 		const chunk = path.match(/^\/jobs\/forecast\/maps\/v1\/raw\/(\w+)\/(.+)$/);
-		if (chunk) return route.fulfill(rainfall(chunk[1], chunk[2]));
+		if (chunk) return route.fulfill(rainfall(chunk[1], chunk[2], shortFirstModel, globalGrid));
 		if (path === '/auth/me')
 			return route.fulfill({
 				json: {
@@ -133,8 +167,13 @@ export async function openWorkspace(page, build, { run, responses = {} } = {}) {
 					capabilities: { can_use_workspaces: true }
 				}
 			});
-		if (path === '/config/capabilities') return route.fulfill({ json: { chat: false } });
-		if (path === '/workspaces/sample') return route.fulfill({ json: { ...workspace, ...run } });
+		if (path === '/config/capabilities')
+			return route.fulfill({ json: { chat: false, forecast_scheduling: schedules.length > 0 } });
+		if (path === '/forecast-schedules') return route.fulfill({ json: schedules });
+		if (path === '/workspaces/sample')
+			return route.fulfill({
+				json: { ...workspace, artifacts, jobs: secondProduct ? [...jobs, other] : jobs }
+			});
 		if (Object.hasOwn(responses, path)) return route.fulfill({ json: responses[path] });
 		if (path.endsWith('/summary'))
 			return route.fulfill({ status: 404, json: { detail: 'No summary' } });

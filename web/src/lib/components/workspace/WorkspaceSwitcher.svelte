@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { failureMessage, listWorkspaces, type Workspace } from '#lib/api/index.js';
 	import type { WorkspaceDescription, WorkspaceListItem } from '#lib/api/workspaces.js';
-	import { overlay } from '#lib/workspace/overlay.js';
+	import { overlay, placePopover } from '#lib/workspace/overlay.js';
 	import { FILTER_FROM, matchingWorkspaces } from '#lib/workspace/workspace-switcher.js';
 
 	interface Props {
@@ -96,7 +96,7 @@
 			onclick={toggle}
 		>
 			<span class="ws-title-name">{workspace.name}</span>
-			<span class="caret" aria-hidden="true">▾</span>
+			<svg class="caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
 		</button>
 	</h1>
 	{#if open}
@@ -104,6 +104,7 @@
 			class="popover"
 			role="dialog"
 			aria-label="Workspaces"
+			use:placePopover={opener}
 			use:overlay={{ onClose: close, opener, closeOnOutsideClick: true }}
 		>
 			{#if editing}
@@ -244,13 +245,12 @@
 
 <style>
 	.switcher {
-		position: relative;
 		display: inline-flex;
 		min-width: 0;
 	}
 	.trigger {
 		display: inline-flex;
-		align-items: baseline;
+		align-items: center;
 		gap: var(--space-1);
 		min-width: 0;
 		padding: 0;
@@ -277,18 +277,29 @@
 		text-decoration: underline;
 	}
 	.caret {
-		color: var(--color-text-muted);
-		font-size: var(--text-size-label);
+		flex: none;
+		width: 0.85em;
+		height: 0.85em;
+		fill: none;
+		stroke: var(--color-text-muted);
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.trigger[aria-expanded='true'] .caret {
+		transform: rotate(180deg);
 	}
 	.popover {
-		position: absolute;
-		top: calc(100% + var(--space-2));
+		position: fixed;
+		top: 0;
 		left: 0;
 		z-index: 30;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		width: min(24rem, 90vw);
+		width: min(24rem, calc(100vw - 2rem));
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: var(--space-3);
 		border: 1px solid var(--color-border);
 		border-radius: 0.5rem;

@@ -12,7 +12,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal, NamedTuple, Self
@@ -32,6 +32,7 @@ from pydantic import (
 
 from ai_almanac.server.db import get_db, lock_for_update
 from ai_almanac.server.services import (
+    benchmark_coverage,
     blend_units,
     boundaries,
     day_level_blends,
@@ -1249,6 +1250,31 @@ def blend_source_error(source: Mapping, *, on_modal: bool) -> str | None:
     return blend_pattern_error(source) or blend_input_error(source, on_modal=on_modal)
 
 
+def area_data_error(area: FocusArea | None, sources: Sequence[Mapping]) -> str | None:
+    """Why the sources have no data in the area of interest; None when they may.
+
+    Only extents are compared: an area inside a source's box but between its grid
+    points, or over cells with no values, still gets through.
+    """
+    if area is None:
+        return None
+    box = area_bounds(area)
+    if outside := data_coverage.missing_from(box, sources):
+        names = ", ".join(source["name"] for source in outside)
+        verb = "has" if len(outside) == 1 else "have"
+        return (
+            f"{names} {verb} no data in {area_label(area)}. "
+            "Choose an area the observations and models cover."
+        )
+    extents = [data_coverage.bounds_of(source) for source in sources]
+    if data_coverage.shared_within(box, extents) is None:
+        return (
+            f"The observations and models share no data in {area_label(area)}. "
+            "Choose an area they all cover."
+        )
+    return None
+
+
 async def create_blend_for_user(
     body: BlendCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> BlendOut:
@@ -1353,7 +1379,10 @@ async def create_blend_for_user(
     blend_params.update(
         blend_dates(params.cutoff_month_day, params.issue_end_month_day, params.ref_onset_month_day)
     )
-    country = country_of(_focus_area(blend_params), region_def)
+    focus_area = _focus_area(blend_params)
+    if area_error := area_data_error(focus_area, [obs_source, *model_sources]):
+        raise HTTPException(status_code=400, detail=area_error)
+    country = country_of(focus_area, region_def)
     config = {
         "job_type": "blend",
         "modal_app": settings.modal_blending_app_name,
@@ -2502,6 +2531,37 @@ def _ref_model_spatial_error(
     return None
 
 
+async def preview_benchmark_coverage(
+    body: benchmark_coverage.BenchmarkCoverageRequest, user_id: str
+):
+    sources = []
+    model_ids = dict.fromkeys(body.model_ids)
+    if len(model_ids) > 32:
+        raise HTTPException(
+            status_code=422,
+            detail="Choose at most 32 models for an area check, including the reference model.",
+        )
+    if body.dataset_id in model_ids:
+        raise HTTPException(status_code=404, detail="Data source not found")
+    for source_id in [body.dataset_id, *model_ids]:
+        kind = "obs" if source_id == body.dataset_id else "model"
+        source = await data_source_service.get_source(source_id)
+        if (
+            not source
+            or source["kind"] != kind
+            or not data_source_service.visible_to(source, user_id)
+        ):
+            raise HTTPException(status_code=404, detail="Data source not found")
+        if source.get("status") != "ready":
+            raise HTTPException(status_code=409, detail="A selected data source is not ready.")
+        sources.append(source)
+    region = (await load_catalog()).region(body.region or sources[0].get("region") or "")
+    params = await _with_unit_outlines({"focus_area": body.focus_area.model_dump()}, region)
+    return await benchmark_coverage.check_coverage(
+        parse_focus_area(params["focus_area"]), sources, preview=True
+    )
+
+
 async def create_job_for_user(
     body: JobCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> JobOut:
@@ -2647,6 +2707,15 @@ async def create_job_for_user(
                 source_metadata,
                 model_source["metadata"],
             )
+    if focus_area and romp_params.get("focus_area"):
+        sources = [observation_source, model_source]
+        if ref_model_source:
+            sources.append(ref_model_source)
+        coverage = await benchmark_coverage.check_coverage(focus_area, sources)
+        try:
+            coverage.require_all()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if ref_model_source is not None and (
         ref_spatial_error := _ref_model_spatial_error(
             ref_model_source,

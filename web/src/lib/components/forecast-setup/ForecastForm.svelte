@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { failureMessage } from '#lib/api/core.js';
 	import {
 		checkForecast,
@@ -50,7 +51,7 @@
 		type ScheduleFormFields,
 		type StandaloneCadence
 	} from './schedule-helpers';
-	import { useScheduling } from './scheduling-context';
+	import { LOCAL_FORECAST_WARNING, useScheduling } from './scheduling-context';
 
 	interface Props {
 		/** The blends a forecast can be run from: the finished ones. */
@@ -137,15 +138,14 @@
 	let cadenceKind = $state<StandaloneCadence>('weekly');
 	let cadenceWeekdays = $state<number[]>([0]);
 	let leadDay = $state<number>(45);
-	// svelte-ignore state_referenced_locally
-	const initialDates = defaultSeasonDates(defaultSeasonWindow);
-	let startDate = $state(initialDates.startDate);
-	let endDate = $state(initialDates.endDate);
+	const openedAt = new Date();
+	const dates = $derived(defaultSeasonDates(defaultSeasonWindow, openedAt, seasonYear));
+	const dateKey = $derived(JSON.stringify([basis, blendId, defaultSeasonWindow, seasonYear]));
+	let changes = $state<{ key: string; startDate: string; endDate: string } | null>(null);
+	const editedDates = $derived(changes?.key === dateKey ? changes : null);
 	let noEndDate = $state(false);
 
-	let preview = $state<ForecastSchedulePreviewOut | null>(null);
-	let previewLoading = $state(false);
-	let previewError = $state<string | null>(null);
+	let scheduleAnswer = $state<({ key: string } & Settled<ForecastSchedulePreviewOut>) | null>(null);
 
 	// The latest check and the request it answered; a check of an older request is not shown.
 	let answered = $state<({ key: string } & Settled<ForecastCheck>) | null>(null);
@@ -157,8 +157,8 @@
 	const extent = $derived(chosenExtent(coverage, area));
 	const targetNote = $derived(
 		usesBlend
-			? 'Runs a finished blend’s models forward from the latest conditions and applies the blend’s trained weights.'
-			: 'Runs each chosen model forward from the latest conditions on its own and shows its rainfall, without blending.'
+			? 'Combine the member forecasts using the blend’s trained weights.'
+			: 'See a separate rainfall forecast for each model you select.'
 	);
 	const blend = $derived(blends.find((candidate) => candidate.id === blendId) ?? null);
 	const runnable = $derived(runnableModels(blend, forecastModels));
@@ -167,7 +167,9 @@
 	const chosenModels = $derived(
 		usesBlend
 			? runnable
-					.filter((entry) => modelNames.length === 0 || modelNames.includes(entry.name))
+					.filter(
+						(entry) => schedulingMode || modelNames.length === 0 || modelNames.includes(entry.name)
+					)
 					.map((entry) => entry.model)
 			: forecastModels.filter((model) => standaloneModelIds.includes(model.id))
 	);
@@ -192,21 +194,44 @@
 		targetKind: basis,
 		name: scheduleName,
 		blendId,
-		modelNames,
+		modelNames: runnable.map((entry) => entry.name),
 		standaloneModelIds,
 		extent,
 		initSource,
 		cadenceKind,
 		cadenceWeekdays,
 		leadDay,
-		startDate,
-		endDate,
+		startDate: editedDates?.startDate ?? dates.startDate,
+		endDate: editedDates?.endDate ?? dates.endDate,
 		noEndDate,
 		seasonYear,
 		workspaceId: scheduling.workspaceId,
 		seasonWindow: defaultSeasonWindow
 	});
 	const validSchedule = $derived(canSubmitSchedule(scheduleFields, unlinked.length));
+	const scheduleKey = $derived.by(() => {
+		if (!schedulingMode || !validSchedule) return null;
+		const request = buildSchedulePreviewRequest(scheduleFields);
+		// Only the trained blend knows its first available issue date.
+		if (usesBlend && !editedDates) {
+			delete request.start_date;
+			delete request.end_date;
+		}
+		return JSON.stringify(request);
+	});
+	const currentPreview = $derived(scheduleAnswer?.key === scheduleKey ? scheduleAnswer : null);
+	const preview = $derived(currentPreview?.value);
+	const displayedDates = $derived(
+		editedDates ??
+			(usesBlend && preview?.start_date
+				? { startDate: preview.start_date, endDate: preview.end_date ?? '' }
+				: usesBlend && !defaultSeasonWindow
+					? { startDate: '', endDate: '' }
+					: dates)
+	);
+	function editDates(update: Partial<typeof dates>) {
+		changes = { ...displayedDates, key: dateKey, ...update };
+	}
 	const validOnce = $derived(canSubmit(fields, blend));
 	const requestKey = $derived(JSON.stringify(forecastRequest(fields)));
 	const current = $derived(answered?.key === requestKey ? answered : null);
@@ -216,7 +241,9 @@
 		currentCheck?.can_run ? checkSummary(currentCheck, forecastModels) : null
 	);
 	const valid = $derived(
-		schedulingMode ? validSchedule : validOnce && currentCheck?.can_run !== false
+		schedulingMode
+			? Boolean(preview?.first_issue_date && preview.resource_estimate.remaining_runs !== 0)
+			: validOnce && currentCheck?.can_run !== false
 	);
 
 	// Some models can't start from every source (AIFS needs IFS), so the pick
@@ -259,21 +286,15 @@
 
 	// Live schedule preview (debounced) to surface cadence & GPU resource warnings.
 	$effect(() => {
-		if (!schedulingMode || !validSchedule) {
-			preview = null;
-			previewError = null;
-			previewLoading = false;
+		const key = scheduleKey;
+		if (!key) {
+			scheduleAnswer = null;
 			return;
 		}
-		const req = buildSchedulePreviewRequest(scheduleFields);
-		previewLoading = true;
+		if (scheduleAnswer?.key === key) return;
 		return debouncedLoad(
-			() => previewForecastSchedule(req),
-			(outcome) => {
-				preview = outcome.value;
-				previewError = outcome.error;
-				previewLoading = false;
-			}
+			() => previewForecastSchedule(JSON.parse(key)),
+			(outcome) => (scheduleAnswer = { key, ...outcome })
 		);
 	});
 
@@ -297,10 +318,19 @@
 		}
 	}
 
+	let closed = false;
+	onDestroy(() => {
+		closed = true;
+	});
+
 	async function createSchedule() {
-		const created = await createForecastSchedule(buildScheduleCreateRequest(scheduleFields));
+		const workspace = scheduling.workspaceId;
+		const created = await createForecastSchedule(
+			buildScheduleCreateRequest({ ...scheduleFields, ...displayedDates })
+		);
+		if (workspace !== scheduling.workspaceId) return;
 		await scheduling.refresh();
-		await onScheduleCreated?.(created);
+		if (!closed && workspace === scheduling.workspaceId) await onScheduleCreated?.(created);
 	}
 
 	async function submit() {
@@ -309,7 +339,11 @@
 		submitError = null;
 		try {
 			if (schedulingMode) await createSchedule();
-			else await onSubmitted(await createForecast(forecastRequest(fields)));
+			else {
+				const workspace = scheduling.workspaceId;
+				const forecast = await createForecast(forecastRequest(fields));
+				if (!closed && workspace === scheduling.workspaceId) await onSubmitted(forecast);
+			}
 		} catch (err) {
 			submitError = failureMessage(err);
 		} finally {
@@ -339,6 +373,9 @@
 	</div>
 
 	<p class="muted">{targetNote}</p>
+	{#if scheduling.localForecastUnsupported}
+		<p class="resource-warning" role="status">{LOCAL_FORECAST_WARNING}</p>
+	{/if}
 
 	{#if schedulingMode}
 		<label class="field">
@@ -346,7 +383,7 @@
 			<input
 				type="text"
 				bind:value={scheduleName}
-				placeholder={blend?.name || 'e.g. Kiremt 2026 Auto-Update'}
+				placeholder={blend?.name || 'e.g. Monday rainfall outlook'}
 			/>
 		</label>
 	{/if}
@@ -375,7 +412,7 @@
 				</option>
 			{/each}
 		</select>
-		<p class="muted">The conditions each live rollout is initialized from.</p>
+		<p class="muted">Weather data used to start each forecast.</p>
 	</label>
 
 	{#if usesBlend && blend}
@@ -394,7 +431,13 @@
 					{/if}
 				</p>
 			{/if}
-			{#if runnable.length > 0}
+			{#if schedulingMode && runnable.length > 0 && !unlinked.length}
+				<p class="muted">
+					Every scheduled run uses all blend members ({runnable
+						.map((entry) => entry.model.display_name)
+						.join(', ')}).
+				</p>
+			{:else if !schedulingMode && runnable.length > 0}
 				<div class="model-grid">
 					{#each runnable as entry (entry.name)}
 						<label class="checkbox">
@@ -470,9 +513,9 @@
 			/>
 		{/if}
 		<p class="muted">
-			{checkedSeason && !schedulingMode
-				? checkedSeason.summary
-				: 'Choose an earlier season to forecast it again.'}
+			{schedulingMode
+				? 'Choose the season to schedule. For a past season, use Run once.'
+				: (checkedSeason?.summary ?? 'Choose an earlier season to forecast it again.')}
 		</p>
 	</label>
 
@@ -516,47 +559,61 @@
 			bind:cadenceKind
 			bind:cadenceWeekdays
 			bind:leadDay
-			bind:endDate
+			bind:endDate={() => displayedDates.endDate, (endDate) => editDates({ endDate })}
 			bind:noEndDate
-			bind:startDate
+			bind:startDate={() => displayedDates.startDate, (startDate) => editDates({ startDate })}
 			startEditable
 			locked={basis === 'blend'}
 		/>
 
-		{#if previewLoading}
-			<p class="muted">Estimating schedule &amp; GPU load…</p>
+		{#if scheduleKey && !currentPreview}
+			<p class="muted">Estimating forecast dates and GPU time…</p>
+		{:else if preview && !valid}
+			<p class="error" role="alert">
+				No issue dates match this schedule. Change the dates or frequency.
+			</p>
 		{:else if preview}
 			{@const estimate = preview.resource_estimate}
 			<div class="preview">
 				<div class="preview-summary">
 					<strong>{preview.cadence_description}</strong>
 					{#if preview.first_issue_date}<span>
-							First issue: {formatScheduleDay(preview.first_issue_date)}
+							{#if preview.starts_immediately}
+								On save, check for {formatScheduleDay(preview.first_issue_date)} data and run immediately
+								if available.
+							{:else}
+								First issue: {formatScheduleDay(preview.first_issue_date)}
+								{#if preview.first_due_at}
+									at {preview.first_due_at.slice(11, 16)}&nbsp;UTC{/if}
+							{/if}
 						</span>{/if}
 					{#if estimate.remaining_runs != null}<span>
-							Est. runs: {estimate.remaining_runs}
+							{estimate.remaining_runs}
+							{estimate.remaining_runs === 1 ? 'planned run' : 'planned runs'}
 						</span>{/if}
 					<span>
-						~{estimate.gpu_minutes_per_run.toFixed(0)} min/run · {estimate.gpu_hours_per_week.toFixed(
+						About {estimate.gpu_minutes_per_run.toFixed(0)} min per run ({estimate.gpu_hours_per_week.toFixed(
 							1
-						)} GPU-hrs/wk
+						)} GPU hours per week)
 					</span>
 				</div>
-				{#if preview.is_blend && preview.end_date && (preview.start_date !== startDate || preview.end_date !== endDate)}
+				{#if preview.is_blend && preview.end_date && (preview.start_date !== displayedDates.startDate || preview.end_date !== displayedDates.endDate)}
 					<p class="muted">
 						The blend limits this schedule to {formatScheduleDay(preview.start_date)} through
 						{formatScheduleDay(preview.end_date)}.
 					</p>
 				{/if}
 				{#if estimate.warning}
-					<div class="resource-warning" role="alert">
-						<strong>GPU load notice:</strong>
-						<span>{estimate.warning}</span>
-					</div>
+					<div class="resource-warning" role="alert">{estimate.warning}</div>
 				{/if}
 			</div>
-		{:else if previewError}
-			<p class="muted">{previewError}</p>
+		{:else if currentPreview?.error}
+			<p class="error" role="alert">
+				{currentPreview.error}
+				<button type="button" class="inline-refresh" onclick={() => (scheduleAnswer = null)}>
+					Retry preview
+				</button>
+			</p>
 		{/if}
 	{:else if validOnce}
 		{#if currentCheck && !currentCheck.can_run}
@@ -642,6 +699,7 @@
 	}
 	.field {
 		display: flex;
+		min-width: 0;
 		flex-direction: column;
 		gap: 0.35rem;
 	}
@@ -653,6 +711,7 @@
 	}
 	.field input,
 	.field select {
+		min-width: 0;
 		padding: 0.55rem 0.65rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
@@ -742,9 +801,11 @@
 		color: var(--color-text-muted);
 	}
 	.preview-summary strong {
+		flex-basis: 100%;
 		color: var(--color-text);
 	}
 	.resource-warning {
+		font-size: var(--text-size-label);
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-1);

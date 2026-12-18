@@ -19,6 +19,8 @@ from sqlalchemy import text
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services.ledger import Attribution
 
+pytestmark = pytest.mark.usefixtures("cached_packaged_rulesets")
+
 
 def _scope(*, job_ids: list[str] | None = None) -> dict:
     return {
@@ -278,7 +280,7 @@ async def _submit_from_chat(
         )
     )
 
-    async def load_catalog():
+    async def load_catalog(*, user_id):
         return catalog
 
     monkeypatch.setattr(benchmark_domain, "load_catalog", load_catalog)
@@ -376,7 +378,7 @@ def test_guardrail_events_are_built_from_tool_results_and_recorded_on_the_turn()
         },
     )
     assert event is not None
-    payload = json.loads(event)
+    payload = event
     assert payload["type"] == "guardrail"
     assert payload["turn_id"] == "turn-1"
     assert payload["tool_call_id"] == "call-1"
@@ -391,7 +393,7 @@ def test_guardrail_events_are_built_from_tool_results_and_recorded_on_the_turn()
 
     clean = llm._guardrail_event("t", "c", {"blend_validation": {"errors": [], "warnings": []}})
     assert clean is not None
-    clean_payload = json.loads(clean)
+    clean_payload = clean
     assert clean_payload["config_kind"] == "blend"
     assert clean_payload["errors"] == [] and clean_payload["warnings"] == []
     assert llm._guardrail_event("t", "c", {"regions": []}) is None
@@ -485,11 +487,11 @@ async def test_send_message_persists_user_and_assistant_turns(
         latest_user_message: str | None = None,
         deferred_tool_results=None,
         **_ruleset_and_comparison: object,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[dict]:
         assert latest_user_message == "How did this run do?"
         assert session_id_arg == session_id
-        yield json.dumps({"type": "text_delta", "content": "It"})
-        yield json.dumps(
+        yield {"type": "text_delta", "content": "It"}
+        yield (
             {
                 "type": "done",
                 "turn": {
@@ -543,9 +545,9 @@ async def test_send_message_persists_failed_assistant_turn_on_stream_error(
         latest_user_message: str | None = None,
         deferred_tool_results=None,
         **_ruleset_and_comparison: object,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[dict]:
         assert session_id_arg == session_id
-        yield json.dumps({"type": "text_delta", "content": "Partial"})
+        yield {"type": "text_delta", "content": "Partial"}
         raise RuntimeError("provider exploded")
 
     monkeypatch.setattr(
@@ -594,10 +596,10 @@ async def test_send_message_refreshes_scope_job_ids(
         latest_user_message: str | None = None,
         deferred_tool_results=None,
         **_ruleset_and_comparison: object,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[dict]:
         assert session_id_arg == session_id
         assert scope.job_ids == [job_id]
-        yield json.dumps(
+        yield (
             {
                 "type": "done",
                 "turn": {
@@ -716,7 +718,7 @@ async def test_a_ruleset_model_pin_does_not_override_a_users_own_credentials(
     scope = ChatScope(kind="benchmark_run_group", key="group-1", title="G", job_ids=[])
 
     events = [
-        json.loads(event)
+        event
         async for event in llm.stream_response(
             [], "user-1", "session-1", scope, latest_user_message="hi", active_ruleset=pinned
         )
@@ -754,6 +756,75 @@ async def _seed_exposed_rulesets() -> None:
     await rulesets.set_comparison_enabled("unconstrained", True)
 
 
+def test_stored_history_drops_reproducible_instructions_and_keeps_pending_calls() -> None:
+    from pydantic_ai.messages import ModelMessagesTypeAdapter, UserPromptPart
+
+    from ai_almanac.server.services.llm import deserialize_model_messages, serialize_model_messages
+
+    asked = ModelResponse(parts=[ToolCallPart("submit_benchmark", {}, tool_call_id="call-1")])
+    old = ModelRequest(parts=[UserPromptPart("Run it")], instructions="Prior workspace defaults")
+    legacy = ModelMessagesTypeAdapter.dump_python([old, asked], mode="json")
+    compact = serialize_model_messages(deserialize_model_messages(legacy))
+    assert "Prior workspace defaults" not in compact
+    prompt, pending = deserialize_model_messages(compact)
+    assert prompt.parts == old.parts
+    assert pending.parts == asked.parts
+    assert deserialize_model_messages(json.loads(compact)) == [prompt, pending]
+
+
+@pytest.mark.asyncio
+async def test_page_rerun_needs_approval_and_records_the_decision(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    user_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from ai_almanac.server.services import chat_tools, llm
+    from tests.helpers.records import insert_job
+
+    job_id = insert_job(user_id, {"model_name": "AIFS", "romp_params": {}}, run_id="group-1")
+    decisions = []
+
+    async def fake_rerun(request, user_id, scope, attribution):
+        decisions.append((request.job_id, attribution.approved))
+        return {"job": {"id": "new-run"}}
+
+    async def stream(messages, info):
+        if any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
+            yield "OK"
+        else:
+            yield {
+                0: DeltaToolCall(
+                    name="rerun_job",
+                    json_args=json.dumps({"request": {"job_id": job_id}}),
+                    tool_call_id="rerun",
+                )
+            }
+
+    monkeypatch.setattr(chat_tools, "rerun_job", fake_rerun)
+    monkeypatch.setattr(llm, "_build_model", lambda: FunctionModel(stream_function=stream))
+    session = await client.post("/chat/sessions", headers=as_new_user, json={"scope": _scope()})
+    url = f"/chat/sessions/{session.json()['id']}"
+    request = await client.post(
+        f"{url}/message", headers=as_new_user, json={"content": "Try the benchmark again."}
+    )
+    assert any(e["type"] == "tool_approval_request" for e in _sse_events(request.text))
+    assert not decisions
+    decision = await client.post(
+        f"{url}/tool-approval",
+        headers=as_new_user,
+        json={"tool_call_id": "rerun", "approved": True},
+    )
+    assert decisions == [(job_id, True)]
+    assert not any(e["type"] == "tool_call" for e in _sse_events(decision.text))
+    saved = (await client.get(url, headers=as_new_user)).json()
+    assert [call["status"] for t in saved["transcript"] for call in t["tool_calls"]] == [
+        "completed"
+    ]
+
+
 async def _waiting_on_a_submission(session_id: str) -> None:
     """A conversation whose assistant asked to submit its benchmark and is waiting."""
     from ai_almanac.server.services.llm import serialize_model_messages
@@ -762,7 +833,7 @@ async def _waiting_on_a_submission(session_id: str) -> None:
     async with get_db() as conn:
         await conn.execute(
             text("UPDATE chat_sessions SET provider_state = :p WHERE id = :id"),
-            {"p": json.dumps(serialize_model_messages([asked])), "id": session_id},
+            {"p": serialize_model_messages([asked]), "id": session_id},
         )
 
 
@@ -780,9 +851,9 @@ async def test_an_approval_resume_runs_under_the_sessions_pinned_ruleset(
 
     seen_rulesets: list[object] = []
 
-    async def fake_stream_response(*args: object, **kwargs: object) -> AsyncIterator[str]:
+    async def fake_stream_response(*args: object, **kwargs: object) -> AsyncIterator[dict]:
         seen_rulesets.append(kwargs.get("active_ruleset"))
-        yield json.dumps({"type": "done", "turn": {"content": "ok"}, "provider_state": []})
+        yield {"type": "done", "turn": {"content": "ok"}, "provider_state": []}
 
     monkeypatch.setattr(
         "ai_almanac.server.services.chat_turns.stream_response", fake_stream_response
@@ -1066,9 +1137,9 @@ async def test_a_sessions_ruleset_governs_its_turns_until_it_disappears(
         deferred_tool_results=None,
         active_ruleset=None,
         **_comparison: object,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[dict]:
         seen_rulesets.append(active_ruleset)
-        yield json.dumps(
+        yield (
             {
                 "type": "done",
                 "turn": {"content": "ok", "tool_calls": [], "artifacts": []},

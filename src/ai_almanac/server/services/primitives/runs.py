@@ -20,6 +20,7 @@ from ai_almanac.settings import settings
 
 from .. import (
     approval_display,
+    approval_gate,
     area_summaries,
     forecast_schedules,
     job_submission,
@@ -81,8 +82,8 @@ class BlendSpec(BaseModel):
             '{"level": "adm1" or "adm2", "units": [names from list_areas]}, one level per '
             'area. Add "iso" (a three-letter country code from find_country) to score in '
             "that country whatever region the data is filed under; a whole country is "
-            '{"level": "adm0", "units": [its name], "iso": its code}. Omit to use the '
-            "whole region."
+            '{"level": "adm0", "units": [its name], "iso": its code}. Omit to inherit the '
+            "workspace area. Set null to use the whole region."
         ),
     )
     threshold_mm: float | None = Field(
@@ -177,14 +178,16 @@ async def _workspace_blend(ctx: RunContext, spec: BlendSpec) -> BlendSpec:
     """The spec with what it leaves unset taken from the workspace: season dates and area."""
     settings_ = await workspace_settings.get_settings(ctx.deps.scope.key)
     spec = with_season_dates(spec, settings_.season, settings_.reference_onset)
-    return spec.model_copy(update={"focus_area": spec.focus_area or settings_.study_area})
+    if "focus_area" in spec.model_fields_set:
+        return spec
+    return spec.model_copy(update={"focus_area": settings_.study_area})
 
 
 async def _workspace_benchmark(ctx: RunContext, spec: BenchmarkSpec) -> BenchmarkSpec:
     """The spec scored in the workspace's area when it names none of its own."""
     settings_ = await workspace_settings.get_settings(ctx.deps.scope.key)
     advanced = spec.advanced_params
-    if advanced.focus_area or settings_.study_area is None:
+    if "focus_area" in advanced.model_fields_set or settings_.study_area is None:
         return spec
     return spec.model_copy(
         update={"advanced_params": advanced.model_copy(update={"focus_area": settings_.study_area})}
@@ -216,6 +219,25 @@ async def _forecast_in_workspace_season(ctx: RunContext, **arguments: object) ->
 # --- benchmarks ---------------------------------------------------------------
 
 
+async def _check_submission(ctx: RunContext, spec: BenchmarkSpec | BlendSpec) -> dict | None:
+    # Both domain submission services recheck the resolved spec at execution time.
+    if not approval_gate.awaiting_decision(ctx):
+        return None
+    from .. import benchmark_domain, blend_domain
+
+    if isinstance(spec, BenchmarkSpec):
+        result = await benchmark_domain.validate_benchmark_spec(
+            spec.model_dump(mode="json", exclude_none=True), ctx.deps.user_id
+        )
+        validation = result["benchmark_validation"]
+    else:
+        result = await blend_domain.validate_blend_spec(spec.model_dump(), ctx.deps.user_id)
+        validation = result["blend_validation"]
+    if not validation["can_run"]:
+        raise Refusal("This configuration cannot run. Review the validation errors.", **result)
+    return validation
+
+
 @primitive("benchmark.validate_benchmark", "1.0.0", resolve=_benchmark_in_workspace)
 async def validate_benchmark(ctx: RunContext, spec: BenchmarkSpec) -> dict:
     """Check a complete benchmark spec against the catalog and the statistical guardrails
@@ -224,7 +246,7 @@ async def validate_benchmark(ctx: RunContext, spec: BenchmarkSpec) -> dict:
     from .. import benchmark_domain
 
     return await benchmark_domain.validate_benchmark_spec(
-        spec.model_dump(exclude_none=True), ctx.deps.user_id
+        spec.model_dump(mode="json", exclude_none=True), ctx.deps.user_id
     )
 
 
@@ -266,6 +288,15 @@ def _blend_facts(spec: BlendSpec, sources: approval_display.Sources) -> list[Fac
         ("Observations", show.source_label(sources.get(spec.obs_dataset_id), spec.obs_dataset_id)),
         ("Models", show.source_names(spec.model_ids, sources)),
         ("Area of interest", spec.focus_area and area_label(spec.focus_area)),
+        (
+            "Onset threshold",
+            f"{spec.threshold_mm if spec.threshold_mm is not None else job_submission.DEFAULT_THRESHOLD_MM:g} mm",
+        ),
+        (
+            "Day-level probabilities",
+            "Yes" if job_submission.trains_day_level_blend(spec.train_day_level_blend) else "No",
+        ),
+        ("Formula", spec.formula_text),
         ("First issue date", spoken_date(dates["cutoff_month_day"])),
         ("Last issue date", spoken_date(dates["issue_end_month_day"])),
         ("Earliest onset date", spoken_date(dates["ref_onset_month_day"])),
@@ -308,6 +339,7 @@ def _evaluation_spans(
     "benchmark.submit_benchmark",
     "1.0.0",
     needs_approval=True,
+    precheck=_check_submission,
     describe=_describe_submit_benchmark,
     resolve=_benchmark_in_workspace,
 )
@@ -318,33 +350,57 @@ async def submit_benchmark(ctx: RunContext, spec: BenchmarkSpec) -> dict:
     from .. import benchmark_domain
 
     payload = await benchmark_domain.submit_benchmark_spec(
-        spec.model_dump(exclude_none=True), ctx.deps.user_id, _approved_submission(ctx, spec=spec)
+        spec.model_dump(mode="json", exclude_none=True),
+        ctx.deps.user_id,
+        _approved_submission(ctx, spec=spec),
     )
     return await _link_submitted(ctx, payload)
+
+
+async def check_rerun(
+    ctx: RunContext, job_id: str, overrides: RerunOverrides | dict | None = None
+) -> None:
+    if not approval_gate.awaiting_decision(ctx):
+        return
+    from .. import benchmark_domain
+
+    changes = (
+        overrides.model_dump(mode="json", exclude_none=True)
+        if isinstance(overrides, RerunOverrides)
+        else overrides
+    )
+    try:
+        await benchmark_domain.prepare_rerun(
+            job_id, changes or {}, ctx.deps.user_id, ctx.deps.scope
+        )
+    except job_submission.InvalidBenchmarkSettings as exc:
+        raise Refusal(str(exc)) from exc
 
 
 async def _describe_rerun_job(
     ctx: RunContext, job_id: str, overrides: RerunOverrides | None = None
 ) -> list[Fact]:
-    config = await approval_display.readable_job_config(job_id, ctx.deps.user_id)
-    return [
-        *_rerun_facts(job_id, config, overrides),
-        *await proposed_run_facts.execution_facts(
-            ctx.deps.user_id, proposed_run_facts.rerun_jobs(config)
-        ),
-    ]
-
-
-def _rerun_facts(job_id: str, config: dict | None, overrides: RerunOverrides | None) -> list[Fact]:
     changes = (overrides or RerunOverrides()).model_dump(mode="json", exclude_none=True)
+    return await rerun_facts(ctx.deps.user_id, job_id, changes)
+
+
+async def rerun_facts(user_id: str, job_id: str, changes: dict) -> list[Fact]:
+    config = await approval_display.readable_job_config(job_id, user_id)
     changed = approval_display.generic_facts(changes, {})
     return [
-        *approval_display.facts(("Job", approval_display.job_label(config) or job_id)),
+        *approval_display.facts(("Job", approval_display.job_label(config) or "Benchmark")),
         *(changed or approval_display.facts(("Changes", "None; same settings as before"))),
+        *await proposed_run_facts.execution_facts(user_id, proposed_run_facts.rerun_jobs(config)),
     ]
 
 
-@primitive("benchmark.rerun_job", "1.0.0", needs_approval=True, describe=_describe_rerun_job)
+@primitive(
+    "benchmark.rerun_job",
+    "1.0.0",
+    needs_approval=True,
+    precheck=check_rerun,
+    describe=_describe_rerun_job,
+)
 async def rerun_job(ctx: RunContext, job_id: str, overrides: RerunOverrides | None = None) -> dict:
     """Rerun a benchmark job linked to this workspace with changed ROMP parameters. The new
     job joins the original's run and is linked here. Use it only after the user asks to rerun
@@ -356,7 +412,7 @@ async def rerun_job(ctx: RunContext, job_id: str, overrides: RerunOverrides | No
     try:
         result = await benchmark_domain.rerun_job_in_scope(
             job_id,
-            (overrides or RerunOverrides()).model_dump(exclude_none=True),
+            (overrides or RerunOverrides()).model_dump(mode="json", exclude_none=True),
             ctx.deps.user_id,
             ctx.deps.scope,
             _approved_submission(ctx, job_id=job_id, overrides=overrides),
@@ -388,6 +444,7 @@ async def _describe_submit_blend(ctx: RunContext, spec: BlendSpec) -> list[Fact]
     "blend.submit_blend",
     "1.0.0",
     needs_approval=True,
+    precheck=_check_submission,
     describe=_describe_submit_blend,
     resolve=_blend_in_workspace,
 )
@@ -425,7 +482,7 @@ def _validation_message(exc: ValidationError) -> str:
     return "; ".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())
 
 
-async def _forecast_refusal(**arguments: object) -> None:
+async def _forecast_refusal(ctx: RunContext, **arguments: object) -> None:
     """Refuse a forecast request that can't parse before asking for approval."""
     if not settings.enable_forecasting:
         raise Refusal("Forecasting is turned off on this deployment")

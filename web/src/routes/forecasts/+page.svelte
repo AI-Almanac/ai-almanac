@@ -50,6 +50,7 @@
 	let forecastSchedulingEnabled = $state(false);
 	let blends = $state<Blend[]>([]);
 	let forecastModels = $state<ForecastModel[]>([]);
+	let localForecastUnsupported = $state(false);
 	let initSources = $state<InitSource[]>([]);
 	let selectedId = $state<string | null>(null);
 	let creating = $state(false);
@@ -145,6 +146,7 @@
 		if (s.status === 'fulfilled') initSources = s.value;
 		if (c.status === 'fulfilled') {
 			forecastSchedulingEnabled = Boolean(c.value.forecast_scheduling);
+			localForecastUnsupported = Boolean(c.value.local_forecast_unsupported);
 		}
 		if (forecastSchedulingEnabled) {
 			await refreshSchedules();
@@ -311,6 +313,9 @@
 	}
 
 	provideScheduling({
+		get localForecastUnsupported() {
+			return localForecastUnsupported;
+		},
 		get enabled() {
 			return forecastSchedulingEnabled;
 		},

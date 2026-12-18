@@ -22,12 +22,12 @@
 
 	const TICK_MS = 15_000;
 	const MARK: Record<ModelState, string> = {
-		waiting: '○',
-		running: '◐',
-		cancelling: '◐',
-		done: '✓',
-		failed: '✕',
-		cancelled: '–'
+		waiting: 'M14 8a6 6 0 1 0-12 0 6 6 0 1 0 12 0',
+		running: 'M8 2a6 6 0 1 0 6 6',
+		cancelling: 'M5 3v10M11 3v10',
+		done: 'm2 8 4 4 8-8',
+		failed: 'm3 3 10 10M3 13 13 3',
+		cancelled: 'M2 8h12'
 	};
 
 	let now = $state(Date.now());
@@ -42,9 +42,8 @@
 
 	const models = $derived(modelProgress(run, now));
 	const unfinished = $derived(isUnfinished(models));
-	const stillRunning = $derived(
-		models.filter((model) => model.state === 'waiting' || model.state === 'running').length
-	);
+	const running = $derived(models.filter((model) => model.state === 'running').length);
+	const queued = $derived(models.filter((model) => model.state === 'waiting').length);
 	const cancellable = $derived(cancellableJobIds(run));
 	// Stays "Canceling…" from the click until the run itself reports it has stopped.
 	const cancelling = $derived(
@@ -117,19 +116,26 @@
 </script>
 
 <section class="progress" aria-label="Run progress">
-	{#if stillRunning > 0}
+	{#if running || queued}
 		<p class="note">
-			{stillRunning}
-			{stillRunning === 1 ? 'model is' : 'models are'} still running. Results appear as each one finishes.
+			{#if running}{running} {running === 1 ? 'model is' : 'models are'} still running.{/if}
+			{#if queued}{queued} {queued === 1 ? 'model is' : 'models are'} queued.{/if}
+			Results appear as each one finishes.
 		</p>
 	{/if}
 	<ul>
 		{#each models as model (model.key)}
 			<li class={model.state}>
-				<span class="mark" aria-hidden="true">{MARK[model.state]}</span>
-				<span class="name">{model.name}</span>
-				<span class="state">{model.timing ? `${model.label} · ${model.timing}` : model.label}</span>
-				{#if model.error}<span class="detail">{model.error}</span>{/if}
+				<svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
+					<path d={MARK[model.state]} />
+				</svg>
+				<div class="model-line">
+					<span class="name">{model.name}</span>
+					<span class="state">
+						{model.timing ? `${model.label} · ${model.timing}` : model.label}
+					</span>
+					{#if model.error}<span class="detail">{model.error}</span>{/if}
+				</div>
 			</li>
 		{/each}
 	</ul>
@@ -217,14 +223,27 @@
 	}
 	li {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0 var(--space-2);
+		align-items: flex-start;
+		gap: var(--space-2);
 	}
 	.mark {
 		flex: none;
 		width: 1em;
-		text-align: center;
+		height: 1em;
+		margin-block-start: calc((1lh - 1em) / 2);
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.75;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.model-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 var(--space-2);
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.name {
 		font-weight: 600;
@@ -234,7 +253,6 @@
 	}
 	.detail {
 		flex: 1 1 100%;
-		padding-left: calc(1em + var(--space-2));
 		font-size: var(--text-size-caption);
 		color: var(--color-text-muted);
 		overflow-wrap: anywhere;

@@ -24,7 +24,7 @@ from tests.helpers.workspaces import (
 async def test_linked_jobs_get_semantic_labels_and_share_identical_outputs(
     client, as_new_user, user_id
 ) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     job_ids = []
     for seed in (1.0, 2.0):
@@ -79,9 +79,9 @@ async def test_workspace_events_send_jobs_then_only_unseen_artifacts(
 
     from ai_almanac.server.routers import workspaces as workspaces_router
 
-    monkeypatch.setattr(workspaces_router, "EVENTS_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(workspaces_router, "EVENTS_LIFETIME_SECONDS", 0.05)
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    # The initial batch and the reconnect cursor need no polling cycle.
+    monkeypatch.setattr(workspaces_router, "EVENTS_LIFETIME_SECONDS", 0.0)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     job_id = insert_job(user_id, BENCHMARK_CONFIG)
     write_job_outputs(job_id, 1.0)
@@ -93,8 +93,13 @@ async def test_workspace_events_send_jobs_then_only_unseen_artifacts(
             "GET", f"/workspaces/{wid}/events", headers=as_new_user, params=params
         ) as response:
             assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
             body = "".join([chunk async for chunk in response.aiter_text()])
         return [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+
+    other_user = {"X-Forwarded-User": "another-reader"}
+    denied = await client.get(f"/workspaces/{wid}/events", headers=other_user)
+    assert denied.status_code == 404
 
     first = await events()
     types = [event["type"] for event in first]
@@ -121,7 +126,7 @@ async def test_workspace_events_carry_a_forecasts_issue_dates(
     from ai_almanac.server.services.storage import get_storage
 
     monkeypatch.setattr(workspaces_router, "EVENTS_LIFETIME_SECONDS", 0.0)
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     blend_id = insert_job(user_id, {"blend_name": "Kiremt blend"}, job_type="blend")
     forecast_id = insert_job(user_id, {"blend_id": blend_id}, job_type="forecast")
@@ -146,7 +151,7 @@ async def test_workspace_events_carry_a_forecasts_issue_dates(
 async def test_the_record_says_when_an_existing_run_was_added_by_hand(
     client, as_new_user, user_id
 ) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     picked = insert_job(user_id, BENCHMARK_CONFIG)
     write_job_outputs(picked, 1.0)
@@ -173,7 +178,7 @@ async def test_the_record_says_when_an_existing_run_was_added_by_hand(
 async def test_the_runs_offered_for_adding_stop_at_the_most_recent_few(
     client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     monkeypatch.setattr(workspaces, "ADDABLE_JOBS_LIMIT", 2)
     for _ in range(3):
         insert_job(user_id, BENCHMARK_CONFIG)
@@ -188,7 +193,7 @@ async def test_the_runs_offered_for_adding_stop_at_the_most_recent_few(
 async def test_the_runs_offered_for_adding_are_the_users_own_that_are_not_here_yet(
     client, as_new_user, user_id
 ) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     already_here = insert_job(user_id, BENCHMARK_CONFIG)
     await workspaces.link_job(wid, already_here)
@@ -209,7 +214,7 @@ async def test_the_runs_offered_for_adding_are_the_users_own_that_are_not_here_y
 async def test_only_the_owners_own_runs_are_offered_for_deleting(
     client, as_new_user, user_id
 ) -> None:
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     own = insert_job(user_id, BENCHMARK_CONFIG, status="failed")
     shared = insert_job("someone-else", BENCHMARK_CONFIG, visibility="shared")
@@ -229,7 +234,7 @@ async def test_unlinking_a_run_keeps_shared_files_the_ledger_and_other_workspace
 ) -> None:
     import uuid
 
-    workspace, _ = await workspace_with_session(client, as_new_user)
+    workspace = await workspaces.create_workspace(user_id, "Senegal 2026")
     wid = workspace["id"]
     first_job = insert_job(user_id, BENCHMARK_CONFIG)
     write_job_outputs(first_job, 1.0)

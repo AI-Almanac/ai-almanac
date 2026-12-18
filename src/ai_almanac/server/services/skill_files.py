@@ -12,6 +12,13 @@ import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+# Table column -> the variable holding it in a skill grid.
+METRIC_VARIABLES = {
+    "onset_error_days": "mean_mae",
+    "false_alarm_rate": "false_alarm_rate",
+    "miss_rate": "miss_rate",
+}
+
 ROMP_PREFIX = "spatial_metrics"
 E2S_PREFIX = "e2s_spatial_metrics"
 PREFIXES = (ROMP_PREFIX, E2S_PREFIX)

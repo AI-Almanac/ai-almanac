@@ -32,6 +32,7 @@
 
 <style>
 	.file-row {
+		container-type: inline-size;
 		display: flex;
 		align-items: center;
 		border-radius: 0.3rem;
@@ -60,15 +61,21 @@
 	.file-title {
 		flex: 1;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
 	}
 	.file-format {
 		flex: none;
 		font-family: var(--font-mono);
 		font-size: var(--text-size-caption);
 		color: var(--color-text-dim);
+	}
+	@container (max-width: 23rem) {
+		.file-open {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0;
+		}
 	}
 	.file-actions {
 		display: flex;

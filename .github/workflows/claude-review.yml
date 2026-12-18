@@ -80,6 +80,17 @@ jobs:
     env:
       ROLE: ${{ matrix.role }}
       BASE_SHA: ${{ needs.policy.outputs.base }}
+      # A follow-up may need to repeat the entire review. Size each pass from its own manifest.
+      TURN_LIMIT: >-
+        (.files | length) as $files |
+        ([100, ([$floor, $files + 10] | max)] | min) as $turns |
+        "turns=\($turns)", "files=\($files)"
+      REPORT_GUIDANCE: >-
+        Read the entire numbered patch in bounded slices, through the last file.
+        Use a concrete sentence of at least 12 characters after trimming for every evidence
+        field (including partial entries) and finding detail. Cite a changed line for each file.
+        Describe HTML comment syntax in words. Never quote an HTML comment opener in any field.
+        Distinguish source coverage from runtime checks. Never mark unread files covered.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,7 +117,7 @@ jobs:
           git show "$revision:REVIEW.md" > "$RUNNER_TEMP/rubric.md"
           if [[ "$revision" != "$BASE_SHA" ]]; then
             (pushd "$RUNNER_TEMP" >/dev/null && sha256sum --check -) <<'CHECKSUMS'
-          befb4f3069fe7ddd126337ef35c014c702bba7f4a42770287ff9ada6cbd50afe  review.mjs
+          080e0773331ed57826e22dc56af479cd7cb1fad5226b0d8a52e2691da66d0dcd  review.mjs
           80237451eb0f06578da493c16644a4fb5524474f0ee4a5f921fe22bb45af7b1e  prepare.sh
           c3b257cafe3880bc67e609b835b00e458d260f2034fea63f748f4caea730aa3a  rubric.md
           CHECKSUMS
@@ -114,6 +125,13 @@ jobs:
           fi
           bash "$RUNNER_TEMP/prepare.sh"
           cp "$RUNNER_TEMP/rubric.md" .pr-review/rubric.md
+
+      - name: Size the source review
+        id: budget
+        if: steps.inputs.outputs.skip == 'false'
+        env:
+          FLOOR: ${{ matrix.role == 'general' && 50 || matrix.role == 'security' && 40 || 30 }}
+        run: jq -er --argjson floor "$FLOOR" "$TURN_LIMIT" .pr-review/scope.json >> "$GITHUB_OUTPUT"
 
       - name: Review source
         id: first
@@ -124,9 +142,12 @@ jobs:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: "claude[bot],github-actions[bot]"
-          prompt: ${{ steps.inputs.outputs.prompt }}
+          prompt: >-
+            ${{ steps.inputs.outputs.prompt }}
+            ${{ env.REPORT_GUIDANCE }}
+            Review all ${{ steps.budget.outputs.files }} paths within ${{ steps.budget.outputs.turns }} turns.
           claude_args: >-
-            --model claude-sonnet-5-5 --max-turns ${{ matrix.role == 'general' && 50 || matrix.role == 'security' && 40 || 30 }}
+            --model claude-sonnet-5-5 --max-turns ${{ steps.budget.outputs.turns }}
             --restricted --setting-sources user --strict-mcp-config --tools "Read,Grep,Glob"
             --allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*"
             --json-schema '${{ steps.inputs.outputs.schema }}'
@@ -136,7 +157,9 @@ jobs:
         if: steps.inputs.outputs.skip == 'false'
         env:
           REPORT: ${{ steps.first.outcome == 'success' && steps.first.outputs.structured_output || '' }}
-        run: node "$RUNNER_TEMP/review.mjs" followup
+        run: |
+          node "$RUNNER_TEMP/review.mjs" followup
+          jq -er --argjson floor 40 "$TURN_LIMIT" .pr-review/scope.json >> "$GITHUB_OUTPUT"
 
       - name: Review remaining files once
         id: second
@@ -149,9 +172,12 @@ jobs:
           allowed_bots: "claude[bot],github-actions[bot]"
           prompt: >-
             ${{ steps.inputs.outputs.prompt }}
-            This is the only follow-up. The manifest and diff now contain only outstanding files.
+            ${{ env.REPORT_GUIDANCE }}
+            This is the only follow-up. Review all ${{ steps.coverage.outputs.files }} outstanding
+            paths within ${{ steps.coverage.outputs.turns }} turns. The manifest and diff now contain
+            only outstanding files.
           claude_args: >-
-            --model claude-sonnet-5-5 --max-turns 20
+            --model claude-sonnet-5-5 --max-turns ${{ steps.coverage.outputs.turns }}
             --restricted --setting-sources user --strict-mcp-config --tools "Read,Grep,Glob"
             --allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*"
             --json-schema '${{ steps.inputs.outputs.schema }}'

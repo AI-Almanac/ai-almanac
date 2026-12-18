@@ -21,6 +21,7 @@ from ai_almanac.server.services.forecast_pipeline import (
     plan_season,
     season_issue_dates,
 )
+from tests.helpers.files import mark_trajectory_stored
 
 FUXI = ForecastModel.parse({"id": "fuxi", "earth2studio_class": "FuXi"})
 AIFS2 = ForecastModel.parse({"id": "aifs2", "earth2studio_class": "AIFS2", "env": "aifs2"})
@@ -367,12 +368,9 @@ def test_stored_trajectory_reads_back_what_was_written(tmp_path):
 
 
 def test_unstored_issue_dates_lists_only_missing_dates_in_order(tmp_path):
-    from ai_almanac.server.services.forecast_pipeline import (
-        unstored_issue_dates,
-        write_stored_trajectory,
-    )
+    from ai_almanac.server.services.forecast_pipeline import unstored_issue_dates
 
-    write_stored_trajectory(tmp_path, AIFS_GFS, MAY_7, _trajectory())
+    mark_trajectory_stored(tmp_path, AIFS_GFS, MAY_7)
 
     assert unstored_issue_dates(tmp_path, AIFS_GFS, [MAY_4, MAY_7, MAY_11]) == [MAY_4, MAY_11]
 
@@ -387,12 +385,9 @@ def test_unstored_issue_dates_lists_only_missing_dates_in_order(tmp_path):
     ],
 )
 def test_store_separates_models_init_sources_and_horizons(tmp_path, other):
-    from ai_almanac.server.services.forecast_pipeline import (
-        stored_issue_dates,
-        write_stored_trajectory,
-    )
+    from ai_almanac.server.services.forecast_pipeline import stored_issue_dates
 
-    write_stored_trajectory(tmp_path, AIFS_GFS, MAY_4, _trajectory())
+    mark_trajectory_stored(tmp_path, AIFS_GFS, MAY_4)
 
     assert stored_issue_dates(tmp_path, AIFS_GFS) == {MAY_4}
     assert stored_issue_dates(tmp_path, other) == set()
@@ -401,7 +396,8 @@ def test_store_separates_models_init_sources_and_horizons(tmp_path, other):
 def test_store_misses_after_a_version_bump(tmp_path, monkeypatch):
     from ai_almanac.server.services import forecast_pipeline
 
-    forecast_pipeline.write_stored_trajectory(tmp_path, FUXI_GFS, MAY_4, _trajectory())
+    mark_trajectory_stored(tmp_path, FUXI_GFS, MAY_4)
+    assert forecast_pipeline.stored_issue_dates(tmp_path, FUXI_GFS) == {MAY_4}
     monkeypatch.setattr(
         forecast_pipeline,
         "TRAJECTORY_CACHE_VERSION",
@@ -480,6 +476,8 @@ def _fake_rollout_env(monkeypatch, source, during_rollout=None):
         rolled_out.append(issue_date)
         return _rainy_trajectory(issue_date)
 
+    # Tiny trajectories need no process-wide collection after each simulated date.
+    monkeypatch.setattr(forecast_pipeline, "gc", SimpleNamespace(collect=lambda: None))
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _FakeModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
     monkeypatch.setattr(forecast_pipeline, "_daily_precip_trajectory", fake_trajectory)
@@ -823,6 +821,7 @@ def test_roll_out_carries_on_without_prefetch_when_inputs_cannot_be_predicted(
         data(np.array([np.datetime64(issue_date, "ns")]), np.array(["t2m"]))
         return _rainy_trajectory(issue_date)
 
+    monkeypatch.setattr(forecast_pipeline, "gc", SimpleNamespace(collect=lambda: None))
     monkeypatch.setattr(forecast_pipeline, "load_model", lambda _cls: _OpaqueModel())
     monkeypatch.setattr(forecast_pipeline, "resolve_data_source", lambda _name: source)
     monkeypatch.setattr(forecast_pipeline, "_daily_precip_trajectory", rollout_fetching_one_input)

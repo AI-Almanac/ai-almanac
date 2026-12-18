@@ -119,11 +119,11 @@ describe('chat turn timeline', () => {
 		expect(groupState(settled('plot_map', { error: 'No such file' }), false)).toBe('failed');
 	});
 
-	it('reports work under way while the turn is live, and done once it settles', () => {
+	it('never marks a step complete when a stream ends without its result', () => {
 		const group = turnTimeline(stream([toolCall('c1', 'run_code', 'running')]))[0] as ActivityGroup;
 
 		expect(groupState(group, true)).toBe('active');
-		expect(groupState(group, false)).toBe('done');
+		expect(groupState(group, false)).toBe('failed');
 	});
 
 	it('carries figures a tool produced on the group so they render inline', () => {

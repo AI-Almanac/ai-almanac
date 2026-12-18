@@ -461,6 +461,10 @@
 		color: var(--color-text);
 	}
 
+	.series-toggles:only-child {
+		justify-content: flex-start;
+	}
+
 	.series-toggles {
 		display: flex;
 		flex-wrap: wrap;
@@ -479,17 +483,22 @@
 		background: var(--color-surface);
 		color: var(--color-text-muted);
 		font: inherit;
-		font-size: 0.66rem;
+		font-size: 0.72rem;
 		font-weight: 700;
 		cursor: pointer;
 	}
 
 	.series-toggles button.muted {
-		opacity: 0.45;
 		background: var(--color-surface-muted);
+		border-style: dashed;
+	}
+
+	.series-toggles button.muted i {
+		opacity: 0.35;
 	}
 
 	.series-toggles i {
+		flex: none;
 		width: 0.7rem;
 		height: 0.18rem;
 		border-radius: 999rem;

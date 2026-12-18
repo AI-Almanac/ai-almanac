@@ -12,6 +12,7 @@ import {
 	type WorkspaceDetail
 } from '../src/lib/api';
 import { metricsFor, provenanceStep, workspaceArtifact, workspaceJob } from './fixtures/workspace';
+import { makeSchedule } from './fixtures/schedules';
 import { setPageUrl } from './fixtures/page-state.svelte';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -51,6 +52,9 @@ const api = vi.hoisted(() => ({
 	getRompDefaults: vi.fn(),
 	getGuardrailThresholds: vi.fn(),
 	getCapabilities: vi.fn(),
+	listForecastSchedules: vi.fn(),
+	getForecastModels: vi.fn(),
+	getInitSources: vi.fn(),
 	getArtifactProvenance: vi.fn(),
 	getJob: vi.fn(),
 	getJobMetrics: vi.fn(),
@@ -229,25 +233,20 @@ describe('workspace page', () => {
 		expect(within(productsList()).getByText('Running · 1 of 2 done')).toBeTruthy();
 		await waitFor(() => expect(api.getJob).toHaveBeenCalledWith('job-1'));
 		expect(api.getJob).not.toHaveBeenCalledWith('job-2');
-		expect(await screen.findByTestId('stub-component')).toBeTruthy();
 		expect(screen.getByText(/1 model is still running/)).toBeTruthy();
 	});
 
-	it('opens a run from the list and records it in the URL', async () => {
-		render(WorkspacePage);
-
-		await screen.findByRole('navigation', { name: 'Products' });
-		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
-
-		expect(nav.goto).toHaveBeenCalledWith('/workspace/ws-1?run=run-1', {
-			replace: true,
-			reset: false
+	it('counts queued jobs separately while a model runs', async () => {
+		api.getWorkspace.mockResolvedValue({
+			...workspace,
+			jobs: [
+				...workspace.jobs,
+				workspaceJob({ id: 'job-3', run_id: 'run-1', model_name: 'graphcast', status: 'queued' })
+			]
 		});
-		expect(
-			screen.getByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' })
-		).toBeTruthy();
+		render(WorkspacePage);
+		expect(await screen.findByText(/1 model is still running\. 1 model is queued\./)).toBeTruthy();
 	});
-
 	it('restores a file from the URL, checks it against the record and shows how it was made', async () => {
 		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
@@ -462,9 +461,9 @@ describe('workspace page', () => {
 	});
 
 	it('closes the panel over the stage when a product is opened, and on Escape, handing focus back', async () => {
-		api.listAddableJobs.mockResolvedValue([]);
+		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
-		await screen.findByRole('navigation', { name: 'Products' });
+		await screen.findByRole('heading', { name: 'False alarm rate map' });
 		const openPicker = async () => {
 			await fireEvent.click(within(productsList()).getByRole('button', { name: /New/ }));
 			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Add an existing run' }));
@@ -475,6 +474,11 @@ describe('workspace page', () => {
 		expect(panel.contains(document.activeElement)).toBe(true);
 		await fireEvent.click(within(productsList()).getByText('Ethiopia Kiremt onset · AIFS, FuXi'));
 		expect(screen.queryByRole('dialog', { name: 'Add an existing run' })).toBeNull();
+		expect(nav.goto).toHaveBeenLastCalledWith('/workspace/ws-1?run=run-1', {
+			replace: true,
+			reset: false
+		});
+		await screen.findByRole('heading', { name: 'Ethiopia Kiremt onset · AIFS, FuXi' });
 
 		await fireEvent.keyDown(await openPicker(), { key: 'Escape' });
 		expect(screen.queryByRole('dialog', { name: 'Add an existing run' })).toBeNull();
@@ -530,12 +534,13 @@ describe('workspace page', () => {
 			screen
 				.getByRole('complementary', { name: 'Assistant' })
 				.querySelector('[data-testid="stub-component"]');
-		const conversation = mounted();
-		expect(conversation).not.toBeNull();
+		expect(mounted()).toBeNull();
 		expect(screen.queryByRole('separator', { name: /Resize the assistant/ })).toBeNull();
 
 		await fireEvent.click(bar);
 		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const conversation = mounted();
+		expect(conversation).not.toBeNull();
 		await waitFor(() =>
 			expect(document.activeElement).toBe(
 				screen.getByRole('textbox', { name: 'Ask the assistant' })
@@ -545,6 +550,26 @@ describe('workspace page', () => {
 		await fireEvent.click(close);
 		const reopened = await screen.findByRole('button', { name: 'Open the assistant' });
 		await waitFor(() => expect(document.activeElement).toBe(reopened));
+		expect(mounted()).toBe(conversation);
+	});
+
+	it('keeps the new conversation mounted when collapsing after a workspace switch', async () => {
+		window.innerWidth = 1000;
+		api.getCapabilities.mockResolvedValue({ chat: true });
+		render(WorkspacePage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open the assistant' }));
+		await screen.findByRole('button', { name: 'Collapse the assistant' });
+		api.getWorkspace.mockResolvedValue({ ...workspace, id: 'ws-2', name: 'Second workspace' });
+		setPageUrl('http://localhost/workspace/ws-2');
+		await waitFor(() => expect(api.getWorkspace).toHaveBeenLastCalledWith('ws-2'));
+		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const mounted = () =>
+			within(screen.getByRole('complementary', { name: 'Assistant' })).getByTestId(
+				'stub-component'
+			);
+		const conversation = mounted();
+		await fireEvent.click(close);
+		await screen.findByRole('button', { name: 'Open the assistant' });
 		expect(mounted()).toBe(conversation);
 	});
 
@@ -587,6 +612,39 @@ describe('workspace page', () => {
 			'FAR map'
 		);
 		expect(await within(productsList()).findByText('FAR map')).toBeTruthy();
+	});
+
+	it('switches back to an unissued schedule from the phone picker', async () => {
+		window.innerWidth = 390;
+		const schedule = makeSchedule({
+			name: 'Kiremt Mondays',
+			last_job_id: null,
+			last_run_issue_date: null,
+			blend_id: null,
+			model_source_ids: ['aifs']
+		});
+		api.getCapabilities.mockResolvedValue({
+			chat: false,
+			forecast_scheduling: true,
+			local_forecast_unsupported: true
+		});
+		api.listForecastSchedules.mockResolvedValue([schedule]);
+		api.getForecastModels.mockResolvedValue([{ id: 'aifs', display_name: 'AIFS' }]);
+		api.getInitSources.mockResolvedValue([{ id: 'gfs', display_name: 'GFS' }]);
+		render(WorkspacePage);
+		const picker = await screen.findByRole('combobox', { name: 'Switch product' });
+		const option = (await within(picker).findByRole('option', {
+			name: schedule.name
+		})) as HTMLOptionElement;
+		await fireEvent.change(picker, { target: { value: option.value } });
+		expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeTruthy();
+		expect(
+			within(productsList()).getByRole('button', { name: 'Forecasts: 1. Show the products list' })
+		).toBeTruthy();
+		expect(screen.getByRole('heading', { name: schedule.name })).toBeTruthy();
+		expect((picker as HTMLSelectElement).value).toBe(option.value);
+		expect(await screen.findByText(/This computer cannot run live forecasts/)).toBeTruthy();
+		expect(await screen.findByText(/04:00 UTC/)).toBeTruthy();
 	});
 
 	it('lists products in the quick switcher and switches the active stage product when changed', async () => {

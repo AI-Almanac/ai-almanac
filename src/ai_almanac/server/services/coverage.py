@@ -10,7 +10,7 @@ so a shared box can be handed to it in either.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 Bounds = Mapping[str, float]
 
@@ -107,7 +107,22 @@ def reaches(area: object, *sources: Mapping) -> bool:
     """Whether every source of known extent has data inside the area. An area with no
     box of its own cannot be checked and is taken to be reached."""
     box = box_of(area)
-    if box is None:
-        return True
-    extents = [bounds for source in sources if (bounds := bounds_of(source))]
-    return all(overlap(box, extent) is not None for extent in extents)
+    return box is None or not missing_from(box, sources)
+
+
+# A source whose extent is not known yet cannot be checked, so the two below take it
+# to have data wherever it is asked about.
+
+
+def missing_from(box: Bounds, sources: Iterable[Mapping]) -> list[Mapping]:
+    """The sources of known extent that have no data in the box."""
+    return [
+        source
+        for source in sources
+        if (extent := bounds_of(source)) and overlap(box, extent) is None
+    ]
+
+
+def shared_within(box: Bounds, extents: Iterable[object]) -> dict[str, float] | None:
+    """The part of the box inside every known extent; None when there is none."""
+    return overlap(box, *(known for extent in extents if (known := box_of(extent))))

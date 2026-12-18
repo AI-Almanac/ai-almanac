@@ -18,7 +18,8 @@ test('shows the isolated Week 2 AUC marker and leaves Week 3 blank', async ({ pa
 		group: 'Tables'
 	});
 	const { errors } = await openWorkspace(page, 'build', {
-		run: { jobs: [job], artifacts: [summary] },
+		jobs: [job],
+		artifacts: [summary],
 		responses: {
 			'/jobs/blend/blend-summary': { csv, calendar: null },
 			'/jobs/blend/blend-cell-metrics': {

@@ -466,7 +466,7 @@ async def test_a_follow_up_runs_under_the_ruleset_its_admin_pinned(
     async def fake_stream_response(*args, active_ruleset=None, **kwargs):
         used.append(active_ruleset.id if active_ruleset else None)
         done = {"type": "done", "turn": {"content": "Done."}, "provider_state": []}
-        yield json.dumps(done)
+        yield done
 
     monkeypatch.setattr(chat_turns, "stream_response", fake_stream_response)
     workspace, session = await workspace_with_session(client, as_new_user)

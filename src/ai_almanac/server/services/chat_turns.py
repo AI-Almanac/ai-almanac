@@ -36,7 +36,6 @@ from ai_almanac.server.services.chat_state import (
     ApprovalRequest,
     ChatScope,
     ChatTurn,
-    parse_llm_event,
     turn_in_flight,
     unprocessed_tool_calls,
 )
@@ -107,11 +106,32 @@ def _previous_user_turn_at(transcript: list[dict]) -> str | None:
     )
 
 
-async def _job_update_note(user_id: str, scope: ChatScope, since: str | None) -> str | None:
+async def _job_update_note(
+    user_id: str, session_id: str, scope: ChatScope, since: str | None
+) -> str | None:
     """Runs that finished since the user last wrote, for the assistant to hear about."""
     if since is None:
         return None
-    return platform_note((await scope_job_activity(user_id, scope, since)).events)
+    if scope.kind != "workspace":
+        return platform_note((await scope_job_activity(user_id, scope, since)).events)
+
+    from . import follow_ups
+    from .benchmark_domain import scope_job_statuses
+    from .chat_job_events import job_activity
+
+    statuses = await scope_job_statuses(user_id, scope, finished_since=since)
+    if not statuses:
+        return None
+    reported = {
+        job_id
+        for follow_up in await follow_ups.list_for_workspace(scope.key)
+        if follow_up["session_id"] == session_id
+        and follow_up["status"] in ("waiting", "running", "done")
+        for job_id in follow_up["job_ids"]
+    }
+    return platform_note(
+        [event for event in job_activity(statuses, since).events if event.job_id not in reported]
+    )
 
 
 def _replace_turn(transcript: list[dict], turn: ChatTurn) -> list[dict]:
@@ -166,38 +186,22 @@ async def _update_session_state(
     conn,
     session_id: str,
     *,
-    provider_state: list[dict],
+    provider_state: list | None,
     transcript: list[dict],
     updated_at: datetime,
     scope: ChatScope,
 ) -> None:
-    params = {
-        "provider_state": json.dumps(provider_state),
-        "transcript": json.dumps(transcript),
-        "now": updated_at,
-        "id": session_id,
-    }
-    if scope.stands_in:
-        # Read as general in place of a newer release's kind; the stored one stays.
-        await conn.execute(
-            text("""
-                UPDATE chat_sessions
-                SET provider_state = :provider_state, transcript = :transcript, updated_at = :now
-                WHERE id = :id
-            """),
-            params,
-        )
-        return
+    assignments = ["transcript = :transcript", "updated_at = :now"]
+    params = {"transcript": json.dumps(transcript), "now": updated_at, "id": session_id}
+    if provider_state is not None:
+        assignments.append("provider_state = :provider_state")
+        params["provider_state"] = serialize_model_messages(provider_state)
+    if not scope.stands_in:
+        assignments.append("scope = :scope")
+        params["scope"] = scope.model_dump_json()
     await conn.execute(
-        text("""
-            UPDATE chat_sessions
-            SET provider_state = :provider_state,
-                transcript = :transcript,
-                scope = :scope,
-                updated_at = :now
-            WHERE id = :id
-        """),
-        {**params, "scope": json.dumps(scope.model_dump(mode="json"))},
+        text(f"UPDATE chat_sessions SET {', '.join(assignments)} WHERE id = :id"),
+        params,
     )
 
 
@@ -354,7 +358,7 @@ def _deny_unprocessed_tool_calls(provider_state: list) -> list:
 
 
 async def _save_session(
-    session_id: str, provider_state: list[dict], transcript: list[dict], scope: ChatScope
+    session_id: str, provider_state: list | None, transcript: list[dict], scope: ChatScope
 ) -> None:
     async with get_db() as conn:
         await _update_session_state(
@@ -513,7 +517,10 @@ async def _open_turn(
         await _update_session_state(
             conn,
             session_id,
-            provider_state=serialize_model_messages(pending.provider_state),
+            # Only declining an unanswered proposal changes history at turn start.
+            provider_state=pending.provider_state
+            if pending.provider_state is not session.provider_state
+            else None,
             transcript=pending.transcript,
             updated_at=pending.assistant_turn.created_at,
             scope=pending.scope,
@@ -592,14 +599,13 @@ async def stream_chat_turn(
     *,
     for_admin: bool = False,
     active_ruleset: Ruleset | None = None,
-    comparison_id: str | None = None,
     trigger: str = "user",
 ) -> AsyncIterator[str]:
     """Persist the user turn, relay the LLM stream as SSE, persist the outcome.
 
     The turn runs under the session's pinned ruleset, as ``for_admin`` may see it.
-    ``active_ruleset`` overrides that, and ``comparison_id`` tags the turn log; both
-    are set by a side-by-side comparison and are None for an ordinary conversation.
+    A comparison can override the ruleset, but its restrictions always follow the
+    stored session, including on ordinary messages and follow-ups.
     ``trigger`` says who started the turn — ``"follow_up:<id>"`` when the platform
     wrote ``content``.
     """
@@ -614,7 +620,7 @@ async def stream_chat_turn(
     session, pending = opened
     ruleset = active_ruleset or await _pinned_ruleset(session.ruleset_id, for_admin=for_admin)
     since = _previous_user_turn_at(session.transcript)
-    job_update_note = await _job_update_note(user_id, pending.scope, since)
+    job_update_note = await _job_update_note(user_id, session_id, pending.scope, since)
     async with _keeping_session_alive(session_id):
         async for chunk in _relay_turn(
             session_id,
@@ -623,7 +629,7 @@ async def stream_chat_turn(
             latest_user_message=content,
             platform_note=job_update_note,
             active_ruleset=ruleset,
-            comparison_id=comparison_id,
+            comparison_id=session.comparison_id,
             turn_id=pending.assistant_turn.id,
             trigger=trigger,
         ):
@@ -813,10 +819,10 @@ async def _relay_turn(
     one entry per step. Either way the step is recorded as answered the moment its
     outcome arrives, so a reply that then fails cannot bring its approval back.
     """
-    waiting_state = list(pending.provider_state)
+    waiting_state = pending.provider_state
     assistant_turn = pending.assistant_turn
     scope = pending.scope
-    pending_provider_state = serialize_model_messages(waiting_state)
+    step_succeeded = False
     pending_transcript = pending.transcript
     settled = settles is None
     # --- Stream without holding a DB connection ---
@@ -831,10 +837,7 @@ async def _relay_turn(
         async with aclosing(
             stream_response(waiting_state, user_id, session_id, scope, **stream_kwargs)
         ) as llm_events:
-            async for event in llm_events:
-                data = parse_llm_event(event)
-                if data is None:
-                    continue
+            async for data in llm_events:
                 scope = _scope_after_submission(scope, data)
                 if _concerns(data, settles):
                     if data.get("type") == "tool_result":
@@ -845,29 +848,31 @@ async def _relay_turn(
                                 data.get("status") or "completed",
                                 data.get("result"),
                             )
-                        pending_provider_state = serialize_model_messages(
-                            with_step_answered(waiting_state, settles, data.get("result"))
-                        )
                         await _save_session(
-                            session_id, pending_provider_state, pending_transcript, scope
+                            session_id,
+                            with_step_answered(waiting_state, settles, data.get("result")),
+                            pending_transcript,
+                            scope,
                         )
                         settled = True
-                    if approved:
-                        yield f"data: {event}\n\n"
+                        step_succeeded = approved and data.get("status") == "completed"
+                        if approved:
+                            yield f"data: {json.dumps(data)}\n\n"
                     continue
                 if data.get("type") == "done":
                     if not settled and approved:
+                        error = {"error": "The approved step did not run"}
                         pending_transcript = with_tool_result(
-                            pending_transcript,
-                            settles,
-                            "failed",
-                            {"error": "The approved step did not run"},
+                            pending_transcript, settles, "failed", error
+                        )
+                        yield _stream_event(
+                            "tool_result", tool_call_id=settles, status="failed", result=error
                         )
                     completed_turn = _completed_turn(assistant_turn, data, settles)
                     # --- Transaction 2: persist completed state ---
                     await _save_session(
                         session_id,
-                        data.get("provider_state", pending_provider_state),
+                        data["provider_state"],
                         _replace_turn(pending_transcript, completed_turn),
                         scope,
                     )
@@ -878,15 +883,13 @@ async def _relay_turn(
                     break
 
                 apply_stream_event(assistant_turn, data)
-                yield f"data: {event}\n\n"
+                yield f"data: {json.dumps(data)}\n\n"
             else:
                 raise RuntimeError("Chat stream ended without a terminal event")
     except asyncio.CancelledError as exc:
         try:
             failed = _failed_turn(assistant_turn, exc, None)
-            await _save_session(
-                session_id, pending_provider_state, _replace_turn(pending_transcript, failed), scope
-            )
+            await _save_session(session_id, None, _replace_turn(pending_transcript, failed), scope)
         except Exception:
             pass
         return
@@ -897,14 +900,12 @@ async def _relay_turn(
                 _one_line(session_id),
                 _one_line(user_id),
             )
-        step_ran = settles is not None and settled and approved
+        step_ran = step_succeeded
         try:
             failed = _failed_turn(
                 assistant_turn, exc, REPLY_FAILED_AFTER_STEP if step_ran else None
             )
-            await _save_session(
-                session_id, pending_provider_state, _replace_turn(pending_transcript, failed), scope
-            )
+            await _save_session(session_id, None, _replace_turn(pending_transcript, failed), scope)
             terminal_event = _failure_event(exc, step_ran)
         except Exception:
             terminal_event = _stream_event(

@@ -125,28 +125,22 @@ def as_new_user() -> dict[str, str]:
 
 
 @pytest_asyncio.fixture
-async def user_id(as_new_user: dict[str, str], client: httpx.AsyncClient) -> str:
-    """Trigger user creation via a request and return the synthetic user's DB id."""
-    from sqlalchemy import text
+async def user_id(as_new_user: dict[str, str]) -> str:
+    """Create the same user as an authenticated request without listing chat sessions."""
+    from tests.helpers.records import sign_in
 
-    from ai_almanac.server.db import get_db
+    return await sign_in(as_new_user)
 
-    # Any authenticated GET triggers `get_or_create_user`.
-    await client.get("/chat/sessions", headers=as_new_user)
 
-    async with get_db() as conn:
-        row = (
-            (
-                await conn.execute(
-                    text("SELECT id FROM users WHERE external_id = :eid"),
-                    {"eid": as_new_user["X-Forwarded-User"]},
-                )
-            )
-            .mappings()
-            .fetchone()
-        )
-    assert row is not None, "user was not created"
-    return row["id"]
+@pytest.fixture(scope="module")
+def cached_packaged_rulesets() -> Iterator[None]:
+    """Parse shipped YAML once, keeping edits to a ruleset local to each caller."""
+    from ai_almanac.server.services import rulesets
+
+    packaged = rulesets.packaged_rulesets()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rulesets, "packaged_rulesets", lambda: copy.deepcopy(packaged))
+        yield
 
 
 @pytest.fixture

@@ -55,6 +55,10 @@ export class ApiError extends Error {
 function refusalDetail(body: string): string {
 	try {
 		const detail = JSON.parse(body)?.detail;
+		if (Array.isArray(detail)) {
+			const messages = detail.map((issue) => issue?.msg).filter((msg) => typeof msg === 'string');
+			if (messages.length) return messages.join(' ');
+		}
 		return typeof detail === 'string' ? detail : body;
 	} catch {
 		return body;
@@ -80,7 +84,12 @@ export function settled<T>(result: PromiseSettledResult<T>, fallback: T): T {
 	return result.status === 'fulfilled' ? result.value : fallback;
 }
 
-export async function request<T>(path: string, init: RequestInit = {}, retry = false): Promise<T> {
+/** Open an authenticated response, including a stream that the caller will consume. */
+export async function requestResponse(
+	path: string,
+	init: RequestInit = {},
+	retry = false
+): Promise<Response> {
 	// No stored token means the user never signed in (or signed out): send the
 	// request anonymously — public endpoints answer with example data, private
 	// ones 401 and throw below. Redirecting to Globus here bounced first-time
@@ -118,7 +127,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = f
 	// anonymous 401s (a visitor poking a private endpoint) just throw.
 	if (res.status === 401 && hadToken) {
 		if (!retry && (await refreshAuthTokens())) {
-			return request<T>(path, init, true);
+			return requestResponse(path, init, true);
 		}
 		// Refresh failed (or already retried once): the session is truly
 		// expired. Send the user to re-authenticate instead of letting every
@@ -143,6 +152,11 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = f
 			`${method} ${path} failed (${res.status}): ${body}`
 		);
 	}
+	return res;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+	const res = await requestResponse(path, init);
 	if (res.status === 204 || res.headers.get('content-length') === '0') {
 		return undefined as T;
 	}

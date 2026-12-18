@@ -132,6 +132,8 @@ describe('deleting a run', () => {
 
 describe('run status in words', () => {
 	it.each([
+		[['queued'], 'Queued', 'queued'],
+		[['complete', 'queued'], 'Queued · 1 of 2 done', 'queued'],
 		[['complete', 'running', 'queued'], 'Running · 1 of 3 done', 'running'],
 		[['canceling'], 'Canceling…', 'running'],
 		[['canceled'], 'Canceled', 'failed'],

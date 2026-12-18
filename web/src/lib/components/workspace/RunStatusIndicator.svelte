@@ -14,7 +14,13 @@
 	const showLabel = $derived(!quiet || status.tone !== 'complete');
 </script>
 
-<span class="status {status.tone}" title={status.label} aria-label={status.label} role="img">
+<span
+	class="status {status.tone}"
+	class:dot-only={!showLabel}
+	title={status.label}
+	aria-label={status.label}
+	role="img"
+>
 	<span class="dot" aria-hidden="true"></span>
 	{#if showLabel}<span class="label" aria-hidden="true">{status.label}</span>{/if}
 </span>
@@ -22,17 +28,25 @@
 <style>
 	.status {
 		display: inline-flex;
-		flex: none;
+		min-width: 0;
 		align-items: center;
 		gap: 0.35rem;
 		font-size: var(--text-size-caption);
-		white-space: nowrap;
+	}
+	.dot-only {
+		font-size: var(--text-size-label);
+		line-height: 1.4;
+		min-height: 1lh;
 	}
 	.dot {
+		flex: none;
 		width: 0.45rem;
 		height: 0.45rem;
 		border-radius: 50%;
 		background: currentColor;
+	}
+	.queued {
+		color: var(--color-text-muted);
 	}
 	.running {
 		color: var(--color-status-running);

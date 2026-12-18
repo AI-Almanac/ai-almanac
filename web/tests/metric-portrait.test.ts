@@ -395,6 +395,34 @@ describe('buildPortrait', () => {
 		}
 	);
 
+	it.each(['graphcast', 'climatology'])(
+		'withholds comparisons only in the window where %s has different cells',
+		(model) => {
+			const run = structuredClone(input);
+			for (const result of Object.values(run.metricsByJob)) {
+				for (const row of result.windows) {
+					row.coverage = { cells: 1, by_area: { Shewa: 1 }, cell_signature: 'west' };
+				}
+			}
+			const affected = run.metricsByJob['job-gc'].windows.find(
+				(row) => row.window === '1-15' && row.model === model
+			)!;
+			affected.coverage_by_metric = {
+				false_alarm_rate: { cells: 1, by_area: { Shewa: 1 }, cell_signature: 'east' }
+			};
+			const far = buildPortrait(run).rows.find((row) => row.metric === 'false_alarm_rate')!;
+			expect(far.unequalCoverage).toEqual(['1-15']);
+			expect(far.cellsByWindow['1-15'][0]).toMatchObject({
+				value: 0.09,
+				rank: null,
+				isBest: false,
+				skill: null,
+				worseThanReference: false
+			});
+			expect(far.cellsByWindow['16-30'][0].isBest).toBe(true);
+		}
+	);
+
 	it('shades by distance from that window’s own climatology reference', () => {
 		const portrait = buildPortrait(input);
 		const far = portrait.rows.find((r) => r.metric === 'false_alarm_rate');

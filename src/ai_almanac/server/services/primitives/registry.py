@@ -92,7 +92,7 @@ def primitive(
     needs_approval: bool = False,
     label_args: tuple[str, ...] = (),
     available: Callable[[], bool] = lambda: True,
-    precheck: Callable[..., Awaitable[None]] | None = None,
+    precheck: Callable[..., Awaitable[dict | None]] | None = None,
     describe: Describer | None = None,
     resolve: Callable[..., Awaitable[dict]] | None = None,
 ):
@@ -100,7 +100,8 @@ def primitive(
 
     ``available`` says whether this deployment can run it; unavailable primitives are
     left out of the toolset. ``precheck`` sees the arguments before approval is asked
-    for and raises :class:`Refusal` for a call that must not reach the user.
+    for and raises :class:`Refusal` for a call that must not reach the user. Its
+    optional validation result is included on the card.
 
     ``describe`` writes what an approval card shows: ``await describe(ctx, **arguments)``
     returns ``approval_display.Fact`` s, names instead of ids. They travel as the
@@ -127,8 +128,7 @@ def primitive(
             try:
                 if resolve is not None:
                     kwargs = await resolve(ctx, **kwargs)
-                if precheck is not None:
-                    await precheck(**kwargs)
+                validation = await precheck(ctx, **kwargs) if precheck is not None else None
             except Refusal as refusal:
                 return await tool_payload(refusal.result, deps.session_id, deps.user_id)
             params = json_params(kwargs)
@@ -178,7 +178,7 @@ def primitive(
                 ctx,
                 name,
                 params,
-                card=lambda: _approval_card(name, describe, ctx, kwargs, params),
+                card=lambda: _approval_card(name, describe, ctx, kwargs, params, validation),
                 run=run,
                 moved={"error": SETTINGS_MOVED},
             )
@@ -198,7 +198,12 @@ def primitive(
 
 
 async def _approval_card(
-    name: str, describe: Describer | None, ctx: RunContext, kwargs: dict, params: dict
+    name: str,
+    describe: Describer | None,
+    ctx: RunContext,
+    kwargs: dict,
+    params: dict,
+    validation: dict | None,
 ) -> dict:
     try:
         if describe is None:
@@ -209,7 +214,10 @@ async def _approval_card(
         # The card's wording must never block the approval itself.
         logger.warning("Could not describe the %s approval", name, exc_info=True)
         shown = approval_display.generic_facts(params, {})
-    return {"display": approval_display.display_block(shown)}
+    card = {"display": approval_display.display_block(shown)}
+    if validation is not None:
+        card["validation"] = validation
+    return card
 
 
 async def _record_outputs(

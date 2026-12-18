@@ -538,14 +538,17 @@ EVENTS_POLL_SECONDS = 3.0
 EVENTS_LIFETIME_SECONDS = 240.0
 
 
-def _jsonable(item: BaseModel | str) -> Any:
-    return item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+def _sse(event_type: str, **payload: Sequence[BaseModel | str] | BaseModel) -> str:
+    """Send the same representations as the REST routes."""
+    from fastapi.encoders import jsonable_encoder
+
+    return f"data: {json.dumps(jsonable_encoder({'type': event_type, **payload}))}\n\n"
 
 
-def _sse(event_type: str, **payload: Sequence[BaseModel | str]) -> str:
-    """One event: each payload list as the same JSON the REST routes send, dates as strings."""
-    body = {key: [_jsonable(item) for item in items] for key, items in payload.items()}
-    return f"data: {json.dumps({'type': event_type, **body})}\n\n"
+def _settings_event(snapshot: workspaces.Activity) -> str:
+    return _sse(
+        "settings", settings=shown(workspace_settings.parse_settings(snapshot.settings_json))
+    )
 
 
 async def _jobs_event(workspace_id: str) -> str:
@@ -583,6 +586,7 @@ async def _activity_events(
     previous = await workspaces.activity(workspace_id)
     yield await _jobs_event(workspace_id)
     yield await _follow_ups_event(workspace_id)
+    yield _settings_event(previous)
     if unseen := workspaces.artifacts_since(previous, since):
         yield await _artifacts_event(workspace_id, unseen)
     deadline = time.monotonic() + EVENTS_LIFETIME_SECONDS
@@ -598,6 +602,8 @@ async def _activity_events(
             yield await _follow_ups_event(workspace_id)
         if changes.analyses:
             yield await _analyses_event(workspace_id)
+        if changes.settings:
+            yield _settings_event(current)
         if not changes.any:
             yield ": keep-alive\n\n"
         previous = current
@@ -685,7 +691,16 @@ async def artifact_provenance(
     described = await workspaces.describe(workspace["id"], artifact, verify=verify)
     return ProvenanceOut(
         artifact=ProvenanceArtifactOut(**described["artifact"]),
-        steps=[ProvenanceStepOut(**step) for step in described["steps"]],
+        steps=[
+            ProvenanceStepOut(
+                **(
+                    step
+                    if step["user_id"] == workspace["user_id"]
+                    else {**step, "session_id": None}
+                )
+            )
+            for step in described["steps"]
+        ],
         artifacts=[ProvenanceArtifactOut(**row) for row in described["artifacts"]],
         producers=described["producers"],
         lineage=described["lineage"],

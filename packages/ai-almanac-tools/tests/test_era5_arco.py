@@ -1,4 +1,5 @@
 from datetime import date
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,9 @@ def _hourly_one_mm_per_hour(start: str, hours: int) -> xr.DataArray:
     )
 
 
-def test_daily_totals_split_by_month_within_the_bounds(tmp_path):
+def test_daily_totals_split_by_month_within_the_bounds(tmp_path, monkeypatch):
+    # Skip the full-process collection used to free global grids after each day and month.
+    monkeypatch.setattr(era5_arco, "gc", SimpleNamespace(collect=lambda: None))
     files = era5_arco.write_daily_months(
         _hourly_one_mm_per_hour("2024-01-31", 48),
         date(2024, 1, 31),

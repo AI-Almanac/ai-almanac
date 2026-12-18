@@ -160,7 +160,7 @@ async def plan_fetch(ctx: RunContext, request: FetchRequest) -> dict:
     }
 
 
-async def _fetch_refusal(request: FetchRequest) -> None:
+async def _fetch_refusal(ctx: RunContext, request: FetchRequest) -> None:
     await _fetch_plan(request)
 
 

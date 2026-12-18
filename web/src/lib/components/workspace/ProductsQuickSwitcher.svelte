@@ -58,6 +58,7 @@
 	}
 	.select {
 		flex: 1;
+		text-overflow: ellipsis;
 		min-width: 0;
 		padding: var(--space-1) var(--space-2);
 		border: 1px solid var(--color-border);

@@ -43,27 +43,25 @@
 </script>
 
 {#if locked}
-	<p class="locked-notice">
-		<strong>Blend cadence locked:</strong> follows trained issue-date cadence (45-day rollout).
-	</p>
+	<p class="locked-notice">The blend sets the issue dates. Each forecast covers 45 days.</p>
 {/if}
 
 <div class="row">
 	{#if !locked}
 		<label class="field">
-			<span>Cadence</span>
+			<span>Frequency</span>
 			<select
 				value={cadenceKind}
 				onchange={(e) => chooseCadence(e.currentTarget.value as StandaloneCadence)}
 			>
 				<option value="daily">Daily</option>
 				<option value="weekly">Weekly</option>
-				<option value="weekdays">Custom weekdays</option>
+				<option value="weekdays">Selected days</option>
 			</select>
 		</label>
 
 		<label class="field narrow">
-			<span>Rollout</span>
+			<span>Forecast length</span>
 			<select bind:value={leadDay}>
 				{#each ROLLOUT_DAY_OPTIONS as days (days)}
 					<option value={days}>{days} days</option>
@@ -95,20 +93,22 @@
 </div>
 
 {#if picksWeekdays}
-	<div class="weekdays">
-		<span class="label">{cadenceKind === 'weekly' ? 'Day:' : 'Days:'}</span>
-		{#each WEEKDAY_OPTIONS as day (day.value)}
-			<button
-				type="button"
-				class="weekday-pill"
-				class:selected={cadenceWeekdays.includes(day.value)}
-				aria-pressed={cadenceWeekdays.includes(day.value)}
-				title={day.label}
-				onclick={() => (cadenceWeekdays = toggleWeekday(cadenceKind, cadenceWeekdays, day.value))}
-			>
-				{day.short}
-			</button>
-		{/each}
+	<div class="weekdays" role="group" aria-label="Issue days">
+		<span class="label">{cadenceKind === 'weekly' ? 'Issue day' : 'Issue days'}</span>
+		<div class="days">
+			{#each WEEKDAY_OPTIONS as day (day.value)}
+				<button
+					type="button"
+					class="weekday-pill"
+					class:selected={cadenceWeekdays.includes(day.value)}
+					aria-pressed={cadenceWeekdays.includes(day.value)}
+					title={day.label}
+					onclick={() => (cadenceWeekdays = toggleWeekday(cadenceKind, cadenceWeekdays, day.value))}
+				>
+					{day.short}
+				</button>
+			{/each}
+		</div>
 	</div>
 {/if}
 
@@ -118,9 +118,7 @@
 		font-size: var(--text-size-caption);
 		color: var(--color-text-muted);
 	}
-	.locked-notice strong {
-		color: var(--color-text);
-	}
+
 	.row {
 		display: flex;
 		flex-wrap: wrap;
@@ -135,7 +133,7 @@
 		min-width: 0;
 	}
 	.field.narrow {
-		flex: 0 1 6rem;
+		flex: 1 1 7rem;
 	}
 	.field > span,
 	.label {
@@ -160,7 +158,6 @@
 		padding-bottom: var(--space-1);
 		font-size: var(--text-size-label);
 		color: var(--color-text);
-		white-space: nowrap;
 	}
 	.weekdays {
 		display: flex;
@@ -168,8 +165,17 @@
 		align-items: center;
 		gap: var(--space-1);
 	}
+	.days {
+		display: flex;
+		flex: 1 1 18rem;
+		min-width: 0;
+		max-width: 22rem;
+		gap: 0.16rem;
+	}
 	.weekday-pill {
-		padding: 0.2rem var(--space-2);
+		flex: 1 1 0;
+		min-width: 0;
+		padding: 0.35rem 0;
 		border: 1px solid var(--color-border);
 		border-radius: 0.3rem;
 		background: var(--color-bg);

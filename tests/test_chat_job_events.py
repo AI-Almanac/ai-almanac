@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -157,6 +156,31 @@ async def test_a_setup_chat_does_not_report_every_run_the_user_owns(
 
 
 @pytest.mark.asyncio
+async def test_workspace_notes_cover_manual_runs_without_duplicating_queued_reports(
+    client: httpx.AsyncClient, as_new_user: dict[str, str], user_id: str
+) -> None:
+    from ai_almanac.server.services import chat_turns, follow_ups, workspaces
+    from ai_almanac.server.services.chat_state import ChatScope
+    from tests.helpers.workspaces import workspace_with_session
+
+    workspace, session = await workspace_with_session(client, as_new_user)
+    scope = ChatScope.model_validate(session["scope"])
+    since = (datetime.now(UTC) - timedelta(seconds=5)).isoformat()
+    job_id = str(uuid4())
+    await _insert_job(user_id, job_id, "running")
+    await _finish_job(job_id, "failed")
+
+    async def note():
+        return await chat_turns._job_update_note(user_id, session["id"], scope, since)
+
+    assert await note() is None
+    await workspaces.link_job(workspace["id"], job_id)
+    assert "failed" in (await note() or "")
+    await follow_ups.queue(workspace["id"], session["id"], user_id, [job_id], "Report the result")
+    assert await note() is None
+
+
+@pytest.mark.asyncio
 async def test_the_next_turn_tells_the_assistant_what_finished_since_the_last_one(
     client: httpx.AsyncClient,
     as_new_user: dict[str, str],
@@ -168,9 +192,9 @@ async def test_the_next_turn_tells_the_assistant_what_finished_since_the_last_on
     session_id = await _session(client, as_new_user, RUN_GROUP)
     notes: list[str | None] = []
 
-    async def fake_stream_response(*_args, platform_note=None, **_kwargs) -> AsyncIterator[str]:
+    async def fake_stream_response(*_args, platform_note=None, **_kwargs) -> AsyncIterator[dict]:
         notes.append(platform_note)
-        yield json.dumps({"type": "done", "turn": {"content": "ok"}, "provider_state": []})
+        yield {"type": "done", "turn": {"content": "ok"}, "provider_state": []}
 
     monkeypatch.setattr(
         "ai_almanac.server.services.chat_turns.stream_response", fake_stream_response

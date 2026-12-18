@@ -8,7 +8,11 @@ export type SeasonWindow = components['schemas']['SeasonWindow'];
 /** The settings as the API shows them, with what new runs here take from them. */
 export type ShownWorkspaceSettings = components['schemas']['ShownSettings'];
 
-/** The settings a run here uses today: unset ones filled with the platform defaults. */
+export function getWorkspaceSettings(workspaceId: string): Promise<ShownWorkspaceSettings> {
+	return request<ShownWorkspaceSettings>(`/workspaces/${workspaceId}/settings`);
+}
+
+/** The settings a run here uses today: unset ones filled with platform defaults. */
 export async function getEffectiveWorkspaceSettings(
 	workspaceId: string
 ): Promise<ShownWorkspaceSettings> {

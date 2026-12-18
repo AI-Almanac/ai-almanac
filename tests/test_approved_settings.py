@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import pytest
 
-from ai_almanac.server.services import chat_turns
+from ai_almanac.server.services import benchmark_domain, chat_turns
 from ai_almanac.server.services.focus_area import FocusUnits
 from ai_almanac.server.services.primitives import registry, runs
 from ai_almanac.server.services.primitives import workspace as workspace_tools
+from tests.helpers.records import insert_job
 from tests.helpers.sse import sse_events
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import workspace_with_session
@@ -49,7 +50,7 @@ def _asks_to_benchmark_once(monkeypatch: pytest.MonkeyPatch) -> None:
     from pydantic_ai.messages import ToolReturnPart
     from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-    spec = _benchmark().model_dump(mode="json")
+    spec = _benchmark().model_dump(mode="json", exclude_unset=True)
 
     async def stream(messages: list, info: AgentInfo):
         if [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]:
@@ -79,6 +80,23 @@ async def _approve(client, headers, session_id: str) -> dict:
     return result["result"]
 
 
+@pytest.fixture
+def submitted(monkeypatch: pytest.MonkeyPatch) -> list[runs.BenchmarkSpec]:
+    submissions = []
+
+    async def submit(fields, user_id, attribution):
+        submissions.append(runs.BenchmarkSpec.model_validate(fields))
+        job_id = insert_job(user_id, fields, status="queued")
+        return {"run_id": "approved-run", "jobs": [{"id": job_id}]}
+
+    async def validate(fields, user_id):
+        return {"benchmark_validation": {"can_run": True, "warnings": []}}
+
+    monkeypatch.setattr(benchmark_domain, "validate_benchmark_spec", validate)
+    monkeypatch.setattr(benchmark_domain, "submit_benchmark_spec", submit)
+    return submissions
+
+
 async def _waiting_on_a_benchmark_in(client, headers, user_id, monkeypatch, area) -> tuple:
     _asks_to_benchmark_once(monkeypatch)
     workspace, session = await workspace_with_session(client, headers)
@@ -88,18 +106,20 @@ async def _waiting_on_a_benchmark_in(client, headers, user_id, monkeypatch, area
     await client.post(
         f"/chat/sessions/{session['id']}/message", headers=headers, json={"content": "benchmark"}
     )
-    return workspace, session
+    card = (await client.get(f"/chat/sessions/{session['id']}", headers=headers)).json()
+    shown = runs.BenchmarkSpec.model_validate(
+        card["pending_approval"]["metadata"]["params"]["spec"]
+    )
+    assert shown.advanced_params.focus_area == area
+    return workspace, session, shown
 
 
 async def test_approving_a_card_after_the_workspaces_area_changed_runs_nothing(
-    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
+    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch, submitted
 ) -> None:
-    workspace, session = await _waiting_on_a_benchmark_in(
+    workspace, session, _ = await _waiting_on_a_benchmark_in(
         client, as_new_user, user_id, monkeypatch, KENYA
     )
-    card = (await client.get(f"/chat/sessions/{session['id']}", headers=as_new_user)).json()
-    shown = card["pending_approval"]["metadata"]["params"]["spec"]["advanced_params"]
-    assert shown["focus_area"]["units"] == ["Kenya"]
 
     moved = await client.patch(
         f"/workspaces/{workspace['id']}/settings",
@@ -110,13 +130,18 @@ async def test_approving_a_card_after_the_workspaces_area_changed_runs_nothing(
     result = await _approve(client, as_new_user, session["id"])
 
     assert result["error"] == registry.SETTINGS_MOVED
+    assert submitted == []
 
 
 async def test_approving_a_card_whose_settings_stayed_put_runs_the_step_shown(
-    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch
+    client, as_new_user, user_id, monkeypatch: pytest.MonkeyPatch, submitted
 ) -> None:
-    _, session = await _waiting_on_a_benchmark_in(client, as_new_user, user_id, monkeypatch, KENYA)
+    _, session, shown = await _waiting_on_a_benchmark_in(
+        client, as_new_user, user_id, monkeypatch, KENYA
+    )
 
     result = await _approve(client, as_new_user, session["id"])
 
-    assert result.get("error") != registry.SETTINGS_MOVED
+    assert "error" not in result
+    assert result["run_id"] == "approved-run"
+    assert submitted == [shown]

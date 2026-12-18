@@ -28,7 +28,7 @@ from ai_almanac.server.services.primitives import registry, runs
 from ai_almanac.server.services.primitives import workspace as workspace_tools
 from ai_almanac.settings import settings
 from tests.helpers import ledger_reads
-from tests.helpers.records import insert_job
+from tests.helpers.records import insert_job, seed_source
 from tests.helpers.specs import india_blend_spec
 from tests.helpers.tool_calls import approve, tool_ctx
 from tests.helpers.workspaces import workspace_with_session
@@ -53,21 +53,28 @@ async def _linked(workspace_id: str) -> list[str]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("tool", "arguments"),
+    "tool",
     [
-        (
-            runs.submit_benchmark,
-            {"spec": runs.BenchmarkSpec(dataset_id="d", model_ids=["m"])},
-        ),
-        (runs.submit_blend, None),
-        (runs.rerun_job, {"job_id": "j", "overrides": None}),
+        runs.submit_benchmark,
+        runs.submit_blend,
+        runs.rerun_job,
     ],
 )
 async def test_a_submission_waits_for_approval_and_submits_nothing(
-    client, as_new_user, user_id, tool, arguments
+    client, as_new_user, user_id, tool
 ) -> None:
     workspace, session = await workspace_with_session(client, as_new_user)
-    arguments = arguments or {"spec": await india_blend_spec("2020,2021")}
+    if tool == runs.rerun_job:
+        job_id = insert_job(user_id, {"model_name": "AIFS", "romp_params": {}})
+        await workspaces.link_job(workspace["id"], job_id)
+        arguments = {"job_id": job_id, "overrides": None}
+    else:
+        blend = await india_blend_spec("2020,2021")
+        arguments = {
+            "spec": runs.BenchmarkSpec(dataset_id=blend.obs_dataset_id, model_ids=blend.model_ids)
+            if tool == runs.submit_benchmark
+            else blend
+        }
     before = await _job_count(user_id)
 
     with pytest.raises(ApprovalRequired) as raised:
@@ -120,9 +127,8 @@ async def test_an_invalid_spec_returns_its_errors_and_creates_nothing(
     ctx = tool_ctx(user_id, session["id"], workspace["id"], approved=False)
     before = await _job_count(user_id)
 
-    leaky = await approve(runs.submit_blend, ctx, spec=await india_blend_spec("2018,2019"))
-    unknown = await approve(
-        runs.submit_benchmark,
+    leaky = await runs.submit_blend(ctx, spec=await india_blend_spec("2018,2019"))
+    unknown = await runs.submit_benchmark(
         ctx,
         spec=runs.BenchmarkSpec(
             dataset_id="no-such-dataset", model_ids=["no-such-model"], region_id="atlantis"
@@ -139,6 +145,35 @@ async def test_an_invalid_spec_returns_its_errors_and_creates_nothing(
 
 
 @pytest.mark.asyncio
+async def test_missing_model_dates_do_not_hide_errors_in_other_models(
+    client, as_new_user, user_id
+) -> None:
+    workspace, session = await workspace_with_session(client, as_new_user)
+    valid = await india_blend_spec("2020,2021")
+    incomplete = await seed_source("model", "Missing dates", years=(1980, 2024))
+    dated = valid.model_ids[0]
+    spec = runs.BenchmarkSpec.model_validate(
+        {
+            "dataset_id": valid.obs_dataset_id,
+            "model_ids": [incomplete, dated],
+            "advanced_params": {"per_model_params": {dated: {"start_date": "1979-01-01"}}},
+        }
+    )
+    ctx = tool_ctx(user_id, session["id"], workspace["id"], approved=False)
+    result = await runs.submit_benchmark(ctx, spec=spec)
+
+    validation = result["benchmark_validation"]
+    assert not validation["can_run"]
+    assert any(
+        "Missing dates is missing its benchmark dates" in error for error in validation["errors"]
+    )
+    assert any(
+        dated in error and "before available coverage" in error for error in validation["errors"]
+    )
+    assert await _linked(workspace["id"]) == []
+
+
+@pytest.mark.asyncio
 async def test_rerun_refuses_a_job_this_workspace_does_not_hold(
     client, as_new_user, user_id
 ) -> None:
@@ -146,11 +181,8 @@ async def test_rerun_refuses_a_job_this_workspace_does_not_hold(
     job_id = insert_job(user_id, {"romp_params": {}})
     before = await _job_count(user_id)
 
-    result = await approve(
-        runs.rerun_job,
-        tool_ctx(user_id, session["id"], workspace["id"], approved=False),
-        job_id=job_id,
-        overrides=None,
+    result = await runs.rerun_job(
+        tool_ctx(user_id, session["id"], workspace["id"], approved=False), job_id=job_id
     )
 
     assert "not found" in result["error"]
@@ -295,9 +327,12 @@ async def test_a_benchmark_is_put_to_the_user_over_the_workspaces_area_unless_it
     client, as_new_user, user_id
 ) -> None:
     ctx = await _in_kenya(client, as_new_user, user_id)
-    unnamed = runs.BenchmarkSpec(dataset_id="obs", model_ids=["model"])
+    sources = await india_blend_spec("2020,2021")
+    unnamed = runs.BenchmarkSpec(dataset_id=sources.obs_dataset_id, model_ids=sources.model_ids)
     own = runs.BenchmarkSpec(
-        dataset_id="obs", model_ids=["model"], advanced_params={"focus_area": HIGHLANDS}
+        dataset_id=sources.obs_dataset_id,
+        model_ids=sources.model_ids,
+        advanced_params={"focus_area": HIGHLANDS},
     )
 
     taken = await _card_params(runs.submit_benchmark, ctx, unnamed)

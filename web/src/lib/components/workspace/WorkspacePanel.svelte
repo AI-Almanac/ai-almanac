@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { FocusAreaValue } from '#lib/api/jobs.js';
 	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import type { WorkspaceJob } from '#lib/api/workspaces.js';
@@ -49,37 +50,60 @@
 	}: Props = $props();
 
 	const request = $derived(open.request);
+	const defaults = $derived({ area, season, seasonYear, blendSearchStart, referenceOnset });
+	// Changes elsewhere must not silently replace a form someone is editing.
+	let applied = $derived.by(() => {
+		void open.opening;
+		return untrack(() => defaults);
+	});
+	const changed = $derived(JSON.stringify(applied) !== JSON.stringify(defaults));
 </script>
 
 <!-- One named panel over the stage. Opening a panel again, or with another draft, shows it afresh. -->
 {#key open.opening}
 	<div class="panel" role="dialog" aria-label={panelTitle(request.panel)} use:overlay={{ onClose }}>
-		{#if request.panel === 'benchmark_setup'}
-			<NewBenchmarkPanel {jobs} {area} draft={request.draft} {onStarted} onCancel={onClose} />
-		{:else if request.panel === 'blend_setup'}
-			<NewBlendPanel
-				{jobs}
-				{area}
-				{blendSearchStart}
-				blendIssueEnd={blendSearchStart ? season?.ends : null}
-				{referenceOnset}
-				draft={request.draft}
-				{onStarted}
-				onCancel={onClose}
-			/>
-		{:else if request.panel === 'forecast_setup'}
-			<NewForecastPanel
-				{jobs}
-				{area}
-				draft={request.draft}
-				seasonWindow={season}
-				{seasonYear}
-				{onStarted}
-				onCancel={onClose}
-			/>
-		{:else}
-			<RunPicker load={loadAddableJobs} {workspacePlace} onAdd={onAddExisting} {onClose} />
+		{#if changed && request.panel !== 'add_existing_run'}
+			<p role="status">
+				Workspace defaults changed. Your form still has its original settings.
+				<button type="button" onclick={() => (applied = defaults)}>
+					Reset form with new defaults
+				</button>
+			</p>
 		{/if}
+		{#key applied}
+			{#if request.panel === 'benchmark_setup'}
+				<NewBenchmarkPanel
+					{jobs}
+					area={applied.area}
+					draft={request.draft}
+					{onStarted}
+					onCancel={onClose}
+				/>
+			{:else if request.panel === 'blend_setup'}
+				<NewBlendPanel
+					{jobs}
+					area={applied.area}
+					blendSearchStart={applied.blendSearchStart}
+					blendIssueEnd={applied.blendSearchStart ? applied.season?.ends : null}
+					referenceOnset={applied.referenceOnset}
+					draft={request.draft}
+					{onStarted}
+					onCancel={onClose}
+				/>
+			{:else if request.panel === 'forecast_setup'}
+				<NewForecastPanel
+					{jobs}
+					area={applied.area}
+					draft={request.draft}
+					seasonWindow={applied.season}
+					seasonYear={applied.seasonYear}
+					{onStarted}
+					onCancel={onClose}
+				/>
+			{:else}
+				<RunPicker load={loadAddableJobs} {workspacePlace} onAdd={onAddExisting} {onClose} />
+			{/if}
+		{/key}
 	</div>
 {/key}
 

@@ -8,14 +8,14 @@ import json
 from pathlib import Path
 
 import pytest
+import xarray as xr
 
-from ai_almanac.server.services import area_summaries, ledger, workspaces
+from ai_almanac.server.services import area_summaries, ledger, map_figures, workspaces
 from ai_almanac.server.services.area_summaries import Area
 from ai_almanac.server.services.primitives import analysis, figures
-from tests.helpers.files import write_nc
 from tests.helpers.places import serve_boundaries
 from tests.helpers.tool_calls import tool_ctx
-from tests.helpers.workspaces import workspace_with_session
+from tests.helpers.workspaces import register_file, workspace_with_session
 
 WEEKLY_HEADER = "id,time,cv_week1,cv_week2,cv_week3,cv_week4,cv_later"
 
@@ -224,22 +224,33 @@ async def test_unknown_areas_and_unanswerable_windows_are_refused(
 
 @pytest.mark.asyncio
 async def test_a_gridded_map_can_carry_the_zone_outlines(
-    client, as_new_user, user_id, tmp_path: Path, ethiopia_boundaries
+    client, as_new_user, user_id, tmp_path: Path, ethiopia_boundaries, monkeypatch
 ) -> None:
     workspace, session = await workspace_with_session(client, as_new_user)
     await _forecast_table(user_id, workspace["id"], tmp_path)
     ctx = tool_ctx(user_id, session["id"], workspace["id"])
     summary = await analysis.summarize_by_area(ctx, forecast="forecast", region_id="ethiopia")
     outlines = summary["workspace_artifacts"][1]["label"]
-    _, [field] = await ledger.write_step(
-        ledger.StepDraft(primitive="fetch.test", version="1.0.0", params={}),
-        ledger.Attribution.by_user(user_id),
-        [ledger.OutputFile(path=write_nc(tmp_path / "obs.nc"), label="obs", kind="dataset")],
-    )
-    await workspaces.add_artifacts(workspace["id"], [(field, "obs")])
+    path = tmp_path / "obs.nc"
+    xr.DataArray(
+        [[0.1, 0.2], [0.3, 0.4]], coords={"lat": [-0.25, 0.25], "lon": [0.0, 1.0]}, name="far"
+    ).to_netcdf(path, engine="h5netcdf")
+    await register_file(user_id, workspace["id"], path, "obs")
+
+    drawn = []
+    save_png = map_figures.save_png
+
+    def record_outlines(fig, target):
+        for patch in fig.axes[0].patches:
+            if not patch.get_fill():
+                drawn.append(tuple(patch.get_path().get_extents().extents))
+        save_png(fig, target)
+
+    monkeypatch.setattr(map_figures, "save_png", record_outlines)
 
     plotted = await figures.plot_map(ctx, artifact="obs", variable="far", areas=outlines)
     not_outlines = await figures.plot_map(ctx, artifact="obs", variable="far", areas="obs")
 
     assert plotted.get("error") is None, plotted
+    assert sorted(drawn) == [(-0.5, -0.5, 0.5, 0.5), (0.5, -0.5, 1.5, 0.5)]
     assert "not area outlines" in not_outlines["error"]

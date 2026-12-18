@@ -230,14 +230,13 @@ def _blend_validation(value: object) -> BlendValidation | None:
     return BlendValidation.model_validate(parsed) if parsed else None
 
 
-def _session_out(row) -> SessionOut:
-    transcript = json_col(row["transcript"], [])
+def _session_out(row, *, message_count: int | None = None) -> SessionOut:
     return SessionOut(
         id=row["id"],
         title=row["title"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
-        message_count=len(transcript),
+        message_count=message_count if message_count is not None else row["message_count"],
         scope=_scope(row),
         benchmark_config=_benchmark_config(row.get("benchmark_config")),
         benchmark_validation=_benchmark_validation(row.get("benchmark_validation")),
@@ -252,7 +251,7 @@ def _session_detail(row, user_id: str) -> SessionDetail:
     stored_transcript = json_col(row["transcript"], [])
     transcript = with_interrupted_turns(stored_transcript, row["updated_at"])
     return SessionDetail(
-        **_session_out(row).model_dump(),
+        **_session_out(row, message_count=len(stored_transcript)).model_dump(),
         transcript=[
             hydrate_turn_artifact_urls(ChatTurn.model_validate(turn), user_id)
             for turn in transcript
@@ -273,14 +272,18 @@ def _hidden_from(session: Any, user: CurrentUser) -> bool:
     return workspace_scope_hidden(json_col(session["scope"], {}).get("kind"), user)
 
 
-async def owned_session(session_id: str, user: CurrentUser) -> dict:
-    """The caller's own chat session. A workspace conversation does not exist for anyone
-    outside the workspaces audience, so it is as not found as someone else's."""
+_SUMMARY_COLUMNS = """id, title, created_at, updated_at, scope, ruleset_id, run_id,
+    benchmark_config, benchmark_validation, blend_config, blend_validation,
+    json_array_length(transcript) AS message_count"""
+
+
+async def _owned_session(session_id: str, user: CurrentUser, *, detail: bool) -> dict:
+    columns = "*" if detail else "id, scope, created_at, comparison_id"
     async with get_db() as conn:
         row = (
             (
                 await conn.execute(
-                    text("SELECT * FROM chat_sessions WHERE id = :id AND user_id = :uid"),
+                    text(f"SELECT {columns} FROM chat_sessions WHERE id = :id AND user_id = :uid"),
                     {"id": session_id, "uid": user.id},
                 )
             )
@@ -290,6 +293,10 @@ async def owned_session(session_id: str, user: CurrentUser) -> dict:
     if not row or _hidden_from(row, user):
         raise HTTPException(status_code=404, detail="Session not found")
     return dict(row)
+
+
+async def owned_session(session_id: str, user: CurrentUser) -> dict:
+    return await _owned_session(session_id, user, detail=False)
 
 
 OwnedSession = Annotated[dict, Depends(owned_session)]
@@ -352,11 +359,12 @@ async def list_sessions(
     user: CurrentUser,
     scope_kind: str | None = Query(default=None),
     scope_key: str | None = Query(default=None),
+    turn_id: str | None = Query(default=None),
 ):
     async with get_db() as conn:
         # Scratch sessions from a ruleset comparison carry a comparison_id and are
         # not conversations the user started, so they stay out of the list.
-        query = "SELECT * FROM chat_sessions WHERE user_id = :uid AND comparison_id IS NULL"
+        query = f"SELECT {_SUMMARY_COLUMNS} FROM chat_sessions WHERE user_id = :uid AND comparison_id IS NULL"
         params: dict[str, object] = {"uid": user.id}
         if scope_kind:
             query += " AND scope->>'kind' = :scope_kind"
@@ -364,6 +372,14 @@ async def list_sessions(
         if scope_key:
             query += " AND scope->>'key' = :scope_key"
             params["scope_key"] = scope_key
+        if turn_id:
+            # The ledger survives a missing telemetry write. Both can outlive a chat.
+            query += """ AND id IN (
+                SELECT session_id FROM provenance_steps WHERE turn_id = :turn AND user_id = :uid
+                UNION
+                SELECT session_id FROM assistant_turn_logs WHERE turn_id = :turn AND user_id = :uid
+            )"""
+            params["turn"] = turn_id
         query += " ORDER BY updated_at DESC"
         rows = (
             (
@@ -380,8 +396,8 @@ async def list_sessions(
 
 
 @router.get("/sessions/{session_id}", response_model=SessionDetail)
-async def get_session(session: OwnedSession, user: CurrentUser):
-    return _session_detail(session, user.id)
+async def get_session(session_id: str, user: CurrentUser):
+    return _session_detail(await _owned_session(session_id, user, detail=True), user.id)
 
 
 @router.get("/sessions/{session_id}/job-events", response_model=ChatJobActivity)
@@ -414,7 +430,7 @@ async def update_session(session: OwnedSession, body: SessionUpdate, user: Curre
                 UPDATE chat_sessions
                 SET {", ".join(assignments)}
                 WHERE id = :id
-                RETURNING *
+                RETURNING {_SUMMARY_COLUMNS}
             """),
                     params,
                 )

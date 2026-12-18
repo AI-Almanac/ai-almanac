@@ -100,9 +100,14 @@
 </script>
 
 <div class="layer-panel result-lens" class:collapsed={panelCollapsed} data-tour="map-controls">
-	<button class="layer-panel-header" onclick={onTogglePanel}>
+	<button
+		type="button"
+		class="layer-panel-header"
+		aria-expanded={!panelCollapsed}
+		onclick={onTogglePanel}
+	>
 		<span class="layer-panel-title">Map controls</span>
-		<span class="panel-toggle">{panelCollapsed ? '▸' : '▾'}</span>
+		<svg class="panel-toggle" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
 	</button>
 
 	{#if !panelCollapsed}
@@ -133,7 +138,7 @@
 					</select>
 				</label>
 
-				<label class="control-field model-field">
+				<label class="control-field">
 					<span>Model</span>
 					<select
 						value={selectedModelJobId}
@@ -148,36 +153,44 @@
 			</div>
 
 			{#if isClimatologyOnset}
-				<p class="lens-note">
-					Observed climatological rainy-season onset date across the climatology period.
-				</p>
+				<p class="lens-note">Typical onset date based on past rainfall observations.</p>
 			{:else}
 				<div class="control-row mode-row">
-					<div class="view-toggle" aria-label="Map view">
-						<button class:active={viewMode === 'single'} onclick={() => onSelectViewMode('single')}>
+					<div class="view-toggle" role="group" aria-label="Map view">
+						<button
+							type="button"
+							aria-pressed={viewMode === 'single'}
+							onclick={() => onSelectViewMode('single')}
+						>
 							Values
 						</button>
 						<button
-							class:active={viewMode === 'baseline'}
+							type="button"
+							aria-pressed={viewMode === 'baseline'}
 							onclick={() => onSelectViewMode('baseline')}
 						>
 							Skill
 						</button>
 						<button
-							class:active={viewMode === 'difference'}
+							type="button"
+							aria-pressed={viewMode === 'difference'}
 							onclick={() => onSelectViewMode('difference')}
 						>
 							Difference
 						</button>
-						<button class:active={viewMode === 'swipe'} onclick={() => onSelectViewMode('swipe')}>
+						<button
+							type="button"
+							aria-pressed={viewMode === 'swipe'}
+							onclick={() => onSelectViewMode('swipe')}
+						>
 							Swipe
 						</button>
 					</div>
 					<p class="lens-note">{viewModeDescription(viewMode)}</p>
 				</div>
 
-				<div class="control-row secondary-row">
-					{#if viewMode === 'difference' || viewMode === 'swipe'}
+				{#if viewMode === 'difference' || viewMode === 'swipe'}
+					<div class="control-row secondary-row">
 						<label class="control-field">
 							<span>Compare with</span>
 							<select
@@ -203,10 +216,10 @@
 								{/each}
 							</select>
 						</label>
-					{:else if viewMode === 'baseline'}
-						<p class="lens-note">Blue is better for error metrics; red is worse.</p>
-					{/if}
-				</div>
+					</div>
+				{:else if viewMode === 'baseline'}
+					<p class="lens-note">For error metrics, blue means less error and red means more.</p>
+				{/if}
 			{/if}
 		</div>
 
@@ -226,6 +239,9 @@
 			<details class="boundary-group">
 				<summary class="run-header">
 					<span class="run-label">Boundaries</span>
+					<svg class="panel-toggle" viewBox="0 0 16 16" aria-hidden="true">
+						<path d="m4 6 4 4 4-4" />
+					</svg>
 				</summary>
 
 				<div class="boundary-options">
@@ -263,6 +279,7 @@
 
 <style>
 	.layer-panel {
+		container-type: inline-size;
 		position: relative;
 		order: 2;
 		z-index: 30;
@@ -275,41 +292,21 @@
 	}
 
 	:global(.map-root.fullscreen) .layer-panel {
-		position: absolute;
-		left: 50%;
-		bottom: 1rem;
-		transform: translateX(-50%);
-		width: min(58rem, calc(100% - 2rem));
-		border: 1px solid rgba(215, 208, 194, 0.9);
-		border-radius: 0.5rem;
-		box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.28);
+		flex: none;
 		max-height: min(36dvh, 18rem);
-		background: rgba(255, 253, 248, 0.94);
-		backdrop-filter: blur(8px);
-		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
-
-	:global(.map-root.fullscreen) .layer-panel.collapsed {
-		width: min(18rem, calc(100% - 2rem));
-		left: 1rem;
-		transform: none;
-	}
-
 	:global(.map-root.fullscreen) .layer-panel-header {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: var(--color-surface-muted);
 		padding: 0.42rem 0.65rem;
 	}
 
 	:global(.map-root.fullscreen) .lens-controls {
 		gap: 0.45rem;
 		padding: 0.55rem 0.65rem;
-	}
-
-	:global(.map-root.fullscreen) .primary-row {
-		grid-template-columns: minmax(8rem, 1fr) minmax(7rem, 0.85fr) minmax(8rem, 1fr);
-	}
-
-	:global(.map-root.fullscreen) .mode-row {
-		grid-template-columns: minmax(14rem, 0.9fr) minmax(12rem, 1.1fr);
 	}
 
 	:global(.map-root.fullscreen) .control-field select {
@@ -344,45 +341,69 @@
 		background: transparent;
 	}
 
-	.control-row {
-		display: grid;
+	.control-row,
+	.map-context-row {
+		display: flex;
+		flex-wrap: wrap;
 		align-items: end;
-		gap: 0.65rem;
+		gap: 0.55rem 0.65rem;
 	}
 
-	.primary-row {
-		grid-template-columns: minmax(10rem, 1.15fr) minmax(8rem, 0.9fr) minmax(12rem, 1.4fr);
+	.control-row .control-field {
+		flex: 1 1 8rem;
+	}
+
+	.primary-row .control-field:first-child {
+		flex: 1.25 1 11rem;
 	}
 
 	.mode-row {
-		grid-template-columns: minmax(18rem, 0.9fr) minmax(14rem, 1.1fr);
 		align-items: center;
 	}
 
-	.secondary-row {
-		grid-template-columns: minmax(12rem, 1fr) minmax(10rem, 1fr) minmax(12rem, 1fr);
-		align-items: center;
+	.mode-row .view-toggle {
+		flex: 1 1 17rem;
+	}
+
+	.mode-row .lens-note {
+		flex: 1 1 15rem;
 	}
 
 	.map-context-row {
-		display: flex;
-		align-items: end;
-		gap: 0.65rem;
 		padding: 0 0.7rem 0.55rem;
 	}
 
 	.basemap-field {
-		width: min(18rem, 100%);
+		flex: 1 1 9rem;
+		max-width: 18rem;
+	}
+
+	@container (max-width: 32rem) {
+		.primary-row .control-field:first-child {
+			flex-basis: 100%;
+		}
+		.primary-row .control-field {
+			flex-basis: 6rem;
+		}
+		.map-context-row .boundary-group {
+			flex: 1 1 8rem;
+			width: auto;
+		}
+		.basemap-field {
+			max-width: none;
+		}
+	}
+
+	@container (max-width: 16.5rem) {
+		.mode-row .view-toggle button {
+			flex: 1 1 40%;
+		}
 	}
 
 	.control-field {
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
-		min-width: 0;
-	}
-
-	.model-field {
 		min-width: 0;
 	}
 
@@ -433,7 +454,7 @@
 		margin-left: 0.05rem;
 	}
 
-	.view-toggle button.active {
+	.view-toggle button[aria-pressed='true'] {
 		background: white;
 		color: var(--color-accent);
 		box-shadow: 0 1px 3px rgba(31, 26, 18, 0.12);
@@ -468,13 +489,21 @@
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.1em;
-		color: #888;
+		color: var(--color-text-muted);
 		margin: 0;
 	}
 
 	.panel-toggle {
-		font-size: var(--text-size-caption);
-		color: #aaa;
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: var(--color-text-muted);
+		stroke-linecap: round;
+		stroke-width: 1.5;
+	}
+
+	.collapsed .panel-toggle {
+		transform: rotate(-90deg);
 	}
 
 	.boundary-group {
@@ -499,15 +528,11 @@
 		display: none;
 	}
 
-	.boundary-group .run-header::after {
-		content: '▾';
+	.boundary-group .panel-toggle {
 		margin-left: auto;
-		color: #8a857a;
-		font-size: var(--text-size-caption);
 	}
-
-	.boundary-group:not([open]) .run-header::after {
-		content: '▸';
+	.boundary-group:not([open]) .panel-toggle {
+		transform: rotate(-90deg);
 	}
 
 	.boundary-options {
