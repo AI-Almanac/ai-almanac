@@ -239,6 +239,36 @@ describe('a run waiting for approval', () => {
 		}
 	});
 
+	it('keeps following a long reply and only counts consecutive failures toward manual retry', async () => {
+		vi.useFakeTimers();
+		try {
+			const chat = new ChatSessionState(() => scope);
+			const working = detail({ transcript: [{ ...askingTurn(), status: 'streaming' }] });
+			api.getChatSession.mockResolvedValue(working);
+			await chat.loadSession('session-1');
+			for (let i = 0; i < 20; i++) {
+				chat.setRecoveryVisible(false);
+				chat.setRecoveryVisible(true);
+				await vi.advanceTimersByTimeAsync(1);
+			}
+			expect(api.getChatSession).toHaveBeenCalledTimes(21);
+			expect(chat.retryRecovery).toBeNull();
+			expect(chat.canSend).toBe(false);
+
+			for (let burst = 0; burst < 2; burst++) {
+				for (let i = 0; i < 10; i++) api.getChatSession.mockRejectedValueOnce(new Error('Offline'));
+				api.getChatSession.mockResolvedValueOnce(working);
+			}
+			api.getChatSession.mockResolvedValue(detail({ pending_approval: stepRequest() }));
+			await vi.advanceTimersByTimeAsync(240_000);
+			expect(chat.retryRecovery).toBeNull();
+			expect(chat.pendingApproval?.toolCallId).toBe('call-1');
+			expect(chat.canSend).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('follows a turn started elsewhere through approval and stops checking when settled', async () => {
 		vi.useFakeTimers();
 		try {

@@ -284,30 +284,33 @@ export class ChatSessionState {
 		selection: number,
 		reconcile?: (detail: ChatSessionDetail) => void
 	) {
-		let attempts = 0;
+		let delay = 1500;
+		let failures = 0;
 		const schedule = () => {
-			if (attempts >= 12) {
+			if (failures >= 12) {
 				this.error = null;
 				this.retryRecovery = () => {
 					this.retryRecovery = null;
 					this.error = null;
-					attempts = 0;
+					failures = 0;
+					delay = 1500;
 					void check();
 				};
 				return;
 			}
 			this.nextRecovery = check;
 			if (this.recoveryVisible) {
-				this.recoveryTimer = setTimeout(check, Math.min(1500 * 2 ** attempts, 10_000));
+				this.recoveryTimer = setTimeout(check, delay);
 			}
 		};
 
 		const check = async () => {
 			this.nextRecovery = undefined;
-			attempts++;
+			delay = Math.min(delay * 2, 10_000);
 			try {
 				const detail = await getChatSession(id);
 				if (selection !== this.selection) return;
+				failures = 0;
 				this.error = null;
 				if (detail.transcript.at(-1)?.status === 'streaming') {
 					schedule();
@@ -322,7 +325,10 @@ export class ChatSessionState {
 				if (e instanceof ApiError && e.status < 500) {
 					this.sending = false;
 					this.deciding = null;
-				} else schedule();
+				} else {
+					failures++;
+					schedule();
+				}
 			}
 		};
 		schedule();
