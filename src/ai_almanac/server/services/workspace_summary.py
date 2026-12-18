@@ -8,9 +8,11 @@ publishes; the shell at the bottom reads those rows. A headline that cannot be r
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
+import math
 import re
 from collections import Counter
 from collections.abc import Mapping
@@ -29,6 +31,7 @@ from .artifacts import list_job_artifacts
 from .blend_forecast import WEEKLY_PROBABILITIES_CSV
 from .focus_area import CellCoverage, country_of
 from .forecast_pipeline import PlanError, SeasonPlan
+from .job_submission import years_or_empty
 from .metrics import JobMetrics
 from .region_catalog import get_region
 from .run_summaries import FINISHED, focus_area_of
@@ -92,8 +95,8 @@ class BlendSkill(BaseModel):
     kind: Literal["blend"] = "blend"
     job_id: str
     name: str
-    rps_skill: float
-    brier_skill: float
+    rps_skill: float | None
+    brier_skill: float | None
     holdout_years: str | None
 
 
@@ -256,26 +259,63 @@ def forecast_summary(job: dict, blend_name: str | None, issued: IssueDates) -> F
     )
 
 
-def holdout_years(config: dict) -> str | None:
-    years = (config.get("blend_params") or {}).get("cv_holdout_years")
-    return workspace_display.range_label(workspace_display.years_range(years))
+def _year_spans(years: set[int]) -> str:
+    spans: list[tuple[int, int]] = []
+    for year in sorted(years):
+        if spans and year == spans[-1][1] + 1:
+            spans[-1] = (spans[-1][0], year)
+        else:
+            spans.append((year, year))
+    return ", ".join(workspace_display.range_label(span) or "" for span in spans)
 
 
-def blend_skill(job: dict, pooled_csv: str) -> BlendSkill | None:
+def _score(value: str | None) -> float | None:
+    try:
+        parsed = float(value or "")
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def holdout_years(config: dict, yearly_csv: str = "") -> str | None:
+    params = config.get("blend_params") or {}
+    cv = set(years_or_empty(params.get("cv_holdout_years")))
+    held = set(years_or_empty(params.get("true_holdout_years")))
+    scored = {
+        int(year)
+        for row in csv.DictReader(io.StringIO(yearly_csv))
+        if row.get("model") == _WEEKLY_BLEND_MODEL
+        and (year := row.get("year") or "").isdigit()
+        and len(year) == 4
+        and any(_score(row.get(metric)) is not None for metric in ("rps", "brier", "auc"))
+    }
+    years = scored or (cv | held)
+    groups = [
+        (years & cv, "cross-validation"),
+        (years & held, "true holdout"),
+        (years - cv - held, "scored"),
+    ]
+    label = " · ".join(f"{_year_spans(group)} ({kind})" for group, kind in groups if group)
+    if not label:
+        return None
+    return label if scored else f"Planned {label}"
+
+
+def blend_skill(job: dict, pooled_csv: str, yearly_csv: str = "") -> BlendSkill | None:
     """The week-level blend's pooled skill row; None when the run has no such row."""
     for row in csv.DictReader(io.StringIO(pooled_csv)):
         if row.get("model") != _WEEKLY_BLEND_MODEL:
             continue
-        try:
-            rps, brier = float(row["rps_skill"]), float(row["brier_skill"])
-        except (KeyError, TypeError, ValueError):
+        rps = _score(row.get("rps_skill"))
+        brier = _score(row.get("brier_skill"))
+        if rps is None and brier is None:
             return None
         return BlendSkill(
             job_id=job["id"],
             name=workspace_display.job_name(job["config"]) or "Blend",
             rps_skill=rps,
             brier_skill=brier,
-            holdout_years=holdout_years(job["config"]),
+            holdout_years=holdout_years(job["config"], yearly_csv),
         )
     return None
 
@@ -424,13 +464,23 @@ async def _latest_forecast(jobs: list[dict]) -> ForecastSummary | None:
 
 async def _blend_skill_of(blend: dict) -> BlendSkill | None:
     try:
-        pooled = await blend_summaries.read_summary(
-            blend["id"], await list_job_artifacts(blend["id"]), "pooled"
-        )
+        artifacts = await list_job_artifacts(blend["id"])
+        weekly = [
+            a for a in artifacts if not a["filename"].startswith(blend_summaries.DAY_LEVEL_PREFIX)
+        ]
     except Exception:
-        logger.warning("Could not read the pooled summary of blend %s", blend["id"])
+        logger.warning("Could not list the summaries of blend %s", blend["id"])
         return None
-    return blend_skill(blend, pooled)
+
+    async def read(table: blend_summaries.SummaryTable) -> str:
+        try:
+            return await blend_summaries.read_summary(blend["id"], weekly, table)
+        except Exception:
+            logger.warning("Could not read the %s summary of blend %s", table, blend["id"])
+            return ""
+
+    pooled, yearly = await asyncio.gather(read("pooled"), read("yearly"))
+    return blend_skill(blend, pooled, yearly)
 
 
 async def _job_metrics(job: dict) -> JobMetrics | None:

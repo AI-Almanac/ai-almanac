@@ -32,7 +32,8 @@
 		dayLevelParamsError,
 		dayLevelRunNote
 	} from './day-level-params';
-	import { ONSET_DEFAULTS, onsetParamsError } from './onset-params';
+	import { dayMonth } from '#lib/format/dates.js';
+	import { ONSET_DEFAULTS, issueDates, onsetParamsError } from './onset-params';
 	import {
 		MIN_ONSET_YEARS,
 		DEFAULT_MIN_TRAINING_YEARS,
@@ -149,6 +150,7 @@
 		fields.trueHoldoutYears = split.trueHoldout;
 	});
 
+	const dates = $derived(issueDates(fields));
 	const onsetError = $derived(onsetParamsError(fields));
 	const dayLevelError = $derived(dayLevelAvailable ? dayLevelParamsError(fields.dayLevel) : null);
 	// What the chosen day-level cross-validation costs. Advisory only.
@@ -371,6 +373,14 @@
 			onchange={(area) => (fields.focusArea = area)}
 		/>
 	</div>
+	{#if onsetError}
+		<p class="error" role="alert">{onsetError} Check the onset settings under Advanced.</p>
+	{:else}
+		<p class="muted">
+			Issue dates {dayMonth(dates.first)} to {dayMonth(dates.last)} · Earliest onset
+			{dayMonth(dates.onset)} for observations and models. Edit under Advanced.
+		</p>
+	{/if}
 	<details class="advanced">
 		<summary>Advanced</summary>
 		<div class="field-row">
@@ -399,9 +409,8 @@
 		</label>
 
 		<p class="muted advanced-group">
-			Onset definition — leave blank to use the defaults ({ONSET_DEFAULTS.threshold_mm} mm,
-			{ONSET_DEFAULTS.cutoff_month_day}, {ONSET_DEFAULTS.ref_onset_month_day}). Changing these
-			redefines what counts as onset for both the observations and every model.
+			Forecasts can be issued before onset is eligible. The same earliest onset date applies to
+			observations and individual model comparisons.
 		</p>
 		<div class="field-row" data-tour="blend-onset">
 			<label class="field">
@@ -418,8 +427,8 @@
 			</label>
 			<label class="field">
 				{@render fieldLabel(
-					'Onset search start (MM-DD)',
-					`Calendar date from which onset is searched each season; also the first forecast issue date. Default ${ONSET_DEFAULTS.cutoff_month_day}.`
+					'First issue date (MM-DD)',
+					'First forecast issue to include each season.'
 				)}
 				<input
 					type="text"
@@ -429,19 +438,23 @@
 			</label>
 			<label class="field">
 				{@render fieldLabel(
-					'Reference onset date (MM-DD)',
-					`Climatological onset date the "onset before reference" probability is scored against. Default ${ONSET_DEFAULTS.ref_onset_month_day}.`
+					'Last issue date (MM-DD)',
+					'Last forecast issue to include in the same calendar year.'
 				)}
 				<input
 					type="text"
-					bind:value={fields.refOnsetMonthDay}
-					placeholder={ONSET_DEFAULTS.ref_onset_month_day}
+					bind:value={fields.issueEndMonthDay}
+					placeholder={ONSET_DEFAULTS.issue_end_month_day}
 				/>
 			</label>
+			<label class="field">
+				{@render fieldLabel(
+					'Earliest onset date (MM-DD)',
+					'Onset can first occur on this date, even if forecast issues end earlier. Defaults to June 1 or the first issue, whichever is later.'
+				)}
+				<input type="text" bind:value={fields.refOnsetMonthDay} placeholder={dates.defaultOnset} />
+			</label>
 		</div>
-		{#if onsetError}
-			<p class="error">{onsetError}</p>
-		{/if}
 
 		{#if dayLevelAvailable}
 			<p class="muted advanced-group">

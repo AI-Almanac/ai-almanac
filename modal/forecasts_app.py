@@ -629,10 +629,13 @@ def _score_against_blend(
 ) -> None:
     try:
         print("==> Scoring live season against the trained blend")
-        modal.Function.from_name("almanac-blending", "score_live_forecast_bundle").remote(
+        snapshot = config["blend_config_snapshot"]
+        scorer = snapshot.get("modal_score_function", "score_live_forecast_bundle")
+        blend_app = snapshot.get("modal_app", "almanac-blending")
+        modal.Function.from_name(blend_app, scorer).remote(
             job_id,
             {
-                **config["blend_config_snapshot"],
+                **snapshot,
                 "gcs_cache_bucket": config.get("gcs_cache_bucket"),
             },
             bundles,

@@ -190,6 +190,15 @@ class ModalRunner:
         # outputs_bucket) signature.
         app_name = config.get("modal_app") or self._app_name
         function_name = config.get("modal_function") or self._function_name
+        # Resolve the scorer before training or starting a paid forecast rollout.
+        blend = config.get("blend_config_snapshot") or config
+        if scorer := blend.get("modal_score_function"):
+            try:
+                modal.Function.from_name(blend["modal_app"], scorer).hydrate()
+            except modal.exception.NotFoundError as exc:
+                raise ModalPreflightError(
+                    "The deployed blend runner cannot honor this blend's issue and onset dates."
+                ) from exc
         function = modal.Function.from_name(app_name, function_name)
         call = function.spawn(job_id, config, self._outputs_bucket)
         return call.object_id

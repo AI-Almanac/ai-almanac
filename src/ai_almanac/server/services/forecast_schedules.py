@@ -520,6 +520,11 @@ def _schedule_window(
     if is_blend or body.season is not None:
         start = body.start_date or season_start
         end = body.end_date or (season_end if is_blend else None)
+        if is_blend and end is not None and start.year == end.year == season_year:
+            snapshot = basis.blend_fields["blend_config_snapshot"]
+            if (snapshot.get("blend_params") or {}).get("fixed_cutoff_month_day"):
+                # Workspace dates can extend past the blend's trained window within this year.
+                start, end = max(start, season_start), min(end, season_end)
         _check_season_dates(basis.window, season_year, start, end)
     else:
         start, end = body.start_date or today, body.end_date

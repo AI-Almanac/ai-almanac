@@ -58,8 +58,9 @@ class BlendDraft(BaseModel):
         description="Omit to inherit the workspace area. Set null to use the whole region.",
     )
     threshold_mm: float | None = None
-    cutoff_month_day: str = Field(default="", description="MM-DD the onset search starts.")
-    ref_onset_month_day: str = Field(default="", description="MM-DD reference onset date.")
+    cutoff_month_day: str = Field(default="", description="First issue date (MM-DD).")
+    issue_end_month_day: str = Field(default="", description="Last issue date (MM-DD).")
+    ref_onset_month_day: str = Field(default="", description="Earliest eligible onset (MM-DD).")
 
 
 class ForecastDraft(BaseModel):

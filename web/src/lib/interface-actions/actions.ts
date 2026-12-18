@@ -20,6 +20,7 @@ export type BenchmarkDraft = {
 };
 
 export type BlendDraft = {
+	retryFrom?: 'legacy' | 'aligned';
 	name?: string;
 	obs_dataset_id?: string;
 	model_ids: string[];
@@ -31,6 +32,7 @@ export type BlendDraft = {
 	focus_area?: FocusAreaValue | null;
 	threshold_mm?: number;
 	cutoff_month_day?: string;
+	issue_end_month_day?: string;
 	ref_onset_month_day?: string;
 };
 
@@ -146,6 +148,7 @@ function blendDraft(draft: Fields): BlendDraft {
 		focus_area: focusArea(draft.focus_area),
 		threshold_mm: finite(draft.threshold_mm),
 		cutoff_month_day: text(draft.cutoff_month_day),
+		issue_end_month_day: text(draft.issue_end_month_day),
 		ref_onset_month_day: text(draft.ref_onset_month_day)
 	});
 }

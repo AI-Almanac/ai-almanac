@@ -274,6 +274,7 @@ describe('retrying a failed run', () => {
 		expect(request).toEqual({
 			panel: 'blend_setup',
 			draft: {
+				retryFrom: 'legacy',
 				name: 'Kiremt blend',
 				obs_dataset_id: 'chirps',
 				model_ids: ['aifs', 'graphcast'],

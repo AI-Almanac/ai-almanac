@@ -16,7 +16,10 @@ export type JobBlendParams = {
 	formula_text?: string | null;
 	threshold_mm?: number | null;
 	cutoff_month_day?: string | null;
+	issue_end_month_day?: string | null;
 	ref_onset_month_day?: string | null;
+	mok_month_day?: string | null;
+	fixed_cutoff_month_day?: string | null;
 	focus_area?: FocusAreaValue | null;
 };
 
@@ -202,9 +205,8 @@ export async function getJobArtifacts(id: string): Promise<JobArtifact[]> {
 export async function getBlendSummary(
 	id: string,
 	table: 'pooled' | 'yearly' = 'pooled'
-): Promise<string> {
-	const { csv } = await request<{ csv: string }>(`/jobs/${id}/blend-summary?table=${table}`);
-	return csv;
+): Promise<components['schemas']['BlendSummary']> {
+	return request(`/jobs/${id}/blend-summary?table=${table}`);
 }
 
 /**
@@ -472,7 +474,7 @@ export type BlendCellGrid = {
 	lats: number[];
 	lons: number[];
 	values: (number | null)[][];
-	/** Point-years behind each value; low counts make a point noisy. */
+	/** Forecast cases behind each value. Several issues may share one season. */
 	counts: (number | null)[][];
 	/**
 	 * Symmetric extent of the diverging ramp, clipped to a percentile. Skill is a

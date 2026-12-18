@@ -33,8 +33,8 @@
 		let cancelled = false;
 		void (async () => {
 			try {
-				const text = await getBlendSummary(id, 'yearly');
-				if (!cancelled) yearly = parseYearlyScores(text);
+				const { csv } = await getBlendSummary(id, 'yearly');
+				if (!cancelled) yearly = parseYearlyScores(csv);
 			} catch {
 				if (!cancelled) yearly = [];
 			}

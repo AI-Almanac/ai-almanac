@@ -4,7 +4,7 @@ Runs inside the real managed blending environment, so it is skipped unless
 AI_ALMANAC_BLENDING_SMOKE_ENV names that environment's directory, e.g.
 
     AI_ALMANAC_BLENDING_SMOKE_ENV="$HOME/Library/Application Support/ai-almanac/blending-env" \\
-        .pixi/envs/dev/bin/python -m pytest tests/test_blend_fixture_smoke.py
+        pixi run -e dev pytest tests/test_blend_fixture_smoke.py
 
 The fixtures cover three years, so the run stops short of training: the
 climatology has no finite values on so short a record. Getting a combined
@@ -56,7 +56,7 @@ def _fixture_config(cache_dir: Path) -> dict:
     }
 
 
-def test_the_ethiopia_fixtures_build_a_combined_table(tmp_path: Path) -> None:
+def _run_managed(tmp_path: Path, *args: str) -> str:
     env_dir = Path(str(BLENDING_ENV))
     result = subprocess.run(
         [
@@ -64,14 +64,19 @@ def test_the_ethiopia_fixtures_build_a_combined_table(tmp_path: Path) -> None:
             "run",
             "--manifest-path",
             str(env_dir / "pixi.toml"),
+            "--environment",
+            "default",
+            "--as-is",
             "--",
             "python",
-            "-c",
-            _DRIVER,
-            json.dumps(_fixture_config(tmp_path / "cache")),
+            *args,
         ],
         cwd=REPO_ROOT,
-        env={**os.environ, "ALMANAC_BLENDING_ROOT": str(env_dir / "onset-blending")},
+        env={
+            **os.environ,
+            "ALMANAC_BLENDING_ROOT": str(env_dir / "onset-blending"),
+            "TMPDIR": str(tmp_path),
+        },
         capture_output=True,
         text=True,
         timeout=600,
@@ -79,6 +84,15 @@ def test_the_ethiopia_fixtures_build_a_combined_table(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr[-4000:]
-    summary = json.loads(result.stdout.strip().splitlines()[-1])
+    return result.stdout
+
+
+def test_blend_scoring_and_issue_dates(tmp_path: Path) -> None:
+    _run_managed(tmp_path, "tests/blending_smoke.py", str(tmp_path))
+
+
+def test_the_ethiopia_fixtures_build_a_combined_table(tmp_path: Path) -> None:
+    output = _run_managed(tmp_path, "-c", _DRIVER, json.dumps(_fixture_config(tmp_path / "cache")))
+    summary = json.loads(output.strip().splitlines()[-1])
     assert summary["rows"] > 0
     assert summary["cells"] == 25

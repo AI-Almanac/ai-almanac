@@ -116,6 +116,7 @@ export async function openWorkspace(
 		blended = true,
 		globalGrid = false,
 		jobs = [{ ...workspace.jobs[0], blended }],
+		artifacts = workspace.artifacts,
 		schedules = [],
 		responses = {},
 		secondProduct = false,
@@ -171,7 +172,7 @@ export async function openWorkspace(
 		if (path === '/forecast-schedules') return route.fulfill({ json: schedules });
 		if (path === '/workspaces/sample')
 			return route.fulfill({
-				json: { ...workspace, jobs: secondProduct ? [...jobs, other] : jobs }
+				json: { ...workspace, artifacts, jobs: secondProduct ? [...jobs, other] : jobs }
 			});
 		if (Object.hasOwn(responses, path)) return route.fulfill({ json: responses[path] });
 		if (path.endsWith('/summary'))

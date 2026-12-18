@@ -20,6 +20,28 @@ const BASELINE =
 	'ALL,0.598,0.551,0.830,26622,,,0.485,0.091,0.114,0.117,0.120,0.156,0.886,0.783,0.735,0.714,0.878,unc_clim_raw,global,0,0,0';
 
 describe('parsePooledSummary', () => {
+	it('keeps partial scores as gaps and retains other leads and metrics', () => {
+		const sparse = BLEND.replace('26622', '12').replace('0.890,0.787,0.737', ',0.787,');
+		const [row] = parsePooledSummary([HEADER, sparse, BASELINE].join('\n'));
+		expect(row.observations).toBe(12);
+		expect(row.aucByLead).toEqual([null, 0.787, null, 0.716, 0.881]);
+		expect(row.rpsSkill).toBe(0.129);
+		expect(row.brierSkillByLead[0]).not.toBeNull();
+		expect(parsePooledSummary([HEADER, sparse.replace('0.835', '')].join('\n'))[0].auc).toBeNull();
+	});
+
+	it('only reports distinct counts measured for that model', () => {
+		const [row] = parsePooledSummary(
+			[
+				HEADER + ',n_locations,n_years,n_issue_dates,n_location_years',
+				BLEND.replace('26622', '252') + ',12,7,21,84'
+			].join('\n')
+		);
+		expect(row.observations).toBe(252);
+		expect(row.sample).toEqual({ locations: 12, years: 7, issueDates: 21, locationYears: 84 });
+		expect(parsePooledSummary([HEADER, BLEND].join('\n'))[0].sample).toBeNull();
+	});
+
 	it('extracts AUC-by-lead series and labels the blend', () => {
 		const rows = parsePooledSummary([HEADER, BLEND, AIFS].join('\n'));
 		expect(rows).toHaveLength(2);

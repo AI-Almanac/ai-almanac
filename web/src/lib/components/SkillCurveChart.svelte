@@ -39,6 +39,7 @@
 		title: string;
 		leads: LeadBin[];
 		series: SkillCurveSeries[];
+		spanGaps?: boolean;
 		/** Value at which the score indicates no skill (omit or null when only a reference curve applies). */
 		referenceValue?: number | null;
 		referenceLabel?: string;
@@ -73,6 +74,7 @@
 		title,
 		leads,
 		series,
+		spanGaps = true,
 		referenceValue = null,
 		referenceLabel = '',
 		referenceSeries = null,
@@ -283,7 +285,7 @@
 								stroke: BASELINE_COLOR,
 								width: 1.5,
 								dash: [5, 4],
-								spanGaps: true,
+								spanGaps,
 								points: { show: false }
 							}
 						]
@@ -293,7 +295,7 @@
 					stroke: s.color,
 					width: 1.75,
 					show: isVisible(s.key),
-					spanGaps: true,
+					spanGaps,
 					points: {
 						show: true,
 						size: 6,

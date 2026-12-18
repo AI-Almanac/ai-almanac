@@ -186,6 +186,7 @@ class BlendConfigPatchIn(BaseModel):
     focus_area: dict | None = None
     threshold_mm: float | None = None
     cutoff_month_day: str | None = None
+    issue_end_month_day: str | None = None
     ref_onset_month_day: str | None = None
 
 

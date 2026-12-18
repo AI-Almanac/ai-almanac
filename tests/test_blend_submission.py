@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from ai_almanac.server.services import job_submission
@@ -67,7 +69,8 @@ async def test_create_blend_persists_blend_routing_config(
     assert row["job_type"] == "blend"
     assert row["runner"] == "modal"
     config = json.loads(row["config_json"])
-    assert config["modal_function"] == "run_blend"
+    assert config["modal_function"] == "run_blend_with_calendar"
+    assert config["modal_score_function"] == "score_live_forecast_with_calendar"
     assert config["model_names"] == ["gencast", "aifs"]
     # training 2019:2024 ∪ cv 2024 → the staging years, resolved server-side.
     assert config["forecast_years"] == [2019, 2020, 2021, 2022, 2023, 2024]
@@ -78,6 +81,10 @@ async def test_create_blend_persists_blend_routing_config(
         f"gs://data/models/aifs/{year}.nc" for year in range(2019, 2025)
     ]
     assert config["blend_params"]["training_years"] == "2019:2024"
+    params = config["blend_params"]
+    assert params["cutoff_month_day"] == "05-01"
+    assert params["issue_end_month_day"] == "07-31"
+    assert params["fixed_cutoff_month_day"] == params["ref_onset_month_day"] == "06-01"
     assert config["train_day_level_blend"] is day_level
 
 
@@ -729,15 +736,78 @@ def test_blend_params_accepts_legacy_mok_month_day_alias() -> None:
         ({"cutoff_month_day": "5-1"}, "MM-DD"),
         ({"cutoff_month_day": "02-29"}, "not Feb 29"),
         ({"threshold_mm": float("inf")}, "must be positive"),
-        ({"cutoff_month_day": "06-15", "ref_onset_month_day": "06-01"}, "before the onset search"),
+        ({"cutoff_month_day": "06-15", "ref_onset_month_day": "06-01"}, "before the first issue"),
         # One override is checked against the other field's default (05-01 / 06-01).
-        ({"ref_onset_month_day": "04-15"}, "before the onset search start 05-01"),
-        ({"cutoff_month_day": "06-15"}, "Reference onset date 06-01 is before"),
+        ({"ref_onset_month_day": "04-15"}, "before the first issue date 05-01"),
+        ({"cutoff_month_day": "12-01", "issue_end_month_day": "02-28"}, "one calendar year"),
+        ({"issue_end_month_day": "02-30"}, "MM-DD"),
+        ({"cutoff_month_day": "08-01", "issue_end_month_day": "08-01"}, "later than"),
     ],
 )
 def test_blend_params_rejects_bad_onset_definition(overrides: dict, fragment: str) -> None:
     with pytest.raises(ValueError, match=fragment):
         job_submission.BlendParams(training_years="2019:2024", cv_holdout_years="2024", **overrides)
+
+
+@pytest.mark.parametrize(
+    "case", json.loads((Path(__file__).parents[1] / "testdata/blend-calendar.json").read_text())
+)
+def test_blend_submission_matches_form_calendar(case: dict) -> None:
+    fields = case["input"]
+    body = {
+        "training_years": "2019:2023",
+        "cv_holdout_years": "2024",
+        "threshold_mm": fields.get("threshold"),
+        "cutoff_month_day": fields.get("first"),
+        "issue_end_month_day": fields.get("last"),
+        "ref_onset_month_day": fields.get("onset"),
+    }
+    if case["expected"] is None:
+        with pytest.raises(ValidationError):
+            BlendParams.model_validate(body)
+        return
+
+    params = BlendParams.model_validate(body)
+    resolved = job_submission.blend_dates(
+        params.cutoff_month_day, params.issue_end_month_day, params.ref_onset_month_day
+    )
+    assert {
+        "first": resolved["cutoff_month_day"],
+        "last": resolved["issue_end_month_day"],
+        "onset": resolved["ref_onset_month_day"],
+    } == case["expected"]
+
+
+def test_late_blend_dates_are_frozen_in_the_forecast_snapshot() -> None:
+    params = job_submission.blend_dates("08-01", "10-31", None)
+    assert params["ref_onset_month_day"] == params["fixed_cutoff_month_day"] == "08-01"
+    assert job_submission.onset_param_errors(None, "08-01", "11-02", "10-31") == []
+    snapshot = {"blend_params": params}
+    window = job_submission._blend_window(snapshot, None)
+    assert (window.starts, window.ends) == ("08-01", "10-31")
+    shorter = window.model_copy(update={"ends": "10-15"})
+    job_submission._score_through(snapshot, shorter)
+    assert snapshot["blend_params"] == {**params, "issue_end_month_day": "10-15"}
+    assert params["issue_end_month_day"] == "10-31"
+
+
+def test_forecast_season_can_only_narrow_new_blends_without_moving_onset() -> None:
+    from fastapi import HTTPException
+
+    params = job_submission.blend_dates("08-01", "10-31", "08-10")
+    snapshot = {"blend_params": params}
+    requested = job_submission.SeasonWindow(name="Fall", starts="09-01", ends="11-30")
+    window = job_submission._blend_window(snapshot, requested)
+    assert (window.name, window.starts, window.ends) == ("Fall", "09-01", "10-31")
+    job_submission._score_through(snapshot, window)
+    assert snapshot["blend_params"] == params
+    assert params["cutoff_month_day"] == "08-01"
+    assert params["ref_onset_month_day"] == params["fixed_cutoff_month_day"] == "08-10"
+    for start in ("10-31", "11-01"):
+        with pytest.raises(HTTPException) as exc:
+            job_submission._blend_window(snapshot, requested.model_copy(update={"starts": start}))
+        assert exc.value.status_code == 409
+        assert "overlapping" in exc.value.detail
 
 
 @pytest.mark.asyncio

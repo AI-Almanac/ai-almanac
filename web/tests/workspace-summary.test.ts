@@ -35,7 +35,7 @@ const forecast: ForecastSummary = {
 	created_at: '2026-07-09T12:00:00Z'
 };
 
-const summary: WorkspaceSummary = {
+const summary = {
 	season,
 	setup: { region: 'Ethiopia', observations: 'CHIRPS Ethiopia', models: ['aifs', 'fuxi'] },
 	latest_forecast: forecast,
@@ -47,7 +47,7 @@ const summary: WorkspaceSummary = {
 		brier_skill: 0.0486,
 		holdout_years: '2019–2024'
 	}
-};
+} satisfies WorkspaceSummary;
 
 describe('summary words', () => {
 	it('reads dates from the text so the day never shifts with the time zone', () => {
@@ -88,8 +88,8 @@ describe('summary words', () => {
 
 	it('leads the skill fact with the number, for a blend or a benchmark', () => {
 		expect(skillFact(summary.skill)).toEqual({
-			headline: 'RPSS 0.12 vs climatology',
-			detail: 'AIFS-FuXi Ethiopia Blend · held out 2019–2024'
+			headline: 'Week-level RPSS 0.12 vs Traditional Climatology',
+			detail: 'AIFS-FuXi Ethiopia Blend · 2019–2024'
 		});
 		expect(
 			skillFact({
@@ -105,6 +105,14 @@ describe('summary words', () => {
 			detail: 'best model, days 1–15 · climatology 11.9 d'
 		});
 		expect(skillFact(null).headline).toBe('Not benchmarked yet');
+	});
+
+	it.each([
+		{ brier_skill: 0.1, score: '0.10' },
+		{ brier_skill: null, score: 'unavailable' }
+	])('falls back to Brier skill $score when RPSS is missing', ({ brier_skill, score }) => {
+		const fact = skillFact({ ...summary.skill, rps_skill: null, brier_skill });
+		expect(fact.headline).toBe(`Week-level Brier skill ${score} vs Traditional Climatology`);
 	});
 
 	it('shows the setup as chips with model display names, leaving unknowns out', () => {

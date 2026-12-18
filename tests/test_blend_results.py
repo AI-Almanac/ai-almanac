@@ -120,6 +120,23 @@ def test_parse_pooled_summary_without_a_usable_baseline_yields_no_lead_skill(
     assert parsed[0]["brier_by_lead"][0] == 0.088
 
 
+def test_assistant_distinguishes_forecast_cases_from_location_years() -> None:
+    header = _FULL_HEADER + ",n_locations,n_years,n_issue_dates,n_location_years"
+    row = _FULL_BLEND.replace("26622", "252") + ",12,7,21,84"
+    [blend] = blend_domain._parse_pooled_summary(f"{header}\n{row}")
+    assert blend["forecast_cases"] == 252
+    assert blend["n_location_years"] == 84
+    assert blend["n_years"] == 7
+
+
+def test_sparse_auc_preserves_other_leads_and_the_pooled_scores() -> None:
+    sparse = _FULL_BLEND.replace("26622", "12").replace("0.890,0.787,0.737", ",0.787,NaN")
+    [blend] = blend_domain._parse_pooled_summary(_full_csv(sparse))
+    assert blend["observations"] == 12
+    assert blend["auc_by_lead"] == [None, 0.787, None, 0.716, 0.881]
+    assert blend["rps_skill"] == 0.129
+
+
 def test_parse_pooled_summary_treats_blanks_as_missing() -> None:
     """pandas writes NaN as an empty string; float('') must not become 0.0."""
     blanks = "ALL,,,0.7,,,,,0.1,0.1,0.1,0.1,0.1,0.7,0.6,0.55,0.54,0.6,blended_model,global,,,"
@@ -181,7 +198,18 @@ async def test_get_blend_results_reads_summary(client, user_id: str) -> None:
     from ai_almanac.server.services.storage import get_storage
 
     job_id = str(uuid.uuid4())
-    await _insert_blend_job(user_id, job_id)
+    await _insert_blend_job(
+        user_id,
+        job_id,
+        config={
+            "blend_params": {
+                "cutoff_month_day": "08-01",
+                "issue_end_month_day": "10-31",
+                "ref_onset_month_day": "08-10",
+                "fixed_cutoff_month_day": "08-10",
+            }
+        },
+    )
 
     storage = get_storage()
     path = storage.result_file_path(job_id, "output", "summary_models_pooled.csv")
@@ -195,6 +223,13 @@ async def test_get_blend_results_reads_summary(client, user_id: str) -> None:
 
     assert result["job_id"] == job_id
     assert result["skill"][0]["is_blend"] is True
+    assert result["calendar"] == {
+        "first_issue": "08-01",
+        "last_issue": "10-31",
+        "earliest_onset": "08-10",
+        "member_onset": "08-10",
+    }
+    assert "forecast case" in result["sample_unit"]
     assert any(a["filename"] == "summary_models_pooled.csv" for a in result["artifacts"])
 
 
@@ -212,7 +247,7 @@ async def test_blend_summary_serves_the_requested_csv(
     client, user_id: str, as_new_user: dict[str, str]
 ) -> None:
     job_id = str(uuid.uuid4())
-    await _insert_blend_job(user_id, job_id)
+    await _insert_blend_job(user_id, job_id, config={"blend_params": {"mok_month_day": "06-08"}})
     yearly_csv = "year,model,cv_method,brier,rps,auc\n2019,blended_model,global,0.5,0.4,0.8\n"
     # The per-cell summary shares the pooled prefix's stem, and the yearly
     # table has a pickle twin; neither may be served in place of the CSV asked for.
@@ -235,6 +270,12 @@ async def test_blend_summary_serves_the_requested_csv(
     )
 
     assert pooled.json()["csv"] == _SUMMARY_CSV
+    assert pooled.json()["calendar"] == {
+        "first_issue": "05-01",
+        "last_issue": "07-31",
+        "earliest_onset": "06-08",
+        "member_onset": None,
+    }
     assert yearly.json()["csv"] == yearly_csv
     assert unknown.status_code == 422
 

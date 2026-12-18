@@ -47,7 +47,7 @@ _SKILL_METRICS: dict[str, tuple[str, str]] = {
     "brier_skill_score": ("brier", "Brier Skill Score"),
 }
 
-# A single point is scored on a few dozen point-years, so its skill is noisy.
+# Cases count issue dates at a point. Several can come from one season.
 # Points below this are returned with their value but flagged by ``counts`` so the
 # map can mute them rather than dropping data silently.
 DEFAULT_MIN_OBSERVATIONS = 10

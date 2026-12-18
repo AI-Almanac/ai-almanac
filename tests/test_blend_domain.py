@@ -211,6 +211,7 @@ async def test_onset_params_flow_from_patch_to_submission_body(client, user_id: 
             "cv_holdout_years": "2021,2022",
             "threshold_mm": 25,
             "cutoff_month_day": "05-15",
+            "issue_end_month_day": "08-31",
             "ref_onset_month_day": "06-10",
         },
         user_id,
@@ -226,6 +227,7 @@ async def test_onset_params_flow_from_patch_to_submission_body(client, user_id: 
     body = blend_domain._blend_create_body(BlendRunSpec.model_validate(cfg), "run-1")
     assert body.params.threshold_mm == 25.0
     assert body.params.cutoff_month_day == "05-15"
+    assert body.params.issue_end_month_day == "08-31"
     assert body.params.ref_onset_month_day == "06-10"
 
     # A later patch that omits the onset keys leaves them alone; an explicit

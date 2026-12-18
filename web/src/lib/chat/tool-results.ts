@@ -117,13 +117,15 @@ export function blendSkillTable(result: Row): ResultTable | null {
 	const members = records(result.skill);
 	if (members.length === 0) return null;
 	return {
-		caption: SKILL_CAPTION,
-		columns: ['Model', 'Ranked probability skill', 'Brier skill', 'ROC area'],
+		caption:
+			'Skill above zero beats Traditional Climatology. Each forecast case covers one location and issue date. Several issues may share one season.',
+		columns: ['Model', 'Ranked probability skill', 'Brier skill', 'ROC area', 'Forecast cases'],
 		rows: members.map((row) => [
 			blendMemberName(text(row.model) ?? ''),
 			skill(row.rps_skill),
 			skill(row.brier_skill),
-			skill(row.auc)
+			skill(row.auc),
+			number(row.forecast_cases ?? row.observations)?.toLocaleString() ?? '—'
 		])
 	};
 }

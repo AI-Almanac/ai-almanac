@@ -1,24 +1,28 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/svelte';
+import type uPlot from 'uplot';
 import { describe, expect, it, vi } from 'vitest';
 
 const plots = vi.hoisted(() => [] as FakePlot[]);
 
 type FakePlot = {
-	opts: { hooks: { drawClear?: ((plot: unknown) => void)[] } };
+	opts: { hooks: { drawClear?: ((plot: unknown) => void)[] }; series: uPlot.Series[] };
+	data: uPlot.AlignedData;
 	redraw: ReturnType<typeof vi.fn>;
 };
 
 vi.mock('uplot', () => ({
 	default: class {
 		opts: FakePlot['opts'];
+		data: uPlot.AlignedData;
 		redraw = vi.fn();
 		destroy = vi.fn();
 		setSize = vi.fn();
 		over = document.createElement('div');
-		constructor(opts: FakePlot['opts']) {
+		constructor(opts: FakePlot['opts'], data: uPlot.AlignedData) {
 			this.opts = opts;
-			plots.push(this as unknown as FakePlot);
+			this.data = data;
+			plots.push(this);
 		}
 	}
 }));
@@ -49,6 +53,30 @@ function drawClear(span: { from: number; to: number } | null) {
 	plot.opts.hooks.drawClear?.forEach((hook) => hook(fakePlot));
 	return { ctx, span };
 }
+
+it('passes null scores, disabled gap spanning and enabled markers to uPlot', () => {
+	const values = [null, 0.78, null, 0.72, 0.88];
+	render(SkillCurveChart, {
+		props: {
+			title: 'Area Under ROC Curve',
+			leads: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Later'].map((label, day) => ({
+				label,
+				day
+			})),
+			series: [{ ...SERIES[0], values }],
+			spanGaps: false,
+			caption: ''
+		}
+	});
+
+	const plot = plots.at(-1)!;
+	expect(plot.data[1]).toEqual(values);
+	expect(plot.opts.series[1]).toMatchObject({
+		show: true,
+		spanGaps: false,
+		points: { show: true }
+	});
+});
 
 describe('SkillCurveChart highlight', () => {
 	it('shades the selected lead span and repaints when it changes', async () => {

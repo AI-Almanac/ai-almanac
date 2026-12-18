@@ -157,16 +157,19 @@ describe('starting a blend from the workspace', () => {
 	it('carries over workspace season dates when starting from workspace defaults', async () => {
 		render(NewBlendPanel, {
 			blendSearchStart: '05-01',
+			blendIssueEnd: '08-31',
 			onStarted: vi.fn(),
 			onCancel: vi.fn()
 		});
 
-		expect(
-			await screen.findByText(/Searches for onset from the start of this workspace’s season/)
-		).toBeTruthy();
-		expect(screen.getByRole('textbox', { name: /Onset search start/ })).toHaveProperty(
+		expect(await screen.findByText(/Uses the workspace season for issue dates/)).toBeTruthy();
+		expect(screen.getByRole('textbox', { name: /First issue date/ })).toHaveProperty(
 			'value',
 			'05-01'
+		);
+		expect(screen.getByRole('textbox', { name: /Last issue date/ })).toHaveProperty(
+			'value',
+			'08-31'
 		);
 		expect(screen.queryByDisplayValue('06-01')).toBeNull();
 	});
@@ -180,7 +183,7 @@ describe('starting a blend from the workspace', () => {
 
 		expect(await screen.findByDisplayValue('06-15')).toBeTruthy();
 		expect(
-			screen.getByText(/Scores onset against this workspace’s reference onset date/)
+			screen.getByText(/Uses the workspace reference date as the earliest possible onset/)
 		).toBeTruthy();
 	});
 
@@ -209,6 +212,7 @@ describe('starting a blend from the workspace', () => {
 
 		expect(await screen.findByText(/Starts from this workspace’s most recent blend/)).toBeTruthy();
 		expect(api.getJob).toHaveBeenCalledWith('prev-blend');
+		expect(screen.getByText(/earlier blend used June 2 as a separate cutoff/)).toBeTruthy();
 		await waitFor(() =>
 			expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps')
 		);
@@ -249,7 +253,7 @@ describe('starting a blend from the workspace', () => {
 
 		expect(
 			await screen.findByText(
-				/Starts from this workspace’s most recent benchmark.*searching for onset from the start of this workspace’s season/
+				/Starts from this workspace’s most recent benchmark.*uses the workspace season for issue dates/
 			)
 		).toBeTruthy();
 		expect(api.getJob).toHaveBeenCalledWith('prev-bench');
@@ -257,7 +261,7 @@ describe('starting a blend from the workspace', () => {
 			expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('chirps')
 		);
 		expect((screen.getByRole('checkbox', { name: /AIFS/ }) as HTMLInputElement).checked).toBe(true);
-		expect(screen.getByRole('textbox', { name: /Onset search start/ })).toHaveProperty(
+		expect(screen.getByRole('textbox', { name: /First issue date/ })).toHaveProperty(
 			'value',
 			'05-01'
 		);

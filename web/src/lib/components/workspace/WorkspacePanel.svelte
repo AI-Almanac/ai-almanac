@@ -21,7 +21,7 @@
 		season?: SeasonWindow | null;
 		/** Where a new blend here searches for onset when it names no date. */
 		blendSearchStart?: string | null;
-		/** The reference onset new blends here are scored against when they name none. */
+		/** Earliest eligible onset for a new blend. */
 		referenceOnset?: string | null;
 		/** The year of the season the workspace works on; unset, the current year. */
 		seasonYear?: number | null;
@@ -84,6 +84,7 @@
 					{jobs}
 					area={applied.area}
 					blendSearchStart={applied.blendSearchStart}
+					blendIssueEnd={applied.blendSearchStart ? applied.season?.ends : null}
 					referenceOnset={applied.referenceOnset}
 					draft={request.draft}
 					{onStarted}

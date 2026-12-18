@@ -74,6 +74,9 @@ async def test_a_blend_approval_names_its_data_and_shows_exactly_the_params(
     assert [name.split("-")[0] for name in facts["Models"].split(", ")] == ["AIFS", "FuXi"]
     assert facts["Training years"] == "2000–2019"
     assert facts["Onset threshold"] == "80 mm"
+    assert facts["First issue date"] == "1 May"
+    assert facts["Last issue date"] == "31 July"
+    assert facts["Earliest onset date"] == "1 June"
     assert facts["Day-level probabilities"] == "No"
     assert raised.value.metadata["validation"]["can_run"]
     assert not {obs, *models} & set(" ".join(facts.values()).replace(",", " ").split())

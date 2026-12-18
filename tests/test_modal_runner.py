@@ -52,7 +52,7 @@ def _request(job_id: str = "job1") -> ExecutionRequest:
     return ExecutionRequest(job_id=job_id, workspace=Path("."), bundle_path=Path("."))
 
 
-def _install_fake_modal(monkeypatch, *, get_behavior="complete", record=None):
+def _install_fake_modal(monkeypatch, *, get_behavior="complete", record=None, legacy=False):
     modal = types.ModuleType("modal")
 
     class FakeFunction:
@@ -61,6 +61,10 @@ def _install_fake_modal(monkeypatch, *, get_behavior="complete", record=None):
             if record is not None:
                 record["lookup"] = (app_name, function_name)
             return FakeFunction()
+
+        def hydrate(self):
+            if legacy:
+                raise modal_exc.NotFoundError("No such function")
 
         def spawn(self, *args):
             if record is not None:
@@ -231,6 +235,27 @@ async def test_submit_spawns_the_configured_function_and_records_its_call_id(
     assert handle.external_id == "fc-123"
     assert record["lookup"] == lookup
     assert record["spawn_args"] == ("job-xyz", config, "out-bucket")
+
+
+@pytest.mark.parametrize("forecast", [False, True])
+def test_new_calendar_never_runs_on_an_old_blending_app(monkeypatch, forecast):
+    record = {}
+    blend = {
+        **_BLEND_CONFIG,
+        "modal_function": "run_blend_with_calendar",
+        "modal_score_function": "score_live_forecast_with_calendar",
+        "blend_params": {"fixed_cutoff_month_day": "05-20"},
+    }
+    request = {**_FORECAST_CONFIG, "blend_config_snapshot": blend} if forecast else blend
+    _install_fake_modal(monkeypatch, record=record, legacy=True)
+    with pytest.raises(mr.ModalPreflightError, match="issue and onset dates"):
+        _runner()._spawn("job", request)
+    assert record == {"lookup": ("almanac-blending", "score_live_forecast_with_calendar")}
+    assert _runner()._spawn("old", _FORECAST_CONFIG if forecast else _BLEND_CONFIG) == "fc-123"
+
+    _install_fake_modal(monkeypatch, record=record)
+    assert _runner()._spawn("job", request) == "fc-123"
+    assert record["lookup"] == (request["modal_app"], request["modal_function"])
 
 
 @pytest.mark.asyncio

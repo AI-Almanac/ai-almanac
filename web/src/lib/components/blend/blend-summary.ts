@@ -61,7 +61,7 @@ export type SkillRow = {
 	label: string;
 	isBlend: boolean;
 	isBaseline: boolean;
-	auc: number;
+	auc: number | null;
 	brier: number | null;
 	rps: number | null;
 	brierSkill: number | null;
@@ -69,7 +69,8 @@ export type SkillRow = {
 	/** KS statistic between the positive and negative score distributions. */
 	pietra: number | null;
 	observations: number | null;
-	aucByLead: number[];
+	sample: { locations: number; years: number; issueDates: number; locationYears: number } | null;
+	aucByLead: (number | null)[];
 	brierByLead: (number | null)[];
 	/** Derived: 1 - brier/baseline_brier per lead. Null where not derivable. */
 	brierSkillByLead: (number | null)[];
@@ -154,9 +155,9 @@ export const OVERALL_METRICS: OverallMetric[] = [
 	},
 	{
 		key: 'observations',
-		label: 'Scored cases',
+		label: 'Forecast cases',
 		skillMetric: null,
-		hint: 'The number of cases used for this score. A place can be scored on several issue dates each year.'
+		hint: 'One case per location and issue date with a scored outcome.'
 	}
 ];
 
@@ -228,33 +229,42 @@ export function parsePooledSummary(csv: string): SkillRow[] {
 	const modelIdx = index('model');
 	const leadIdx = AUC_COLUMNS.map(index);
 	const brierLeadIdx = BRIER_COLUMNS.map(index);
-	if (modelIdx < 0 || leadIdx.some((i) => i < 0)) return [];
+	if (modelIdx < 0 || !header.some((name) => /^(auc|brier|rps)($|_)/.test(name))) return [];
 
 	const at = (cells: string[], name: string) => {
 		const i = index(name);
 		return i < 0 ? null : finite(cells[i]);
 	};
 
+	function measuredSample(cells: string[]) {
+		const locations = at(cells, 'n_locations');
+		const years = at(cells, 'n_years');
+		const issueDates = at(cells, 'n_issue_dates');
+		const locationYears = at(cells, 'n_location_years');
+		if (locations == null || years == null || issueDates == null || locationYears == null)
+			return null;
+		return { locations, years, issueDates, locationYears };
+	}
+
 	const rows: SkillRow[] = [];
 	for (const line of lines.slice(1)) {
 		const cells = line.split(',');
 		const model = cells[modelIdx];
 		if (!model) continue;
-		const aucByLead = leadIdx.map((i) => finite(cells[i]));
-		if (aucByLead.some((v) => v === null)) continue;
 		rows.push({
 			model,
 			label: modelLabel(model),
 			isBlend: isBlendModel(model),
 			isBaseline: model === BASELINE_MODEL,
-			auc: at(cells, 'auc') ?? 0,
+			auc: at(cells, 'auc'),
 			brier: at(cells, 'brier'),
 			rps: at(cells, 'rps'),
 			brierSkill: at(cells, 'brier_skill'),
 			rpsSkill: at(cells, 'rps_skill'),
 			pietra: at(cells, 'pietra'),
 			observations: at(cells, 'n'),
-			aucByLead: aucByLead as number[],
+			sample: measuredSample(cells),
+			aucByLead: leadIdx.map((i) => finite(cells[i])),
 			brierByLead: brierLeadIdx.map((i) => (i < 0 ? null : finite(cells[i]))),
 			// Filled in below, once the baseline row is known.
 			brierSkillByLead: SKILL_AXES.map(() => null)

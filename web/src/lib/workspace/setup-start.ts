@@ -163,6 +163,7 @@ export type BlendDefaults = {
 	area?: FocusAreaValue | null;
 	/** Where a new blend here searches for onset when it names no date, as the workspace settings give it. */
 	blendSearchStart?: string | null;
+	blendIssueEnd?: string | null;
 	referenceOnset?: string | null;
 };
 
@@ -182,6 +183,7 @@ export function blendSetupFromDraft(draft: BlendDraft, defaults: BlendDefaults =
 		focus_area: draft.focus_area === undefined ? (defaults.area ?? null) : draft.focus_area,
 		threshold_mm: draft.threshold_mm ?? null,
 		cutoff_month_day: draft.cutoff_month_day || defaults.blendSearchStart || '',
+		issue_end_month_day: draft.issue_end_month_day || defaults.blendIssueEnd || '',
 		ref_onset_month_day: draft.ref_onset_month_day || defaults.referenceOnset || '',
 		status: 'collecting',
 		missing_fields: [],
@@ -282,7 +284,8 @@ export function blendSetupFromBlendJob(job: Job, defaults: BlendDefaults = {}): 
 			formula_text: params?.formula_text ?? undefined,
 			threshold_mm: params?.threshold_mm ?? undefined,
 			cutoff_month_day: params?.cutoff_month_day ?? undefined,
-			ref_onset_month_day: params?.ref_onset_month_day ?? undefined,
+			issue_end_month_day: params?.issue_end_month_day ?? undefined,
+			ref_onset_month_day: params?.ref_onset_month_day ?? params?.mok_month_day ?? undefined,
 			focus_area: params?.focus_area ?? defaults.area ?? undefined
 		},
 		defaults
@@ -329,6 +332,9 @@ export type ResolvedBlendStart = {
 	note: string;
 };
 
+const legacyComparisonNote =
+	' The earlier blend used June 2 as a separate cutoff for individual models. This run uses the same earliest onset for observations and models.';
+
 export function blendStartNote(
 	source: BlendStartSource | null,
 	context: { hasArea?: boolean; searchesFromSeason?: boolean } = {}
@@ -342,19 +348,19 @@ export function blendStartNote(
 	}
 	if (source === 'previous_benchmark') {
 		return context.searchesFromSeason
-			? 'Starts from this workspace’s most recent benchmark: its observations, models and study area, searching for onset from the start of this workspace’s season. Name the blend and check the years before you train it.'
+			? 'Starts from this workspace’s most recent benchmark and uses the workspace season for issue dates. Name the blend and check the years before training.'
 			: 'Starts from this workspace’s most recent benchmark: its observations, models and study area. Name the blend and check the years before you train it.';
 	}
 	if (context.hasArea && context.searchesFromSeason) {
-		return 'Starts in this workspace’s study area, searching for onset from the start of its season. Choose observations and models to train a blend.';
+		return 'Uses the workspace study area and season for issue dates. Choose observations and models to train a blend.';
 	}
 	if (context.searchesFromSeason) {
-		return 'Searches for onset from the start of this workspace’s season. Choose observations and models to train a blend.';
+		return 'Uses the workspace season for issue dates. Choose observations and models to train a blend.';
 	}
 	if (context.hasArea) {
 		return 'Starts in this workspace’s study area. Choose observations and models to train a blend.';
 	}
-	return 'Scores onset against this workspace’s reference onset date. Choose observations and models to train a blend.';
+	return 'Uses the workspace reference date as the earliest possible onset. Choose observations and models to train a blend.';
 }
 
 /** Picks what a new blend starts from across draft, most recent blend, most recent benchmark, and workspace settings. */
@@ -373,14 +379,19 @@ export function resolveBlendStart(
 		return {
 			spec: blendSetupFromDraft(options.draft, options),
 			source: 'draft',
-			note: blendStartNote('draft')!
+			note: options.draft.retryFrom
+				? 'Review the settings from the failed blend before training again.' +
+					(options.draft.retryFrom === 'legacy' ? legacyComparisonNote : '')
+				: blendStartNote('draft')!
 		};
 	}
 	if (options.previousBlend) {
 		return {
 			spec: blendSetupFromBlendJob(options.previousBlend, options),
 			source: 'previous_blend',
-			note: blendStartNote('previous_blend')!
+			note:
+				blendStartNote('previous_blend')! +
+				(options.previousBlend.blend_params?.fixed_cutoff_month_day ? '' : legacyComparisonNote)
 		};
 	}
 	if (options.previousBenchmark && options.previousBenchmark.length > 0) {
@@ -434,6 +445,7 @@ function retryForecastDraft(job: Job): ForecastDraft {
 function retryBlendDraft(job: Job): BlendDraft {
 	const params = job.blend_params;
 	return definedFields({
+		retryFrom: params?.fixed_cutoff_month_day ? 'aligned' : 'legacy',
 		name: job.blend_name || undefined,
 		obs_dataset_id: job.dataset_id || undefined,
 		model_ids: [...(job.model_source_ids ?? [])],
@@ -445,7 +457,8 @@ function retryBlendDraft(job: Job): BlendDraft {
 		focus_area: params?.focus_area ?? undefined,
 		threshold_mm: params?.threshold_mm ?? undefined,
 		cutoff_month_day: params?.cutoff_month_day || undefined,
-		ref_onset_month_day: params?.ref_onset_month_day || undefined
+		issue_end_month_day: params?.issue_end_month_day || undefined,
+		ref_onset_month_day: params?.ref_onset_month_day || params?.mok_month_day || undefined
 	});
 }
 

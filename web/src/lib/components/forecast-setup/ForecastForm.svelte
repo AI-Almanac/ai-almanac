@@ -597,6 +597,12 @@
 						)} GPU hours per week)
 					</span>
 				</div>
+				{#if preview.is_blend && preview.end_date && (preview.start_date !== displayedDates.startDate || preview.end_date !== displayedDates.endDate)}
+					<p class="muted">
+						The blend limits this schedule to {formatScheduleDay(preview.start_date)} through
+						{formatScheduleDay(preview.end_date)}.
+					</p>
+				{/if}
 				{#if estimate.warning}
 					<div class="resource-warning" role="alert">{estimate.warning}</div>
 				{/if}

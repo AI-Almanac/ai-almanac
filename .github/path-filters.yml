@@ -23,6 +23,7 @@ python:
 web:
   - *ci
   - "web/**"
+  - testdata/blend-calendar.json
   - pyproject.toml
   - pixi.lock
 
