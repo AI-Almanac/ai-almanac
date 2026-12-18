@@ -4,25 +4,47 @@
  * it always rests on a real step.
  */
 
+export type PlaybackRange = { start: number; end: number };
+
+/** A full selection follows the next rollout's length. Trimmed bounds follow actual lead days. */
+export function selectedRange(
+	range: PlaybackRange,
+	steps: readonly number[]
+): PlaybackRange | null {
+	if (range.start === 0 && range.end === steps.length - 1) return null;
+	return { start: steps[range.start], end: steps[range.end] };
+}
+
+export function availableLoop(
+	range: PlaybackRange | null,
+	steps: readonly number[]
+): PlaybackRange | null {
+	if (steps.length < 2) return null;
+	if (range) {
+		const start = steps.findIndex((step) => step >= range.start);
+		const end = steps.findLastIndex((step) => step <= range.end);
+		if (start >= 0 && start < end) return { start, end };
+	}
+	return { start: 0, end: steps.length - 1 };
+}
+
 /** The position `elapsedMs` later, wrapping from the last step back to the first. */
 export function advance(
 	position: number,
 	elapsedMs: number,
-	stepsPerSecond: number,
-	count: number,
-	holdLast = false
+	secondsPerStep: number,
+	count: number
 ): number {
 	if (count < 2) return 0;
-	const span = holdLast ? count : count - 1;
-	return (((position + (elapsedMs / 1000) * stepsPerSecond) % span) + span) % span;
+	return (position + Math.max(0, elapsedMs) / (1000 * secondsPerStep)) % count;
 }
 
 /** Hold each real frame, then blend briefly. Never interpolate the last date into the first. */
-function heldFrame(progress: number, count: number, transitionShare: number): number {
+function heldFrame(progress: number, count: number, secondsPerStep: number): number {
 	const step = Math.floor(progress);
 	if (step === count - 1) return step;
-	const remaining = step + 1 - progress;
-	return step + Math.max(0, 1 - remaining / transitionShare);
+	const remainingMs = (step + 1 - progress) * secondsPerStep * 1000;
+	return step + Math.max(0, 1 - remainingMs / 250);
 }
 
 export class Playback {
@@ -30,50 +52,31 @@ export class Playback {
 	playing = $state(false);
 	private handle: number | null = null;
 
-	private readonly rate: () => number;
+	// Labels and comparisons change on the step boundary, even during a map crossfade.
+	readonly step = $derived(Math.floor(this.position));
 
-	constructor(
-		private readonly count: () => number,
-		stepsPerSecond: number | (() => number) = 2,
-		private readonly transitionMs = 0
-	) {
-		this.rate = typeof stepsPerSecond === 'number' ? () => stepsPerSecond : stepsPerSecond;
-	}
-
-	/** The step to draw: fractional while playing, whole when paused. */
-	get frame(): number {
-		return this.playing ? this.position : Math.round(this.position);
-	}
-
-	seek(step: number): void {
-		this.position = Math.min(Math.max(Math.round(step), 0), Math.max(this.count() - 1, 0));
-	}
-
-	toggle(): void {
-		if (this.playing) this.stop();
-		else this.play();
-	}
+	constructor(private readonly secondsPerStep: () => number) {}
 
 	stop(): void {
 		this.playing = false;
 		if (this.handle != null) cancelAnimationFrame(this.handle);
 		this.handle = null;
-		this.position = Math.round(this.position);
+		this.position = this.step;
 	}
 
-	private play(): void {
-		if (this.count() < 2) return;
+	playFrom(step: number, { start, end }: PlaybackRange): void {
+		this.stop();
+		if (end <= start) return;
+		const count = end - start + 1;
+		this.position = step < start || step > end ? start : step;
 		this.playing = true;
 		let previous = performance.now();
-		let progress = this.position;
+		let progress = this.position - start;
 		const tick = (now: number) => {
 			if (!this.playing) return;
-			const count = this.count();
-			const rate = this.rate();
-			progress = advance(progress, now - previous, rate, count, this.transitionMs > 0);
-			this.position = this.transitionMs
-				? heldFrame(progress, count, Math.min(1, (this.transitionMs * rate) / 1000))
-				: progress;
+			const seconds = this.secondsPerStep();
+			progress = advance(progress, now - previous, seconds, count);
+			this.position = start + heldFrame(progress, count, seconds);
 			previous = now;
 			this.handle = requestAnimationFrame(tick);
 		};

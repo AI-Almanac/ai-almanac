@@ -37,7 +37,7 @@
 	function report() {
 		if (!handle) return;
 		reported = {
-			now: Math.round(size ?? currentSize(handle)),
+			now: currentSize(handle),
 			max: clampPane(Infinity, available(), limits)
 		};
 	}
@@ -46,59 +46,65 @@
 		const saved = Number(localStorage.getItem(key));
 		if (Number.isFinite(saved) && saved > 0) size = saved;
 		report();
+		if (!handle?.parentElement) return;
+		const observer = new ResizeObserver(report);
+		observer.observe(handle.parentElement);
+		const panel = neighbour(handle);
+		if (panel) observer.observe(panel);
+		return () => observer.disconnect();
 	});
 
-	function commit(next: number) {
+	function resize(next: number) {
 		size = clampPane(next, available(), limits);
-		localStorage.setItem(key, String(size));
-		report();
+	}
+
+	function save() {
+		if (size != null) localStorage.setItem(key, String(size));
 	}
 
 	function reset() {
 		size = null;
 		localStorage.removeItem(key);
-		// The layout's default width only shows once the pane has been laid out again.
-		requestAnimationFrame(report);
 	}
 
-	/** The pane's size before any choice, read from the element it sits against. */
+	function neighbour(from: HTMLElement) {
+		return pane === 'after' ? from.nextElementSibling : from.previousElementSibling;
+	}
+
+	/** The visible width can differ from the saved preference after a layout change. */
 	function currentSize(from: HTMLElement): number {
-		const sized = (
-			pane === 'after' ? from.nextElementSibling : from.previousElementSibling
-		) as HTMLElement | null;
-		return sized ? sized.clientWidth : limits.min;
+		return neighbour(from)?.clientWidth || size || limits.min;
 	}
 
 	function grab(event: PointerEvent) {
+		if (!event.isPrimary || event.button !== 0) return;
 		event.preventDefault();
 		const target = event.currentTarget as HTMLElement;
-		const start = { x: event.clientX, size: size ?? currentSize(target) };
+		const start = { x: event.clientX, size: currentSize(target) };
 		dragging = true;
 		target.setPointerCapture(event.pointerId);
 
-		const move = (e: PointerEvent) => commit(start.size + growth * (e.clientX - start.x));
+		const move = (e: PointerEvent) => {
+			if (event.pointerId === e.pointerId) resize(start.size + growth * (e.clientX - start.x));
+		};
 		const release = () => {
 			dragging = false;
+			save();
 			target.removeEventListener('pointermove', move);
-			target.removeEventListener('pointerup', release);
-			target.removeEventListener('pointercancel', release);
 		};
 		target.addEventListener('pointermove', move);
-		target.addEventListener('pointerup', release);
-		target.addEventListener('pointercancel', release);
+		target.addEventListener('lostpointercapture', release, { once: true });
 	}
 
 	// A pointer-only splitter is unreachable by keyboard, and the panes have no
 	// other size control.
 	function nudge(event: KeyboardEvent) {
 		const step = event.shiftKey ? 64 : 16;
-		const current = size ?? currentSize(event.currentTarget as HTMLElement);
-		if (event.key === 'ArrowLeft') {
+		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 			event.preventDefault();
-			commit(current - growth * step);
-		} else if (event.key === 'ArrowRight') {
-			event.preventDefault();
-			commit(current + growth * step);
+			const current = currentSize(event.currentTarget as HTMLElement);
+			resize(current + growth * (event.key === 'ArrowLeft' ? -step : step));
+			save();
 		} else if (event.key === 'Home') {
 			event.preventDefault();
 			reset();
@@ -118,6 +124,7 @@
 	role="separator"
 	aria-orientation="vertical"
 	aria-label="{label} (arrow keys, Home to reset)"
+	title="{label} · Double-click to reset"
 	aria-valuenow={reported?.now}
 	aria-valuemin={limits.min}
 	aria-valuemax={reported?.max}

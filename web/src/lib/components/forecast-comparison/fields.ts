@@ -1,8 +1,15 @@
 import type { BlendForecastData } from '#lib/api/index.js';
+import type { ForecastOverlay } from '../map-layers/forecastOverlay.svelte';
 import { positionsBounds, shapeBounds } from '#lib/geo/bbox.js';
 import type { OverlayDrawing } from '../map-layers/overlayOnMap';
 import { valueAt, type FieldFrames } from '#lib/map-fields/fieldStore.js';
 import {
+	ONSET_HORIZON_DAYS,
+	DAILY_BINS,
+	WEEKLY_BINS,
+	fmtDate,
+	dayToIso,
+	isoToDay,
 	fmtProb,
 	onsetHasPassed,
 	ONSET_PASSED_COLOR,
@@ -16,14 +23,135 @@ import {
 } from '../blend-map/adm3';
 import { areaView, type Place } from './viewport';
 
+/** File order may differ from the calendar order used by playback and issue-to-issue changes. */
+export function chronologicalIssues(data: BlendForecastData): BlendForecastData {
+	const dates = data.issue_dates;
+	if (dates.every((date, i) => !i || dates[i - 1] <= date)) return data;
+	const order = dates.map((_, i) => i).sort((a, b) => dates[a].localeCompare(dates[b]));
+	const sorted = <T>(rows: T[]) => order.map((i) => rows[i]);
+	return {
+		...data,
+		issue_dates: sorted(dates),
+		points: data.points.map((point) => ({
+			...point,
+			probs: sorted(point.probs),
+			climatology: point.climatology && sorted(point.climatology)
+		}))
+	};
+}
+
+export type OnsetRow = { passed: boolean; probs: number[] | null };
 export type Plane = {
 	label: string;
 	selected: boolean;
 	notice?: string;
+	reference?: boolean;
 	rainfall?: OverlayDrawing;
-	onset?: { cells: ForecastFeatureCollection; colours: (string | null)[] };
-	read?: (place: Place, idx?: number) => string | null;
+	series?: FieldFrames;
+	onset?: {
+		cells: ForecastFeatureCollection;
+		geometry: ReturnType<typeof onsetGeometry>;
+		colours: (string | null)[];
+		rows: OnsetRow[];
+		values: (number | null)[];
+	};
+	lines?: GeoJSON.FeatureCollection<GeoJSON.MultiLineString>;
 };
+
+export type Timeline = {
+	kind: 'rainfall' | 'blends' | 'windows';
+	unit: 'day' | 'week';
+	steps: number[];
+	labels: string[];
+	index: number;
+	cumulative: boolean;
+};
+
+export function chance(row: OnsetRow, bin: number, cumulative: boolean): number | null {
+	if (row.passed || row.probs?.[bin] == null) return null;
+	if (!cumulative) return row.probs[bin];
+	let sum = 0;
+	for (let i = 0; i <= bin; i++) {
+		if (row.probs[i] == null) return null;
+		sum += row.probs[i];
+	}
+	return Math.min(1, sum);
+}
+
+export type DailyRain = {
+	issue: string;
+	models: ReturnType<ForecastOverlay['dailyModels']>;
+};
+
+export function rainAtPoint(source: FieldFrames | null | undefined, place: Place, steps: number[]) {
+	if (!source) return steps.map(() => null);
+	return steps.map((day) =>
+		valueAt(source, place.lon, place.lat, source.descriptor.step.values.indexOf(day))
+	);
+}
+
+/** Keep each model on its actual lead days, with gaps where a run stops early. */
+export function dailyAxis({ issue, models }: DailyRain) {
+	const last = Math.max(
+		0,
+		...models.map(({ frames }) => frames?.descriptor.step.values.at(-1) ?? 0)
+	);
+	const steps = Array.from({ length: Math.min(last, ONSET_HORIZON_DAYS) }, (_, i) => i + 1);
+	const start = isoToDay(issue);
+	return { steps, labels: steps.map((day) => fmtDate(dayToIso(start + day))) };
+}
+
+export function rainWindow(time: Timeline, days: number) {
+	const { binDays, laterIndex } = time.unit === 'week' ? WEEKLY_BINS : DAILY_BINS;
+	const first = time.index * binDays;
+	const end = time.index === laterIndex ? days : Math.min(days, first + binDays);
+	return {
+		start: time.cumulative ? 0 : first,
+		end,
+		focus: first >= end ? -1 : time.cumulative ? end - 1 : first,
+		period: (i: number) => Math.min(laterIndex, Math.floor(i / binDays))
+	};
+}
+
+export function pointSeries(plane: Plane, place: Place, idx: number | undefined, time: Timeline) {
+	if (plane.series) return rainAtPoint(plane.series, place, time.steps);
+	const row = idx === undefined ? undefined : plane.onset?.rows[idx];
+	return time.steps.map((step) => (row ? chance(row, step - 1, time.cumulative) : null));
+}
+
+export type CellHit = Place & { key: string };
+
+/** A pin can leave the viewport while tiles change models or become forecast windows.
+ * Only a location's stable key can be reused across differently ordered grids. */
+export function pointIndices(
+	planes: Plane[],
+	place: Place | null | undefined,
+	hits: (CellHit | undefined)[],
+	offscreen: boolean
+) {
+	const here = (hit?: CellHit) => hit && hit.lon === place?.lon && hit.lat === place.lat;
+	const shared = offscreen ? hits.find(here) : undefined;
+	return planes.map((plane, i) => {
+		const indices = plane.onset?.geometry.indices;
+		const hit = hits[i];
+		const index = hit && here(hit) ? indices?.get(hit.key) : undefined;
+		return index ?? (shared && indices?.get(shared.key));
+	});
+}
+
+export function pointValue(plane: Plane, place: Place, idx?: number) {
+	const rain = plane.rainfall;
+	if (rain) return valueAt(rain.frames, place.lon, place.lat, rain.frame);
+	return idx === undefined ? null : (plane.onset?.values[idx] ?? null);
+}
+
+export function reading(plane: Plane, value: number | null, idx?: number) {
+	if (plane.notice) return plane.notice;
+	if (idx != null && plane.onset?.rows[idx]?.passed) return 'Passed';
+	if (value === null) return '—';
+	const rain = plane.rainfall;
+	return rain ? rain.overlay.reading(value, rain.frames.descriptor.encoding.max) : fmtProb(value);
+}
 
 export function rainfallPlane(
 	label: string,
@@ -34,15 +162,17 @@ export function rainfallPlane(
 	display: OverlayDrawing['display']
 ): Plane {
 	if (!frames || frame < 0)
-		return { label, selected, notice: frames === undefined ? 'Loading…' : 'Unavailable' };
+		return {
+			label,
+			selected,
+			series: frames ?? undefined,
+			notice: frames === undefined ? 'Loading…' : 'Unavailable'
+		};
 	return {
 		label,
 		selected,
-		rainfall: { overlay, frames, frame, display, area: null, next: null },
-		read({ lon, lat }) {
-			const value = valueAt(frames, lon, lat, frame);
-			return value == null ? null : overlay.reading(value, frames.descriptor.encoding.max);
-		}
+		series: frames,
+		rainfall: { overlay, frames, frame, display, area: null, next: null }
 	};
 }
 
@@ -62,8 +192,20 @@ export function onsetGeometry(
 	const box =
 		(districts && shapeBounds(districts)) ??
 		positionsBounds(data.points.map((p) => [p.lon, p.lat]))!;
+	const keys = data.points.map((pt) => pt.id ?? [pt.lat, pt.lon].join('_'));
+	const indices = new Map(keys.map((key, i) => [key, i]));
+	const home = areaView(box, step.dx, step.dy);
+	const focus = data.points.reduce((best, p) =>
+		Math.hypot(p.lon - home.lon, p.lat - home.lat) <
+		Math.hypot(best.lon - home.lon, best.lat - home.lat)
+			? p
+			: best
+	);
 	return {
-		home: areaView(box, step.dx, step.dy),
+		keys,
+		indices,
+		focus: { lon: focus.lon, lat: focus.lat },
+		home,
 		cells: districts ?? buildGridForecastGeoJson(data, step, initial)
 	};
 }
@@ -96,24 +238,18 @@ export function onsetPlane(
 	issue: NonNullable<ReturnType<typeof onsetIssue>>,
 	bin: number,
 	max: number,
-	reversed: boolean
+	reversed: boolean,
+	cumulative = false,
+	reference = false
 ): Plane {
-	const colours = issue.map(({ passed, probs }) =>
-		passed
-			? ONSET_PASSED_COLOR
-			: probs?.[bin] == null
-				? null
-				: rampColor(probs[bin] / max, reversed)
+	const values = issue.map((row) => chance(row, bin, cumulative));
+	const colours = values.map((v, i) =>
+		issue[i].passed ? ONSET_PASSED_COLOR : v == null ? null : rampColor(v / max, reversed)
 	);
 	return {
 		label,
 		selected,
-		onset: { cells: geometry.cells, colours },
-		read(_place, idx) {
-			if (idx == null) return null;
-			const { passed, probs } = issue[idx];
-			if (passed) return 'Passed';
-			return probs?.[bin] == null ? null : fmtProb(probs[bin]);
-		}
+		reference,
+		onset: { cells: geometry.cells, geometry, rows: issue, values, colours }
 	};
 }

@@ -1,46 +1,102 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import * as maplibregl from 'maplibre-gl';
-	import type { Plane } from './fields';
+	import type { CellHit, Plane } from './fields';
 	import { coordinates, type LinkedMaps } from './linkedMaps';
-	import { ComparisonLayers, comparisonStyle, loadCountries } from './mapLayers';
-	import { wrap, type Place, type Point } from './viewport';
+	import { ComparisonLayers, comparisonStyle, loadCountries, showGeography } from './mapLayers';
+	import { FIELD_OF_VIEW, MAX_STACK_PITCH, wrap, type Place, type Point } from './viewport';
 
 	type Props = {
 		plane: Plane;
+		hidden: boolean;
+		hitGeometry?: NonNullable<Plane['onset']>['geometry'];
+		areas?: GeoJSON.FeatureCollection;
+		places?: GeoJSON.FeatureCollection<GeoJSON.Point>;
+		borders: boolean;
+		labels: boolean;
 		maps: LinkedMaps;
 		place: Place;
 		marker: Point | null;
-		inset: number;
+		displayMarker: Point | null;
+
 		scale: number;
+		inset: number;
+		stacked: boolean;
+		short: boolean;
+		hit?: CellHit;
+		caption?: Snippet;
+		reading: string;
+		color?: string;
 		placing: boolean;
 		pinned: boolean;
-		linked: boolean;
+
 		select: (place: Place, click: boolean) => void;
 		key: (event: KeyboardEvent) => void;
 	};
-	let { plane, maps, place, marker, inset, scale, placing, pinned, linked, select, key }: Props =
-		$props();
+	let {
+		plane,
+		hidden,
+		hitGeometry,
+		areas,
+		places,
+		borders,
+		labels,
+		maps,
+		place,
+		marker,
+		displayMarker,
+
+		scale,
+		inset,
+		stacked,
+		short,
+		placing,
+		pinned,
+
+		select,
+		key,
+		hit = $bindable(),
+		caption,
+		reading,
+		color
+	}: Props = $props();
 	let container: HTMLDivElement;
-	let ready = $state.raw<maplibregl.Map>();
+	let loaded = $state.raw<maplibregl.Map>();
+	const ready = $derived(hidden ? undefined : loaded);
+	const geometry = $derived(plane.onset?.geometry ?? hitGeometry);
+
+	$effect(() => {
+		if (ready) return maps.connect(ready);
+	});
 	let failed = $state(false);
 	let borderError = $state(false);
-	let idx = $state<number>();
+
 	const layers = new ComparisonLayers();
-	const reading = $derived(plane.notice ?? plane.read?.(place, idx) ?? '—');
 
 	function locateCell(map: maplibregl.Map, location: Place) {
 		if (!map.getLayer('onset')) return;
 		const point = map.project(coordinates(map, location));
 		const [cell] = map.queryRenderedFeatures(point, { layers: ['onset'] });
-		idx = cell?.properties.idx;
+		const key = cell && geometry?.keys[cell.properties.idx];
+		hit = key == null ? undefined : { ...location, key };
 	}
 
 	$effect(() => {
-		if (ready) layers.draw(ready, plane);
+		if (ready) layers.draw(ready, plane, hitGeometry?.cells);
 	});
 	$effect(() => {
-		if (ready && plane.onset) locateCell(ready, place);
+		const source = ready?.getSource<maplibregl.GeoJSONSource>('areas');
+		if (source) void source.setData(areas ?? { type: 'FeatureCollection', features: [] });
+	});
+	$effect(() => {
+		const source = ready?.getSource<maplibregl.GeoJSONSource>('places');
+		if (source) void source.setData(places ?? { type: 'FeatureCollection', features: [] });
+	});
+	$effect(() => {
+		if (ready) showGeography(ready, borders, labels);
+	});
+	$effect(() => {
+		if (ready && geometry && marker) locateCell(ready, place);
 	});
 	$effect(() => {
 		ready
@@ -50,7 +106,8 @@
 				plane.label +
 					' map. ' +
 					reading +
-					'. Use arrows to move, plus and minus to zoom, and Enter to pin or release.'
+					'. Use arrows to move, plus and minus to zoom, and Enter to pin or release.' +
+					(stacked ? ' Shift and arrows rotate the stack.' : '')
 			);
 	});
 
@@ -69,6 +126,7 @@
 				doubleClickZoom: false,
 				rollEnabled: false,
 				minZoom: -2,
+				maxPitch: MAX_STACK_PITCH,
 				clickTolerance: 4,
 				pixelRatio: Math.min(2, window.devicePixelRatio)
 			});
@@ -76,14 +134,14 @@
 			failed = true;
 			return;
 		}
+		map.setVerticalFieldOfView(FIELD_OF_VIEW);
 		map.touchZoomRotate.disableRotation();
-		const disconnect = maps.connect(map);
 		map.once('load', () => {
-			ready = map;
+			loaded = map;
 			void loadCountries(map).catch(() => (borderError = true));
 		});
 		map.on('idle', () => {
-			if (plane.onset && marker) locateCell(map, place);
+			if (ready && geometry && marker) locateCell(map, place);
 		});
 		map.on('mousemove', ({ lngLat, originalEvent }) => {
 			if (!originalEvent.buttons) select({ lon: wrap(lngLat.lng), lat: lngLat.lat }, false);
@@ -92,15 +150,21 @@
 		const keyboard = (event: KeyboardEvent) => key(event);
 		map.getCanvas().addEventListener('keydown', keyboard);
 		return () => {
-			disconnect();
 			map.getCanvas().removeEventListener('keydown', keyboard);
 			map.remove();
 		};
 	});
 </script>
 
-<div class="plane" class:selected={plane.selected}>
-	<div class="caption"><span>{plane.label}</span><b>{reading}</b></div>
+<div class="plane" class:stacked class:short class:selected={plane.selected}>
+	<div class="caption">
+		{#if caption}{@render caption()}{:else}
+			<span class="source" title={plane.label}>
+				{#if color}<i style:background={color}></i>{/if}{plane.label}
+			</span>
+		{/if}
+		<b>{reading}</b>
+	</div>
 	<div class="surface" class:placing>
 		<div class="crop">
 			<div
@@ -108,19 +172,22 @@
 				bind:this={container}
 				style:height="{100 / scale}%"
 				style:transform="scaleY({scale})"
-				style:clip-path="polygon({inset * 100}% 0, {100 - inset * 100}% 0, 100% 100%, 0 100%)"
+				style:clip-path={inset
+					? `polygon(${inset * 100}% 0, ${100 - inset * 100}% 0, 100% 100%, 0 100%)`
+					: undefined}
 			></div>
 		</div>
-		{#if failed || borderError}
+		{#if plane.notice}
+			<span role="status">{plane.notice}</span>
+		{:else if failed || borderError}
 			<span role="status">{failed ? 'Map unavailable' : 'Borders unavailable'}</span>
 		{/if}
-		{#if marker && !failed}
+		{#if displayMarker && !failed}
 			<span
 				class="marker"
-				class:linked
 				class:pinned
-				style:left="{marker.x * 100}%"
-				style:top="{marker.y * 100}%"
+				style:left="{displayMarker.x * 100}%"
+				style:top="{displayMarker.y * 100}%"
 			></span>
 		{/if}
 	</div>
@@ -131,40 +198,73 @@
 		display: flex;
 		flex-direction: column;
 	}
-	:global(.planes.stack) .plane {
-		flex-direction: row-reverse;
-		align-items: center;
-	}
 	.caption {
 		width: var(--w);
 		justify-content: space-between;
-		min-height: 2rem;
-		gap: 0.15rem;
+		height: var(--caption, 2rem);
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
 		font-weight: 600;
 		color: var(--color-text-muted);
 	}
 	.caption b {
 		color: var(--color-text);
-		font-size: 1rem;
+		white-space: nowrap;
+		font-size: clamp(0.76rem, 1.4cqw, 1rem);
 		line-height: 1.15;
-	}
-	:global(.planes.stack) .caption {
-		width: min(10rem, 27cqw);
-		padding-left: 1rem;
-		flex-direction: column;
-		align-items: flex-start;
-		line-height: 1.3;
-		overflow-wrap: anywhere;
 	}
 	.selected .caption span {
 		color: var(--color-accent);
 		font-weight: 750;
 	}
 
-	.caption {
-		display: flex;
+	.source {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-text);
+	}
+	.source i {
+		display: inline-block;
+		width: 0.62em;
+		aspect-ratio: 1;
+		border-radius: 100%;
+		margin-right: 0.35em;
+	}
+	@container map-area (max-width:32rem) {
+		.caption,
+		.caption b {
+			font-size: 0.69rem;
+		}
+	}
+	.stacked {
+		flex-direction: row-reverse;
+	}
+	.stacked .caption {
+		transform: translateX(var(--caption-offset));
+		width: var(--caption);
+		height: var(--h);
+		flex-direction: column;
+		align-items: flex-start;
+		justify-content: center;
+		padding-left: 0.6rem;
+		gap: 0.18rem;
+		line-height: 1.15;
+	}
+	.stacked .source {
+		max-width: 100%;
+		white-space: normal;
+	}
+	.stacked.short .caption {
+		flex-direction: row;
 		align-items: center;
-		flex-wrap: wrap;
+		justify-content: space-between;
+		font-size: 0.68rem;
+	}
+	.stacked.short .source {
+		white-space: nowrap;
 	}
 	.surface {
 		position: relative;
@@ -172,6 +272,18 @@
 		height: var(--h);
 		flex-shrink: 0;
 		filter: drop-shadow(0 0.2rem 0.2rem #0c19242b);
+	}
+	.stacked .surface {
+		filter: none;
+	}
+	.stacked .crop {
+		pointer-events: none;
+		transform: var(--rotation);
+		filter: drop-shadow(0 0.18rem 0.18rem #0c19243d);
+		z-index: var(--order);
+	}
+	.stacked .marker {
+		z-index: var(--pin-order);
 	}
 	.crop {
 		position: absolute;
@@ -210,23 +322,5 @@
 	}
 	.pinned {
 		background: #ff925e;
-	}
-	.linked::after {
-		position: absolute;
-		content: '';
-		top: 100%;
-		left: 50%;
-		height: calc(var(--h) + 0.45rem);
-		border-left: 0.11rem dashed white;
-		filter: drop-shadow(0 0 0.07rem black);
-	}
-	@container map-area (max-width:36rem) {
-		:global(.planes.stack) .caption {
-			padding-left: 0.55rem;
-			font-size: 0.7rem;
-		}
-		:global(.planes.stack) .caption b {
-			font-size: 0.84rem;
-		}
 	}
 </style>

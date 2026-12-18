@@ -276,6 +276,7 @@
 					{#if run}
 						<RunDetail
 							{run}
+							onStage={onShow}
 							workspaceId={workspace.id}
 							initialWindow={entry.window}
 							headerUpdateJobId={forecastUpdate?.jobId}
@@ -333,6 +334,16 @@
 		gap: 0.4rem 1rem;
 		padding-bottom: 0.6rem;
 		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	@media (max-width: 70rem), (max-height: 46rem) {
+		.canvas:has(.kept-view:not(.away) :global([data-forecast-comparison])) .run-actions {
+			display: none;
+		}
+	}
+	@media (max-height: 45rem) and (max-width: 65.625rem) {
+		.canvas:has(.kept-view:not(.away) :global([data-forecast-comparison])) .canvas-head {
+			display: none;
+		}
 	}
 	.run-heading {
 		display: flex;

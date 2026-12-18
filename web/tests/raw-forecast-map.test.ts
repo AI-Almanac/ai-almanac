@@ -38,6 +38,10 @@ const maplibre = vi.hoisted(() => {
 		fitBounds: ReturnType<typeof vi.fn>;
 	};
 	class FakeMap {
+		touchZoomRotate = { disableRotation: vi.fn() };
+		setVerticalFieldOfView = vi.fn();
+		canvas = document.createElement('canvas');
+		getCanvas = () => this.canvas;
 		handlers = new Map<string, ((...args: unknown[]) => void)[]>();
 		layers = new Set(['labels']);
 		addLayer = vi.fn((layer: { id: string }) => this.layers.add(layer.id));
@@ -337,6 +341,73 @@ describe('a forecast without a blend', () => {
 		).toHaveLength(1);
 	});
 
+	async function scheduledComparison(earlierModel?: Promise<FieldFrames>) {
+		const issues = new Map([
+			['2026-12-14', workspaceJob({ id: 'earlier', job_type: 'forecast' })],
+			['2026-12-15', workspaceJob({ id: 'latest', job_type: 'forecast' })]
+		]);
+		api.getRainfallMapSources.mockImplementation(async (id: string) =>
+			['fuxi', 'aifs'].map((model) => ({
+				...source(model),
+				url: '/jobs/' + id + '/maps/v1/raw/' + model
+			}))
+		);
+		stores.openFieldStore.mockImplementation(async (url: string) => {
+			const earlier = url.includes('/earlier/');
+			const store = fakeStore();
+			store.issueDays = [Date.parse(earlier ? '2026-12-14' : '2026-12-15') / 86400000];
+			const daily = frames('tp', REGIONAL);
+			if (url.endsWith('/fuxi')) {
+				const missing = earlier && earlierModel ? 1 : 2;
+				daily.codes.fill(0, missing * 4, (missing + 1) * 4);
+			}
+			store.frames.mockReturnValue(
+				earlier && earlierModel && url.endsWith('/aifs') ? earlierModel : Promise.resolve(daily)
+			);
+			return store;
+		});
+		render(ForecastMap, { jobId: 'latest', blended: false, initialView: {}, issueJobs: issues });
+		maplibre.instances[0].emit('style.load');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Compare' }));
+		const day = screen.getByLabelText('Forecast day') as HTMLInputElement;
+		await waitFor(() => expect(day.max).toBe('2'));
+		const issued = screen.getByLabelText('Forecast issued') as HTMLSelectElement;
+		return { day, issued };
+	}
+
+	it('plays scheduled issues when only the second model reaches the selected day', async () => {
+		const { day, issued } = await scheduledComparison();
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next forecast day' }));
+		expect(day.value).toBe('2');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Play issue dates' }));
+			await vi.advanceTimersByTimeAsync(1550);
+			expect(issued.value).toBe('2026-12-14');
+			expect(day.value).toBe('2');
+			await vi.advanceTimersByTimeAsync(1550);
+			expect(issued.value).toBe('2026-12-15');
+			expect(day.value).toBe('2');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('uses one axis for the point chart and day slider while the next issue loads', async () => {
+		const pending = Promise.withResolvers<FieldFrames>();
+		const { day, issued } = await scheduledComparison(pending.promise);
+		await fireEvent.change(issued, { target: { value: '2026-12-14' } });
+		const chart = await screen.findByRole('slider', { name: 'Choose forecast period' });
+		expect(day.disabled).toBe(true);
+		expect(chart.getAttribute('aria-valuemax')).toBe('3');
+		await fireEvent.keyDown(chart, { key: 'End' });
+		pending.resolve(frames('tp', REGIONAL));
+		await waitFor(() => expect(day.disabled).toBe(false));
+		expect(day.value).toBe('2');
+		expect(chart.getAttribute('aria-valuenow')).toBe('3');
+	});
+
 	it('opens on day 1 of rainfall for the latest issue date, with no onset chances', async () => {
 		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
 		await shown();
@@ -380,6 +451,44 @@ describe('a forecast without a blend', () => {
 			await vi.advanceTimersByTimeAsync(200);
 			expect(day.value).toBe('0');
 			await fireEvent.click(screen.getByRole('button', { name: 'Pause forecast days' }));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('loops over the selected available days, including the last one, and allows scrubbing outside', async () => {
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi')]);
+		const days = frames('tp', REGIONAL);
+		days.descriptor.step.values = [1, 2, 3, 4, 5, 6, 7];
+		days.steps = 7;
+		days.codes = new Uint8Array(28).fill(100);
+		days.codes.fill(0, 8, 12);
+		store.frames.mockResolvedValue(days);
+		await shown();
+		const day = (await screen.findByLabelText('Forecast day')) as HTMLInputElement;
+		const start = await screen.findByLabelText('Forecast day loop start');
+		const end = screen.getByLabelText('Forecast day loop end');
+		expect(start.getAttribute('aria-valuetext')).toBe('Jun 9');
+		expect(end.getAttribute('aria-valuetext')).toBe('Jun 15');
+		await fireEvent.keyDown(start, { key: 'ArrowRight' });
+		await fireEvent.keyDown(end, { key: 'Home' });
+		expect(start.getAttribute('aria-valuetext')).toBe('Jun 10');
+		expect(end.getAttribute('aria-valuetext')).toBe('Jun 12');
+		await fireEvent.input(day, { target: { value: '5' } });
+		expect(day.getAttribute('aria-valuetext')).toContain('Jun 15');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Play forecast days' }));
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 10');
+			await vi.advanceTimersByTimeAsync(1600);
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 12');
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 10');
+			await fireEvent.click(screen.getByRole('button', { name: 'Reset to full rollout' }));
+			expect(screen.getByRole('button', { name: 'Play forecast days' })).toBeTruthy();
+			expect(start.getAttribute('aria-valuetext')).toBe('Jun 9');
+			expect(end.getAttribute('aria-valuetext')).toBe('Jun 15');
+			expect(day.getAttribute('aria-valuetext')).toContain('Jun 9');
 		} finally {
 			vi.useRealTimers();
 		}
