@@ -160,7 +160,7 @@
 		view = parseCanvasView(page.url.searchParams);
 		followed = null;
 		transcript = [];
-		assistantVisited = false;
+		assistantVisited = layout.assistantOpen && chatAvailable;
 		assistantWorking = false;
 		prompt = null;
 		stagePanel = null;

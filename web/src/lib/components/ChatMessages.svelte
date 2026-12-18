@@ -368,7 +368,7 @@
 		/>
 	{/if}
 
-	{#if chat.sending && !chat.streamingTurn}
+	{#if chat.sending && !chat.streamingTurn && !chat.retryRecovery}
 		<div class="thinking" aria-label="Assistant is working">
 			{#if chat.assistantWaking}
 				<span class="thinking-label">Waking the assistant — this can take up to a minute…</span>

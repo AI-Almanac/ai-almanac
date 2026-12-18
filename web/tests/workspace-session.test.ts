@@ -76,12 +76,20 @@ describe('a workspace kept current', () => {
 		const session = new WorkspaceSession('ws-1');
 		const send = await opened(session);
 		const settings = {
+			season: { name: 'Kiremt', starts: '06-01', ends: '09-30' },
 			season_year: 2023,
 			blend_search_start: '05-01'
 		} as WorkspaceDetail['settings'];
 		settingsApi.getWorkspaceSettings.mockResolvedValue(settings);
 		await session.refreshSettings();
-		send({ type: 'settings', settings });
+		send({
+			type: 'settings',
+			settings: {
+				blend_search_start: '05-01',
+				season: { ends: '09-30', starts: '06-01', name: 'Kiremt' },
+				season_year: 2023
+			}
+		});
 		expect(session.workspace?.settings).toEqual(settings);
 		expect(api.getWorkspaceSummary).toHaveBeenCalledTimes(2);
 		send({ type: 'settings', settings: { ...settings, season_year: 2025 } });

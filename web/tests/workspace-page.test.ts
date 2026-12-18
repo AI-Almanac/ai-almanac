@@ -538,6 +538,26 @@ describe('workspace page', () => {
 		expect(mounted()).toBe(conversation);
 	});
 
+	it('keeps the new conversation mounted when collapsing after a workspace switch', async () => {
+		window.innerWidth = 1000;
+		api.getCapabilities.mockResolvedValue({ chat: true });
+		render(WorkspacePage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open the assistant' }));
+		await screen.findByRole('button', { name: 'Collapse the assistant' });
+		api.getWorkspace.mockResolvedValue({ ...workspace, id: 'ws-2', name: 'Second workspace' });
+		setPageUrl('http://localhost/workspace/ws-2');
+		await waitFor(() => expect(api.getWorkspace).toHaveBeenLastCalledWith('ws-2'));
+		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const mounted = () =>
+			within(screen.getByRole('complementary', { name: 'Assistant' })).getByTestId(
+				'stub-component'
+			);
+		const conversation = mounted();
+		await fireEvent.click(close);
+		await screen.findByRole('button', { name: 'Open the assistant' });
+		expect(mounted()).toBe(conversation);
+	});
+
 	it('renames a file on the stage, and an emptied name restores the original', async () => {
 		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		api.renameWorkspaceArtifact.mockResolvedValue({ ...workspace.artifacts[1], title: 'far_map' });

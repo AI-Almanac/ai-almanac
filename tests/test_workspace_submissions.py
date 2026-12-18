@@ -28,7 +28,7 @@ from ai_almanac.server.services.primitives import registry, runs
 from ai_almanac.server.services.primitives import workspace as workspace_tools
 from ai_almanac.settings import settings
 from tests.helpers import ledger_reads
-from tests.helpers.records import insert_job
+from tests.helpers.records import insert_job, seed_source
 from tests.helpers.specs import india_blend_spec
 from tests.helpers.tool_calls import approve, tool_ctx
 from tests.helpers.workspaces import workspace_with_session
@@ -141,6 +141,35 @@ async def test_an_invalid_spec_returns_its_errors_and_creates_nothing(
     assert "atlantis" in errors and "no-such-dataset" in errors
     assert "jobs" not in leaky and "jobs" not in unknown
     assert await _job_count(user_id) == before
+    assert await _linked(workspace["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_missing_model_dates_do_not_hide_errors_in_other_models(
+    client, as_new_user, user_id
+) -> None:
+    workspace, session = await workspace_with_session(client, as_new_user)
+    valid = await india_blend_spec("2020,2021")
+    incomplete = await seed_source("model", "Missing dates", years=(1980, 2024))
+    dated = valid.model_ids[0]
+    spec = runs.BenchmarkSpec.model_validate(
+        {
+            "dataset_id": valid.obs_dataset_id,
+            "model_ids": [incomplete, dated],
+            "advanced_params": {"per_model_params": {dated: {"start_date": "1979-01-01"}}},
+        }
+    )
+    ctx = tool_ctx(user_id, session["id"], workspace["id"], approved=False)
+    result = await runs.submit_benchmark(ctx, spec=spec)
+
+    validation = result["benchmark_validation"]
+    assert not validation["can_run"]
+    assert any(
+        "Missing dates is missing its benchmark dates" in error for error in validation["errors"]
+    )
+    assert any(
+        dated in error and "before available coverage" in error for error in validation["errors"]
+    )
     assert await _linked(workspace["id"]) == []
 
 

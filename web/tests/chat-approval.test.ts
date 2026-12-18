@@ -150,6 +150,95 @@ describe('a run waiting for approval', () => {
 		expect(api.getChatJobActivity).not.toHaveBeenCalled();
 	});
 
+	it('backs off, pauses while hidden, and cancels a pending check on disposal', async () => {
+		vi.useFakeTimers();
+		try {
+			const chat = new ChatSessionState(() => scope);
+			api.getChatSession.mockResolvedValue(
+				detail({ transcript: [{ ...askingTurn(), status: 'streaming' }] })
+			);
+			await chat.loadSession('session-1');
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(api.getChatSession).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(api.getChatSession).toHaveBeenCalledTimes(3);
+			chat.setRecoveryVisible(false);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(api.getChatSession).toHaveBeenCalledTimes(3);
+			expect(chat.canSend).toBe(false);
+			chat.setRecoveryVisible(true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(api.getChatSession).toHaveBeenCalledTimes(4);
+			chat.dispose();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(api.getChatSession).toHaveBeenCalledTimes(4);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('bounds automatic retries and lets the user check again without replaying the action', async () => {
+		vi.useFakeTimers();
+		try {
+			const chat = new ChatSessionState(() => scope);
+			api.getChatSession
+				.mockResolvedValueOnce(detail({ transcript: [{ ...askingTurn(), status: 'streaming' }] }))
+				.mockRejectedValue(new Error('Offline'));
+			await chat.loadSession('session-1');
+			await vi.advanceTimersByTimeAsync(240_000);
+			expect(api.getChatSession).toHaveBeenCalledTimes(13);
+			expect(chat.canSend).toBe(false);
+			expect(chat.retryRecovery).toBeTruthy();
+			api.getChatSession.mockResolvedValue(detail({ pending_approval: stepRequest() }));
+			chat.retryRecovery?.();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(chat.pendingApproval?.toolCallId).toBe('call-1');
+			expect(chat.retryRecovery).toBeNull();
+			expect(chat.canSend).toBe(true);
+			expect(api.decideChatToolApproval).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('batches deltas by frame and flushes them before tools and errors', async () => {
+		const frame = vi.fn((_flush: FrameRequestCallback) => 1);
+		vi.stubGlobal('requestAnimationFrame', frame);
+		vi.stubGlobal('cancelAnimationFrame', vi.fn());
+		try {
+			const chat = await reloadedChat(null);
+			const seen: unknown[] = [];
+			api.getChatSession.mockResolvedValue(detail({ transcript: [] }));
+			api.sendChatMessage.mockImplementation(async function* () {
+				for (const content of ['A', 'B', 'C'])
+					yield { type: 'text_delta', turn_id: 'reply', content };
+				seen.push(chat.streamingTurn?.content);
+				frame.mock.calls[0][0](0);
+				seen.push(chat.streamingTurn?.content);
+				yield { type: 'text_delta', turn_id: 'reply', content: 'D' };
+				yield { type: 'tool_call', turn_id: 'reply', tool_call: submitCall() };
+				seen.push(chat.streamingTurn?.blocks);
+				yield { type: 'text_delta', turn_id: 'reply', content: 'Unfinished' };
+				yield { type: 'error', error_type: 'provider_error', message: 'Interrupted' };
+			});
+			await chat.submit('Show the plan');
+			expect(frame).toHaveBeenCalledTimes(3);
+			expect(seen).toEqual([
+				undefined,
+				'ABC',
+				[
+					{ kind: 'text', text: 'ABCD' },
+					{ kind: 'tool', tool_call_id: 'call-1' }
+				]
+			]);
+			expect(chat.streamingTurn).toBeNull();
+			expect(chat.visibleTurns).toEqual([]);
+			expect(chat.error).toMatch(/provider failed/);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('follows a turn started elsewhere through approval and stops checking when settled', async () => {
 		vi.useFakeTimers();
 		try {

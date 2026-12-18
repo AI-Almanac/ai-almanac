@@ -45,6 +45,14 @@ const SNAPSHOT_ATTEMPTS = 3;
 
 const NO_RESULTS: WorkspaceResults = { runs: [], analyses: [] };
 
+// The settings endpoint and workspace stream can serialize the same fields in different orders.
+function settingsKey(settings: WorkspaceDetail['settings']) {
+	return JSON.stringify(settings, (_, value: unknown) => {
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+		return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+	});
+}
+
 export class WorkspaceSession {
 	readonly id: string;
 	workspace = $state<WorkspaceDetail | null>(null);
@@ -193,7 +201,7 @@ export class WorkspaceSession {
 	}
 
 	#sameSettings(settings: WorkspaceDetail['settings']) {
-		return JSON.stringify(this.workspace?.settings) === JSON.stringify(settings);
+		return !!this.workspace && settingsKey(this.workspace.settings) === settingsKey(settings);
 	}
 
 	async #applySettings(settings: WorkspaceDetail['settings']) {

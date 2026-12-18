@@ -173,6 +173,8 @@
 		onBlendSubmitted: (runId, created, sessionId) => onBlendSubmitted?.(runId, created, sessionId)
 	});
 
+	let visibilityState = $state<DocumentVisibilityState>();
+	$effect(() => chat.setRecoveryVisible(visible && visibilityState !== 'hidden'));
 	onDestroy(() => chat.dispose());
 	$effect(() => onTranscriptChange?.(chat.messages));
 
@@ -416,6 +418,8 @@
 	}
 </script>
 
+<svelte:document bind:visibilityState />
+
 {#snippet toolbar()}
 	<ChatHeader
 		{chat}
@@ -497,7 +501,13 @@
 	{/if}
 
 	{#if chat.error}
-		<div class="chat-error">{chat.error}</div>
+		<div class="chat-error" role="alert">{chat.error}</div>
+	{/if}
+	{#if chat.retryRecovery}
+		<div class="chat-error" role="alert">
+			The latest reply could not be confirmed.
+			<button type="button" onclick={chat.retryRecovery}>Check again</button>
+		</div>
 	{/if}
 
 	{#if activeTab === 'chat' && !comparing}

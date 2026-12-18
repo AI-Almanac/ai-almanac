@@ -128,6 +128,9 @@ export class ChatSessionState {
 	private turnLookup = 0;
 	deciding = $state<string | null>(null);
 	private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+	private recoveryVisible = true;
+	private nextRecovery?: () => void;
+	retryRecovery = $state<(() => void) | null>(null);
 	private loadedScopeToken: string | null = null;
 
 	constructor(
@@ -148,6 +151,8 @@ export class ChatSessionState {
 		++this.turnLookup;
 		clearTimeout(this.recoveryTimer);
 		this.recoveryTimer = undefined;
+		this.nextRecovery = undefined;
+		this.retryRecovery = null;
 	}
 
 	private beginSelection() {
@@ -266,22 +271,48 @@ export class ChatSessionState {
 		if (recovering) this.watchTurn(detail.id, this.selection);
 	}
 
-	/** Only a turn whose original stream we missed needs polling. The server decides liveness. */
+	setRecoveryVisible(visible: boolean) {
+		if (visible === this.recoveryVisible) return;
+		this.recoveryVisible = visible;
+		clearTimeout(this.recoveryTimer);
+		if (visible) this.nextRecovery?.();
+	}
+
+	/** Reconcile a missed stream without ever resubmitting the user's decision. */
 	private watchTurn(
 		id: string,
 		selection: number,
 		reconcile?: (detail: ChatSessionDetail) => void
 	) {
-		this.recoveryTimer = setTimeout(async () => {
-			this.recoveryTimer = undefined;
+		let attempts = 0;
+		const schedule = () => {
+			if (attempts >= 12) {
+				this.error = null;
+				this.retryRecovery = () => {
+					this.retryRecovery = null;
+					this.error = null;
+					attempts = 0;
+					void check();
+				};
+				return;
+			}
+			this.nextRecovery = check;
+			if (this.recoveryVisible) {
+				this.recoveryTimer = setTimeout(check, Math.min(1500 * 2 ** attempts, 10_000));
+			}
+		};
+
+		const check = async () => {
+			this.nextRecovery = undefined;
+			attempts++;
 			try {
 				const detail = await getChatSession(id);
 				if (selection !== this.selection) return;
+				this.error = null;
 				if (detail.transcript.at(-1)?.status === 'streaming') {
-					this.watchTurn(id, selection, reconcile);
+					schedule();
 					return;
 				}
-				this.error = null;
 				reconcile?.(detail);
 				this.applyDetail(detail);
 				void this.refreshJobActivity();
@@ -291,9 +322,10 @@ export class ChatSessionState {
 				if (e instanceof ApiError && e.status < 500) {
 					this.sending = false;
 					this.deciding = null;
-				} else this.watchTurn(id, selection, reconcile);
+				} else schedule();
 			}
-		}, 1500);
+		};
+		schedule();
 	}
 
 	async createNewSession(): Promise<string | null> {
@@ -482,7 +514,7 @@ export class ChatSessionState {
 			this.error = failureMessage(e);
 		} finally {
 			if (frame !== undefined) cancelAnimationFrame(frame);
-			if (selection === this.selection && !this.recoveryTimer) {
+			if (selection === this.selection && !this.nextRecovery) {
 				this.deciding = null;
 				this.sending = false;
 				void this.refreshJobActivity();
