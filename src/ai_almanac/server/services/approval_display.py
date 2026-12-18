@@ -40,7 +40,7 @@ _LABELS = {
     "init_days": "Issue days",
     "members": "Ensemble members",
 }
-_CLOUD_RUNNERS = frozenset({"modal"})
+_CLOUD_RUNNERS = frozenset({"modal", "aws_batch"})
 # Past this many minutes a duration reads better in hours.
 _HOURS_FROM_MINUTES = 90
 

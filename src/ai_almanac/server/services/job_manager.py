@@ -18,7 +18,7 @@ import sqlalchemy as sa
 
 from ai_almanac.server.db import get_db
 from ai_almanac.server.services import trajectory_sets
-from ai_almanac.server.services.execution import ExecutionSnapshot
+from ai_almanac.server.services.execution import ExecutionSnapshot, RunnerHandle
 from ai_almanac.server.services.job_heartbeat import heartbeat_is_fresh
 from ai_almanac.server.services.storage import get_storage
 from ai_almanac.server.sync_db import lock_capacity, sync_engine
@@ -160,11 +160,16 @@ async def signal_cancel(job_id: str) -> dict | None:
             return row
         result = await conn.execute(
             sa.update(jobs)
-            .where(jobs.c.id == job_id)
+            .where(jobs.c.id == job_id, jobs.c.status.in_(ACTIVE_STATUSES))
             .values(status="canceling", cancel_requested_at=_now())
             .returning(jobs)
         )
-        return dict(result.mappings().fetchone())
+        canceled = result.mappings().fetchone()
+        if canceled is None:
+            return dict(
+                (await conn.execute(sa.select(jobs).where(jobs.c.id == job_id))).mappings().one()
+            )
+        return dict(canceled)
 
 
 async def request_cancel(job_id: str, user_id: str) -> dict | None:
@@ -180,12 +185,26 @@ async def request_cancel(job_id: str, user_id: str) -> dict | None:
     return await signal_cancel(job_id)
 
 
-async def _finalize_remote_job(job_id: str, status: str, error: str | None) -> None:
+async def _finalize_remote_job(
+    job_id: str, status: str, error: str | None, *, day_level: str | None = None
+) -> None:
+    extra = {}
+    if day_level:
+        extra = {
+            "day_level_status": day_level,
+            "day_level_completed_at": _now(),
+            "day_level_error": "The day-level blend failed." if day_level == "failed" else None,
+        }
     async with get_db() as conn:
         result = await conn.execute(
             sa.update(jobs)
-            .where(jobs.c.id == job_id, jobs.c.status.in_(ACTIVE_STATUSES))
-            .values(status=status, completed_at=_now(), error=error)
+            .where(
+                jobs.c.id == job_id,
+                jobs.c.status.in_(
+                    ACTIVE_STATUSES if status == "canceled" else ("queued", "starting", "running")
+                ),
+            )
+            .values(status=status, completed_at=_now(), error=error, **extra)
             .returning(jobs.c.config_json)
         )
         row = result.mappings().fetchone()
@@ -194,7 +213,7 @@ async def _finalize_remote_job(job_id: str, status: str, error: str | None) -> N
         config = json.loads(row["config_json"] or "{}")
         if config.get("job_type") != "forecast":
             return
-        # The Modal rollout populated the shared trajectory store; record
+        # The remote rollout populated the shared trajectory store; record
         # coverage so later runs score against it GPU-free. Bookkeeping only —
         # never fail an otherwise-successful forecast over it.
         try:
@@ -219,7 +238,6 @@ async def _reconcile_modal_job(row: dict) -> None:
     if not handle_data:
         return  # submitted but no handle persisted yet; pick it up next tick
 
-    from ai_almanac.server.services.execution import RunnerHandle
     from ai_almanac.server.services.modal_runner import get_modal_runner
 
     handle = RunnerHandle.from_dict(handle_data)
@@ -255,7 +273,7 @@ def _track_unknown_polls(job_id: str, snapshot: ExecutionSnapshot) -> None:
     _unknown_poll_streaks[job_id] = streak
     log = logger.error if streak % UNKNOWN_POLL_ESCALATION == 0 else logger.warning
     log(
-        "Could not read Modal status for job %s (%d consecutive polls): %s",
+        "Could not read remote status for job %s (%d consecutive polls): %s",
         job_id,
         streak,
         snapshot.detail,
@@ -271,6 +289,124 @@ async def _finish_modal_job(job_id: str, status: str, error: str | None) -> None
     await day_level_blends.hand_off(job_id, status)
 
 
+async def _batch_handle(row: dict, runner) -> RunnerHandle | None:
+    raw = row.get("runner_handle")
+    if raw and raw.get("external_id"):
+        return RunnerHandle.from_dict(raw)
+    # Leave time for an in-flight submission and Batch's eventually consistent list.
+    heartbeat = row.get("heartbeat_at")
+    stamp = datetime.fromisoformat(heartbeat or row["created_at"])
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    if (datetime.now(UTC) - stamp).total_seconds() < 300:
+        return None
+    # A submitter may have finished staging after we selected this row. Take a
+    # recovery lease only if its submission claim hasn't changed in the meantime.
+    async with get_db() as conn:
+        lease = await conn.execute(
+            sa.update(jobs)
+            .where(
+                jobs.c.id == row["id"],
+                jobs.c.status.in_(ACTIVE_STATUSES),
+                jobs.c.heartbeat_at == heartbeat,
+            )
+            .values(heartbeat_at=_now())
+            .returning(jobs.c.runner_handle)
+        )
+        claimed = lease.first()
+        if claimed is None or (claimed[0] and claimed[0].get("external_id")):
+            return None
+    handle = await asyncio.to_thread(runner.recover, row["id"])
+    if handle:
+        async with get_db() as conn:
+            await conn.execute(
+                sa.update(jobs).where(jobs.c.id == row["id"]).values(runner_handle=handle.as_dict())
+            )
+    else:
+        await _finish_batch_job(row, runner, await _publication_status(row["id"]))
+    return handle
+
+
+async def _publication_status(job_id: str) -> str:
+    from ai_almanac.server.services.aws_manifest import PUBLICATION_MARKER
+
+    published = await asyncio.to_thread(get_storage().read_job_text, job_id, PUBLICATION_MARKER)
+    return "complete" if published == job_id else "failed"
+
+
+async def _finish_batch_job(row: dict, runner, status: str) -> None:
+    job_id = row["id"]
+    if row["status"] == "canceling":
+        status = "canceled"
+    error = "The run failed. Open the run log for details." if status == "failed" else None
+    day_level = None
+    if status == "complete" and row["job_type"] == "blend":
+        marker = await asyncio.to_thread(
+            get_storage().read_job_text, job_id, "work/day-level-status"
+        )
+        if marker in ("complete", "failed"):
+            day_level = marker
+    await _finalize_remote_job(job_id, status, error, day_level=day_level)
+    _unknown_poll_streaks.pop(job_id, None)
+    await runner.retire_request(job_id)
+
+
+async def _batch_status(row: dict, handle: RunnerHandle, snapshot: ExecutionSnapshot) -> str:
+    """A missing record is different from a failed poll. Confirm it across restarts."""
+    from ai_almanac.server.services.aws_runner import MISSING_JOB
+
+    metadata = dict(handle.metadata)
+    since = metadata.pop("missing_since", None)
+    if snapshot.status == "unknown" and snapshot.detail == MISSING_JOB:
+        if since:
+            elapsed = datetime.now(UTC) - datetime.fromisoformat(since)
+            if elapsed.total_seconds() >= 300:
+                return await _publication_status(row["id"])
+            return "unknown"
+        metadata["missing_since"] = _now()
+    elif not since or snapshot.status == "unknown":
+        return snapshot.status
+
+    updated = RunnerHandle(handle.runner, handle.external_id, metadata)
+    async with get_db() as conn:
+        await conn.execute(
+            sa.update(jobs)
+            .where(jobs.c.id == row["id"], jobs.c.status.in_(ACTIVE_STATUSES))
+            .values(runner_handle=updated.as_dict())
+        )
+    return snapshot.status
+
+
+async def _reconcile_batch_job(row: dict) -> None:
+    from ai_almanac.server.services.aws_runner import get_batch_runner
+
+    runner = get_batch_runner()
+    handle = await _batch_handle(row, runner)
+    if handle is None:
+        return
+    job_id = row["id"]
+    canceling = row["status"] == "canceling"
+    if canceling:
+        try:
+            await runner.cancel(handle)
+        except Exception as exc:
+            # The response may have been lost, or the job may already be terminal.
+            logger.warning("Unconfirmed Batch cancellation for %s (%s)", job_id, type(exc).__name__)
+    snapshot = await runner.inspect(handle)
+    _track_unknown_polls(job_id, snapshot)
+    status = await _batch_status(row, handle, snapshot)
+    if status in ("complete", "failed"):
+        await _finish_batch_job(row, runner, status)
+    elif not canceling and status in ("starting", "running"):
+        prior = ("queued", "starting") if status == "running" else ("queued",)
+        async with get_db() as conn:
+            await conn.execute(
+                sa.update(jobs)
+                .where(jobs.c.id == job_id, jobs.c.status.in_(prior))
+                .values(status=status, started_at=sa.func.coalesce(jobs.c.started_at, _now()))
+            )
+
+
 async def reconcile_jobs() -> None:
     """Recover queued jobs and finalize supervisors that disappeared."""
     async with get_db() as conn:
@@ -282,6 +418,8 @@ async def reconcile_jobs() -> None:
                         jobs.c.status,
                         jobs.c.runner,
                         jobs.c.runner_handle,
+                        jobs.c.created_at,
+                        jobs.c.job_type,
                         jobs.c.worker_pid,
                         jobs.c.workload_pid,
                         jobs.c.process_group_id,
@@ -298,6 +436,15 @@ async def reconcile_jobs() -> None:
         row = dict(raw)
         # Remote runners have no local supervisor; reconcile them from the
         # backend instead of process liveness.
+        if row.get("runner") == "aws_batch":
+            try:
+                await _reconcile_batch_job(row)
+            except Exception as exc:
+                # A provider outage says nothing about the run and must not block other jobs.
+                _track_unknown_polls(
+                    row["id"], ExecutionSnapshot("unknown", detail=type(exc).__name__)
+                )
+            continue
         if row.get("runner") == "modal":
             await _reconcile_modal_job(row)
             continue

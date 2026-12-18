@@ -118,7 +118,8 @@ module "env" {
   data_bucket_name        = google_storage_bucket.data.name
   image                   = local.app_image
   romp_image              = local.romp_image
-  job_runner              = var.job_runner
+  job_runner              = try(var.aws_batch[each.key].enabled, false) ? "aws_batch" : var.job_runner
+  aws_batch_config        = try(jsonencode(var.aws_batch[each.key].config), "")
   code_sandbox            = var.code_sandbox
   batch_worker_email      = google_service_account.batch_worker.email
   batch_worker_sa_name    = google_service_account.batch_worker.name

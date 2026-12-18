@@ -106,3 +106,7 @@ earth2studio = { version = "==1.0.0", extras = ["aifs2ens", "data"] }
 base = ["base"]
 aifs2 = ["aifs2"]
 aifs2ens = ["aifs2ens"]
+
+[pypi-dependencies]
+google-cloud-storage = ">=3.18.1, <4"
+botocore = ">=1.43.117, <2"

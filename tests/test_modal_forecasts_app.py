@@ -73,6 +73,25 @@ def test_every_season_function_the_runner_calls_is_registered(forecasts_app):
 
     assert {"run_forecast", "roll_out_missing_dates", "publish_season"} <= functions
     assert {f"run_season_rollouts_{env}" for env in forecasts_app.INFERENCE_IMAGES} <= functions
+    assert {
+        f"run_season_rollouts_{env}_40gb" for env in forecasts_app.INFERENCE_IMAGES
+    } <= functions
+
+
+def test_catalog_routes_by_model_even_when_the_environment_is_shared(forecasts_app):
+    pipeline = forecasts_app._pipeline_here()
+    for entry in forecasts_app._load_model_registry()["models"]:
+        model_id = entry["id"]
+        model = pipeline.ForecastModel.parse(entry)
+        run = SimpleNamespace(model=model, member="regional_alias")
+        expected = "A100-80GB" if model_id == "aifsens" else "A100-40GB"
+        assert forecasts_app._rollout_gpu(run) == expected
+        assert (
+            forecasts_app._rollout_function(run, expected)
+            is forecasts_app.SEASON_ROLLOUT_FNS[model.env, expected]
+        )
+    assert forecasts_app._warming_gpu("base") == "A100-80GB"
+    assert forecasts_app._warming_gpu("aifs2") == "A100-40GB"
 
 
 MAY_4, MAY_7, MAY_11 = dt.date(2020, 5, 4), dt.date(2020, 5, 7), dt.date(2020, 5, 11)
@@ -173,7 +192,7 @@ def season(forecasts_app, monkeypatch, tmp_path):
 
     def gpus(failing_member: str | None = None) -> _FakeRollouts:
         rollouts = _FakeRollouts(pipeline, tmp_path, failing_member)
-        monkeypatch.setattr(forecasts_app, "SEASON_ROLLOUT_FNS", {"base": rollouts})
+        monkeypatch.setattr(forecasts_app, "SEASON_ROLLOUT_FNS", {("base", "A100-40GB"): rollouts})
         return rollouts
 
     def store(model_id: str, *issue_dates):
@@ -213,6 +232,63 @@ def test_missing_dates_fan_out_across_gpu_containers(season, monkeypatch):
 
     # One container per missing date, all spawned before any is awaited.
     assert gpus.calls == [("fuxi", ["2020-05-04"]), ("fuxi", ["2020-05-11"])]
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+@pytest.mark.parametrize(
+    "message",
+    [
+        "CUDA out of memory. Tried to allocate 2 GiB",
+        "RESOURCE_EXHAUSTED: Out of memory while trying to allocate 1024 bytes",
+        "CUDA failure 2: out of memory",
+        "onnxruntime::BFCArena::AllocateRawInternal Failed to allocate memory",
+    ],
+)
+def test_only_one_larger_gpu_retry_on_cuda_exhaustion(season, second_fails, message):
+    small = season.gpus()
+    large = _FakeRollouts(small.pipeline, small.store)
+    season.app.SEASON_ROLLOUT_FNS["base", "A100-80GB"] = large
+
+    def oom(*_args):
+        raise RuntimeError(f"Issue date failed: {message}")
+
+    small._roll_out = oom
+    if second_fails:
+        large._roll_out = oom
+    failures = season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY))
+    assert len(small.calls) == 1
+    assert large.calls == small.calls
+    assert bool(failures) == second_fails
+
+
+@pytest.mark.parametrize("message", ["RESOURCE_EXHAUSTED: quota", "input file unavailable"])
+def test_non_memory_errors_do_not_retry_on_a_larger_gpu(forecasts_app, message):
+    assert not forecasts_app._cuda_out_of_memory(RuntimeError(message))
+
+
+def test_larger_gpu_reads_the_store_before_resuming_a_partial_chunk(season, monkeypatch):
+    pipeline = season.app._pipeline_here()
+    attempts = []
+
+    def roll_out(_run, key, missing, _scratch, store):
+        attempts.append(missing)
+        if len(attempts) == 1:
+            pipeline.write_stored_trajectory(store, key, missing[0], _trajectory())
+            raise RuntimeError("CUDA_ERROR_OUT_OF_MEMORY")
+        for issue in missing:
+            pipeline.write_stored_trajectory(store, key, issue, _trajectory())
+
+    def spawn(*args):
+        return _FakeCall(lambda: season.app._season_rollouts_impl(*args))
+
+    monkeypatch.setattr(pipeline, "roll_out_issue_dates", roll_out)
+    monkeypatch.setattr(
+        season.app,
+        "SEASON_ROLLOUT_FNS",
+        {("base", gpu): SimpleNamespace(spawn=spawn) for gpu in ("A100-40GB", "A100-80GB")},
+    )
+    assert season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY)) == {}
+    assert attempts == [[MAY_4, MAY_7, MAY_11], [MAY_7, MAY_11]]
 
 
 def test_members_sharing_a_model_roll_out_its_dates_once(season):
@@ -535,7 +611,9 @@ def test_gpu_calls_still_running_are_cancelled_when_the_phase_dies(season, monke
             spawned.append(_FakeCall(lambda: None))
             return spawned[-1]
 
-    monkeypatch.setattr(season.app, "SEASON_ROLLOUT_FNS", {"base": _GpusThatStopSpawning()})
+    monkeypatch.setattr(
+        season.app, "SEASON_ROLLOUT_FNS", {("base", "A100-40GB"): _GpusThatStopSpawning()}
+    )
 
     with pytest.raises(RuntimeError, match="refused"):
         season.app.roll_out_missing_dates.local(season.config(FUXI_ONLY))

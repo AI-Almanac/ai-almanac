@@ -41,10 +41,14 @@ class _LocalFunction:
     __call__ = local
 
 
-@pytest.mark.parametrize("day_level", [False, True])
+@pytest.mark.parametrize(("day_level", "managed"), [(False, False), (True, False), (True, True)])
 def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
-    tmp_path: Path, day_level: bool
+    tmp_path: Path, day_level: bool, managed: bool, monkeypatch
 ) -> None:
+    if managed:
+        monkeypatch.setenv("ALMANAC_TRAINING_CORES", "16")
+    else:
+        monkeypatch.delenv("ALMANAC_TRAINING_CORES", raising=False)
     obs_dir = tmp_path / "obs"
     model_dir = tmp_path / "aifs"
     obs_dir.mkdir()
@@ -82,6 +86,7 @@ def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
 
     workflow = SimpleNamespace(
         BLENDING_ROOT=blending_root,
+        RUN_BLEND_WORKER_BUDGET_BYTES=48 * 2**30,
         LOCAL_INTERMEDIATE_RESOURCES=_load_workflow().LOCAL_INTERMEDIATE_RESOURCES,
         _bundle_files=lambda files: [path.name for path in files],
         _extract_bundle=lambda bundle: bundle,
@@ -118,6 +123,7 @@ def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
     assert prep_kwargs["model_layouts"] == layouts
     assert prep_kwargs["region_id"] == "ethiopia"
     _, train_kwargs = train.calls[0]
+    assert train_kwargs.get("memory_budget_bytes") == (48 * 2**30 if managed else None)
     # Training reads the combined table from the build's output dir, not bytes.
     assert train_kwargs["combined_wide_path"] == str(
         Path(built["output_dir"]) / "combined_wide.pkl"
@@ -131,6 +137,8 @@ def test_local_blend_stages_inputs_trains_and_publishes_artifacts(
     assert (output_dir / "forest.pkl").exists() is day_level
     if day_level:
         [(combined_wide_path, model_names, kwargs)] = day_level_calls
+        assert kwargs.get("cpus") == (16 if managed else None)
+        assert kwargs.get("memory_budget_bytes") == train_kwargs.get("memory_budget_bytes")
         assert combined_wide_path == str(output_dir / "combined_wide.pkl")
         assert model_names == ["aifs"]
         assert kwargs["cv_holdout_years"] == [2022]

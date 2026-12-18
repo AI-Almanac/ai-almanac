@@ -261,6 +261,33 @@ def _load_model_registry() -> dict:
     return yaml.safe_load(path.read_text())
 
 
+def _gpu_for_memory(gb: int) -> str:
+    if gb in (40, 48, 80):
+        return "A100-40GB" if gb == 40 else "A100-80GB"
+    raise ValueError(f"No forecast GPU configured for {gb} GB")
+
+
+# Use the bundled registry, never a GPU name from a submitted or saved job.
+_MODELS = {entry["id"]: entry for entry in _load_model_registry()["models"]}
+
+
+def _rollout_gpu(run) -> str:
+    entry = _MODELS.get(run.model.registry_id, {})
+    if run.model.ensemble and run.model.ensemble.batch_size > 1:
+        return "A100-80GB"
+    return _gpu_for_memory(entry.get("gpu_memory_gb", 80))
+
+
+def _warming_gpu(env: str) -> str:
+    return _gpu_for_memory(
+        max(
+            entry.get("gpu_memory_gb", 80)
+            for entry in _MODELS.values()
+            if entry.get("env", "base") == env
+        )
+    )
+
+
 # ---------------------------------------------------------------------------
 # Modal functions
 # ---------------------------------------------------------------------------
@@ -294,7 +321,7 @@ for _env, _image in INFERENCE_IMAGES.items():
     @app.function(
         name=f"warm_model_weights_{_env}",
         image=_image,
-        gpu="A100-80GB",
+        gpu=_warming_gpu(_env),
         cpu=(8, 16),
         memory=(32768, 65536),
         timeout=7200,
@@ -335,11 +362,8 @@ def _pipeline_here():
     )
 
 
-# A season's missing issue dates are split into chunks, one GPU container each,
-# all spawned at once. The server estimates a forecast's cost from the same
-# numbers, so they live in forecast_pipeline. Chunks beyond the parallel cap
-# queue until a container frees up, so cold seasons submitted together can
-# each wait on the other's chunks.
+# Each image and GPU size has its own container cap. Jobs sharing one
+# combination can each wait on the other's chunks.
 DATES_PER_ROLLOUT = _pipeline_here().DATES_PER_ROLLOUT
 MAX_PARALLEL_ROLLOUTS = _pipeline_here().MAX_PARALLEL_ROLLOUTS
 
@@ -381,9 +405,14 @@ def _season_rollouts_impl(member: str, config: dict, issue_dates: list[str]) -> 
             f"rolling out {len(missing)}",
             flush=True,
         )
+    from ai_almanac_tools.gpu_usage import measure_rollout
+
+    if not missing:
+        return
     scratch_root = Path(tempfile.mkdtemp(prefix=f"season-rollouts-{member}-"))
     try:
-        pipeline.roll_out_issue_dates(run, key, missing, scratch_root, store)
+        with measure_rollout(key.model_id, key.lead_day, len(missing)):
+            pipeline.roll_out_issue_dates(run, key, missing, scratch_root, store)
     except BaseException:
         # Keep the dates already rolled out on a Volume-backed store, without
         # letting a failed commit replace the rollout's own error. A hard kill
@@ -407,33 +436,53 @@ def _commit_volume(member: str) -> None:
 # inference/warm functions above; roll_out_missing_dates spawns these by env.
 SEASON_ROLLOUT_FNS = {}
 for _env, _image in INFERENCE_IMAGES.items():
+    for _gpu in ("A100-40GB", "A100-80GB"):
+        _suffix = "_40gb" if _gpu == "A100-40GB" else ""
 
-    @app.function(
-        name=f"run_season_rollouts_{_env}",
-        image=_image,
-        gpu="A100-80GB",
-        cpu=(8, 16),
-        memory=(32768, 65536),
-        timeout=ROLLOUT_TIMEOUT_S,
-        max_containers=MAX_PARALLEL_ROLLOUTS,
-        secrets=[gcp_secret],
-        volumes={"/cache": forecast_volume},
-    )
-    def run_season_rollouts(member: str, config: dict, issue_dates: list[str]) -> None:
-        _season_rollouts_impl(member, config, issue_dates)
+        @app.function(
+            name=f"run_season_rollouts_{_env}{_suffix}",
+            image=_image,
+            gpu=_gpu,
+            cpu=(8, 16),
+            memory=(32768, 65536),
+            timeout=ROLLOUT_TIMEOUT_S,
+            max_containers=MAX_PARALLEL_ROLLOUTS,
+            secrets=[gcp_secret],
+            volumes={"/cache": forecast_volume},
+        )
+        def run_season_rollouts(member: str, config: dict, issue_dates: list[str]) -> None:
+            _season_rollouts_impl(member, config, issue_dates)
 
-    SEASON_ROLLOUT_FNS[_env] = run_season_rollouts
+        SEASON_ROLLOUT_FNS[_env, _gpu] = run_season_rollouts
 
 
-def _rollout_function(run):
+def _rollout_function(run, gpu):
     """The GPU rollout function for the image a run's model needs."""
     try:
-        return SEASON_ROLLOUT_FNS[run.model.env]
+        return SEASON_ROLLOUT_FNS[run.model.env, gpu]
     except KeyError:
         raise ValueError(
             f"{run.member} runs in environment {run.model.env!r}, which has no rollout "
-            f"image; known: {sorted(SEASON_ROLLOUT_FNS)}"
+            f"image; known: {sorted(INFERENCE_IMAGES)}"
         ) from None
+
+
+def _cuda_out_of_memory(exc: Exception) -> bool:
+    message = str(exc).lower()
+    if "resource_exhausted" in message and "out of memory" in message:
+        return True
+    if "failed to allocate memory" in message and ("cuda" in message or "onnxruntime" in message):
+        return True
+    return any(
+        code in message
+        for code in (
+            "cuda out of memory",
+            "cuda_error_out_of_memory",
+            "cudaerrormemoryallocation",
+            "cuda error: out of memory",
+            "cuda failure 2: out of memory",
+        )
+    )
 
 
 def _refresh_volume_store(store: str) -> None:
@@ -450,12 +499,13 @@ def _warn_if_chunks_outrun_the_phase(plan, chunks) -> None:
     timeout is easy to explain."""
     from collections import Counter
 
-    per_image = Counter(plan.run(chunk.member).model.env for chunk in chunks)
+    runs = (plan.run(chunk.member) for chunk in chunks)
+    per_image = Counter((run.model.env, _rollout_gpu(run)) for run in runs)
     capacity = ROLLOUT_ROUNDS_PER_PHASE * MAX_PARALLEL_ROLLOUTS
     crowded = {env: n for env, n in per_image.items() if n > capacity}
     if crowded:
         print(
-            f"==> warning: chunks per image {crowded} exceed {ROLLOUT_ROUNDS_PER_PHASE} "
+            f"==> warning: chunks per image and GPU {crowded} exceed {ROLLOUT_ROUNDS_PER_PHASE} "
             f"rounds of {MAX_PARALLEL_ROLLOUTS} containers; slow ones may outlast the "
             "rollout phase",
             flush=True,
@@ -494,18 +544,30 @@ def roll_out_missing_dates(config: dict) -> dict[str, str]:
     _warn_if_chunks_outrun_the_phase(plan, chunks)
 
     # Resolve every chunk's image first, so a bad env spawns nothing.
-    targets = [(chunk, _rollout_function(plan.run(chunk.member))) for chunk in chunks]
+    targets = []
+    for chunk in chunks:
+        run = plan.run(chunk.member)
+        gpu = _rollout_gpu(run)
+        targets.append((chunk, gpu, _rollout_function(run, gpu)))
     pending = []
     failed_keys: dict = {}
     try:
-        for chunk, rollout in targets:
+        for chunk, gpu, rollout in targets:
             dates = [d.isoformat() for d in chunk.issue_dates]
-            pending.append((chunk, rollout.spawn(chunk.member, config, dates)))
+            pending.append((chunk, gpu, rollout.spawn(chunk.member, config, dates)))
         while pending:
-            chunk, call = pending[0]
+            chunk, gpu, call = pending[0]
             try:
                 call.get()
             except Exception as exc:
+                if gpu == "A100-40GB" and _cuda_out_of_memory(exc):
+                    # The new container rechecks the store, so it skips completed dates.
+                    print(f"==> [{chunk.member}] Retrying remaining dates on an 80 GB A100")
+                    retry = _rollout_function(plan.run(chunk.member), "A100-80GB")
+                    dates = [d.isoformat() for d in chunk.issue_dates]
+                    pending.append((chunk, "A100-80GB", retry.spawn(chunk.member, config, dates)))
+                    pending.pop(0)
+                    continue
                 dates = ", ".join(d.isoformat() for d in chunk.issue_dates)
                 # The GPU container's own log lives in Modal; name the chunk here.
                 print(f"==> [{chunk.member}] rollout chunk failed ({dates}): {exc!r}")
@@ -516,7 +578,7 @@ def roll_out_missing_dates(config: dict) -> dict[str, str]:
             pending.pop(0)
     finally:
         # If this phase dies (an error, an interrupt), stop the GPUs still running.
-        for _, call in pending:
+        for _, _, call in pending:
             call.cancel()
     _refresh_volume_store(store)
     return {

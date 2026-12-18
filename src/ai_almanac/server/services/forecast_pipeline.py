@@ -30,7 +30,7 @@ import tarfile
 import tempfile
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
@@ -1021,6 +1021,12 @@ def _split_gs_uri(uri: str) -> tuple[str, str]:
     return bucket, key
 
 
+def use_gcs_client(client) -> None:
+    """Set the worker's authenticated client before any concurrent store reads."""
+    global _gcs_client_singleton
+    _gcs_client_singleton = client
+
+
 def _gcs_client():
     """One shared google-cloud-storage client.
 
@@ -1117,7 +1123,12 @@ def unstored_issue_dates(
 
 
 def stored_trajectory_file(
-    store: Path | str, key: TrajectoryKey, issue_date: dt.date, downloads: Path
+    store: Path | str,
+    key: TrajectoryKey,
+    issue_date: dt.date,
+    downloads: Path,
+    *,
+    prefer: Callable[[str, Path], bool] | None = None,
 ) -> Path:
     """A local file holding a stored trajectory: the store's own file, or for a
     gs:// store a download of it into `downloads`."""
@@ -1125,7 +1136,8 @@ def stored_trajectory_file(
     if not uri.startswith("gs://"):
         return Path(uri)
     local_path = downloads / f"{issue_date.isoformat()}.nc"
-    _gcs_blob(uri).download_to_filename(str(local_path))
+    if not prefer or not prefer(uri, local_path):
+        _gcs_blob(uri).download_to_filename(str(local_path))
     return local_path
 
 
@@ -1526,6 +1538,8 @@ def assemble_season_netcdf(
     run: ModelRun,
     scratch_root: Path,
     out_path: Path,
+    *,
+    prefer: Callable[[str, Path], bool] | None = None,
 ) -> Path:
     """Write out_path as a NetCDF matching the historical `{year}.nc` schema
     (time x day x lat x lon, variable tp) from the run's stored trajectories,
@@ -1537,7 +1551,7 @@ def assemble_season_netcdf(
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     def fetch(issue_date: dt.date) -> Path:
-        return stored_trajectory_file(store, key, issue_date, downloads)
+        return stored_trajectory_file(store, key, issue_date, downloads, prefer=prefer)
 
     # Only the downloads run on threads: HDF5 isn't thread-safe, so every
     # decode and write stays on this one.

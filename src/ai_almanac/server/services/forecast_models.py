@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 _INTERNAL_FIELDS = (
     "earth2studio_class",
     "gpu",
+    "gpu_memory_gb",
     "env",
     "ensemble",
     "nensemble",
