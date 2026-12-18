@@ -54,6 +54,7 @@
 
 	interface Props {
 		run: Run;
+		onStage?: boolean;
 		/** The workspace the run is in; the by-zone view needs it to ask for its table. */
 		workspaceId?: string;
 		onOpenFile: (file: WorkspaceArtifact) => void;
@@ -71,6 +72,7 @@
 
 	let {
 		run,
+		onStage = true,
 		workspaceId,
 		onOpenFile,
 		onDownload,
@@ -237,6 +239,7 @@
 			<div class="viewer forecast-map">
 				<ForecastMap
 					jobId={job.id}
+					{onStage}
 					{issueJobs}
 					blended={job.blended}
 					regionId={job.region_id ?? null}
@@ -311,6 +314,15 @@
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
 		overflow: hidden;
+	}
+	/* Keep schedules and files mounted for the return to Map, out of the comparison's scroll area. */
+	.run-detail:has(:global([data-forecast-comparison]))
+		> :global(:not(:has([data-forecast-comparison]))) {
+		display: none;
+	}
+	.forecast-map:has(:global([data-forecast-comparison])) {
+		aspect-ratio: auto;
+		height: var(--stage-height, auto);
 	}
 	.files {
 		display: flex;

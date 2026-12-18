@@ -43,7 +43,7 @@ async def gated(
     ``card`` builds what the approval card shows beside the params; it is only built
     when approval is asked for. ``moved`` is the result when the params changed since.
     """
-    if _awaiting_decision(ctx):
+    if awaiting_decision(ctx):
         raise ApprovalRequired(
             metadata={"approval_required": True, "tool": tool, "params": params, **await card()}
         )
@@ -55,7 +55,7 @@ async def gated(
     return await run()
 
 
-def _awaiting_decision(ctx: RunContext) -> bool:
+def awaiting_decision(ctx: RunContext) -> bool:
     asked_again = (ctx.tool_call_metadata or {}).get("ask_again", False)
     return not ctx.tool_call_approved or asked_again
 

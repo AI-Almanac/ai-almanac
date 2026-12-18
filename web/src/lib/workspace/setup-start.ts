@@ -99,14 +99,16 @@ export function benchmarkStart(jobs: Job[]): BenchmarkStart | null {
  */
 export function benchmarkStartFromDraft(
 	draft: BenchmarkDraft,
-	datasets: { id: string; region?: string | null }[]
+	datasets: { id: string; region?: string | null }[],
+	area?: FocusAreaValue | null
 ): BenchmarkStart {
 	const dataset = datasets.find((candidate) => candidate.id === draft.dataset_id);
+	const focus = draft.focus_area === undefined ? area : draft.focus_area;
 	return {
 		regionId: draft.region_id ?? dataset?.region ?? '',
 		datasetId: draft.dataset_id ?? '',
 		modelIds: draft.model_ids,
-		sharedParams: draft.focus_area ? { focus_area: draft.focus_area } : {}
+		sharedParams: focus ? { focus_area: focus } : {}
 	};
 }
 
@@ -137,7 +139,7 @@ export function resolveBenchmarkStart(options: {
 }): ResolvedBenchmarkStart | null {
 	if (options.draft) {
 		return {
-			start: benchmarkStartFromDraft(options.draft, options.datasets),
+			start: benchmarkStartFromDraft(options.draft, options.datasets, options.area),
 			source: 'draft'
 		};
 	}
@@ -177,7 +179,7 @@ export function blendSetupFromDraft(draft: BlendDraft, defaults: BlendDefaults =
 		forecast_years: draft.forecast_years ?? '',
 		true_holdout_years: draft.true_holdout_years ?? '',
 		formula_text: draft.formula_text ?? '',
-		focus_area: draft.focus_area ?? null,
+		focus_area: draft.focus_area === undefined ? (defaults.area ?? null) : draft.focus_area,
 		threshold_mm: draft.threshold_mm ?? null,
 		cutoff_month_day: draft.cutoff_month_day || defaults.blendSearchStart || '',
 		ref_onset_month_day: draft.ref_onset_month_day || defaults.referenceOnset || '',

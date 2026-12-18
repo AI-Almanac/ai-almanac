@@ -86,9 +86,8 @@
 						{/if}
 						{#if answer.tools.length}
 							<p class="tools">
-								Looked at data: {answer.tools.length} tool call{answer.tools.length === 1
-									? ''
-									: 's'}
+								{answer.tools.length}
+								{answer.tools.length === 1 ? 'step' : 'steps'} attempted
 							</p>
 						{/if}
 						{#if answer.text}

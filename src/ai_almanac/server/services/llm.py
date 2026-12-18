@@ -40,6 +40,7 @@ from pydantic_ai.messages import (
     ModelRequest,
     PartDeltaEvent,
     PartStartEvent,
+    RetryPromptPart,
     TextPart,
     TextPartDelta,
     ThinkingPart,
@@ -57,6 +58,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from ai_almanac.settings import settings
 
 from . import (
+    approval_display,
     approval_gate,
     chat_tools,
     interface_actions,
@@ -78,6 +80,7 @@ from .chat_state import (
     new_turn_id,
     utc_now,
 )
+from .primitives.registry import Refusal
 from .rulesets import Ruleset
 from .turn_events import apply_stream_event
 from .turn_log import TurnRecord, record_turn
@@ -187,14 +190,16 @@ def _instructions_for_ruleset(
     return instructions + _TOPIC_BOUNDARY + _TOOLS_CAN_CHANGE + _scope_suffix(scope) + extra
 
 
-def serialize_model_messages(messages: Sequence[ModelMessage]) -> list[dict]:
-    """Serialize pydantic-ai message history to JSON-compatible objects."""
-    return json.loads(ModelMessagesTypeAdapter.dump_json(list(messages)))
+def serialize_model_messages(messages: Sequence[ModelMessage]) -> str:
+    """Only persist conversation history. The agent supplies fresh instructions each turn."""
+    return ModelMessagesTypeAdapter.dump_json(
+        list(messages), exclude={"__all__": {"instructions"}}
+    ).decode()
 
 
 def deserialize_model_messages(value: object) -> list[ModelMessage]:
     if isinstance(value, str):
-        value = json.loads(value) if value.strip() else []
+        return ModelMessagesTypeAdapter.validate_json(value or "[]")
     return ModelMessagesTypeAdapter.validate_python(value or [])
 
 
@@ -579,12 +584,34 @@ def _job_rerun_toolset() -> FunctionToolset[ChatDeps]:
 
     @toolset.tool
     async def rerun_job(ctx: RunContext[ChatDeps], request: chat_tools.RerunJobRequest) -> dict:
-        """Clone and rerun an existing job, optionally overriding run options with validated values."""
+        """Ask to rerun a benchmark with optional changes. Wait for the user's approval."""
         deps = ctx.deps
-        unapproved = ledger.Attribution.by_assistant(
-            deps.user_id, deps.session_id, approved=False, turn=deps.turn
+        try:
+            await primitives.runs.check_rerun(ctx, request.job_id, request.params_override)
+        except Refusal as refusal:
+            return refusal.result
+
+        async def card() -> dict:
+            facts = await primitives.runs.rerun_facts(
+                deps.user_id, request.job_id, request.params_override
+            )
+            return {"display": approval_display.display_block(facts)}
+
+        async def run() -> dict:
+            return await chat_tools.rerun_job(
+                request, deps.user_id, deps.scope, _approved_by_user(deps)
+            )
+
+        return await approval_gate.gated(
+            ctx,
+            "rerun_job",
+            request.model_dump(mode="json"),
+            card=card,
+            run=run,
+            moved={
+                "error": "The rerun settings changed. Review the new settings before rerunning."
+            },
         )
-        return await chat_tools.rerun_job(request, deps.user_id, deps.scope, unapproved)
 
     return toolset
 
@@ -848,10 +875,61 @@ class NameFailedTools(AbstractCapability[ChatDeps]):
         raise ToolFailed(call.tool_name) from error
 
 
-def _build_agent(scope: ChatScope, ruleset: Ruleset, model=None, *, extra_instructions: str = ""):
+# A cloned session still points at real jobs and a real workspace. New tools are
+# unavailable in comparisons until we know they only read or edit the cloned draft.
+_COMPARISON_TOOLS = frozenset(
+    {
+        "list_regions",
+        "list_datasets",
+        "list_models",
+        "list_areas",
+        "find_country",
+        "list_onset_rules",
+        "list_blend_models",
+        "get_blend_results",
+        "list_jobs",
+        "list_failed_jobs",
+        "get_job_info",
+        "get_job_logs",
+        "get_job_metrics",
+        "get_skill_scores",
+        "get_spatial_summary",
+        "get_benchmark_config",
+        "update_benchmark_config",
+        "validate_benchmark_config",
+        "get_blend_config",
+        "update_blend_config",
+        "validate_blend_config",
+        "find_runs",
+        "list_artifacts",
+        "inspect_artifact",
+        "describe_provenance",
+        "verify_provenance",
+        "validate_benchmark",
+        "validate_blend",
+        "get_forecast_results",
+        "check_forecast",
+        "list_sources",
+        "resolve_region",
+        "plan_fetch",
+    }
+)
+
+
+def _build_agent(
+    scope: ChatScope,
+    ruleset: Ruleset,
+    model=None,
+    *,
+    extra_instructions: str = "",
+    comparison: bool = False,
+):
     toolsets = _offered_toolsets(ruleset, scope.kind)
     tool_names = {name for toolset in toolsets for name in toolset.tools}
-    return Agent(
+    if comparison:
+        _without_tools(toolsets, tool_names - _COMPARISON_TOOLS)
+        tool_names &= _COMPARISON_TOOLS
+    agent = Agent(
         model or _build_model(),
         output_type=[str, DeferredToolRequests],
         instructions=_instructions_for_ruleset(ruleset, scope, tool_names, extra_instructions),
@@ -860,6 +938,7 @@ def _build_agent(scope: ChatScope, ruleset: Ruleset, model=None, *, extra_instru
         model_settings=ruleset.model_settings or None,
         capabilities=[ProcessHistory(trim_chat_history), NameFailedTools()],
     )
+    return agent, sorted(tool_names)
 
 
 def _tool_event_args(args: object) -> dict:
@@ -874,7 +953,7 @@ def _tool_event_args(args: object) -> dict:
     return {}
 
 
-def _guardrail_event(turn_id: str, tool_call_id: str, parsed_result: object) -> str | None:
+def _guardrail_event(turn_id: str, tool_call_id: str, parsed_result: object) -> dict | None:
     """A guardrail event for any validation carried by a tool result.
 
     Emitted by the stream, from the tool result, rather than by the model. The
@@ -896,35 +975,31 @@ def _guardrail_event(turn_id: str, tool_call_id: str, parsed_result: object) -> 
     errors = [item for item in validation.get("errors") or [] if isinstance(item, str)]
     warnings = [item for item in validation.get("warnings") or [] if isinstance(item, str)]
     keys = [item for item in validation.get("finding_keys") or [] if isinstance(item, str)]
-    return json.dumps(
-        {
-            "type": "guardrail",
-            "turn_id": turn_id,
-            "tool_call_id": tool_call_id,
-            "config_kind": config_kind,
-            "errors": errors,
-            "warnings": warnings,
-            "finding_keys": keys,
-        }
-    )
+    return {
+        "type": "guardrail",
+        "turn_id": turn_id,
+        "tool_call_id": tool_call_id,
+        "config_kind": config_kind,
+        "errors": errors,
+        "warnings": warnings,
+        "finding_keys": keys,
+    }
 
 
-def _config_events(turn_id: str, parsed_result: object) -> list[str]:
+def _config_events(turn_id: str, parsed_result: object) -> list[dict]:
     """The draft config a tool result carries, one event per kind, for the setup form
     beside the chat; a submitted draft carries the run it started."""
     if not isinstance(parsed_result, dict):
         return []
     return [
-        json.dumps(
-            {
-                "type": f"{kind}_config",
-                "turn_id": turn_id,
-                "config": parsed_result[f"{kind}_config"],
-                "validation": parsed_result.get(f"{kind}_validation"),
-                "run_id": parsed_result.get("run_id"),
-                "jobs": parsed_result.get("jobs"),
-            }
-        )
+        {
+            "type": f"{kind}_config",
+            "turn_id": turn_id,
+            "config": parsed_result[f"{kind}_config"],
+            "validation": parsed_result.get(f"{kind}_validation"),
+            "run_id": parsed_result.get("run_id"),
+            "jobs": parsed_result.get("jobs"),
+        }
         for kind in _DRAFT_KINDS
         if parsed_result.get(f"{kind}_config")
     ]
@@ -1053,12 +1128,12 @@ async def stream_response(
     comparison_id: str | None = None,
     turn_id: str | None = None,
     trigger: str = "user",
-) -> AsyncIterator[str]:
+) -> AsyncIterator[dict]:
     if local_llm.is_managed():
         # Raises AssistantUnavailable while a forecast holds the GPU. A wake
         # reloads the weights (tens of seconds), so say so before blocking on it.
         if await to_thread(local_llm.needs_wake):
-            yield json.dumps({"type": "assistant_status", "status": "waking"})
+            yield {"type": "assistant_status", "status": "waking"}
         await to_thread(local_llm.ensure_awake)
     semaphore = await _acquire_llm_slot(user_id)
     started = time.perf_counter()
@@ -1084,6 +1159,7 @@ async def stream_response(
             deferred_tool_results=deferred_tool_results,
             active_ruleset=active_ruleset,
             record=record,
+            comparison=comparison_id is not None,
             turn_id=turn_id,
         ):
             yield event
@@ -1159,16 +1235,10 @@ async def _stream_response_unlimited(
     deferred_tool_results: DeferredToolResults | None = None,
     active_ruleset: Ruleset | None = None,
     record: TurnRecord | None = None,
+    comparison: bool = False,
     turn_id: str | None = None,
-) -> AsyncIterator[str]:
-    """
-    Run one turn of the conversation, yielding SSE-formatted data lines.
-
-    PydanticAI owns provider/tool orchestration for the turn. The backend
-    still owns durable chat state, benchmark state, validation, and artifacts.
-
-    Yields JSON strings (without the 'data: ' prefix — the router adds that).
-    """
+) -> AsyncIterator[dict]:
+    """Yield structured events. Only the relay encodes browser-facing events as SSE."""
     deps = await chat_deps(user_id, session_id, session_scope, record)
     ruleset = active_ruleset or await rulesets.active_ruleset()
     extra_instructions = await _workspace_instructions(deps)
@@ -1198,7 +1268,9 @@ async def _stream_response_unlimited(
         # Personal install: one set of credentials from env, so a pinned model
         # name is unambiguous.
         model = ruleset.model
-    agent = _build_agent(session_scope, ruleset, model, extra_instructions=extra_instructions)
+    agent, offered = _build_agent(
+        session_scope, ruleset, model, extra_instructions=extra_instructions, comparison=comparison
+    )
     # The caller's id when it has one: the transcript keeps its own turn id, and
     # a rating looks the log row up by it — a fresh id here would orphan the row.
     turn = ChatTurn(id=turn_id or new_turn_id(), role="assistant", content="", created_at=utc_now())
@@ -1206,17 +1278,17 @@ async def _stream_response_unlimited(
         record.turn_id = turn.id
         record.ruleset_id = ruleset.id
         record.ruleset_version = ruleset.version
-        record.offered_tools = offered_tool_names(ruleset, session_scope.kind)
+        record.offered_tools = offered
         record.model_name = getattr(model, "model_name", None) or (
             model if isinstance(model, str) else settings.llm_model
         )
     final_output: str | None = None
     final_messages: list[ModelMessage] = message_history
 
-    def emit(event_type: str, **payload: object) -> str:
+    def emit(event_type: str, **payload: object) -> dict:
         event = {"type": event_type, "turn_id": turn.id, **payload}
         apply_stream_event(turn, event)
-        return json.dumps(event)
+        return event
 
     # pydantic-ai 2.0: run_stream_events is an async context manager (it owns a
     # background run task). Wrap it in a generator so the event-handling body
@@ -1264,14 +1336,18 @@ async def _stream_response_unlimited(
             continue
 
         if isinstance(event, FunctionToolResultEvent):
-            result_part = event.part  # pydantic-ai 2.0 renamed `.result` to `.part`
-            tool_call_id = getattr(result_part, "tool_call_id", "")
-            parsed_result = _tool_result_content(getattr(result_part, "content", None))
-            status = (
-                "failed"
-                if isinstance(parsed_result, dict) and parsed_result.get("error")
-                else "completed"
+            result_part = event.part
+            tool_call_id = result_part.tool_call_id
+            parsed_result = _tool_result_content(result_part.content)
+            failed = (
+                isinstance(result_part, RetryPromptPart)
+                or result_part.outcome != "success"
+                or isinstance(parsed_result, dict)
+                and (parsed_result.get("error") or parsed_result.get("ok") is False)
             )
+            status = "failed" if failed else "completed"
+            if not failed and record is not None and result_part.tool_name:
+                record.completed_tools.add(result_part.tool_name)
             if isinstance(parsed_result, dict):
                 for artifact_payload in parsed_result.get("artifacts", []):
                     if not isinstance(artifact_payload, dict):
@@ -1285,24 +1361,18 @@ async def _stream_response_unlimited(
             yield emit(
                 "tool_result", tool_call_id=tool_call_id, status=status, result=parsed_result
             )
-            if session_scope.kind == "workspace" and isinstance(parsed_result, dict):
+            if not failed and session_scope.kind == "workspace" and isinstance(parsed_result, dict):
                 await _add_to_read_set(
                     turn, record, session_scope.key, parsed_result.get("source_artifacts")
                 )
-                await _report_when_finished(
-                    deps, getattr(result_part, "tool_name", ""), parsed_result
-                )
+                if not comparison:
+                    await _report_when_finished(deps, result_part.tool_name or "", parsed_result)
             guardrail_event = _guardrail_event(turn.id, tool_call_id, parsed_result)
             if guardrail_event is not None:
-                # Recorded on the turn by the reducer as well as streamed. The
-                # `done` event ships this turn as the persisted one, so a finding
-                # left only on the SSE stream would render live and then vanish
-                # the moment the turn was replaced — and be gone on reload.
-                payload = json.loads(guardrail_event)
-                apply_stream_event(turn, payload)
+                apply_stream_event(turn, guardrail_event)
                 yield guardrail_event
                 if record is not None:
-                    record.guardrail_keys.extend(payload["finding_keys"])
+                    record.guardrail_keys.extend(guardrail_event["finding_keys"])
             for config_event in _config_events(turn.id, parsed_result):
                 yield config_event
             continue
@@ -1338,7 +1408,7 @@ async def _stream_response_unlimited(
     if record is not None:
         record.text = turn.content
     # Before `done`: the client closes the stream on it, so nothing after that yield runs.
-    if session_scope.kind == "workspace":
+    if session_scope.kind == "workspace" and not comparison:
         from . import analysis_names
 
         # Results the assistant titled name their analysis; the model is only asked
@@ -1347,10 +1417,8 @@ async def _stream_response_unlimited(
         analysis_names.name_turn_later(
             session_scope.key, turn.id, latest_user_message, naming_model
         )
-    yield json.dumps(
-        {
-            "type": "done",
-            "provider_state": serialize_model_messages(final_messages),
-            "turn": turn.model_dump(mode="json"),
-        }
-    )
+    yield {
+        "type": "done",
+        "provider_state": final_messages,
+        "turn": turn.model_dump(mode="json"),
+    }

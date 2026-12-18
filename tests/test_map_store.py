@@ -31,18 +31,18 @@ _LATS = [9.0, 8.5]
 _LONS = [38.0, 38.5, 39.0]
 
 
-def _season(lats: list[float] = _LATS) -> xr.Dataset:
+def _season(lats: list[float] = _LATS, lons: list[float] = _LONS) -> xr.Dataset:
     """Day d of the issue at index i rains (i + 1) * d mm, everywhere."""
     days = np.arange(46)
     rain = np.array([(i + 1) * days for i in range(len(_ISSUES))], dtype=float)
-    tp = np.broadcast_to(rain[:, :, None, None], (len(_ISSUES), len(days), len(lats), len(_LONS)))
+    tp = np.broadcast_to(rain[:, :, None, None], (len(_ISSUES), len(days), len(lats), len(lons)))
     return xr.Dataset(
         {"tp": (("time", "day", "lat", "lon"), tp.copy())},
         coords={
             "time": np.array(_ISSUES, dtype="datetime64[ns]"),
             "day": days,
             "lat": lats,
-            "lon": _LONS,
+            "lon": lons,
         },
     )
 
@@ -122,6 +122,18 @@ def test_raw_forecast_fields_start_the_day_after_issue_and_total_lead_weeks() ->
     totals = np.array([[28, 77, 126, 175], [56, 154, 252, 350]])
     expected = np.broadcast_to(totals[:, :, None, None], (2, 4, len(_LATS), len(_LONS)))
     np.testing.assert_array_equal(weekly.data.values, expected)
+
+
+def test_short_rollout_only_maps_complete_weeks(tmp_path: Path) -> None:
+    path = tmp_path / "short.nc"
+    _season(lats=list(range(-45, 45)), lons=list(range(180))).isel(day=slice(16)).to_netcdf(
+        path, engine="h5netcdf"
+    )
+    with xr.open_dataset(path, engine="h5netcdf") as season:
+        daily, weekly = raw_forecast_fields(season).fields
+        assert daily.steps == tuple(range(1, 16))
+        np.testing.assert_array_equal(weekly.data.values[0, :2, 0, 0], [28, 77])
+        assert np.isnan(weekly.data.values[:, 2:]).all()
 
 
 def test_a_store_reads_back_with_its_descriptors(tmp_path: Path) -> None:

@@ -9,6 +9,7 @@ export function applyWorkspaceEvent(
 	workspace: WorkspaceDetail,
 	event: Exclude<WorkspaceEvent, { type: 'follow_ups' }>
 ): WorkspaceDetail {
+	if (event.type === 'settings') return { ...workspace, settings: event.settings };
 	if (event.type === 'jobs') return { ...workspace, jobs: event.jobs };
 	if (event.type === 'analyses') {
 		return { ...workspace, analyses: event.analyses, hidden_analyses: event.hidden_analyses };

@@ -50,7 +50,7 @@ def _asks_to_benchmark_once(monkeypatch: pytest.MonkeyPatch) -> None:
     from pydantic_ai.messages import ToolReturnPart
     from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-    spec = _benchmark().model_dump(mode="json")
+    spec = _benchmark().model_dump(mode="json", exclude_unset=True)
 
     async def stream(messages: list, info: AgentInfo):
         if [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]:
@@ -89,6 +89,10 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[runs.BenchmarkSpec]:
         job_id = insert_job(user_id, fields, status="queued")
         return {"run_id": "approved-run", "jobs": [{"id": job_id}]}
 
+    async def validate(fields, user_id):
+        return {"benchmark_validation": {"can_run": True, "warnings": []}}
+
+    monkeypatch.setattr(benchmark_domain, "validate_benchmark_spec", validate)
     monkeypatch.setattr(benchmark_domain, "submit_benchmark_spec", submit)
     return submissions
 

@@ -16,6 +16,7 @@ import {
 	benchmarkStartFromDraft,
 	blendSetupFromDraft,
 	latestBenchmarkJobIds,
+	resolveBenchmarkStart,
 	retryPanelForJobs
 } from '../src/lib/workspace/setup-start';
 import { workspaceJob } from './fixtures/workspace';
@@ -33,6 +34,18 @@ function job(overrides: Partial<Job>): Job {
 }
 
 describe('what a new benchmark starts from', () => {
+	it('resolves the same area for benchmark and blend drafts', () => {
+		const area = { level: 'adm1', units: ['Amhara'], iso: 'ETH' } as const;
+		const defaults = { area: { ...area, units: [...area.units] } };
+		const box = { lat_min: 0, lat_max: 1, lon_min: 2, lon_max: 3 };
+		for (const focus_area of [undefined, null, box]) {
+			const draft = { model_ids: [], focus_area };
+			const benchmark = resolveBenchmarkStart({ ...defaults, draft, previous: null, datasets: [] });
+			const expected = focus_area === undefined ? area : focus_area;
+			expect(benchmark?.start.sharedParams.focus_area ?? null).toEqual(expected);
+			expect(blendSetupFromDraft(draft, defaults).focus_area).toEqual(expected);
+		}
+	});
 	it('takes the jobs of the newest benchmark, passing over newer blends', () => {
 		const jobs = [
 			workspaceJob({ id: 'old', run_id: 'run-old', created_at: '2026-09-01T00:00:00Z' }),

@@ -10,12 +10,8 @@ sharing one session is what lets the config-mutating tools work: both variants
 can patch a benchmark or blend configuration and be compared on what they
 proposed, without either overwriting the other or touching the source session.
 
-``submit_benchmark`` and ``submit_blend`` are withheld from every variant. The
-playground is for comparing what the assistant *says and proposes*, and a
-comparison that could launch two jobs would make running one an experimental
-cost. The guardrails are unaffected by that denial — they are enforced at the
-submission chokepoint in code, so the reason nothing runs here is the missing
-tool, not a prompt asking nicely.
+The stored comparison id confines every turn to reads and scratch draft edits,
+including turns sent through the regular chat endpoint.
 """
 
 from __future__ import annotations
@@ -35,13 +31,9 @@ from ai_almanac.server.services import rulesets
 from ai_almanac.server.services.chat_artifacts import delete_chat_figure_artifact
 from ai_almanac.server.services.chat_state import ChatScope
 from ai_almanac.server.services.chat_turns import stream_chat_turn
-from ai_almanac.server.services.rulesets import Ruleset, ToolPolicy
+from ai_almanac.server.services.rulesets import Ruleset
 
 logger = logging.getLogger(__name__)
-
-# Withheld from every comparison variant, at registration, so there is no schema
-# entry for the model to attempt.
-COMPARE_DENIED_TOOLS = ("submit_benchmark", "submit_blend", "cancel_run")
 
 
 class UnknownRulesetError(KeyError):
@@ -94,21 +86,14 @@ def _tagged(event: str, variant: int) -> str:
 
 
 async def variant_ruleset(variant: VariantSpec) -> Ruleset:
-    """The ruleset a variant runs under, with the submit tools withheld."""
+    """The variant's policy and optional model override."""
     ruleset = await rulesets.get_ruleset(variant.ruleset_id)
     if ruleset is None:
         try:
             ruleset = rulesets.packaged_ruleset(variant.ruleset_id)
         except KeyError:
             raise UnknownRulesetError(variant.ruleset_id) from None
-    return ruleset.model_copy(
-        update={
-            "tool_policy": ToolPolicy(
-                deny=sorted({*ruleset.tool_policy.deny, *COMPARE_DENIED_TOOLS})
-            ),
-            "model": variant.model or ruleset.model,
-        }
-    )
+    return ruleset.model_copy(update={"model": variant.model or ruleset.model})
 
 
 async def _clone_session(
@@ -291,7 +276,6 @@ async def stream_comparison(
             message,
             None,
             active_ruleset=variant.ruleset,
-            comparison_id=comparison.id,
         )
         for variant in comparison.variants
     ]

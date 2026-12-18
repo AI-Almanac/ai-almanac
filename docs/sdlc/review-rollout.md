@@ -131,7 +131,7 @@ the comparison. CI builds both on the same runner. The test uses the built
 workspace, Chromium, a local basemap style, synthetic API responses, 9,600
 cells per field, two issue dates, three rainfall models and two onset blends
 plus climatology. It checks hover, wheel zoom, drag, Products during movement,
-stack/grid switching and repeated open/close cycles. Extra forecast reads,
+stack/grid switching, forecast and window switching, and repeated open/close cycles. Extra forecast reads,
 excessive context creation or resizes, and lingering canvases or workers are
 gated. Frame interval p95, long tasks and Products latency are diagnostic.
 The table includes the observed frame counts for each p95. Hover covers

@@ -8,9 +8,9 @@ from uuid import uuid4
 import pytest
 
 from ai_almanac.paths import database_path
-from ai_almanac.server.services import ledger, workspaces
+from ai_almanac.server.services import ledger, turn_log, workspaces
 from tests.helpers.records import BENCHMARK_CONFIG, insert_job, sign_in
-from tests.helpers.workspaces import write_job_outputs
+from tests.helpers.workspaces import conversation_in, workspace_with_session, write_job_outputs
 
 
 async def _signed_in() -> tuple[dict[str, str], str]:
@@ -120,6 +120,65 @@ async def test_unsharing_a_rerun_takes_back_files_its_owners_private_run_made_fi
     for artifact in same_bytes:
         download = f"/workspaces/{wid}/artifacts/{artifact['id']}/download"
         assert (await client.get(download, headers=reader)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_show_in_chat_only_finds_the_owners_conversation_in_its_workspace(client) -> None:
+    owner, owner_id = await _signed_in()
+    reader, _ = await _signed_in()
+    workspace, session = await workspace_with_session(client, owner)
+    other = await workspaces.create_workspace(owner_id, "Other")
+    await conversation_in(client, owner, workspace["id"])
+    await workspace_with_session(client, reader)
+    turn_id = str(uuid4())
+    await turn_log.record_turn(
+        turn_log.TurnRecord(session_id=session["id"], user_id=owner_id, turn_id=turn_id)
+    )
+
+    async def matches(headers, **filters):
+        response = await client.get(
+            "/chat/sessions", headers=headers, params={"turn_id": turn_id, **filters}
+        )
+        assert response.status_code == 200
+        return [row["id"] for row in response.json()]
+
+    assert await matches(owner, scope_kind="workspace", scope_key=workspace["id"]) == [
+        session["id"]
+    ]
+    assert await matches(owner, scope_kind="workspace", scope_key=other["id"]) == []
+    assert await matches(reader) == []
+
+
+@pytest.mark.asyncio
+async def test_a_shared_runs_record_keeps_its_assistant_conversation_private(client) -> None:
+    owner, owner_id = await _signed_in()
+    reader, reader_id = await _signed_in()
+    workspace, session = await workspace_with_session(client, owner)
+    shared_in = await workspaces.create_workspace(reader_id, "Shared results")
+    job_id = insert_job(owner_id, BENCHMARK_CONFIG, status="running", visibility="shared")
+    turn_id = str(uuid4())
+    actor = ledger.Attribution(
+        owner_id, "assistant", approved=True, session_id=session["id"], turn_id=turn_id
+    )
+    await ledger.open_job_step(job_id, "benchmark", BENCHMARK_CONFIG, actor)
+    await _link(client, owner, workspace["id"], job_id)
+    await _link(client, reader, shared_in["id"], job_id)
+    [artifact, *_] = await _publish(job_id)
+
+    for headers, wid, expected in [
+        (owner, workspace["id"], session["id"]),
+        (reader, shared_in["id"], None),
+    ]:
+        response = await client.get(
+            f"/workspaces/{wid}/artifacts/{artifact['id']}/provenance", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        [step] = response.json()["steps"]
+        assert step["session_id"] == expected
+        assert step["job_id"] == job_id
+        matches = await client.get("/chat/sessions", headers=headers, params={"turn_id": turn_id})
+        assert matches.status_code == 200
+        assert [row["id"] for row in matches.json()] == ([expected] if expected else [])
 
 
 @pytest.mark.asyncio

@@ -31,9 +31,15 @@ def weekly_totals(daily: xr.DataArray) -> xr.DataArray:
     so a short rollout never passes off a partial week as a whole one."""
     import xarray as xr
 
+    if not daily.sizes["day"]:
+        raise UnreadableSeasonFile("The forecast has no lead days")
     weeks = []
     for first, last in LEAD_WEEKS:
         window = daily.sel(day=slice(first, last))
+        # A short on-disk rollout can leave an empty slice that HDF5 cannot read.
+        if window.sizes["day"] < _DAYS_PER_WEEK:
+            weeks.append(xr.full_like(daily.isel(day=0, drop=True), float("nan"), dtype=float))
+            continue
         total = window.sum("day", min_count=1)
         weeks.append(total.where(window.count("day") == _DAYS_PER_WEEK))
     return xr.concat(weeks, dim="week")

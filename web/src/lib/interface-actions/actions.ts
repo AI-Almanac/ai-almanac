@@ -16,7 +16,7 @@ export type BenchmarkDraft = {
 	region_id?: string;
 	dataset_id?: string;
 	model_ids: string[];
-	focus_area?: FocusAreaValue;
+	focus_area?: FocusAreaValue | null;
 };
 
 export type BlendDraft = {
@@ -28,7 +28,7 @@ export type BlendDraft = {
 	forecast_years?: string;
 	true_holdout_years?: string;
 	formula_text?: string;
-	focus_area?: FocusAreaValue;
+	focus_area?: FocusAreaValue | null;
 	threshold_mm?: number;
 	cutoff_month_day?: string;
 	ref_onset_month_day?: string;
@@ -83,21 +83,40 @@ function finite(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** A box or a list of named areas; anything else is no area at all. */
-function focusArea(value: unknown): FocusAreaValue | undefined {
+/** Omission inherits the workspace area. An explicit null covers the whole region. */
+function focusArea(value: unknown): FocusAreaValue | null | undefined {
+	if (value === null) return null;
 	const area = fields(value);
 	if (!area) return undefined;
-	const level = text(area.level);
-	const units = texts(area.units);
-	if (level && units.length > 0) return { level, units } as FocusAreaValue;
+	const level = area.level;
+	const units = texts(area.units)
+		.map((unit) => unit.trim())
+		.filter(Boolean);
+	if ((level === 'adm0' || level === 'adm1' || level === 'adm2') && units.length) {
+		const iso = text(area.iso)?.trim().toUpperCase();
+		if (area.iso != null && (!iso || !/^[A-Z]{3}$/.test(iso))) return undefined;
+		return { level, units, ...(iso ? { iso } : {}) };
+	}
 	const [latMin, latMax, lonMin, lonMax] = [
 		finite(area.lat_min),
 		finite(area.lat_max),
 		finite(area.lon_min),
 		finite(area.lon_max)
 	];
-	if ([latMin, latMax, lonMin, lonMax].some((edge) => edge === undefined)) return undefined;
-	return { lat_min: latMin, lat_max: latMax, lon_min: lonMin, lon_max: lonMax } as FocusAreaValue;
+	if (
+		latMin === undefined ||
+		latMax === undefined ||
+		lonMin === undefined ||
+		lonMax === undefined ||
+		latMin < -90 ||
+		latMax > 90 ||
+		latMin >= latMax ||
+		lonMin < -180 ||
+		lonMax > 360 ||
+		lonMin >= lonMax
+	)
+		return undefined;
+	return { lat_min: latMin, lat_max: latMax, lon_min: lonMin, lon_max: lonMax };
 }
 
 /** Only the keys that were given, so a draft never overwrites a field with nothing. */

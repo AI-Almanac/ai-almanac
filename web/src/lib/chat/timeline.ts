@@ -87,8 +87,8 @@ export function callState(
 ): StepState {
 	if (call.awaiting_approval) return 'waiting';
 	if (wasDeclined(call)) return 'declined';
-	if (call.status === 'failed') return 'failed';
-	return live && isUnderWay(call) ? 'active' : 'done';
+	if (call.status === 'completed') return 'done';
+	return live && isUnderWay(call) ? 'active' : 'failed';
 }
 
 export function stepState(step: ActivityStep, live: boolean): StepState {

@@ -1,6 +1,5 @@
 // ---- Chat: sessions, streaming, and chat-driven benchmark/blend runs ----------
-import { authHeaders } from '../auth';
-import { BASE_URL, request } from './core';
+import { request, requestResponse } from './core';
 import { sseEvents } from './sse';
 export { sseEvents } from './sse';
 import type { FocusAreaValue, Job } from './jobs';
@@ -257,11 +256,14 @@ export async function createChatSession(
 	});
 }
 
-export async function getChatSessions(scope?: ChatScope): Promise<ChatSession[]> {
-	const qs = scope
-		? `?scope_kind=${encodeURIComponent(scope.kind)}&scope_key=${encodeURIComponent(scope.key)}`
-		: '';
-	return request<ChatSession[]>(`/chat/sessions${qs}`);
+export async function getChatSessions(scope?: ChatScope, turnId?: string): Promise<ChatSession[]> {
+	const query = new URLSearchParams();
+	if (scope) {
+		query.set('scope_kind', scope.kind);
+		query.set('scope_key', scope.key);
+	}
+	if (turnId) query.set('turn_id', turnId);
+	return request<ChatSession[]>(`/chat/sessions${query.size ? '?' + query : ''}`);
 }
 
 export async function getChatSession(id: string): Promise<ChatSessionDetail> {
@@ -328,15 +330,7 @@ export function sendChatMessage(
 
 /** POST `body` and yield the assistant turn it starts, up to its terminal event. */
 async function* chatTurnEvents(path: string, body: unknown): AsyncGenerator<ChatEvent> {
-	const res = await fetch(`${BASE_URL}${path}`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...authHeaders() },
-		body: JSON.stringify(body)
-	});
-	if (!res.ok) {
-		const text = await res.text();
-		throw new Error(`Chat request failed (${res.status}): ${text}`);
-	}
+	const res = await requestResponse(path, { method: 'POST', body: JSON.stringify(body) });
 
 	for await (const event of sseEvents<ChatEvent>(res)) {
 		yield event;
