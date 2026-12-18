@@ -118,12 +118,12 @@ function nearGrid(grid: RegularGrid, lon: number): number {
 }
 
 /** The column whose cell holds a longitude; may fall outside 0..nx-1 on a grid that does not wrap. */
-function columnOf(grid: RegularGrid, lon: number): number {
+export function columnOf(grid: RegularGrid, lon: number): number {
 	const i = Math.round((nearGrid(grid, lon) - grid.lon0) / grid.dlon);
 	return wrapsLongitude(grid) ? ((i % grid.nx) + grid.nx) % grid.nx : i;
 }
 
-function rowOf(grid: RegularGrid, lat: number): number {
+export function rowOf(grid: RegularGrid, lat: number): number {
 	return Math.round((lat - grid.lat0) / grid.dlat);
 }
 

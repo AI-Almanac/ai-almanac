@@ -679,6 +679,17 @@
 		width: var(--assistant-width);
 		max-width: 60%;
 	}
+	/* Reserve room for all four maps if both panels were widened on a larger screen.
+    Flex can temporarily reduce the panels without changing their saved widths. */
+	.workspace-shell:has(.stage :global(.kept-view:not(.away) [data-forecast-comparison])) {
+		.stage {
+			min-width: min(100%, 24rem);
+		}
+		.products-zone:not(.collapsed),
+		.assistant-zone:not(.collapsed) {
+			flex-shrink: 1;
+		}
+	}
 	.assistant-body {
 		display: flex;
 		flex: 1;
@@ -728,6 +739,60 @@
 			flex: none;
 			height: calc(100dvh - var(--nav-height, 0rem) - var(--assistant-bar-height) - 2rem);
 			min-height: 28rem;
+		}
+		/* Fit the stage below the actual workspace header, including any wrapping. */
+		.workspace-page:has(.stage :global(.kept-view:not(.away) [data-forecast-comparison])) {
+			height: calc(100dvh - var(--page-top));
+			.workspace-shell,
+			.stage {
+				flex: 1;
+				min-height: 0;
+			}
+			.stage {
+				height: auto;
+			}
+			.products-zone,
+			& ~ :global(footer.in-workspace) {
+				display: none;
+			}
+			&.under-assistant-bar {
+				padding-bottom: calc(
+					var(--assistant-bar-height) + var(--space-4) + env(safe-area-inset-bottom, 0rem)
+				);
+			}
+			@media (max-width: 26rem) {
+				width: calc(100% - 0.65rem);
+			}
+			@media (max-width: 48rem), (max-height: 48rem) {
+				.stage {
+					padding: 0.4rem;
+				}
+				.stage-content {
+					gap: 0.4rem;
+				}
+				.ws-header > :global(.summary) {
+					display: none;
+				}
+			}
+			@media (max-height: 45rem) {
+				.ws-header {
+					display: none;
+				}
+			}
+			@media (max-height: 39rem) {
+				padding-block: 0.2rem;
+				&.under-assistant-bar {
+					padding-bottom: calc(
+						var(--assistant-bar-height) + env(safe-area-inset-bottom, 0rem) + 0.2rem
+					);
+				}
+				.stage {
+					padding: 0;
+				}
+				.stage-content > :global(.quick-switcher) {
+					display: none;
+				}
+			}
 		}
 		.products-zone {
 			width: auto;

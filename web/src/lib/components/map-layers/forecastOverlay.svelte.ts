@@ -163,21 +163,27 @@ export class ForecastOverlay {
 			.map((source) => comparisonModel(source, () => this.framesFor(source, iso, variable)));
 	});
 
-	readonly readings = $derived.by(() => {
-		const { lead } = this.wanted();
-		if (!this.drawn || !this.source || !lead) return [];
+	// A short or missing lead in one model must not gate the other models' series.
+	readonly series = $derived.by(() => {
+		if (!this.shown || !this.source || !this.variable) return [];
+		const first = this.frames ?? (this.gap === 'loading' ? undefined : null);
 		return [
-			{ source: this.source, frames: this.frames, frame: this.frame },
-			...this.comparisons.map(({ source, frames }) => ({
-				source,
-				frames,
-				frame: frames ? leadFrame(frames, lead) : -1
-			}))
+			{ source: this.source, frames: first },
+			...this.comparisons.map(({ source, frames }) => ({ source, frames }))
 		];
 	});
 
+	readonly readings = $derived.by(() => {
+		const { lead } = this.wanted();
+		return this.series.map(({ source, frames }) => ({
+			source,
+			frames,
+			frame: frames && lead ? leadFrame(frames, lead) : -1
+		}));
+	});
+
 	loadComparisons() {
-		if (this.drawn) this.comparisons.forEach((model) => model.load());
+		if (this.shown) this.comparisons.forEach((model) => model.load());
 	}
 
 	// A scheduled issue has its own store. Keep only a small working set, since
@@ -194,6 +200,14 @@ export class ForecastOverlay {
 		const store = await this.open(source);
 		const index = storeIssueOrder(store.issueDays, [iso])[0];
 		return index >= 0 ? store.frames(variable, index) : null;
+	}
+
+	/** Daily values at the selected issue are independent of the visible layer and window. */
+	dailyModels(iso: string) {
+		const variable = this.overlay.variables.day;
+		return this.allSources()
+			.filter((source) => source.variables.includes(variable))
+			.map((source) => comparisonModel(source, () => this.framesFor(source, iso, variable)));
 	}
 
 	async prefetch(sources: RainfallMapSource[], iso: string, variable: string) {

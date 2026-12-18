@@ -58,7 +58,7 @@ function onset(model) {
 
 // Serve the same Zarr v3 metadata and raw chunk bytes as the map store protocol.
 // This exercises the real fetch, decoding, frame cache and rendering paths.
-function rainfall(model, key) {
+function rainfall(model, key, shortFirstModel) {
 	const group = (attributes) => ({ json: { zarr_format: 3, node_type: 'group', attributes } });
 	if (key === 'zarr.json') return group({ format: 'almanac-fields/1' });
 	const [name, part] = key.split('/');
@@ -92,12 +92,25 @@ function rainfall(model, key) {
 	if (coords) return { body: Buffer.from(Float64Array.from(coords).buffer) };
 	const codes = Buffer.alloc(steps * lat.length * lon.length);
 	for (let i = 0; i < codes.length; i++) codes[i] = 1 + ((i + models.indexOf(model) * 17) % 150);
+	if (shortFirstModel && model === models[0]) codes.fill(0, (steps - 1) * lat.length * lon.length);
 	return { body: codes };
 }
 
-export async function openWorkspace(page, build) {
+export async function openWorkspace(
+	page,
+	build,
+	{ secondProduct = false, shortFirstModel = false, blended = true } = {}
+) {
 	const reads = [];
 	const errors = [];
+	const jobs = [{ ...workspace.jobs[0], blended }];
+	const other = {
+		...workspace.jobs[0],
+		id: 'previous',
+		run_id: 'earlier',
+		status: 'failed',
+		scope: { ...workspace.jobs[0].scope, place: 'West Africa' }
+	};
 	page.on('pageerror', (error) => errors.push(error.message));
 	await page.route('**/*', async (route) => {
 		const url = new URL(route.request().url());
@@ -123,7 +136,7 @@ export async function openWorkspace(page, build) {
 		if (path === '/jobs/forecast/blend-forecast')
 			return route.fulfill({ json: onset(url.searchParams.get('model')) });
 		const chunk = path.match(/^\/jobs\/forecast\/maps\/v1\/raw\/(\w+)\/(.+)$/);
-		if (chunk) return route.fulfill(rainfall(chunk[1], chunk[2]));
+		if (chunk) return route.fulfill(rainfall(chunk[1], chunk[2], shortFirstModel));
 		if (path === '/auth/me')
 			return route.fulfill({
 				json: {
@@ -134,7 +147,10 @@ export async function openWorkspace(page, build) {
 				}
 			});
 		if (path === '/config/capabilities') return route.fulfill({ json: { chat: false } });
-		if (path === '/workspaces/sample') return route.fulfill({ json: workspace });
+		if (path === '/workspaces/sample')
+			return route.fulfill({
+				json: { ...workspace, jobs: secondProduct ? [...jobs, other] : jobs }
+			});
 		if (path.endsWith('/summary'))
 			return route.fulfill({ status: 404, json: { detail: 'No summary' } });
 		if (path.endsWith('/events')) return route.fulfill({ status: 204 });

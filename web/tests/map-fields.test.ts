@@ -10,7 +10,7 @@ import {
 } from '../src/lib/map-fields/fieldStore';
 import { frameCache } from '../src/lib/map-fields/frameCache';
 import { worldCopies } from '../src/lib/map-fields/FieldLayer';
-import { advance } from '../src/lib/map-fields/playback.svelte';
+import { advance, availableLoop, selectedRange } from '../src/lib/map-fields/playback.svelte';
 
 const RAINFALL = {
 	label: 'Daily rainfall',
@@ -165,9 +165,26 @@ describe('parseDescriptor', () => {
 });
 
 describe('playback', () => {
-	it('moves at its rate and wraps from the last step to the first', () => {
-		expect(advance(0, 500, 2, 5)).toBe(1);
-		expect(advance(3.5, 500, 2, 5)).toBeCloseTo(0.5);
+	it('defaults to the full rollout and follows its length after restoring both endpoints', () => {
+		expect(availableLoop(null, [1, 2, 3])).toEqual({ start: 0, end: 2 });
+		const range = selectedRange({ start: 0, end: 2 }, [1, 2, 4]);
+		expect(availableLoop(range, [1, 2, 3, 4, 5])).toEqual({ start: 0, end: 4 });
+		expect(availableLoop(range, [1])).toBeNull();
+		expect(availableLoop(range, [])).toBeNull();
+	});
+
+	it('clips trimmed bounds to the available days and uses the full range if fewer than two overlap', () => {
+		const loop = selectedRange({ start: 1, end: 2 }, [1, 2, 4, 5]);
+		expect(availableLoop(loop, [1, 2, 3, 4, 5])).toEqual({ start: 1, end: 3 });
+		expect(availableLoop(loop, [1, 3, 4, 5])).toEqual({ start: 1, end: 2 });
+		expect(availableLoop(loop, [1, 2])).toEqual({ start: 0, end: 1 });
+	});
+
+	it('gives each step its full interval, including the last step before the wrap', () => {
+		expect(advance(0, 500, 0.5, 5)).toBe(1);
+		expect(advance(3.5, 1500, 1.5, 5)).toBeCloseTo(4.5);
+		expect(advance(4.5, 1500, 1.5, 5)).toBeCloseTo(0.5);
+		expect(advance(0, -5, 1.5, 5)).toBe(0);
 	});
 
 	it('stays put when there is nothing to play', () => {

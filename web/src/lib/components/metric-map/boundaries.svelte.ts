@@ -1,3 +1,4 @@
+import { frameCache } from '#lib/map-fields/frameCache.js';
 import { failureMessage } from '#lib/api/core.js';
 import type * as maplibregl from 'maplibre-gl';
 import { getRegionBoundary } from '#lib/api/index.js';
@@ -45,7 +46,12 @@ export class BoundaryLayers {
 		[...this.visibleLevels].map((level) => this.layers[level]).filter((layer) => layer != null)
 	);
 
-	private cache = new Map<string, BoundaryCacheEntry>();
+	private cache = frameCache<Awaited<ReturnType<typeof getRegionBoundary>>>(2, () => 1);
+
+	/** The single map and the entire comparison share even a still-pending request. */
+	boundary(region: string, level: BoundaryLevel) {
+		return this.cache.get(cacheKey(level, region), () => getRegionBoundary(region, level));
+	}
 
 	constructor(
 		private getMap: () => maplibregl.Map | null,
@@ -105,19 +111,11 @@ export class BoundaryLayers {
 			this.errors = { ...this.errors, [level]: 'No geoBoundaries mapping for this region' };
 			return;
 		}
-		const cached = this.cache.get(cacheKey(level, region));
-		if (cached) {
-			const state = this.addLayerState(level, cached);
-			if (state) this.layers = { ...this.layers, [level]: state };
-			return;
-		}
-
 		this.loading = new Set([...this.loading, level]);
 		this.errors = { ...this.errors, [level]: '' };
 		try {
-			const { metadata, geojson } = await getRegionBoundary(region, level);
+			const { metadata, geojson } = await this.boundary(region, level);
 			const entry = cacheEntry(metadata, geojson, level);
-			this.cache.set(cacheKey(level, region), entry);
 			const state = this.addLayerState(level, entry);
 			if (state) this.layers = { ...this.layers, [level]: state };
 		} catch (e) {
