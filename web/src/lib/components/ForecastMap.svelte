@@ -1138,7 +1138,8 @@
 							variable: overlay.variables[forecastUnit],
 							step: selectedBin + 1
 						}
-			})
+			}),
+			() => onStage
 		),
 		onMap: new OverlayOnMap(`blend-layer-${overlay.id}`)
 	}));
@@ -1181,7 +1182,10 @@
 	// A scheduled issue is a separate job. Warm one neighbour after the current
 	// field arrives, sharing the open store and its in-flight reads with navigation.
 	$effect(() => {
-		if (onsetOffered || !issueJobs?.size || !primaryField?.data.drawn || fieldPending) return;
+		if (!onStage || onsetOffered || !issueJobs?.size || !primaryField?.data.drawn || fieldPending)
+			return;
+		if (!playingSchedule && primaryField.data.grid && wrapsLongitude(primaryField.data.grid))
+			return;
 		const date = playingSchedule ? nextScheduledDate : issueDates[dateIndex - 1];
 		const job = issueJobs.get(date);
 		const { data, overlay } = primaryField;
@@ -1283,7 +1287,7 @@
 	}
 
 	$effect(() => {
-		if (!mapReady || comparing) return;
+		if (!onStage || !mapReady || comparing) return;
 		void fieldPending;
 		void fieldDrawings;
 		void fieldMotions;
@@ -1291,9 +1295,26 @@
 	});
 
 	$effect(() => {
-		if (comparing === 'rainfall') primaryField?.data.loadComparisons();
+		if (!onStage) return;
+		if (comparing === 'rainfall') return primaryField?.data.loadComparisons();
 		if (!tooltipVisible || anyPlaying) return;
-		for (const layer of fieldLayers) if (layer.data.drawn) layer.data.loadComparisons();
+		const globalFields: ForecastOverlay[] = [];
+		for (const { data } of fieldLayers) {
+			if (!data.drawn) continue;
+			if (data.grid && wrapsLongitude(data.grid)) {
+				// Also refresh a stationary pointer when the issued forecast or model changes.
+				void data.source;
+				void data.frames;
+				globalFields.push(data);
+			} else data.loadComparisons();
+		}
+		if (!globalFields.length) return;
+		const point = { lon: tooltipLon, lat: tooltipLat };
+		// Crossing the globe on the way to Products shouldn't fetch other models.
+		const timer = setTimeout(() => {
+			for (const field of globalFields) field.loadComparisons(point);
+		}, 180);
+		return () => clearTimeout(timer);
 	});
 
 	// Read each model on its own grid. Interpolated and stand-in frames have no readings.
@@ -1302,7 +1323,8 @@
 			if (!drawing || anyPlaying) return [];
 			const { area, display, overlay } = drawing;
 			if (display.smooth && area && !insideArea(area, tooltipLon, tooltipLat)) return [];
-			const models = fieldLayers[i].data.readings.map(({ source, frames, frame }) => {
+			const readings = fieldLayers[i].data.modelReadings({ lon: tooltipLon, lat: tooltipLat });
+			const models = readings.map(({ source, frames, frame }) => {
 				const value = frames && valueAt(frames, tooltipLon, tooltipLat, frame);
 				const reading =
 					frames && value != null ? overlay.reading(value, frames.descriptor.encoding.max) : null;
@@ -1775,8 +1797,10 @@
 	}
 
 	$effect(() => {
-		if (!onStage) untrack(stopAllPlayback);
-		else if (onsetOffered && !windowInUse) untrack(stopWindowPlay);
+		if (!onStage) {
+			tooltipVisible = false;
+			untrack(stopAllPlayback);
+		} else if (onsetOffered && !windowInUse) untrack(stopWindowPlay);
 	});
 
 	function selectDate(d: string) {

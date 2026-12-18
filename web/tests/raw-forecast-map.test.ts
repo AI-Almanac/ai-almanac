@@ -300,15 +300,24 @@ describe('a forecast without a blend', () => {
 		);
 		if (product.kind !== 'forecast') throw new Error('Expected a forecast');
 		await detail.rerender({ run: product.run });
-		await fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'aifs2' } });
+		const model = await screen.findByLabelText('Model');
 		const nextDay = screen.getByRole('button', { name: 'Next forecast day' });
-		await waitFor(() => expect(nextDay.hasAttribute('disabled')).toBe(false));
-		await fireEvent.click(nextDay);
-		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
+		vi.useFakeTimers();
+		try {
+			await fireEvent.change(model, { target: { value: 'aifs2' } });
+			await vi.advanceTimersByTimeAsync(200);
+			expect(nextDay.hasAttribute('disabled')).toBe(false);
+			await fireEvent.click(nextDay);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(previous.frames).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 		map.setProjection.mockClear();
 		map.jumpTo.mockClear();
 		map.addLayer.mockClear();
 		await fireEvent.click(screen.getByRole('button', { name: 'Previous issue date' }));
+		await waitFor(() => expect(previous.frames).toHaveBeenCalledWith('tp', 0));
 		expect(issued.value).toBe('2026-12-14');
 		expect(screen.getByRole('status').textContent).toContain('Showing forecast issued Dec 15');
 		expect(screen.getByLabelText('Model')).toBeTruthy();
@@ -620,6 +629,90 @@ describe('a forecast without a blend', () => {
 				['FuXi', '38 mm']
 			])
 		);
+	});
+
+	async function hoverGlobal(lng: number, wait = 200) {
+		maplibre.instances[0].emit('mousemove', { point: { x: lng, y: 9 }, lngLat: { lng, lat: 9 } });
+		await vi.advanceTimersByTimeAsync(wait);
+	}
+
+	it('reports no coverage outside a regional model on the globe, then loads it inside', async () => {
+		store = fakeStore(WORLD);
+		const regional = fakeStore(REGIONAL);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/aifs') ? regional : store
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			await hoverGlobal(10);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'No data']);
+			expect(regional.frames).not.toHaveBeenCalled();
+			await hoverGlobal(38);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '38 mm']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('waits for the tile under the pointer and distinguishes a missing cell from a pending tile', async () => {
+		store = fakeStore(WORLD);
+		const other = fakeStore(WORLD);
+		const west = frames('tp', REGIONAL);
+		west.codes[3] = 0;
+		const east = frames('tp', { ...REGIONAL, lon0: 39 });
+		east.codes.fill(255);
+		const pending = Promise.withResolvers<FieldFrames>();
+		other.frames.mockResolvedValueOnce(west).mockReturnValueOnce(pending.promise);
+		api.getRainfallMapSources.mockResolvedValue([source('fuxi'), source('aifs')]);
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/aifs') ? other : store
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			await hoverGlobal(38);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '38 mm']);
+			await hoverGlobal(38.5);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'No data']);
+			await hoverGlobal(39, 50);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'Loading…']);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(tooltipRows()[1]).toEqual(['AIFS', 'Loading…']);
+			pending.resolve(east);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(tooltipRows()[1]).toEqual(['AIFS', '≥ 250 mm']);
+			expect(other.frames).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('reuses every model’s current tile when there are more models than cached stores', async () => {
+		store = fakeStore(WORLD);
+		const models = ['fuxi', 'aifs', 'graphcast', 'pangu', 'ifs'];
+		api.getRainfallMapSources.mockResolvedValue(models.map(source));
+		const other = fakeStore(WORLD);
+		other.frames.mockResolvedValue(frames('tp', REGIONAL));
+		stores.openFieldStore.mockImplementation(async (url: string) =>
+			url.endsWith('/fuxi') ? store : other
+		);
+		await shown();
+		await screen.findByRole('region', { name: 'Map legend' });
+		vi.useFakeTimers();
+		try {
+			for (const lng of [38, 38.5, 38]) {
+				await hoverGlobal(lng);
+				expect(tooltipRows().map(([, reading]) => reading)).toEqual(models.map(() => '38 mm'));
+			}
+			expect(stores.openFieldStore).toHaveBeenCalledTimes(5);
+			expect(other.frames).toHaveBeenCalledTimes(4);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('keeps weekly totals when a model fails or its daily totals arrive late', async () => {

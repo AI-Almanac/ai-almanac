@@ -89,6 +89,28 @@ describe('OverlayOnMap', () => {
 		expect(renderers[0].view.frame).toBe(1.25);
 	});
 
+	it('uploads only the visible global leads and reuses both slices during a crossfade', () => {
+		const world = weekFrames(10);
+		world.grid.dlon = 360;
+		const show = (frame: number) =>
+			draw(drawing(world, Math.floor(frame)), { frame, nextShare: 0 });
+		show(1);
+		const renderer = renderers[0];
+		expect([...renderer.frames.codes]).toEqual([11]);
+		expect(renderer.frames.steps).toBe(1);
+		expect(renderer.view.frame).toBe(0);
+		show(1.25);
+		expect([...renderer.frames.codes]).toEqual([11, 12]);
+		expect(renderer.view.frame).toBe(0.25);
+		show(1.75);
+		show(2);
+		expect(renderer.setFrames).toHaveBeenCalledTimes(1);
+		expect(renderer.view.frame).toBe(1);
+		show(0);
+		expect([...renderer.frames.codes]).toEqual([10]);
+		expect(renderer.view.frame).toBe(0);
+	});
+
 	it('blends the window from this date into the next date’s while playing dates', () => {
 		draw(drawing(weekFrames(10), 1, weekFrames(20)), { frame: 1, nextShare: 0.4 });
 

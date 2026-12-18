@@ -504,7 +504,8 @@
 						style:--caption="{grid.caption}rem"
 						style:--h="{grid.height}rem"
 					>
-						{#each shown as plane, i (i)}
+						<!-- Keep the camera and pin here, but release the extra WebGL contexts offstage. -->
+						{#each onStage ? shown : [] as plane, i (i)}
 							<div
 								class="tile"
 								style:top="{projection?.offset(i) ?? 0}rem"
