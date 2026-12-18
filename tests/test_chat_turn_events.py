@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -126,7 +125,7 @@ async def test_streamed_turn_keeps_progress_tool_and_answer_in_order(
     scope = ChatScope(kind="benchmark_run_group", key="group-1", title="Group 1", job_ids=[])
 
     events = [
-        json.loads(event)
+        event
         async for event in llm.stream_response(
             [], "user-1", "session-1", scope, latest_user_message="Which regions?"
         )

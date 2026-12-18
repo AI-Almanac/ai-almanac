@@ -79,6 +79,10 @@
 	let transcript = $state<ChatMessage[]>([]);
 	let chatAvailable = $state(false);
 	let assistantWorking = $state(false);
+	let assistantVisited = $state(false);
+	$effect(() => {
+		if (layout.assistantOpen && chatAvailable) assistantVisited = true;
+	});
 	let shellEl = $state<HTMLElement | null>(null);
 	let pageEl = $state<HTMLElement | null>(null);
 	// What was opened by hand, mirrored in the URL; the overview means nothing was.
@@ -156,6 +160,9 @@
 		view = parseCanvasView(page.url.searchParams);
 		followed = null;
 		transcript = [];
+		assistantVisited = layout.assistantOpen && chatAvailable;
+		assistantWorking = false;
+		prompt = null;
 		stagePanel = null;
 		focusTurnId = null;
 		knownProducts = null;
@@ -216,10 +223,11 @@
 
 	// Clear first so clicking the same turn again still scrolls to it.
 	async function focusTurn(turnId: string) {
+		const current = session;
 		layout.setAssistantOpen(true);
 		focusTurnId = null;
 		await tick();
-		focusTurnId = turnId;
+		if (session === current) focusTurnId = turnId;
 	}
 
 	function ask(question: string) {
@@ -323,8 +331,10 @@
 	async function openItem(target: WorkspaceTarget) {
 		const found = workspace ? targetView(target, results.runs, workspace.artifacts) : null;
 		if (found) return navigate(found);
-		const reloaded = await session.refresh();
-		const retried = reloaded ? targetView(target, session.results.runs, reloaded.artifacts) : null;
+		const current = session;
+		const reloaded = await current.refresh();
+		if (session !== current) return;
+		const retried = reloaded ? targetView(target, current.results.runs, reloaded.artifacts) : null;
 		if (retried) navigate(retried);
 	}
 
@@ -545,28 +555,32 @@
 									onclick={() => toggleAssistant(false)}
 								/>
 							</header>
-							<ChatPanel
-								bind:this={conversation}
-								jobs={[]}
-								scopeKind="workspace"
-								scopeKey={id}
-								title={workspace.name}
-								emptyMessage="Ask about what is here, run a benchmark or blend, or plot a metric. Everything produced shows up under Products with a record of how it was made."
-								placeholder="Ask the assistant… (Enter to send, Shift+Enter for newline)"
-								suggestions={starterPrompts}
-								{jobStatuses}
-								followUps={session.followUps}
-								externalPrompt={prompt}
-								externalPromptNonce={promptNonce}
-								onCancelFollowUp={(followUpId) => session.cancelFollowUp(followUpId)}
-								{focusTurnId}
-								onOpenItem={openItem}
-								onInterfaceAction={takeAction}
-								{fileTitles}
-								onComparingChange={(value) => (layout.comparing = value)}
-								onTranscriptChange={transcriptChanged}
-								onWorkingChange={(working) => (assistantWorking = working)}
-							/>
+							{#if layout.assistantOpen || assistantVisited}
+								<ChatPanel
+									bind:this={conversation}
+									visible={layout.assistantOpen}
+									onSettingsChange={() => session.refreshSettings()}
+									jobs={[]}
+									scopeKind="workspace"
+									scopeKey={id}
+									title={workspace.name}
+									emptyMessage="Ask about what is here, run a benchmark or blend, or plot a metric. Everything produced shows up under Products with a record of how it was made."
+									placeholder="Ask the assistant… (Enter to send, Shift+Enter for newline)"
+									suggestions={starterPrompts}
+									{jobStatuses}
+									followUps={session.followUps}
+									externalPrompt={prompt}
+									externalPromptNonce={promptNonce}
+									onCancelFollowUp={(followUpId) => session.cancelFollowUp(followUpId)}
+									{focusTurnId}
+									onOpenItem={openItem}
+									onInterfaceAction={takeAction}
+									{fileTitles}
+									onComparingChange={(value) => (layout.comparing = value)}
+									onTranscriptChange={transcriptChanged}
+									onWorkingChange={(working) => (assistantWorking = working)}
+								/>
+							{/if}
 						</div>
 					</aside>
 				{/if}

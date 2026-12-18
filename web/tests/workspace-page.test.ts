@@ -519,12 +519,13 @@ describe('workspace page', () => {
 			screen
 				.getByRole('complementary', { name: 'Assistant' })
 				.querySelector('[data-testid="stub-component"]');
-		const conversation = mounted();
-		expect(conversation).not.toBeNull();
+		expect(mounted()).toBeNull();
 		expect(screen.queryByRole('separator', { name: /Resize the assistant/ })).toBeNull();
 
 		await fireEvent.click(bar);
 		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const conversation = mounted();
+		expect(conversation).not.toBeNull();
 		await waitFor(() =>
 			expect(document.activeElement).toBe(
 				screen.getByRole('textbox', { name: 'Ask the assistant' })
@@ -534,6 +535,26 @@ describe('workspace page', () => {
 		await fireEvent.click(close);
 		const reopened = await screen.findByRole('button', { name: 'Open the assistant' });
 		await waitFor(() => expect(document.activeElement).toBe(reopened));
+		expect(mounted()).toBe(conversation);
+	});
+
+	it('keeps the new conversation mounted when collapsing after a workspace switch', async () => {
+		window.innerWidth = 1000;
+		api.getCapabilities.mockResolvedValue({ chat: true });
+		render(WorkspacePage);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open the assistant' }));
+		await screen.findByRole('button', { name: 'Collapse the assistant' });
+		api.getWorkspace.mockResolvedValue({ ...workspace, id: 'ws-2', name: 'Second workspace' });
+		setPageUrl('http://localhost/workspace/ws-2');
+		await waitFor(() => expect(api.getWorkspace).toHaveBeenLastCalledWith('ws-2'));
+		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const mounted = () =>
+			within(screen.getByRole('complementary', { name: 'Assistant' })).getByTestId(
+				'stub-component'
+			);
+		const conversation = mounted();
+		await fireEvent.click(close);
+		await screen.findByRole('button', { name: 'Open the assistant' });
 		expect(mounted()).toBe(conversation);
 	});
 

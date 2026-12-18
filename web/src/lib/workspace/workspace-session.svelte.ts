@@ -30,6 +30,7 @@ import {
 } from '#lib/api/index.js';
 import {
 	getEffectiveWorkspaceSettings,
+	getWorkspaceSettings,
 	updateWorkspaceSettings,
 	type SeasonWindow,
 	type WorkspaceSettings
@@ -43,6 +44,14 @@ import { groupByRun, type WorkspaceResults } from './runs';
 const SNAPSHOT_ATTEMPTS = 3;
 
 const NO_RESULTS: WorkspaceResults = { runs: [], analyses: [] };
+
+// The settings endpoint and workspace stream can serialize the same fields in different orders.
+function settingsKey(settings: WorkspaceDetail['settings']) {
+	return JSON.stringify(settings, (_, value: unknown) => {
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+		return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+	});
+}
 
 export class WorkspaceSession {
 	readonly id: string;
@@ -72,6 +81,7 @@ export class WorkspaceSession {
 	// Updates applied from the event stream, so a snapshot fetched before one of
 	// them landed is not laid over it.
 	#eventsApplied = 0;
+	#settingsRevision = 0;
 
 	constructor(id: string) {
 		this.id = id;
@@ -103,12 +113,12 @@ export class WorkspaceSession {
 		}
 	}
 
+	#summaryRequest = 0;
+
 	async refreshSummary() {
-		try {
-			this.summary = await getWorkspaceSummary(this.id);
-		} catch {
-			this.summary = null;
-		}
+		const request = ++this.#summaryRequest;
+		const summary = await getWorkspaceSummary(this.id).catch(() => null);
+		if (request === this.#summaryRequest) this.summary = summary;
 	}
 
 	async refreshSchedules() {
@@ -175,8 +185,30 @@ export class WorkspaceSession {
 
 	/** Changes the settings the patch names; `null` returns one to the platform default. */
 	async saveSettings(patch: WorkspaceSettings) {
+		const before = this.#settingsRevision;
 		const settings = await updateWorkspaceSettings(this.id, patch);
-		if (this.workspace) this.workspace = { ...this.workspace, settings };
+		if (before !== this.#settingsRevision && !this.#sameSettings(settings)) {
+			// An event crossed this write. Only a new read can tell which committed last.
+			await this.refreshSettings();
+		} else await this.#applySettings(settings);
+	}
+
+	async refreshSettings() {
+		const before = this.#settingsRevision;
+		// The workspace stream also sends settings on change and on reconnect.
+		const settings = await getWorkspaceSettings(this.id).catch(() => null);
+		if (settings && before === this.#settingsRevision) await this.#applySettings(settings);
+	}
+
+	#sameSettings(settings: WorkspaceDetail['settings']) {
+		return !!this.workspace && settingsKey(this.workspace.settings) === settingsKey(settings);
+	}
+
+	async #applySettings(settings: WorkspaceDetail['settings']) {
+		if (!this.workspace || this.#sameSettings(settings)) return;
+		this.#settingsRevision += 1;
+		this.#eventsApplied += 1;
+		this.workspace = applyWorkspaceEvent(this.workspace, { type: 'settings', settings });
 		await this.refreshSummary();
 	}
 
@@ -238,6 +270,10 @@ export class WorkspaceSession {
 	}
 
 	#apply(event: WorkspaceEvent) {
+		if (event.type === 'settings') {
+			void this.#applySettings(event.settings);
+			return;
+		}
 		if (event.type === 'follow_ups') this.followUps = event.follow_ups;
 		else if (this.workspace) {
 			this.workspace = applyWorkspaceEvent(this.workspace, event);

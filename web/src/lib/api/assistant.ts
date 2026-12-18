@@ -4,8 +4,7 @@
 // order, and which tools it is withheld. It never decides what the platform
 // accepts — the statistical guardrails do that server-side, past the model — so
 // editing one here cannot loosen a configuration rule.
-import { authHeaders } from '../auth';
-import { BASE_URL, request } from './core';
+import { request, requestResponse } from './core';
 import { sseEvents, type ChatEvent, type ChatScope } from './chat';
 
 export type PromptSection = {
@@ -229,23 +228,12 @@ export async function* compareRulesets(
 	variants: ComparisonVariantSpec[],
 	options: { sourceSessionId?: string; scope?: ChatScope } = {}
 ): AsyncGenerator<CompareEvent> {
-	const res = await fetch(`${BASE_URL}/assistant/compare`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...authHeaders() },
-		body: JSON.stringify({
-			message,
-			variants,
-			source_session_id: options.sourceSessionId ?? null,
-			scope: options.scope ?? null
-		})
+	yield* comparisonEvents('/assistant/compare', {
+		message,
+		variants,
+		source_session_id: options.sourceSessionId ?? null,
+		scope: options.scope ?? null
 	});
-	if (!res.ok) {
-		throw new Error(`Comparison failed (${res.status}): ${await res.text()}`);
-	}
-	for await (const event of sseEvents<CompareEvent>(res)) {
-		yield event;
-		if (event.type === 'comparison_complete') return;
-	}
 }
 
 /**
@@ -257,23 +245,12 @@ export async function* blindCompare(
 	rulesetIds: [string, string],
 	options: { sourceSessionId?: string; scope?: ChatScope } = {}
 ): AsyncGenerator<CompareEvent> {
-	const res = await fetch(`${BASE_URL}/assistant/compare/blind`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...authHeaders() },
-		body: JSON.stringify({
-			message,
-			ruleset_ids: rulesetIds,
-			source_session_id: options.sourceSessionId ?? null,
-			scope: options.scope ?? null
-		})
+	yield* comparisonEvents('/assistant/compare/blind', {
+		message,
+		ruleset_ids: rulesetIds,
+		source_session_id: options.sourceSessionId ?? null,
+		scope: options.scope ?? null
 	});
-	if (!res.ok) {
-		throw new Error(`Comparison failed (${res.status}): ${await res.text()}`);
-	}
-	for await (const event of sseEvents<CompareEvent>(res)) {
-		yield event;
-		if (event.type === 'comparison_complete') return;
-	}
 }
 
 /**
@@ -285,21 +262,18 @@ export async function* continueComparison(
 	comparisonId: string,
 	message: string
 ): AsyncGenerator<CompareEvent> {
-	const res = await fetch(
-		`${BASE_URL}/assistant/comparisons/${encodeURIComponent(comparisonId)}/message`,
-		{
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', ...authHeaders() },
-			body: JSON.stringify({ message })
-		}
-	);
-	if (!res.ok) {
-		throw new Error(`Comparison follow-up failed (${res.status}): ${await res.text()}`);
-	}
+	yield* comparisonEvents(`/assistant/comparisons/${encodeURIComponent(comparisonId)}/message`, {
+		message
+	});
+}
+
+async function* comparisonEvents(path: string, body: unknown): AsyncGenerator<CompareEvent> {
+	const res = await requestResponse(path, { method: 'POST', body: JSON.stringify(body) });
 	for await (const event of sseEvents<CompareEvent>(res)) {
 		yield event;
 		if (event.type === 'comparison_complete') return;
 	}
+	throw new Error('The connection closed before the comparison finished. Please try again.');
 }
 
 /** Record which arm won. `null` is a tie; the vote lands on both turn logs. */

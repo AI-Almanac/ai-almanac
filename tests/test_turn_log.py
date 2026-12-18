@@ -8,8 +8,6 @@ train users to ignore the guardrail banners next to it.
 
 from __future__ import annotations
 
-import json
-
 import httpx
 import pytest
 from sqlalchemy import text
@@ -67,13 +65,23 @@ def test_tool_names_and_config_paths_shown_to_the_user_are_flagged(
             id="integers-in-conceptual-answers",
         ),
         pytest.param("The median is 3.5 days.", ["run_code"], False, id="running-code-reads-data"),
+        ("The forecast gives 0.32.", ["get_forecast_results"], False),
+        ("The area has 0.42.", ["summarize_by_area"], False),
+        ("The area's skill is 0.15.", ["summarize_skill_by_area"], False),
     ],
 )
 def test_numbers_quoted_without_reading_data_are_flagged(
     text: str, tool_calls: list[str], flagged: bool
 ) -> None:
-    flags = compute_flags(record(text=text, tool_calls=tool_calls))
+    flags = compute_flags(record(text=text, completed_tools=set(tool_calls)))
     assert flags["numbers_without_tool_call"] is flagged
+
+
+def test_a_failed_read_is_not_evidence_but_a_resolved_source_is() -> None:
+    attempted = record(text="Chance 0.32.", tool_calls=["get_forecast_results"])
+    assert compute_flags(attempted)["numbers_without_tool_call"]
+    attempted.read_artifact_ids.append("forecast")
+    assert not compute_flags(attempted)["numbers_without_tool_call"]
 
 
 # --- guardrail_unacknowledged --------------------------------------------
@@ -198,7 +206,7 @@ async def test_a_streamed_turn_records_its_ruleset_and_model(
     control = rulesets.packaged_ruleset("unconstrained")
 
     events = [
-        json.loads(event)
+        event
         async for event in llm.stream_response(
             [],
             "user-stream",

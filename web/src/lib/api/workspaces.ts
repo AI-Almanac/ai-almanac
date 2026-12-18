@@ -4,7 +4,7 @@
 import type { components } from '../api-types.gen';
 import { authHeaders } from '../auth';
 import { sseEvents } from './chat';
-import { BASE_URL, request } from './core';
+import { BASE_URL, request, requestResponse } from './core';
 
 export type Workspace = components['schemas']['WorkspaceOut'];
 export type WorkspaceListItem = components['schemas']['WorkspaceListItem'];
@@ -175,6 +175,7 @@ export async function cancelFollowUp(workspaceId: string, followUpId: string): P
 }
 
 export type WorkspaceEvent =
+	| { type: 'settings'; settings: WorkspaceDetail['settings'] }
 	| { type: 'jobs'; jobs: WorkspaceJob[] }
 	| { type: 'artifacts'; artifacts: WorkspaceArtifact[] }
 	| { type: 'follow_ups'; follow_ups: FollowUp[] }
@@ -198,11 +199,7 @@ export async function watchWorkspace(
 		try {
 			const newest = since();
 			const query = newest ? `?since=${encodeURIComponent(newest)}` : '';
-			const res = await fetch(`${BASE_URL}/workspaces/${id}/events${query}`, {
-				headers: authHeaders(),
-				signal
-			});
-			if (!res.ok) throw new Error(`Workspace updates failed (${res.status})`);
+			const res = await requestResponse(`/workspaces/${id}/events${query}`, { signal });
 			delay = RECONNECT_MS.first;
 			for await (const event of sseEvents<WorkspaceEvent>(res)) onEvent(event);
 		} catch {

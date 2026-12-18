@@ -141,14 +141,14 @@ async def _holds_anything(workspace_id: str) -> bool:
         )
         if item.first() is not None:
             return True
-        transcripts = await conn.execute(
+        has_messages = await conn.execute(
             sa.text(
-                "SELECT transcript FROM chat_sessions"
-                " WHERE scope->>'kind' = :kind AND scope->>'key' = :key"
+                "SELECT 1 FROM chat_sessions WHERE scope->>'kind' = :kind AND scope->>'key' = :key "
+                "AND comparison_id IS NULL AND json_array_length(transcript) > 0 LIMIT 1"
             ),
             {"kind": WORKSPACE_KIND, "key": workspace_id},
         )
-        return any(tables.json_col(row[0], []) for row in transcripts.fetchall())
+        return has_messages.first() is not None
 
 
 async def describe_workspace(
@@ -1240,6 +1240,7 @@ class Activity:
     follow_up_statuses: dict[str, str] = field(default_factory=dict)
     analysis_titles: dict[str, str] = field(default_factory=dict)
     hidden_analyses: frozenset[str] = frozenset()
+    settings_json: str | None = None
 
 
 async def activity(workspace_id: str) -> Activity:
@@ -1269,12 +1270,18 @@ async def activity(workspace_id: str) -> Activity:
                 tables.workspace_hidden_analyses.c.workspace_id == workspace_id
             )
         )
+        settings_json = await conn.scalar(
+            sa.select(tables.workspaces.c.settings_json).where(
+                tables.workspaces.c.id == workspace_id
+            )
+        )
         return Activity(
             dict(job_statuses.fetchall()),
             dict(artifact_rows.fetchall()),
             follow_up_statuses,
             dict(analysis_rows.fetchall()),
             frozenset(hidden_rows.scalars()),
+            settings_json,
         )
 
 
@@ -1298,10 +1305,17 @@ class ActivityChanges:
     new_artifacts: set[str]
     follow_ups: bool
     analyses: bool
+    settings: bool = False
 
     @property
     def any(self) -> bool:
-        return self.jobs or bool(self.new_artifacts) or self.follow_ups or self.analyses
+        return (
+            self.jobs
+            or bool(self.new_artifacts)
+            or self.follow_ups
+            or self.analyses
+            or self.settings
+        )
 
 
 def activity_changes(previous: Activity, current: Activity) -> ActivityChanges:
@@ -1309,6 +1323,7 @@ def activity_changes(previous: Activity, current: Activity) -> ActivityChanges:
         jobs=previous.job_statuses != current.job_statuses,
         new_artifacts=set(current.artifact_created) - set(previous.artifact_created),
         follow_ups=previous.follow_up_statuses != current.follow_up_statuses,
+        settings=previous.settings_json != current.settings_json,
         analyses=previous.analysis_titles != current.analysis_titles
         or previous.hidden_analyses != current.hidden_analyses,
     )

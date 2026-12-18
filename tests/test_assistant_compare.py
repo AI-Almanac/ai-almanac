@@ -37,7 +37,7 @@ def _sse_events(body: str) -> list[dict]:
 
 @pytest.fixture
 def stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The scripted model only returns text. Keep a real tool for the comparison denylist.
+    # Exercise registration even when the comparison offers no safe tools.
     monkeypatch.setattr(llm, "_toolsets_for_scope", lambda scope: [llm._run_control_toolset()])
     monkeypatch.setattr(
         llm,
@@ -51,6 +51,52 @@ async def exposed_pair() -> None:
     await rulesets.seed_packaged_rulesets()
     await rulesets.set_comparison_enabled("builtin", True)
     await rulesets.set_comparison_enabled("unconstrained", True)
+
+
+@pytest.mark.asyncio
+async def test_workspace_comparisons_remain_read_only_through_the_ordinary_chat_route(
+    client: httpx.AsyncClient,
+    as_new_user: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    exposed_pair: None,
+) -> None:
+    from pydantic_ai.models.function import FunctionModel
+
+    from tests.helpers.workspaces import workspace_with_session
+
+    _, session = await workspace_with_session(client, as_new_user)
+    offered = []
+
+    async def stream(messages, info):
+        offered.append({tool.name for tool in info.function_tools})
+        yield "Answer"
+
+    monkeypatch.setattr(llm, "_build_model", lambda: FunctionModel(stream_function=stream))
+    response = await client.post(
+        "/assistant/compare",
+        headers=as_new_user,
+        json={
+            "source_session_id": session["id"],
+            "scope": session["scope"],
+            "message": "Compare",
+            "variants": [{"ruleset_id": "builtin"}, {"ruleset_id": "unconstrained"}],
+        },
+    )
+    scratch = _sse_events(response.text)[0]["variants"][0]["session_id"]
+    for session_id in [scratch, session["id"]]:
+        await client.post(
+            f"/chat/sessions/{session_id}/message",
+            headers=as_new_user,
+            json={"content": "Change the year"},
+        )
+
+    assert len(offered) == 4
+    for tools in offered[:3]:
+        assert "find_runs" in tools
+        assert not tools.intersection(
+            {"set_workspace_season_year", "rerun_job", "submit_blend", "cancel_run", "open_panel"}
+        )
+    assert {"set_workspace_season_year", "rerun_job"} <= offered[-1]
 
 
 @pytest.mark.asyncio
@@ -510,10 +556,6 @@ async def test_a_follow_up_message_continues_both_arms(
 
     resumed = await assistant_compare.resume_comparison(comparison_id, user_id)
     assert len(resumed.variants) == 2
-    denied = set(assistant_compare.COMPARE_DENIED_TOOLS)
-    assert {"submit_benchmark", "submit_blend", "cancel_run"} <= denied
-    for variant in resumed.variants:
-        assert denied <= set(variant.ruleset.tool_policy.deny)
 
     followup = await client.post(
         f"/assistant/comparisons/{comparison_id}/message",

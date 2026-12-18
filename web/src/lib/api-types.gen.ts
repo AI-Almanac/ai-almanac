@@ -6317,6 +6317,7 @@ export interface operations {
             query?: {
                 scope_kind?: string | null;
                 scope_key?: string | null;
+                turn_id?: string | null;
             };
             header?: never;
             path?: never;

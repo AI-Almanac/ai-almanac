@@ -101,9 +101,9 @@ class CatalogSnapshot:
         return [model for model in self.models if (model.get("region") or "").lower() == wanted]
 
 
-async def load_catalog() -> CatalogSnapshot:
+async def load_catalog(*, user_id: str | None = None) -> CatalogSnapshot:
     return CatalogSnapshot(
         regions=tuple(await region_catalog.list_regions()),
-        models=tuple(await load_model_registry()),
-        observations=tuple(await data_sources.get_obs_sources()),
+        models=tuple(await load_model_registry(user_id=user_id)),
+        observations=tuple(await data_sources.get_obs_sources(user_id=user_id)),
     )

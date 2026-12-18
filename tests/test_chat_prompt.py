@@ -122,10 +122,12 @@ async def _tools_offered_to_the_model(scope: ChatScope, ruleset: rulesets.Rulese
     from pydantic_ai.models.test import TestModel
 
     model = TestModel(call_tools=[], custom_output_text="ready")
-    agent = llm._build_agent(scope, ruleset, model)
+    agent, offered = llm._build_agent(scope, ruleset, model)
     await agent.run("hello", deps=llm.ChatDeps(user_id="u", session_id="s", scope=scope))
     assert model.last_model_request_parameters is not None
-    return {tool.name for tool in model.last_model_request_parameters.function_tools}
+    names = {tool.name for tool in model.last_model_request_parameters.function_tools}
+    assert offered == sorted(names)
+    return names
 
 
 @pytest.mark.asyncio

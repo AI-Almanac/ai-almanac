@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import FigureLightbox from '#lib/components/FigureLightbox.svelte';
 	import ChatHeader from '#lib/components/ChatHeader.svelte';
 	import ChatMessages from '#lib/components/ChatMessages.svelte';
@@ -34,6 +34,8 @@
 
 	interface Props {
 		jobs?: Job[];
+		visible?: boolean;
+		onSettingsChange?: () => Promise<void>;
 		scopeKey: string;
 		scopeKind?: ChatScope['kind'];
 		preferredSessionId?: string | null;
@@ -74,6 +76,8 @@
 
 	let {
 		jobs = [],
+		visible = true,
+		onSettingsChange,
 		scopeKey,
 		scopeKind = 'benchmark_run_group',
 		preferredSessionId = null,
@@ -165,9 +169,13 @@
 			onBenchmarkSubmitted?.(runId, created, sessionId),
 		onBlendConfig: (config, validation) => onBlendConfig?.(config, validation),
 		onInterfaceAction: (action) => onInterfaceAction?.(action, 'assistant'),
+		onSettingsChange: async () => onSettingsChange?.(),
 		onBlendSubmitted: (runId, created, sessionId) => onBlendSubmitted?.(runId, created, sessionId)
 	});
 
+	let visibilityState = $state<DocumentVisibilityState>();
+	$effect(() => chat.setRecoveryVisible(visible && visibilityState !== 'hidden'));
+	onDestroy(() => chat.dispose());
 	$effect(() => onTranscriptChange?.(chat.messages));
 
 	const queuedHere = $derived(
@@ -199,7 +207,13 @@
 			void chat.loadSession(chat.sessionId);
 	});
 
-	let input = $state('');
+	const drafts = $state<Record<string, string>>({});
+	let draftKey = $derived(chat.sessionId ?? '');
+	let input = $derived(drafts[draftKey] ?? '');
+	function editDraft(value: string) {
+		if (value) drafts[draftKey] = value;
+		else delete drafts[draftKey];
+	}
 	let initialMessageHandled = $state(false);
 	let handledExternalPromptNonce = $state(0);
 	let activeTab = $state<'chat' | 'artifacts'>('chat');
@@ -209,7 +223,7 @@
 	// Any chat that has produced figures gets the tab; one that has not (a setup
 	// chat, a fresh session) has nothing to put in it. A host that opens items
 	// itself shows figures there instead.
-	const artifactsTabShown = $derived(galleryFigures.length > 0 && !onOpenItem);
+	const artifactsTabShown = $derived(!onOpenItem && galleryFigures.length > 0);
 
 	$effect(() => {
 		if (!artifactsTabShown && activeTab === 'artifacts') activeTab = 'chat';
@@ -222,12 +236,42 @@
 		chat.syncScope(preferredSessionId);
 	});
 
+	let requestedTurn = $state<string | null>(null);
+	let handledTurn: string | null = null;
+	$effect(() => {
+		const target = focusTurnId;
+		if (!target) {
+			handledTurn = null;
+			void chat.showTurn(null);
+			requestedTurn = null;
+		} else if (!chat.loadingSession && handledTurn !== target) {
+			handledTurn = target;
+			activeTab = 'chat';
+			untrack(
+				() =>
+					void chat.showTurn(target).then((found) => {
+						if (found && focusTurnId === target) requestedTurn = target;
+					})
+			);
+		}
+	});
+
 	// Keep asking while a run in scope is still going, so its notice appears when it
 	// finishes. No reactive reads in the body: the interval is created once.
-	$effect(() => pollWhileActive(() => chat.jobActivity.active > 0, chat.refreshJobActivity, 5000));
+	$effect(() => {
+		if (scopeKind !== 'workspace' && chat.jobActivity.active > 0)
+			return pollWhileActive(() => !chat.sending, chat.refreshJobActivity, 5000);
+	});
 
 	$effect(() => {
-		if (!chat.sessionId || chat.sending || initialMessageHandled || !initialMessage.trim()) return;
+		if (
+			!chat.sessionId ||
+			!chat.canSend ||
+			followUpRunning ||
+			initialMessageHandled ||
+			!initialMessage.trim()
+		)
+			return;
 		initialMessageHandled = true;
 		void chat.submit(initialMessage.trim());
 	});
@@ -235,7 +279,8 @@
 	$effect(() => {
 		if (
 			!chat.sessionId ||
-			chat.sending ||
+			!chat.canSend ||
+			followUpRunning ||
 			!externalPrompt?.trim() ||
 			externalPromptNonce === handledExternalPromptNonce
 		) {
@@ -248,8 +293,11 @@
 	function send(overrideText?: string) {
 		const text = (overrideText ?? input).trim();
 		if (!text || !chat.canSend || followUpRunning) return;
-		if (!overrideText) input = '';
-		void chat.submit(text);
+		const original = input;
+		const key = draftKey;
+		void chat.submit(text, () => {
+			if (!overrideText && drafts[key] === original) delete drafts[key];
+		});
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -346,16 +394,21 @@
 	function startCompare() {
 		const text = compareText;
 		if (!text || comparison.running || !compareReady) return;
-		input = '';
+		const original = input;
+		const key = draftKey;
 		comparing = true;
 		onComparingChange?.(true);
-		void comparison.start(
-			text,
-			blindCompare(text, compareArmIds, {
-				sourceSessionId: chat.sessionId ?? undefined,
-				scope: sessionScope()
-			})
-		);
+		void comparison
+			.start(
+				text,
+				blindCompare(text, compareArmIds, {
+					sourceSessionId: chat.sessionId ?? undefined,
+					scope: sessionScope()
+				})
+			)
+			.then(() => {
+				if (comparison.comparisonId && drafts[key] === original) delete drafts[key];
+			});
 	}
 
 	async function closeCompare() {
@@ -364,6 +417,8 @@
 		onComparingChange?.(false);
 	}
 </script>
+
+<svelte:document bind:visibilityState />
 
 {#snippet toolbar()}
 	<ChatHeader
@@ -433,7 +488,8 @@
 			{onInterfaceAction}
 			{fileTitles}
 			{jobStatuses}
-			{focusTurnId}
+			{visible}
+			focusTurnId={requestedTurn}
 		/>
 	{:else}
 		<ChatArtifactGallery
@@ -445,7 +501,13 @@
 	{/if}
 
 	{#if chat.error}
-		<div class="chat-error">{chat.error}</div>
+		<div class="chat-error" role="alert">{chat.error}</div>
+	{/if}
+	{#if chat.retryRecovery}
+		<div class="chat-error" role="alert">
+			The latest reply could not be confirmed.
+			<button type="button" onclick={chat.retryRecovery}>Check again</button>
+		</div>
 	{/if}
 
 	{#if activeTab === 'chat' && !comparing}
@@ -470,10 +532,11 @@
 			{/if}
 			<textarea
 				bind:this={composer}
-				bind:value={input}
+				bind:value={() => input, editDraft}
 				onkeydown={handleKeydown}
 				{placeholder}
 				rows={2}
+				readonly={chat.loadingSession}
 				disabled={inputLocked}></textarea>
 			{#if comparisonModeActive && compareAvailable}
 				<button
