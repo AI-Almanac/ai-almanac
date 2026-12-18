@@ -20,7 +20,8 @@
 	import {
 		describeDataExtent,
 		describeSourceCoverage,
-		formatDegrees
+		formatDegrees,
+		initializationSample
 	} from '#lib/source-coverage.js';
 	import { groupSources } from './source-groups';
 	import { account } from '#lib/account.svelte.js';
@@ -119,12 +120,12 @@
 		}
 		const sourceLabel =
 			source.metadata.init_days_source === 'inferred'
-				? 'inferred from NetCDF'
+				? initializationSample(source.metadata)
 				: source.metadata.init_days_source === 'default'
 					? 'default'
 					: 'configured';
 		const names = days.map((day) => WEEKDAY_OPTIONS[day].label);
-		return `Initializes ${names.join(' and ')} · ${sourceLabel}`;
+		return `Reference weekdays · ${names.join(' and ')} · ${sourceLabel}`;
 	}
 </script>
 

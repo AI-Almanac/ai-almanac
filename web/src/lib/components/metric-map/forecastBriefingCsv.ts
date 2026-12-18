@@ -1,9 +1,5 @@
 /** Pure RFC 4180 CSV briefing table generator for onset forecasts. */
-import type {
-	BlendForecastData,
-	BlendForecastPoint,
-	BlendForecastResolution
-} from '#lib/api/index.js';
+import type { BlendForecastData, BlendForecastPoint, BlendForecastView } from '#lib/api/index.js';
 import { usesNamedAreas } from '#lib/components/blend-map/adm3.js';
 import { argmax, binDateLabel, onsetHasPassed, windowDelta, type OnsetBins } from '#lib/onset.js';
 
@@ -106,18 +102,26 @@ export function buildForecastBriefingCsv(args: ForecastBriefingCsvArgs): string 
 	return lines.join('\n');
 }
 
-export function forecastBriefingFilename(
-	area: string | null | undefined,
-	selectedDate: string,
-	resolution: BlendForecastResolution
-): string {
-	const slug = (area ?? '')
+function filenamePart(value: string) {
+	return value
 		.normalize('NFKD')
 		.replace(/[\u0300-\u036f]/g, '')
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-+|-+$/g, '');
-	return `${slug || 'onset'}-forecast-${selectedDate}-${resolution}.csv`;
+}
+
+export function forecastBriefingFilename(
+	area: string | null | undefined,
+	selectedDate: string,
+	view: BlendForecastView,
+	windowLabel: string,
+	format: 'csv' | 'zip'
+): string {
+	const place = filenamePart(area ?? '') || 'onset';
+	const product = format === 'zip' ? 'briefing-pack' : 'forecast';
+	const blend = view.model === 'daily_model' ? 'day-level-blend' : 'week-level-blend';
+	return `${place}-${product}-${selectedDate}-${view.resolution}-${filenamePart(windowLabel)}-${blend}.${format}`;
 }
 
 export function downloadForecastCsv(filename: string, csv: string): void {

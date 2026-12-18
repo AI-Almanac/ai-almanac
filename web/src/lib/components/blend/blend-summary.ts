@@ -101,7 +101,7 @@ export const LEAD_METRICS: LeadMetric[] = [
 		referenceLabel: 'No skill (Traditional Climatology)',
 		scale: 'Relative to Traditional Climatology',
 		caption:
-			'Probability accuracy by forecast lead. 0 matches Traditional Climatology, 1 is perfect, below 0 is worse — higher is better. Click a model to toggle it; hover for exact values.'
+			'Higher scores are better. Zero matches Traditional Climatology and 1 is perfect. Select a model to show or hide its line.'
 	},
 	{
 		key: 'aucByLead',
@@ -110,7 +110,7 @@ export const LEAD_METRICS: LeadMetric[] = [
 		referenceLabel: 'No skill (chance)',
 		scale: 'Absolute score, not relative to climatology',
 		caption:
-			'Ability to rank onset weeks correctly, by forecast lead. 0.5 is chance, 1.0 is perfect — higher is better. The climatology lines are shown for comparison. Click a model to toggle it; hover for exact values.'
+			'Higher scores mean the model ranks onset weeks more accurately. A score of 0.5 matches chance and 1 is perfect. Select a model to show or hide its line.'
 	}
 ];
 
@@ -154,9 +154,9 @@ export const OVERALL_METRICS: OverallMetric[] = [
 	},
 	{
 		key: 'observations',
-		label: 'Observations',
+		label: 'Scored cases',
 		skillMetric: null,
-		hint: 'Scored grid-point years behind every number in this column.'
+		hint: 'The number of cases used for this score. A place can be scored on several issue dates each year.'
 	}
 ];
 

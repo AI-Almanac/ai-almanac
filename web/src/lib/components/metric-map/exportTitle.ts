@@ -1,5 +1,7 @@
 /** The words an exported map carries, so it can be read away from the app. */
 
+import { CLIMATOLOGY_ONSET_METRIC } from './lensSelection';
+
 /** What an exported image says about the run beyond what the map itself knows. */
 export type MapExportContext = { area: string; years: string | null };
 
@@ -30,6 +32,9 @@ export type MapTitle = { title: string; subtitle: string };
 
 /** What the map shows, for which model; then lead window, area and years. */
 export function mapTitle(parts: MapTitleParts): MapTitle {
+	if (parts.metric === CLIMATOLOGY_ONSET_METRIC) {
+		return titledMap(parts.metricLabel, [parts.area, parts.years]);
+	}
 	const what = PLAIN_METRIC[parts.metric] ?? parts.metricLabel;
 	const versus = parts.reference ? `, compared with ${parts.reference}` : '';
 	return {

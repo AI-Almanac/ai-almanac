@@ -91,6 +91,10 @@ def _distinct(models: list[str]) -> list[str]:
 ScheduleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+# A season starting in the last supported year may finish in the following year.
+ScheduleDate = Annotated[date, Field(ge=date(1900, 1, 1), le=date(2201, 12, 31))]
+
+
 class SchedulePreviewRequest(BaseModel):
     source_forecast_id: str | None = None
     blend_id: str | None = None
@@ -102,8 +106,8 @@ class SchedulePreviewRequest(BaseModel):
     lead_day: LeadDay | None = None
     season: SeasonWindow | None = None
     season_year: int | None = Field(default=None, ge=1900, le=2200)
-    start_date: date | None = None
-    end_date: date | None = None
+    start_date: ScheduleDate | None = None
+    end_date: ScheduleDate | None = None
     params: ForecastParams | None = None
 
 
@@ -118,7 +122,7 @@ class ScheduleUpdateRequest(BaseModel):
     cadence_kind: CadenceKind | None = None
     cadence_weekdays: list[Weekday] | None = None
     lead_day: LeadDay | None = None
-    end_date: date | None = Field(
+    end_date: ScheduleDate | None = Field(
         default=None,
         description="Last issue date. An explicit null removes it (standalone schedules only).",
     )
@@ -145,6 +149,7 @@ class SchedulePreviewOut(ScheduleCadenceOut):
     is_blend: bool
     first_issue_date: str | None = None
     first_due_at: str | None = None
+    starts_immediately: bool = False
     resource_estimate: ResourceEstimate
 
 
@@ -493,6 +498,15 @@ def _default_name(basis: ForecastBasis, season_year: int, *, is_blend: bool) -> 
     return f"{basis.window.label(season_year)} — {subject}"
 
 
+def _check_season_dates(window: SeasonWindow, year: int, start: date, end: date | None) -> None:
+    first, last = window.issue_dates_in(year)
+    if not first <= start <= last or (end is not None and not first <= end <= last):
+        raise ScheduleValidationError(
+            f"Choose dates within {window.label(year)} ({first} to {last}), "
+            "or change the season year."
+        )
+
+
 def _schedule_window(
     body: SchedulePreviewRequest,
     basis: ForecastBasis,
@@ -501,12 +515,23 @@ def _schedule_window(
     is_blend: bool,
     today: date,
 ) -> tuple[date, date | None]:
-    """First and last eligible issue dates: the season's for a blend, else from today, open-ended."""
-    if is_blend:
-        season_start, season_end = basis.window.issue_dates_in(season_year)
-        start, end = body.start_date or season_start, body.end_date or season_end
+    """Bound seasonal schedules to the selected occurrence, allowing a shorter interval."""
+    season_start, season_end = basis.window.issue_dates_in(season_year)
+    if is_blend or body.season is not None:
+        start = body.start_date or season_start
+        end = body.end_date or (season_end if is_blend else None)
+        _check_season_dates(basis.window, season_year, start, end)
     else:
         start, end = body.start_date or today, body.end_date
+        if body.season_year is not None and start.year != season_year:
+            raise ScheduleValidationError(f"Choose a start date in {season_year}.")
+    if (end is not None and end < today) or (
+        body.season is not None and end is None and season_end < today
+    ):
+        raise ScheduleValidationError(
+            "This schedule has already ended. Choose a later season or use Run once "
+            "for a past forecast."
+        )
     if end is not None and end < start:
         raise ScheduleValidationError(
             f"end_date ({end.isoformat()}) cannot be before start_date ({start.isoformat()})."
@@ -520,10 +545,13 @@ def _plan_schedule(
     basis: ForecastBasis,
     *,
     last_run: date | None,
-    today: date,
+    now: datetime,
 ) -> _ScheduleSpec:
+    today = now.date()
     is_blend = request.blend_id is not None
-    season_year = request.season_year or basis.window.start_year_on(today)
+    season_year = request.season_year or basis.window.start_year_on(body.start_date or today)
+    if not 1900 <= season_year <= 2200:
+        raise ScheduleValidationError("Choose a season year from 1900 to 2200.")
     start, end = _schedule_window(body, basis, season_year, is_blend=is_blend, today=today)
     cadence, lead_day = validate_cadence_and_lead_day(
         cadence_kind=body.cadence_kind,
@@ -532,6 +560,14 @@ def _plan_schedule(
         blend_cadence=_blend_archive_cadence(basis) if is_blend else None,
         default_weekday=start.weekday(),
     )
+    first = first_issue_date(max(start, last_run + _DAY) if last_run else start, cadence, end)
+    if first:
+        first = (
+            resolve_catchup_target(
+                first, cadence, init_source=request.params.init_source, now=now, end_date=end
+            )
+            or first
+        )
     keeps_season = is_blend or request.season is not None
     return _ScheduleSpec(
         name=_default_name(basis, season_year, is_blend=is_blend),
@@ -540,19 +576,17 @@ def _plan_schedule(
         lead_day=lead_day,
         start_date=start,
         end_date=end,
-        season_year=season_year if is_blend or request.season_year is not None else None,
+        season_year=season_year if keeps_season else request.season_year,
         season_window=basis.window if keeps_season else None,
         last_run_issue_date=last_run,
-        first_issue_date=first_issue_date(
-            max(start, last_run + _DAY) if last_run else start, cadence, end
-        ),
+        first_issue_date=first,
         resource_estimate=estimate_schedule_resources(
             model_ensembles=_model_ensembles(basis),
             lead_day=lead_day,
             cadence=cadence,
             start_date=start,
             end_date=end,
-            today=today,
+            today=first or (end or today) + _DAY,
         ),
     )
 
@@ -573,13 +607,13 @@ async def _runnable_basis(request: ForecastCreate, user_id: str) -> ForecastBasi
 
 
 async def _resolve_spec(
-    body: SchedulePreviewRequest, user_id: str, *, today: date
+    body: SchedulePreviewRequest, user_id: str, *, now: datetime
 ) -> _ScheduleSpec:
     body, last_run = await _with_source_forecast(body, user_id)
     request = _forecast_request(body)
     basis = await _runnable_basis(request, user_id)
     try:
-        return _plan_schedule(body, request, basis, last_run=last_run, today=today)
+        return _plan_schedule(body, request, basis, last_run=last_run, now=now)
     except ScheduleValidationError as exc:
         raise _unprocessable(exc) from exc
 
@@ -596,6 +630,11 @@ def _edited_end_date(body: ScheduleUpdateRequest, row: dict) -> date | None:
         raise ScheduleValidationError("Blend-backed schedules need the season's end date.")
     if body.end_date is not None and body.end_date < date.fromisoformat(row["start_date"]):
         raise ScheduleValidationError("end_date cannot be before start_date.")
+    if body.end_date and row["season_window_json"]:
+        window = SeasonWindow.model_validate(row["season_window_json"])
+        start = date.fromisoformat(row["start_date"])
+        year = row["season_year"] or window.start_year_on(start)
+        _check_season_dates(window, year, start, body.end_date)
     return body.end_date
 
 
@@ -862,8 +901,10 @@ async def preview_schedule(
     *,
     today: date | None = None,
 ) -> SchedulePreviewOut:
-    spec = await _resolve_spec(body, user.id, today=today or _now_utc().date())
+    now = _now_utc() if today is None else datetime.combine(today, datetime.min.time(), tzinfo=UTC)
+    spec = await _resolve_spec(body, user.id, now=now)
     first = spec.first_issue_date
+    due = due_at(first, spec.init_source) if first else None
     return SchedulePreviewOut(
         is_blend=spec.request.blend_id is not None,
         **_cadence_fields(spec.cadence, spec.lead_day),
@@ -871,7 +912,8 @@ async def preview_schedule(
         start_date=spec.start_date.isoformat(),
         end_date=spec.end_date.isoformat() if spec.end_date else None,
         first_issue_date=first.isoformat() if first else None,
-        first_due_at=due_at(first, spec.init_source).isoformat() if first else None,
+        first_due_at=due.isoformat() if due else None,
+        starts_immediately=due is not None and due <= now,
         resource_estimate=spec.resource_estimate,
     )
 
@@ -885,7 +927,7 @@ async def create_schedule(
     clock = now or _now_utc()
     if body.workspace_id and await workspaces.get_workspace(body.workspace_id, user.id) is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    spec = await _resolve_spec(body, user.id, today=clock.date())
+    spec = await _resolve_spec(body, user.id, now=clock)
     if spec.first_issue_date is None:
         raise HTTPException(
             status_code=422,

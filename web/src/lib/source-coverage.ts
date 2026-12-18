@@ -19,6 +19,11 @@ export function sourceYears(source: HasMetadata | undefined): YearSpan | null {
 	return start == null || end == null ? null : { start, end };
 }
 
+export function initializationSample(metadata: Record<string, unknown>): string {
+	const year = metadata.init_sample_year;
+	return typeof year === 'number' ? `Sampled from ${year}` : 'Sampled from the first file';
+}
+
 // Sources registered before gaps were detected have no list: unknown, not gap-free.
 export function missingYears(source: HasMetadata | undefined): number[] {
 	const value = source?.metadata?.missing_years;

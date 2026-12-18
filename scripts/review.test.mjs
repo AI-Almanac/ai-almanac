@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { collect, plan, render, previous, instructions } from './review.mjs';
+import { collect, plan, render, previous, instructions, schema } from './review.mjs';
 
 const run = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const cases = JSON.parse(readFileSync(new URL('../evals/review/cases.json', import.meta.url)));
@@ -144,6 +144,34 @@ test('coverage authority, incremental omissions and rebases', async (t) => {
     [],
   );
   assert.ok(collect(deleted, report(deleted, undefined, [finding])).invalid);
+  assert.deepEqual(schema.properties.coverage.items.properties.evidence, { type: 'string' });
+  for (const [status, evidence] of [
+    ['covered', 'CSS.'],
+    ['covered', ' CSS.        '],
+    ['partial', 'Not read.'],
+    ['covered', 'The HTML comment starts with <!-- here.'],
+  ]) {
+    const weak = { ...coverage(other), status, evidence };
+    const result = collect(retry, report(retry, [coverage(file), weak], [finding]));
+    assert.deepEqual(result.missing, [other]);
+    assert.deepEqual(result.findings, [finding]);
+    assert.doesNotMatch(render(retry, result), /coverage-v2|No findings/);
+    const outstanding = { ...retry, files: result.missing };
+    const repaired = collect(outstanding, report(outstanding), result);
+    assert.deepEqual(repaired.missing, []);
+    assert.deepEqual(repaired.coverage, [coverage(file), coverage(other)]);
+    assert.deepEqual(repaired.findings, [finding]);
+  }
+  const weakFinding = { ...finding, path: other, detail: 'Broken.' };
+  const repair = collect(retry, report(retry, undefined, [finding, weakFinding]));
+  assert.deepEqual(repair.missing, [other]);
+  assert.deepEqual(repair.findings, [finding]);
+  assert.doesNotMatch(render(retry, repair), /coverage-v2|No findings|Broken\./);
+  const repairedState = { ...retry, files: repair.missing };
+  const fixed = { ...weakFinding, detail: 'This change drops the last comparison row.' };
+  const completeRepair = collect(repairedState, report(repairedState, undefined, [fixed]), repair);
+  assert.deepEqual(completeRepair.missing, []);
+  assert.deepEqual(completeRepair.findings, [finding, fixed]);
   const first = collect(retry, report(retry, [coverage(file)], [finding]));
   assert.deepEqual(first.missing, [other]);
   const narrow = { ...retry, files: first.missing };

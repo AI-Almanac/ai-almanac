@@ -3,7 +3,7 @@
 	import OnsetRuleEditor from './OnsetRuleEditor.svelte';
 	import PerModelConfig from './PerModelConfig.svelte';
 	import OtherGridModels from './OtherGridModels.svelte';
-	import AddModelDialog from './AddModelDialog.svelte';
+	import AddSourceDialog from './AddSourceDialog.svelte';
 	import { account } from '#lib/account.svelte.js';
 	import { VERIFICATION_PRESETS, type VerificationPresetId } from '#lib/onset-rules.js';
 	import { regionName } from '#lib/places.js';
@@ -19,7 +19,7 @@
 	const { open, form, onClose, focusSection = null }: Props = $props();
 
 	let panelBody = $state<HTMLElement | null>(null);
-	let addingModel = $state(false);
+	let addingSource = $state<'model' | 'obs' | null>(null);
 	$effect(() => {
 		if (open) void form.ensureOnsetRules();
 	});
@@ -44,14 +44,7 @@
 	}
 
 	function closeOnEscape(event: KeyboardEvent) {
-		if (open && event.key === 'Escape' && !addingModel) onClose();
-	}
-
-	function handleDatasetChange(id: string) {
-		form.setDatasetId(id);
-		const dataset = form.datasets.find((item) => item.id === id);
-		if (dataset?.obs_file_pattern)
-			form.setSharedParam('obs_file_pattern', dataset.obs_file_pattern);
+		if (open && event.key === 'Escape' && !addingSource) onClose();
 	}
 
 	function defaultValue(value: string | number | null | undefined, fallback = 'None') {
@@ -105,6 +98,11 @@
 										Models are scored on how well they predicted the onset dates observed in this
 										record, over this coverage, at these lead times.
 									</p>
+									{#if account.canManageData}
+										<button type="button" class="add-source" onclick={() => (addingSource = 'obs')}>
+											Add observations
+										</button>
+									{/if}
 								</div>
 							</div>
 
@@ -116,7 +114,7 @@
 										<select
 											value={form.selectedDatasetId}
 											disabled={!form.dataLoaded || form.datasets.length === 0}
-											onchange={(e) => handleDatasetChange((e.target as HTMLSelectElement).value)}
+											onchange={(e) => form.setDatasetId((e.target as HTMLSelectElement).value)}
 										>
 											{#if form.datasets.length === 0}
 												<option value="">
@@ -208,7 +206,11 @@
 									<h3>Which models to test <span class="section-badge required">Required</span></h3>
 									<p>Only models with data where the chosen observations have it appear here.</p>
 									{#if account.canManageData}
-										<button type="button" class="add-model" onclick={() => (addingModel = true)}>
+										<button
+											type="button"
+											class="add-source"
+											onclick={() => (addingSource = 'model')}
+										>
 											Add your model
 										</button>
 									{/if}
@@ -414,11 +416,13 @@
 	</div>
 {/if}
 
-{#if addingModel}
-	<AddModelDialog
+{#if addingSource}
+	<AddSourceDialog
+		kind={addingSource}
 		regions={form.regions}
-		onClose={() => (addingModel = false)}
-		onAdded={(source) => void form.modelAdded(source.id)}
+		onClose={() => (addingSource = null)}
+		onAdded={(source) =>
+			source.kind === 'obs' ? form.observationsAdded(source.id) : form.modelAdded(source.id)}
 	/>
 {/if}
 
@@ -570,7 +574,7 @@
 		gap: 1rem;
 	}
 
-	.add-model {
+	.add-source {
 		margin-top: 0.5rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.4rem;
@@ -583,7 +587,7 @@
 		cursor: pointer;
 	}
 
-	.add-model:hover {
+	.add-source:hover {
 		border-color: var(--color-accent);
 	}
 

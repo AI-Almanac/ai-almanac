@@ -2,6 +2,9 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SCHEDULING_CONTEXT } from '../src/lib/components/forecast-setup/scheduling-context';
+import ScheduleDetail from '../src/lib/components/workspace/ScheduleDetail.svelte';
+import * as api from '../src/lib/api';
 import { makeSchedule } from './fixtures/schedules';
 import ScheduleCard from '../src/lib/components/forecast-setup/ScheduleCard.svelte';
 import ScheduleForecastFields from '../src/lib/components/forecast-setup/ScheduleForecastFields.svelte';
@@ -91,7 +94,79 @@ describe('schedule editing helpers', () => {
 	});
 });
 
+it('keeps the source picker hidden until the trained blend can be read', async () => {
+	vi.spyOn(api, 'getForecastModels').mockResolvedValue(FORECAST_MODELS);
+	vi.spyOn(api, 'getInitSources').mockResolvedValue(INIT_SOURCES as api.InitSource[]);
+	vi.spyOn(api, 'getBlend')
+		.mockRejectedValueOnce(new Error('Offline'))
+		.mockResolvedValue({
+			id: 'blend-1',
+			name: 'Kiremt blend',
+			status: 'complete',
+			created_at: '2026-02-25T00:00:00Z',
+			model_names: ['aifs'],
+			forecast_models: { aifs: 'aifs2' }
+		});
+	try {
+		render(ScheduleDetail, {
+			context: new Map([[SCHEDULING_CONTEXT, { enabled: true, schedules: [], refresh: vi.fn() }]]),
+			props: { schedule: makeSchedule() }
+		});
+		const retry = await screen.findByRole('button', { name: 'Retry' });
+		expect(screen.queryByRole('option', { name: 'GFS (NOAA)' })).toBeNull();
+		await fireEvent.click(retry);
+		expect(await screen.findByText('Kiremt blend')).toBeTruthy();
+		expect(api.getBlend).toHaveBeenCalledWith('blend-1');
+		expect((screen.getByRole('option', { name: 'GFS (NOAA)' }) as HTMLOptionElement).disabled).toBe(
+			true
+		);
+		expect(
+			(screen.getByRole('option', { name: 'IFS (ECMWF)' }) as HTMLOptionElement).disabled
+		).toBe(false);
+	} finally {
+		vi.restoreAllMocks();
+	}
+});
+
 describe('ScheduleCard', () => {
+	it('keeps the last error visible while checking why the next forecast is waiting', async () => {
+		const last_error = 'The previous forecast could not finish.';
+		const waiting_reason = 'Waiting for the latest weather observations.';
+		render(ScheduleCard, {
+			props: { schedule: makeSchedule({ last_error, waiting_reason }), compact: true }
+		});
+
+		const error = screen.getByRole('alert');
+		expect(error.textContent).toContain(last_error);
+		await fireEvent.click(screen.getByText('Waiting for weather data'));
+		expect(screen.getByText(waiting_reason).closest('details')?.open).toBe(true);
+		expect(error.textContent).toContain(last_error);
+	});
+
+	it('keeps known live model names visible outside the editor without showing unknown archive keys', async () => {
+		const card = render(ScheduleCard, {
+			props: { schedule: makeSchedule({ blend_id: null, model_source_ids: ['aifs', 'fuxi'] }) }
+		});
+		expect(screen.getByText('AIFS, FuXi')).toBeTruthy();
+		await card.rerender({
+			schedule: makeSchedule({ blend_id: null, model_source_ids: ['source-key'] })
+		});
+		expect(screen.queryByText(/source-key/)).toBeNull();
+		expect(screen.getByText('1 model')).toBeTruthy();
+	});
+
+	it('shows the UTC due time and model names instead of archive identifiers', () => {
+		render(ScheduleCard, {
+			props: {
+				schedule: makeSchedule({ blend_id: null, model_source_ids: ['source-key'] }),
+				modelNames: ['FuXi']
+			}
+		});
+		expect(screen.getByText('FuXi')).toBeTruthy();
+		expect(screen.getByText(/04:00 UTC/)).toBeTruthy();
+		expect(screen.queryByText(/source-key/)).toBeNull();
+	});
+
 	it('offers the schedule settings beside the run it opens', async () => {
 		const onEdit = vi.fn();
 		const onSelect = vi.fn();

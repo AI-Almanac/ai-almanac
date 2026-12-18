@@ -8,6 +8,9 @@ scored on. Places that name their own country need no region to be found in.
 
 from __future__ import annotations
 
+import hashlib
+import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
@@ -48,6 +51,14 @@ def parse_country_code(value: str) -> str:
 CountryCode = Annotated[str, AfterValidator(parse_country_code)]
 
 
+def normalize_area_name(value: str) -> str:
+    """Match the frontend's normalisation so a name picked on the map resolves here."""
+    text = unicodedata.normalize("NFKD", value)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    text = re.sub(r"['’`]", "", text)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
+
+
 class FocusUnits(BaseModel):
     level: FocusUnitLevel
     units: list[str]
@@ -59,7 +70,11 @@ class FocusUnits(BaseModel):
     @field_validator("units")
     @classmethod
     def _named(cls, units: list[str]) -> list[str]:
-        cleaned = list(dict.fromkeys(name.strip() for name in units if name.strip()))
+        names: dict[str, str] = {}
+        for name in units:
+            if name.strip():
+                names.setdefault(normalize_area_name(name), name.strip())
+        cleaned = list(names.values())
         if not cleaned:
             raise ValueError("Area of interest needs at least one named area")
         return cleaned
@@ -99,6 +114,18 @@ def country_of(area: FocusArea | None, region: Mapping | None = None) -> str | N
     if isinstance(area, FocusUnits) and area.iso:
         return area.iso
     return (region or {}).get("boundary_iso") or None
+
+
+_NAME_FIELDS = ("shapeName", "ADM2_EN", "ADM3_EN", "adm3_name", "name", "NAME")
+
+
+def unit_name(feature: dict) -> str | None:
+    properties = feature.get("properties") or {}
+    for field in _NAME_FIELDS:
+        value = properties.get(field)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
 
 
 def outline_features(area: FocusUnits) -> list[dict]:
@@ -189,30 +216,115 @@ def _inside_ring(ring: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return inside
 
 
+def canonical_longitudes(lon: np.ndarray) -> np.ndarray:
+    """Wrap 0–360 grids without perturbing coordinates already in [-180, 180)."""
+    return np.where(lon >= 180, lon - 360, lon)
+
+
 def longitudes_from(lon: np.ndarray, west: float) -> np.ndarray:
     """The same longitudes counted east from ``west``, each in [west, west + 360), so a
     grid stored 0..360 compares with an area drawn -180..180 and the other way round."""
     return (lon - west) % 360 + west
 
 
-def write_focus_mask(area: FocusArea, path: Path, lat: np.ndarray, lon: np.ndarray) -> Path:
-    """Write a 0/1 NetCDF mask on the given grid that is 1 inside the area.
+class CellCoverage(BaseModel):
+    """Distinct cell centres in the selection, and the count inside each outline."""
 
-    ROMP aligns the mask to the data with an exact label match, so the mask
-    must sit on the data grid itself rather than on a grid of our choosing. The
-    grid keeps its own longitude labels; only the comparison with the area wraps.
-    """
+    cells: int
+    by_area: dict[str, int]
+    cell_signature: str | None = None
+
+    def require_all(self) -> None:
+        missing = [name for name, count in self.by_area.items() if count == 0]
+        if missing:
+            raise ValueError(
+                f"No grid cells fall inside {', '.join(missing)}. "
+                "Review the boundary, change the data or remove the uncovered area."
+            )
+
+
+class OutlineError(ValueError):
+    """A selected place has no unambiguous boundary for scoring."""
+
+
+def named_outlines(area: FocusUnits) -> dict[str, dict] | None:
+    """Older results can have a usable mask without one named outline per selected place."""
+    outlines = {}
+    for feature in outline_features(area):
+        name = unit_name(feature)
+        if not name or name in outlines or not feature.get("geometry"):
+            return None
+        outlines[name] = feature["geometry"]
+    return outlines if len(outlines) == len(area.units) else None
+
+
+def area_indices(area: FocusArea, lat: np.ndarray, lon: np.ndarray) -> dict[str, np.ndarray]:
+    """Flattened indices keep many small places from each retaining a full grid mask."""
     if isinstance(area, FocusBox):
         inside_lat = (lat >= area.lat_min) & (lat <= area.lat_max)
         inside_lon = longitudes_from(lon, area.lon_min) <= area.lon_max
-        inside = inside_lat[:, None] & inside_lon[None, :]
-    else:
-        if not area.geometry:
-            raise ValueError("Area of interest outlines were not attached at submission")
-        # Outlines from geoBoundaries are drawn -180..180.
-        inside = cells_inside(area.geometry, lat, longitudes_from(lon, -180.0))
-    if not inside.any():
-        raise ValueError("No grid cells fall inside the area of interest")
+        return {area_label(area): np.flatnonzero(inside_lat[:, None] & inside_lon[None, :])}
+    if not outline_features(area):
+        raise OutlineError("Area of interest outlines were not attached at submission")
+    wrapped = longitudes_from(lon, -180.0)
+    if area.level == "adm0":
+        return {area_label(area): np.flatnonzero(cells_inside(area.geometry or {}, lat, wrapped))}
+    outlines = named_outlines(area)
+    if not outlines:
+        raise OutlineError("Each selected area needs a distinct, named outline.")
+    return {
+        name: np.flatnonzero(cells_inside_shape(shape, lat, wrapped))
+        for name, shape in outlines.items()
+    }
+
+
+def _distinct_indices(indices: dict[str, np.ndarray]) -> np.ndarray:
+    if len(indices) == 1:
+        return next(iter(indices.values()))
+    return np.unique(np.concatenate(list(indices.values())))
+
+
+def cell_coverage(indices: dict[str, np.ndarray]) -> CellCoverage:
+    """Count each cell once, even when two boundaries overlap."""
+    return CellCoverage(
+        cells=int(_distinct_indices(indices).size),
+        by_area={name: int(ids.size) for name, ids in indices.items()},
+    )
+
+
+class ScoringGrid:
+    """Reuse the same coordinate order across metrics, even on reversed or wrapped grids."""
+
+    def __init__(self, area: FocusArea, lat: np.ndarray, lon: np.ndarray):
+        self._areas = area_indices(area, lat, lon)
+        ids = _distinct_indices(self._areas)
+        rows, cols = np.unravel_index(ids, (lat.size, lon.size))
+        coordinates = np.column_stack((lat[rows], canonical_longitudes(lon[cols]))).astype("<f8")
+        coordinates[coordinates == 0] = 0  # Make -0 and +0 the same coordinate.
+        order = np.lexsort((coordinates[:, 1], coordinates[:, 0]))
+        self._coordinates = coordinates[order]
+        self._ids = ids[order]
+
+    def values(self, grid: np.ndarray) -> np.ndarray:
+        return grid.ravel()[self._ids]
+
+    def coverage(self, scored: np.ndarray) -> CellCoverage:
+        points = self._coordinates[self.values(scored)]
+        valid = scored.ravel()
+        return CellCoverage(
+            cells=len(points),
+            by_area={name: int(valid[ids].sum()) for name, ids in self._areas.items()},
+            cell_signature=hashlib.sha256(points.tobytes()).hexdigest(),
+        )
+
+
+def write_focus_mask(area: FocusArea, path: Path, lat: np.ndarray, lon: np.ndarray) -> Path:
+    """Write a mask on the original grid, preserving its exact coordinate labels."""
+    indices = area_indices(area, lat, lon)
+    cell_coverage(indices).require_all()
+    inside = np.zeros((lat.size, lon.size), dtype=bool)
+    for ids in indices.values():
+        inside.flat[ids] = True
     mask = xr.DataArray(
         inside.astype("i1"),
         dims=("lat", "lon"),
@@ -229,7 +341,11 @@ def data_grid(data_dir: Path) -> tuple[np.ndarray, np.ndarray]:
     if sample is None:
         raise FileNotFoundError(f"No NetCDF files in {data_dir} to derive the mask grid")
     with netcdf.open_dataset(sample) as ds:
-        return _coord(ds, "lat"), _coord(ds, "lon")
+        return grid_coordinates(ds)
+
+
+def grid_coordinates(ds: xr.Dataset) -> tuple[np.ndarray, np.ndarray]:
+    return _coord(ds, "lat"), _coord(ds, "lon")
 
 
 def _coord(ds: xr.Dataset, prefix: str) -> np.ndarray:

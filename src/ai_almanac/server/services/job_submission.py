@@ -32,6 +32,7 @@ from pydantic import (
 
 from ai_almanac.server.db import get_db, lock_for_update
 from ai_almanac.server.services import (
+    benchmark_coverage,
     blend_units,
     boundaries,
     day_level_blends,
@@ -2480,6 +2481,37 @@ def _ref_model_spatial_error(
     return None
 
 
+async def preview_benchmark_coverage(
+    body: benchmark_coverage.BenchmarkCoverageRequest, user_id: str
+):
+    sources = []
+    model_ids = dict.fromkeys(body.model_ids)
+    if len(model_ids) > 32:
+        raise HTTPException(
+            status_code=422,
+            detail="Choose at most 32 models for an area check, including the reference model.",
+        )
+    if body.dataset_id in model_ids:
+        raise HTTPException(status_code=404, detail="Data source not found")
+    for source_id in [body.dataset_id, *model_ids]:
+        kind = "obs" if source_id == body.dataset_id else "model"
+        source = await data_source_service.get_source(source_id)
+        if (
+            not source
+            or source["kind"] != kind
+            or not data_source_service.visible_to(source, user_id)
+        ):
+            raise HTTPException(status_code=404, detail="Data source not found")
+        if source.get("status") != "ready":
+            raise HTTPException(status_code=409, detail="A selected data source is not ready.")
+        sources.append(source)
+    region = (await load_catalog()).region(body.region or sources[0].get("region") or "")
+    params = await _with_unit_outlines({"focus_area": body.focus_area.model_dump()}, region)
+    return await benchmark_coverage.check_coverage(
+        parse_focus_area(params["focus_area"]), sources, preview=True
+    )
+
+
 async def create_job_for_user(
     body: JobCreate, user_id: str, *, attribution: ledger.Attribution
 ) -> JobOut:
@@ -2625,6 +2657,15 @@ async def create_job_for_user(
                 source_metadata,
                 model_source["metadata"],
             )
+    if focus_area and romp_params.get("focus_area"):
+        sources = [observation_source, model_source]
+        if ref_model_source:
+            sources.append(ref_model_source)
+        coverage = await benchmark_coverage.check_coverage(focus_area, sources)
+        try:
+            coverage.require_all()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if ref_model_source is not None and (
         ref_spatial_error := _ref_model_spatial_error(
             ref_model_source,

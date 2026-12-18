@@ -153,7 +153,7 @@ describe('a benchmark form whose choices could not be read', () => {
 			onCancel: vi.fn()
 		});
 
-		expect(await screen.findByText(/could not be loaded: offline/)).toBeTruthy();
+		expect((await screen.findByRole('alert')).textContent).toContain('offline');
 		expect(screen.queryByTestId('form-start')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 

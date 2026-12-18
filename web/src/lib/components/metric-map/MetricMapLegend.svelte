@@ -70,7 +70,7 @@
 				</div>
 				<div class="scale-bar" style="background: {gradient}"></div>
 				{#if vl.isDelta && vl.deltaMaxAbs != null}
-					<div class="scale-labels">
+					<div class="scale-labels delta">
 						<span>{scaleEnd(`−${vl.deltaMaxAbs.toFixed(3)}`, 'low', vl.clipped?.low)}</span>
 						<span class="scale-unit">
 							{isNeutralDeltaMetric(vMetric)
@@ -107,17 +107,12 @@
 
 <style>
 	.legend {
-		position: absolute;
-		bottom: 1rem;
-		left: 50%;
-		transform: translateX(-50%);
-		z-index: 20;
 		background: rgba(255, 255, 255, 0.92);
 		padding: 0.45rem 0.6rem;
 		border-radius: 0.4rem;
 		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 		border: 1px solid #ccc;
-		width: min(24rem, calc(100% - 7rem));
+		width: min(24rem, 100%);
 		display: flex;
 		flex-direction: column;
 		gap: 0.1rem;
@@ -136,6 +131,8 @@
 		letter-spacing: 0.05em;
 		margin-bottom: 0.22rem;
 		text-align: center;
+		overflow-wrap: anywhere;
+		text-wrap: balance;
 	}
 
 	.legend-divider {
@@ -175,8 +172,34 @@
 		color: #555;
 	}
 
+	@container (max-width: 24rem) {
+		.legend-title {
+			font-size: 0.68rem;
+			letter-spacing: 0.02em;
+			line-height: 1.35;
+		}
+		.legend-delta-badge {
+			display: block;
+			margin-left: 0;
+		}
+		.delta {
+			display: grid;
+			grid-template-columns: 1fr auto 1fr;
+			column-gap: 0.2rem;
+			font-size: 0.68rem;
+		}
+		.delta .scale-unit {
+			grid-row: 2;
+			font-size: inherit;
+		}
+		.delta :nth-child(4),
+		.delta :last-child {
+			grid-column: 3;
+			text-align: right;
+		}
+	}
 	.scale-unit {
-		color: #999;
+		color: #666;
 		font-size: var(--text-size-caption);
 	}
 </style>

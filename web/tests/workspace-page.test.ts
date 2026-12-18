@@ -12,6 +12,7 @@ import {
 	type WorkspaceDetail
 } from '../src/lib/api';
 import { metricsFor, provenanceStep, workspaceArtifact, workspaceJob } from './fixtures/workspace';
+import { makeSchedule } from './fixtures/schedules';
 import { setPageUrl } from './fixtures/page-state.svelte';
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -51,6 +52,9 @@ const api = vi.hoisted(() => ({
 	getRompDefaults: vi.fn(),
 	getGuardrailThresholds: vi.fn(),
 	getCapabilities: vi.fn(),
+	listForecastSchedules: vi.fn(),
+	getForecastModels: vi.fn(),
+	getInitSources: vi.fn(),
 	getArtifactProvenance: vi.fn(),
 	getJob: vi.fn(),
 	getJobMetrics: vi.fn(),
@@ -232,6 +236,17 @@ describe('workspace page', () => {
 		expect(screen.getByText(/1 model is still running/)).toBeTruthy();
 	});
 
+	it('counts queued jobs separately while a model runs', async () => {
+		api.getWorkspace.mockResolvedValue({
+			...workspace,
+			jobs: [
+				...workspace.jobs,
+				workspaceJob({ id: 'job-3', run_id: 'run-1', model_name: 'graphcast', status: 'queued' })
+			]
+		});
+		render(WorkspacePage);
+		expect(await screen.findByText(/1 model is still running\. 1 model is queued\./)).toBeTruthy();
+	});
 	it('restores a file from the URL, checks it against the record and shows how it was made', async () => {
 		setPageUrl('http://localhost/workspace/ws-1?artifact=art-2');
 		render(WorkspacePage);
@@ -597,6 +612,39 @@ describe('workspace page', () => {
 			'FAR map'
 		);
 		expect(await within(productsList()).findByText('FAR map')).toBeTruthy();
+	});
+
+	it('switches back to an unissued schedule from the phone picker', async () => {
+		window.innerWidth = 390;
+		const schedule = makeSchedule({
+			name: 'Kiremt Mondays',
+			last_job_id: null,
+			last_run_issue_date: null,
+			blend_id: null,
+			model_source_ids: ['aifs']
+		});
+		api.getCapabilities.mockResolvedValue({
+			chat: false,
+			forecast_scheduling: true,
+			local_forecast_unsupported: true
+		});
+		api.listForecastSchedules.mockResolvedValue([schedule]);
+		api.getForecastModels.mockResolvedValue([{ id: 'aifs', display_name: 'AIFS' }]);
+		api.getInitSources.mockResolvedValue([{ id: 'gfs', display_name: 'GFS' }]);
+		render(WorkspacePage);
+		const picker = await screen.findByRole('combobox', { name: 'Switch product' });
+		const option = (await within(picker).findByRole('option', {
+			name: schedule.name
+		})) as HTMLOptionElement;
+		await fireEvent.change(picker, { target: { value: option.value } });
+		expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeTruthy();
+		expect(
+			within(productsList()).getByRole('button', { name: 'Forecasts: 1. Show the products list' })
+		).toBeTruthy();
+		expect(screen.getByRole('heading', { name: schedule.name })).toBeTruthy();
+		expect((picker as HTMLSelectElement).value).toBe(option.value);
+		expect(await screen.findByText(/This computer cannot run live forecasts/)).toBeTruthy();
+		expect(await screen.findByText(/04:00 UTC/)).toBeTruthy();
 	});
 
 	it('lists products in the quick switcher and switches the active stage product when changed', async () => {

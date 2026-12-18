@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { OBSCURED_BY_LIGHTBOX } from '#lib/figure-lightbox.js';
 	import { fetchResultBlob } from '#lib/benchmarks.svelte.js';
 	import type { ParsedFigure } from '#lib/result-parser.js';
 
@@ -48,13 +49,13 @@
 		const fullscreenMaps = [...document.querySelectorAll('.map-root.fullscreen')];
 		document.body.classList.add('figure-lightbox-open');
 		for (const el of fullscreenMaps) {
-			el.classList.add('obscured-by-lightbox');
+			el.classList.add(OBSCURED_BY_LIGHTBOX);
 		}
 		document.addEventListener('keydown', onkeydown);
 		return () => {
 			document.body.classList.remove('figure-lightbox-open');
 			for (const el of fullscreenMaps) {
-				el.classList.remove('obscured-by-lightbox');
+				el.classList.remove(OBSCURED_BY_LIGHTBOX);
 			}
 			document.removeEventListener('keydown', onkeydown);
 		};

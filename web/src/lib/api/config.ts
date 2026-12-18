@@ -54,6 +54,7 @@ export type AppCapabilities = {
 	day_level_blend?: boolean;
 	// Whether the current user can create and manage automatic forecast schedules.
 	forecast_scheduling?: boolean;
+	local_forecast_unsupported?: boolean;
 };
 
 export async function getMetricDefinitions() {

@@ -565,20 +565,6 @@ export function buildBriefingPackZip(args: BriefingPackArgs): Uint8Array {
 	);
 }
 
-export function forecastBriefingPackFilename(
-	area: string | null | undefined,
-	selectedDate: string,
-	resolution: BlendForecastResolution
-): string {
-	const slug = (area ?? '')
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '');
-	return `${slug || 'onset'}-briefing-pack-${selectedDate}-${resolution}.zip`;
-}
-
 export function downloadBriefingPackZip(filename: string, zipBytes: Uint8Array): void {
 	const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
 	const url = URL.createObjectURL(blob);

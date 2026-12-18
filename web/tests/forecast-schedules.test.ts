@@ -49,6 +49,13 @@ const standalone = makeSchedule({
 const blendSchedule = makeSchedule({ init_source: 'ifs' });
 
 describe('schedule-helpers', () => {
+	it('distinguishes an ended schedule with an error from a successful finish', () => {
+		const completed = makeSchedule({ status: 'completed' });
+		expect(scheduleDisplayStatus(completed).short).toBe('Done');
+		expect(scheduleDisplayStatus({ ...completed, last_error: 'The run was canceled.' }).short).toBe(
+			'Ended'
+		);
+	});
 	it('shows waiting for data ahead of active', () => {
 		const status = scheduleDisplayStatus(
 			makeSchedule({ waiting_reason: 'Waiting for GFS 2026-05-14 00Z init data' })
@@ -94,6 +101,21 @@ describe('schedule-helpers', () => {
 				new Date('2027-01-15T00:00:00Z')
 			)
 		).toEqual({ startDate: '2026-12-01', endDate: '2027-02-28' });
+	});
+
+	it('uses the selected start year for Kiremt and for seasons that cross New Year', () => {
+		const now = new Date('2026-12-16T00:00:00Z');
+		const kiremt = { name: 'Kiremt', starts: '05-01', ends: '07-31' };
+		expect(defaultSeasonDates(kiremt, now, 2027)).toEqual({
+			startDate: '2027-05-01',
+			endDate: '2027-07-31'
+		});
+		expect(
+			defaultSeasonDates({ name: 'Winter', starts: '11-01', ends: '02-15' }, now, 2027)
+		).toEqual({
+			startDate: '2027-11-01',
+			endDate: '2028-02-15'
+		});
 	});
 
 	it('builds an open-ended standalone schedule request', () => {

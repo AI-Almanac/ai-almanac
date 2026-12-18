@@ -101,7 +101,7 @@
 	const results = $derived(session.results);
 	const headingOf = (analysis: Analysis) =>
 		analysisHeading(analysis, transcript, workspace?.analyses ?? []);
-	const groups = $derived(productGroups(results, headingOf));
+	const groups = $derived(productGroups(results, headingOf, session.schedules));
 	const hiddenProducts = $derived(analysisProducts(session.hiddenAnalyses, headingOf));
 	const products = $derived(allProducts(groups));
 	const starterPrompts = $derived(
@@ -176,6 +176,9 @@
 	});
 
 	provideScheduling({
+		get localForecastUnsupported() {
+			return session.localForecastUnsupported;
+		},
 		get enabled() {
 			return session.schedulingEnabled;
 		},
@@ -185,7 +188,14 @@
 		get workspaceId() {
 			return session.id;
 		},
-		refresh: () => session.refreshSchedules()
+		refresh: () => session.refreshSchedules(),
+		onCreated: (schedule) => {
+			if (schedule.workspace_id !== session.id) return;
+			if (!session.schedules.some((item) => item.id === schedule.id)) {
+				session.schedules = [schedule, ...session.schedules];
+			}
+			navigate({ kind: 'schedule', scheduleId: schedule.id });
+		}
 	});
 
 	// The stage follows new work until something is opened by hand.
@@ -316,7 +326,9 @@
 
 	/** Put runs into the workspace and show the first of them on the stage. */
 	async function attachRun(jobIds: string[], origin: RunOrigin) {
-		await session.attach(jobIds, origin);
+		const target = session;
+		await target.attach(jobIds, origin);
+		if (session !== target) return;
 		stagePanel = null;
 		if (jobIds.length > 0) showJob(jobIds[0]);
 	}
@@ -350,6 +362,10 @@
 		dispatchAction(action, actionHandlers);
 	}
 </script>
+
+<svelte:head>
+	<title>{workspace?.name ?? 'Workspace'} · AI Almanac</title>
+</svelte:head>
 
 {#snippet newRun(compact: boolean)}
 	<NewRunMenu entries={newEntries} onChoose={(panel) => openPanel({ panel })} {compact} />
@@ -407,7 +423,7 @@
 				style:--products-width={layout.widths.products}
 				style:--assistant-width={layout.widths.assistant}
 			>
-				{#if products.length > 0 || hiddenProducts.length > 0 || session.schedules.length > 0}
+				{#if products.length > 0 || hiddenProducts.length > 0}
 					<aside class="zone products-zone" class:collapsed={!layout.zones.productsOpen}>
 						{#if layout.zones.productsOpen}
 							<ProductsList
@@ -674,6 +690,10 @@
 		min-width: 0;
 		min-height: 0;
 	}
+	/* A fullscreen map needs to cover the sticky navigation as well as the stage. */
+	.stage-content:has(:global(.map-root.fullscreen)) {
+		isolation: auto;
+	}
 	.assistant-zone {
 		flex: none;
 		width: var(--assistant-width);
@@ -728,6 +748,7 @@
 			min-height: 0;
 		}
 		.workspace-page.under-assistant-bar {
+			--popover-bottom: var(--assistant-bar-height);
 			padding-bottom: calc(var(--assistant-bar-height) + var(--space-4));
 		}
 		.workspace-shell {

@@ -308,6 +308,24 @@ async def _can_schedule(client: httpx.AsyncClient, headers: dict | None = None) 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runner", "platform", "unsupported"),
+    [("local", "osx-arm64", True), ("local", "linux-64", False), ("modal", "osx-arm64", False)],
+)
+async def test_forecast_platform_warning_follows_the_runner(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: str,
+    platform: str,
+    unsupported: bool,
+) -> None:
+    monkeypatch.setattr(settings, "job_runner", runner)
+    monkeypatch.setattr("ai_almanac.envs.manager._current_pixi_platform", lambda: platform)
+    capability = (await client.get("/config/capabilities")).json()
+    assert capability["local_forecast_unsupported"] is unsupported
+
+
+@pytest.mark.asyncio
 async def test_feature_flag_follows_its_audience(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -371,8 +389,9 @@ async def test_internal_tick_endpoint_auth(
 
 @pytest.mark.asyncio
 async def test_preview_and_crud_lifecycle(
-    client: httpx.AsyncClient, create: CreateSchedule
+    client: httpx.AsyncClient, create: CreateSchedule, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _freeze(monkeypatch, BEFORE_MAY)
     window = {
         "models": ["src-fuxi"],
         "params": {"extent": "global"},
@@ -882,7 +901,10 @@ async def test_concurrent_fires_submit_once(
 
 
 @pytest.mark.asyncio
-async def test_preview_packaged_live_model_without_archive(client: httpx.AsyncClient) -> None:
+async def test_preview_packaged_live_model_without_archive(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze(monkeypatch, BEFORE_MAY)
     resp = await client.post(
         "/forecast-schedules/preview",
         json={
@@ -922,6 +944,85 @@ async def test_a_schedule_whose_model_cant_start_from_its_init_source_is_refused
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("blend", [False, True])
+async def test_schedule_preview_and_creation_agree_on_the_selected_season(
+    client: httpx.AsyncClient, submitted: list[str], monkeypatch: pytest.MonkeyPatch, blend: bool
+) -> None:
+    _freeze(monkeypatch, datetime(2026, 12, 16, tzinfo=UTC))
+    basis = (
+        {"blend_id": "blend-1"}
+        if blend
+        else {
+            "models": ["src-fuxi"],
+            "params": {"extent": "global"},
+            "cadence_kind": "weekly",
+            "cadence_weekdays": [0],
+        }
+    )
+    plan = {
+        **basis,
+        "season": KIREMT.model_dump(),
+        "season_year": 2027,
+        "start_date": "2027-05-01",
+        "end_date": "2027-07-31",
+    }
+    for path in ("/forecast-schedules/preview", "/forecast-schedules"):
+        for wrong in [
+            {"start_date": "2026-05-01", "end_date": "2026-07-31"},
+            {"end_date": "2028-07-31"},
+            {"season_year": 2026, "start_date": "2026-05-01", "end_date": "2026-07-31"},
+        ]:
+            rejected = await client.post(path, json={**plan, **wrong})
+            assert rejected.status_code == 422
+            assert "season" in rejected.json()["detail"].lower()
+    assert (await client.get("/forecast-schedules")).json() == []
+    empty = {**plan, "end_date": "2027-05-02"}
+    preview = (await client.post("/forecast-schedules/preview", json=empty)).json()
+    assert preview["first_issue_date"] is None
+    assert preview["resource_estimate"]["remaining_runs"] == 0
+    assert (await client.post("/forecast-schedules", json=empty)).status_code == 422
+
+    preview = (await client.post("/forecast-schedules/preview", json=plan)).json()
+    assert preview["first_issue_date"] == "2027-05-03"
+    assert not preview["starts_immediately"]
+    assert preview["resource_estimate"]["remaining_runs"] == (26 if blend else 13)
+    made = (await client.post("/forecast-schedules", json=plan)).json()
+    assert made["next_issue_date"] == preview["first_issue_date"]
+    assert submitted == []
+    edited = await client.patch(
+        f"/forecast-schedules/{made['id']}", json={"end_date": "2028-01-01"}
+    )
+    assert edited.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_preview_counts_the_one_immediate_catchup_and_remaining_dates(
+    client: httpx.AsyncClient,
+    submitted: list[str],
+    upstream: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _freeze(monkeypatch, datetime(2027, 5, 18, 12, tzinfo=UTC))
+    plan = {
+        "models": ["src-fuxi"],
+        "params": {"extent": "global"},
+        "cadence_kind": "weekly",
+        "cadence_weekdays": [0],
+        "season": KIREMT.model_dump(),
+        "season_year": 2027,
+        "start_date": "2027-05-01",
+        "end_date": "2027-05-31",
+    }
+    preview = (await client.post("/forecast-schedules/preview", json=plan)).json()
+    assert preview["first_issue_date"] == "2027-05-17"
+    assert preview["starts_immediately"]
+    assert preview["resource_estimate"]["remaining_runs"] == 3
+    saved = (await client.post("/forecast-schedules", json=plan)).json()
+    assert saved["last_run_issue_date"] == preview["first_issue_date"]
+    assert submitted == [saved["active_job_id"]]
+
+
+@pytest.mark.asyncio
 async def test_a_schedule_runs_over_a_season_that_runs_into_the_next_year(
     client: httpx.AsyncClient, create: CreateSchedule, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -943,3 +1044,22 @@ async def test_a_schedule_runs_over_a_season_that_runs_into_the_next_year(
     assert preview.status_code == 200, preview.text
     assert preview.json()["first_issue_date"] == "2027-01-15"
     assert made["season_window"] == winter
+    assert made["season_year"] == 2026
+    legacy = {"start_date": window["start_date"], "season_window_json": winter, "season_year": None}
+    with pytest.raises(schedule_service.ScheduleValidationError):
+        schedule_service._edited_end_date(
+            schedule_service.ScheduleUpdateRequest(end_date="2027-03-01"), legacy
+        )
+    response = await client.patch(
+        f"/forecast-schedules/{made['id']}", json={"end_date": "2027-03-01"}
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("day", ["0001-01-01", "9999-12-31"])
+async def test_schedule_rejects_dates_outside_the_supported_calendar(client, day):
+    for path in ("/forecast-schedules/preview", "/forecast-schedules"):
+        response = await client.post(path, json={"models": ["src-fuxi"], "start_date": day})
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["loc"][-1] == "start_date"

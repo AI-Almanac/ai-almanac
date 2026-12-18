@@ -1,8 +1,6 @@
 <script lang="ts">
 	import type { ForecastScheduleOut } from '#lib/api/index.js';
 	import ScheduleCard from '#lib/components/forecast-setup/ScheduleCard.svelte';
-	import { scheduleForJobs } from '#lib/components/forecast-setup/schedule-helpers.js';
-	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 	import {
 		findProducts,
 		type AnalysisProduct,
@@ -59,42 +57,6 @@
 	let query = $state('');
 	const found = $derived(findProducts(groups, query));
 
-	const scheduling = useScheduling();
-	const schedules = $derived(scheduling.enabled ? scheduling.schedules : []);
-
-	function scheduleFor(product: Product): ForecastScheduleOut | null {
-		if (product.kind !== 'forecast') return null;
-		const scheduleId = product.run.jobs[0]?.schedule_id;
-		if (scheduleId) return schedules.find((schedule) => schedule.id === scheduleId) ?? null;
-		return scheduleForJobs(
-			schedules,
-			product.run.jobs.map((job) => job.id)
-		);
-	}
-
-	const attachedScheduleIds = $derived(
-		new Set(
-			groups
-				.flatMap((group) => group.products)
-				.map(scheduleFor)
-				.filter((schedule) => schedule !== null)
-				.map((schedule) => schedule.id)
-		)
-	);
-
-	// Schedules with no run in the workspace yet, listed under the forecasts.
-	const unattachedSchedules = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		return schedules.filter(
-			(s) => !attachedScheduleIds.has(s.id) && (!q || s.name.toLowerCase().includes(q))
-		);
-	});
-
-	const shownGroups = $derived(
-		unattachedSchedules.length > 0 && !found.some((group) => group.kind === 'forecast')
-			? [...found, { kind: 'forecast' as const, title: 'Forecasts', products: [] }]
-			: found
-	);
 	// Scrolls the list itself: scrollIntoView would move the page too once the zones stack.
 	function bringIntoView(section: HTMLElement, wanted: boolean) {
 		const list = section.parentElement;
@@ -130,16 +92,15 @@
 	/>
 
 	<div class="groups">
-		{#if found.length === 0 && unattachedSchedules.length === 0 && query.trim()}
+		{#if found.length === 0 && query.trim()}
 			<p class="none">No product has “{query.trim()}” in its name.</p>
 		{/if}
-		{#each shownGroups as group (group.kind)}
-			{@const pendingHere = group.kind === 'forecast' ? unattachedSchedules : []}
+		{#each found as group (group.kind)}
 			<section class="group" use:bringIntoView={group.kind === openAt}>
 				<h3>
 					<ProductKindIcon kind={group.kind} />
 					{group.title}
-					<span class="count">{group.products.length + pendingHere.length}</span>
+					<span class="count">{group.products.length}</span>
 				</h3>
 				<ul class="list">
 					{#each group.products as product (product.key)}
@@ -152,31 +113,26 @@
 								onRename={onRenameAnalysis}
 								onHide={onHideAnalysis}
 							/>
+						{:else if product.kind === 'schedule'}
+							<li>
+								<ScheduleCard
+									schedule={product.schedule}
+									compact
+									selected={product.key === shownKey}
+									onSelect={() => onOpen(product)}
+								/>
+							</li>
 						{:else}
 							<RunRow
 								{product}
-								schedule={scheduleFor(product)}
-								selected={product.key === shownKey}
+								schedule={product.schedule}
+								selected={product.key === shownKey || product.schedule?.id === selectedScheduleId}
 								{onOpen}
 								onEditSchedule={onOpenSchedule}
 							/>
 						{/if}
 					{/each}
 				</ul>
-				{#if pendingHere.length > 0}
-					<ul class="list pending-schedules">
-						{#each pendingHere as schedule (schedule.id)}
-							<li>
-								<ScheduleCard
-									{schedule}
-									compact
-									selected={schedule.id === selectedScheduleId}
-									onSelect={onOpenSchedule ? () => onOpenSchedule(schedule) : undefined}
-								/>
-							</li>
-						{/each}
-					</ul>
-				{/if}
 			</section>
 		{/each}
 		{#if hiddenAnalyses.length > 0 && onUnhideAnalysis}
@@ -221,6 +177,7 @@
 		cursor: pointer;
 	}
 	.find {
+		min-width: 0;
 		padding: var(--space-1) var(--space-2);
 		border: 1px solid var(--color-border);
 		border-radius: 0.35rem;
@@ -256,25 +213,25 @@
 		color: var(--color-text-muted);
 	}
 	.count {
-		font-weight: 400;
+		margin-left: auto;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
 		letter-spacing: 0;
-		color: var(--color-text-dim);
+		color: var(--color-text-muted);
 	}
 	.list {
 		display: flex;
 		flex-direction: column;
+		gap: var(--space-1);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	.none {
 		margin: 0;
+		overflow-wrap: anywhere;
 		padding: var(--space-2);
 		color: var(--color-text-muted);
 		font-size: var(--text-size-label);
-	}
-	.pending-schedules {
-		gap: var(--space-1);
-		padding: var(--space-1) 0 0;
 	}
 </style>

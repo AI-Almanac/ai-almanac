@@ -129,7 +129,7 @@ export function deletableJobIds(run: Run): string[] {
 	return stopped && allowed ? run.jobs.map((job) => job.id) : [];
 }
 
-export type RunStatus = { label: string; tone: 'running' | 'complete' | 'failed' };
+export type RunStatus = { label: string; tone: 'queued' | 'running' | 'complete' | 'failed' };
 
 /** The run's status in a few words, telling a cancelled run from a failed one. */
 export function runStatusWords(run: Run): RunStatus {
@@ -138,8 +138,10 @@ export function runStatusWords(run: Run): RunStatus {
 	const total = run.jobs.length;
 	if (count('cancelling') > 0) return { label: 'Canceling…', tone: 'running' };
 	if (states.some(isUnderWay)) {
-		const label = total > 1 ? `Running · ${count('done')} of ${total} done` : 'Running';
-		return { label, tone: 'running' };
+		const isRunning = states.includes('running');
+		const status = isRunning ? 'Running' : 'Queued';
+		const label = total > 1 ? `${status} · ${count('done')} of ${total} done` : status;
+		return { label, tone: isRunning ? 'running' : 'queued' };
 	}
 	return stoppedStatus(count('failed'), count('cancelled'), total);
 }

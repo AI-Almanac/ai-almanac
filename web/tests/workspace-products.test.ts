@@ -16,6 +16,7 @@ import {
 } from '../src/lib/workspace/products';
 import { groupByRun } from '../src/lib/workspace/runs';
 import { workspaceArtifact, workspaceJob } from './fixtures/workspace';
+import { makeSchedule } from './fixtures/schedules';
 
 function job(id: string, overrides: Partial<WorkspaceJob> = {}): WorkspaceJob {
 	return workspaceJob({
@@ -53,6 +54,27 @@ const files = [
 ];
 
 describe('products', () => {
+	it('opens a schedule before its first issue and keeps one searchable entry when forecasts arrive', () => {
+		const schedule = makeSchedule({ name: 'Kiremt Mondays', last_job_id: null });
+		const empty = groupByRun([], []);
+		const pending = allProducts(productGroups(empty, headingOf, [schedule]));
+		const view = productView(pending[0])!;
+		expect(view).toEqual({ kind: 'schedule', scheduleId: schedule.id });
+		expect(stageView(OVERVIEW, null, empty, pending)).toEqual(view);
+		expect(shownProductKey(view, empty)).toBe(pending[0].key);
+		expect(newestArrival(new Set(), pending)).toBeNull();
+
+		const issued = groupByRun(
+			[job('issue', { job_type: 'forecast', schedule_id: schedule.id })],
+			[]
+		);
+		const groups = productGroups(issued, headingOf, [schedule]);
+		expect(allProducts(groups)).toHaveLength(1);
+		const found = allProducts(findProducts(groups, 'MONDAY'));
+		expect(found[0].label).toBe(schedule.name);
+		expect(productView(found[0])?.kind).toBe('run');
+	});
+
 	it('groups products by kind, leaving out kinds with nothing in them', () => {
 		const blend = job('blend', { job_type: 'blend' });
 

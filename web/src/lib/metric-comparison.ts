@@ -3,6 +3,7 @@
  * metrics across, for one lead-time window, with climatology as the yardstick.
  */
 import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
+import { modelWindow, rowsShareCoverage } from './benchmark-coverage';
 import {
 	formatMetricValue,
 	isAnnualMaeMetric,
@@ -30,7 +31,12 @@ export type ComparisonRow = {
 	cells: ComparisonCell[];
 };
 
-export type Comparison = { window: string; columns: ComparisonColumn[]; rows: ComparisonRow[] };
+export type Comparison = {
+	window: string;
+	columns: ComparisonColumn[];
+	rows: ComparisonRow[];
+	unequalCoverage: boolean;
+};
 
 const CLIMATOLOGY = 'climatology';
 
@@ -90,11 +96,11 @@ export function compareModels(
 	options: ComparisonOptions = {}
 ): Comparison {
 	const byJob = new Map(jobs.map((job) => [job.id, job]));
-	const rows = metrics.flatMap((m) =>
-		m.windows
-			.filter((w) => w.window === window && w.model !== CLIMATOLOGY)
-			.map((w) => ({ model: modelName(byJob.get(m.job_id), w.model), jobId: m.job_id, w }))
-	);
+	const rows = metrics.flatMap((m) => {
+		const job = byJob.get(m.job_id);
+		const w = modelWindow(m, job?.model_name, window);
+		return w ? [{ model: modelName(job, w.model), jobId: m.job_id, w }] : [];
+	});
 	const climatology = metrics
 		.flatMap((m) => m.windows)
 		.find((w) => w.window === window && w.model === CLIMATOLOGY);
@@ -118,9 +124,14 @@ export function compareModels(
 		const lower = lowerIsBetter(metric, definitions);
 		return { metric, label: metricLabel(metric, definitions), unit, lowerIsBetter: lower };
 	});
+	let unequalCoverage = false;
 	const best = columns.map((column) => {
 		if (column.lowerIsBetter === null) return null;
 		const contenders = [...rows.map((r) => r.w), ...(baselineCompetes ? [climatology] : [])];
+		if (!rowsShareCoverage(contenders, column.metric)) {
+			unequalCoverage = true;
+			return null;
+		}
 		const values = contenders.flatMap((w) => w?.metrics[column.metric]?.mean ?? []);
 		if (values.length === 0) return null;
 		return column.lowerIsBetter ? Math.min(...values) : Math.max(...values);
@@ -141,6 +152,7 @@ export function compareModels(
 	return {
 		window,
 		columns,
+		unequalCoverage,
 		rows: [
 			...rows
 				.map((r) => ({

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { JobMetrics, MetricDefinition } from '#lib/api/index.js';
+	import { coverageNotice } from '#lib/benchmark-coverage.js';
 	import {
 		compareModels,
 		comparisonWindows,
@@ -56,6 +57,7 @@
 			? compareModels(jobs, metrics, window, metricMap(definitions), { baselineCompetes })
 			: null
 	);
+	const coverage = $derived(window && coverageNotice(metrics, window));
 	const columnGroups = $derived.by((): ColumnGroup[] => {
 		if (!comparison) return [];
 		return DOMAIN_ORDER.map((domain) => ({
@@ -78,6 +80,7 @@
 						<button
 							type="button"
 							class:active={w === window}
+							aria-pressed={w === window}
 							onclick={() => (onWindowChange ? onWindowChange(w) : (chosen = w))}
 						>
 							{windowLabel(w)}
@@ -139,14 +142,16 @@
 			</table>
 		</div>
 		<figcaption>
-			Region-wide means for {windowLabel(comparison.window).toLowerCase()}.
+			{#if coverage}<strong>{coverage}</strong>{/if}
+			Means over scored cells for {windowLabel(comparison.window).toLowerCase()}.
 			{#if !comparable}
 				Model rankings are hidden because the onset definitions differ.
+			{:else if comparison.unequalCoverage}
+				Rankings are hidden where the models cannot be compared on the same cells.
 			{:else if baselineCompetes}
-				Bold marks the best value on each metric, climatology included; the last row is the
-				climatology baseline.
+				Bold values lead each column, including the climatology baseline.
 			{:else}
-				Bold marks the best model on each metric; the last row is the climatology baseline.
+				Bold values lead each column among the models. The last row shows climatology.
 			{/if}
 		</figcaption>
 	</figure>
@@ -154,6 +159,7 @@
 
 <style>
 	.comparison {
+		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		gap: 0.4rem;
@@ -175,10 +181,12 @@
 		color: var(--color-text-muted);
 	}
 	.windows {
-		display: inline-flex;
+		display: flex;
+		flex-wrap: wrap;
 		gap: 0.2rem;
 	}
 	.windows button {
+		white-space: nowrap;
 		padding: 0.15rem 0.55rem;
 		border: 1px solid var(--color-border);
 		border-radius: 999rem;
@@ -244,7 +252,41 @@
 	}
 	figcaption {
 		margin: 0;
-		font-size: 0.74rem;
-		color: var(--color-text-dim);
+		font-size: var(--text-size-caption);
+		color: var(--color-text-muted);
+		text-wrap: pretty;
+	}
+
+	figcaption strong {
+		color: var(--color-text);
+	}
+
+	@container (max-width: 32rem) {
+		.windows {
+			width: 100%;
+		}
+		.windows button {
+			flex: 1 1 auto;
+			padding-inline: var(--space-1);
+		}
+		th,
+		td {
+			padding-inline: var(--space-1);
+			font-size: var(--text-size-caption);
+		}
+		th {
+			white-space: normal;
+			line-height: 1.25;
+			text-wrap: balance;
+		}
+		thead .num {
+			vertical-align: bottom;
+		}
+	}
+
+	@container (max-width: 18rem) {
+		.windows button {
+			flex-basis: 40%;
+		}
 	}
 </style>

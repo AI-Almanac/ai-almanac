@@ -20,6 +20,16 @@ from pydantic import BaseModel
 from ai_almanac.server import tables
 from ai_almanac.server.db import get_db
 
+from .focus_area import (
+    CellCoverage,
+    FocusArea,
+    FocusUnits,
+    ScoringGrid,
+    named_outlines,
+    outline_features,
+)
+from .run_summaries import focus_area_of
+from .skill_files import METRIC_VARIABLES
 from .storage import StorageBackend
 
 logger = logging.getLogger(__name__)
@@ -55,6 +65,9 @@ class WindowMetrics(BaseModel):
     model: str
     tolerance_days: int | None
     metrics: dict[str, MetricStats]
+    coverage: CellCoverage | None = None
+    coverage_unavailable: bool = False
+    coverage_by_metric: dict[str, CellCoverage] = {}
     onset_rule: str | None = None
     onset_rule_params: dict[str, Any] | None = None
     onset_rule_fingerprint: str | None = None
@@ -231,6 +244,8 @@ def compute_job_metrics(
     lat_max: float | None = None,
     lon_min: float | None = None,
     lon_max: float | None = None,
+    *,
+    area: FocusArea | None = None,
 ) -> JobMetrics:
     """Aggregate spatial_metrics_*.nc and e2s_spatial_metrics_*.nc files into stats."""
     try:
@@ -238,12 +253,17 @@ def compute_job_metrics(
     except ImportError as exc:
         raise RuntimeError("numpy/xarray not available on this server") from exc
 
+    scoped = area is not None
+    if _legacy_mask(area):
+        area = None
     nc_files = _get_nc_files(storage, job_id)
     has_bbox = any(v is not None for v in (lat_min, lat_max, lon_min, lon_max))
 
     windows: list[WindowMetrics] = []
     grid_info: GridInfo | None = None
     actual_bbox: dict | None = None
+    selection = None
+    previous_grid = None
 
     for nc_file in nc_files:
         ds = _open_nc(storage, nc_file)
@@ -283,13 +303,32 @@ def compute_job_metrics(
         tolerance_days = int(ds.attrs["tolerance_days"]) if "tolerance_days" in ds.attrs else None
         provenance = _parse_provenance_attrs(ds.attrs)
 
+        scored = None
+        per_metric = {}
+        skill_variables = set(ds.data_vars).intersection(METRIC_VARIABLES.values())
+        if area is not None and "lat" in ds.coords and "lon" in ds.coords:
+            lat, lon = ds.lat.values.astype(float), ds.lon.values.astype(float)
+            grid = (lat.tobytes(), lon.tobytes())
+            if grid != previous_grid:
+                selection = ScoringGrid(area, lat, lon)
+                previous_grid = grid
+            scored = np.zeros((lat.size, lon.size), dtype=bool)
+
         metrics: dict[str, MetricStats] = {}
         for var in ds.data_vars:
             arr = ds[var].values.astype(float)
-            valid = arr[~np.isnan(arr)]
-            if len(valid) == 0:
-                continue
             var_str = str(var)
+            if selection is not None and scored is not None and set(ds[var].dims) == {"lat", "lon"}:
+                grid_values = arr if ds[var].dims[0] == "lat" else arr.T
+                arr = selection.values(grid_values)
+                if not _is_annual_mae(var_str):
+                    finite = np.isfinite(grid_values)
+                    if not skill_variables or var_str in skill_variables:
+                        scored |= finite
+                    per_metric[var_str] = selection.coverage(finite)
+            valid = arr[np.isfinite(arr)]
+            if not valid.size:
+                continue
             metrics[var_str] = MetricStats(
                 mean=float(np.mean(valid)),
                 min=float(np.min(valid)),
@@ -301,12 +340,16 @@ def compute_job_metrics(
                 unit=UNIT_MAP.get(var_str, "days"),
             )
         ds.close()
+        coverage = selection.coverage(scored) if selection and scored is not None else None
         windows.append(
             WindowMetrics(
                 window=window_label,
                 model=model,
                 tolerance_days=tolerance_days,
                 metrics=metrics,
+                coverage=coverage,
+                coverage_unavailable=scoped and coverage is None,
+                coverage_by_metric={k: v for k, v in per_metric.items() if v != coverage},
                 **provenance,
             )
         )
@@ -504,27 +547,54 @@ def compute_job_cell(
 # ---------------------------------------------------------------------------
 
 
-def cached_job_metrics(value: object) -> JobMetrics | None:
+def _legacy_mask(area: FocusArea | None) -> bool:
+    """A saved mask can supply scores without enough information to reconstruct coverage."""
+    return isinstance(area, FocusUnits) and (
+        not outline_features(area) or (area.level != "adm0" and not named_outlines(area))
+    )
+
+
+def cached_job_metrics(
+    value: object, *, area: FocusArea | None = None, allow_unsigned: bool = False
+) -> JobMetrics | None:
     """A job row's ``metrics_cache`` as metrics; None when unset or unreadable."""
     if not value:
         return None
     try:
         if isinstance(value, (str, bytes, bytearray)):
-            return JobMetrics.model_validate_json(value)
-        return JobMetrics.model_validate(value)
+            result = JobMetrics.model_validate_json(value)
+        else:
+            result = JobMetrics.model_validate(value)
+        if area:
+            unusable = _legacy_mask(area) or not result.grid
+            unsigned = any(
+                not row.coverage or not row.coverage.cell_signature for row in result.windows
+            )
+            if unsigned and not (unusable or allow_unsigned):
+                return None
+            if unusable or unsigned:
+                for row in result.windows:
+                    row.coverage_unavailable = True
+                    row.coverage = None
+                    row.coverage_by_metric = {}
+        return result
     except (TypeError, ValueError):
         logger.warning("Ignoring invalid persisted metrics cache")
         return None
 
 
-async def job_metrics(job_id: str, cache: object = None) -> JobMetrics:
+async def job_metrics(
+    job_id: str, cache: object = None, *, config: dict | None = None
+) -> JobMetrics:
     """A finished job's whole-grid metrics: ``cache`` (its row's ``metrics_cache``) when
     it holds them, else computed now and cached so the next read is free."""
     from .storage import get_storage
 
-    if cached := cached_job_metrics(cache):
+    area = focus_area_of(config or {})
+    cached = cached_job_metrics(cache, area=area)
+    if cached:
         return cached
-    computed = await asyncio.to_thread(compute_job_metrics, job_id, get_storage())
+    computed = await asyncio.to_thread(compute_job_metrics, job_id, get_storage(), area=area)
     async with get_db() as conn:
         await conn.execute(
             sa.update(tables.jobs)

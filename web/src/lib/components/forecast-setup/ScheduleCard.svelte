@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import type { ForecastScheduleOut } from '#lib/api/index.js';
+	import { modelDisplayName } from '#lib/model-names.js';
 	import { runTime } from '#lib/run-status.js';
 	import { ScheduleActions } from './schedule-actions.svelte';
 	import {
@@ -8,10 +8,11 @@
 		scheduleCadenceLine,
 		scheduleDisplayStatus
 	} from './schedule-helpers';
-	import { useScheduling } from './scheduling-context';
+	import { LOCAL_FORECAST_WARNING, useScheduling } from './scheduling-context';
 
 	interface Props {
 		schedule: ForecastScheduleOut;
+		modelNames?: string[];
 		/** Smaller type, short status labels and notices that expand on click, for side lists. */
 		compact?: boolean;
 		selected?: boolean;
@@ -23,13 +24,14 @@
 		/** Opens the schedule's settings, where a heading already opens something else. */
 		onEdit?: () => void;
 		/** Replaces the schedule's name as the heading. */
-		title?: Snippet;
+		title?: string;
 		/** False where the page already offers "Update forecast" for this schedule's run. */
 		showUpdate?: boolean;
 	}
 
 	let {
 		schedule,
+		modelNames,
 		compact = false,
 		selected = false,
 		onSelect,
@@ -44,11 +46,17 @@
 	const actions = new ScheduleActions(() => schedule, { onChanged: () => scheduling.refresh() });
 
 	const status = $derived(scheduleDisplayStatus(schedule));
+	const models = $derived.by(() => {
+		if (compact) return [];
+		if (modelNames?.length) return modelNames;
+		const ids = schedule.model_source_ids ?? [];
+		const names = ids.map(modelDisplayName);
+		return names.every((name, index) => name !== ids[index]) ? names : [];
+	});
 	const isRunning = $derived(Boolean(schedule.active_job_id));
 	const checkedAt = $derived(
 		schedule.last_checked_at ? `Checked ${runTime(schedule.last_checked_at)}` : null
 	);
-	let noticesExpanded = $state(false);
 
 	async function remove() {
 		if (await actions.remove()) onDeleted?.();
@@ -57,9 +65,7 @@
 
 {#snippet summary()}
 	<div class="head">
-		<strong class="name" title={schedule.name}>
-			{#if title}{@render title()}{:else}{schedule.name}{/if}
-		</strong>
+		<strong class="name" title={title ?? schedule.name}>{title ?? schedule.name}</strong>
 		<span class="status-pill tone-{status.tone}" title={status.label}>
 			{compact ? status.short : status.label}
 		</span>
@@ -67,52 +73,51 @@
 	<div class="meta">
 		<span>{scheduleCadenceLine(schedule)}</span>
 		{#if schedule.next_issue_date}
-			<span class="dot" aria-hidden="true">·</span>
-			<span>Next: <strong>{formatScheduleDay(schedule.next_issue_date)}</strong></span>
+			<span>
+				Next issue <strong>{formatScheduleDay(schedule.next_issue_date)}</strong>
+				{#if schedule.next_due_at && !compact}
+					at {schedule.next_due_at.slice(11, 16)}&nbsp;UTC{/if}
+			</span>
 		{/if}
-		{#if !onSelect && schedule.last_job_id && schedule.last_run_issue_date}
+		{#if (!onSelect || onEdit) && schedule.last_job_id && schedule.last_run_issue_date}
 			{@const lastJobId = schedule.last_job_id}
-			<span class="dot" aria-hidden="true">·</span>
 			{#if onOpenJob}
 				<button type="button" class="link-btn" onclick={() => onOpenJob(lastJobId)}>
 					Last run ({formatScheduleDay(schedule.last_run_issue_date)})
 				</button>
 			{:else}
-				<span>Last: {formatScheduleDay(schedule.last_run_issue_date)}</span>
+				<span>Last issue {formatScheduleDay(schedule.last_run_issue_date)}</span>
 			{/if}
 		{/if}
 		{#if !compact}
-			<span class="dot" aria-hidden="true">·</span>
 			<span>Starts {formatScheduleDay(schedule.start_date)}</span>
 			{#if schedule.end_date}
-				<span class="dot" aria-hidden="true">·</span>
 				<span>Ends {formatScheduleDay(schedule.end_date)}</span>
 			{/if}
-			{#if schedule.model_source_ids?.length}
-				<span class="dot" aria-hidden="true">·</span>
-				<span>Models: <strong>{schedule.model_source_ids.join(', ')}</strong></span>
+			{#if models.length}
+				<span>Models: <strong>{models.join(', ')}</strong></span>
+			{:else if schedule.model_source_ids?.length}
+				<span>
+					{schedule.model_source_ids.length}
+					{schedule.model_source_ids.length === 1 ? 'model' : 'models'}
+				</span>
 			{/if}
 		{/if}
 	</div>
 {/snippet}
 
 {#snippet notice(tone: 'warn' | 'error', heading: string, detail: string, note: string | null)}
-	{#if compact}
-		<button
-			type="button"
-			class="notice {tone}"
-			class:expanded={noticesExpanded}
-			title={note ? `${detail} (${note})` : detail}
-			onclick={() => (noticesExpanded = !noticesExpanded)}
-		>
-			<span class="notice-text">⚠ {noticesExpanded ? detail : heading}</span>
-			{#if noticesExpanded && note}<span class="note">{note}</span>{/if}
-		</button>
+	{#if compact && tone === 'warn'}
+		<details class="notice warn">
+			<summary>{heading}</summary>
+			{detail}
+			{#if note}<span class="note">{note}</span>{/if}
+		</details>
 	{:else}
 		<div class="notice {tone}" role={tone === 'error' ? 'alert' : 'status'}>
-			<strong>{heading}:</strong>
+			{#if !compact}<strong>{heading}</strong>{/if}
 			<span>{detail}</span>
-			{#if note}<span class="note">· {note}</span>{/if}
+			{#if note}<span class="note">{note}</span>{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -131,11 +136,14 @@
 		{@render summary()}
 	{/if}
 
+	{#if scheduling.localForecastUnsupported && schedule.status !== 'completed' && (!compact || schedule.status === 'active')}
+		{@render notice('warn', 'Live forecasts unavailable', LOCAL_FORECAST_WARNING, null)}
+	{/if}
 	{#if schedule.waiting_reason}
-		{@render notice('warn', 'Waiting for init data', schedule.waiting_reason, checkedAt)}
+		{@render notice('warn', 'Waiting for weather data', schedule.waiting_reason, checkedAt)}
 	{/if}
 	{#if schedule.last_error}
-		{@render notice('error', compact ? schedule.last_error : 'Error', schedule.last_error, null)}
+		{@render notice('error', 'Forecast error', schedule.last_error, null)}
 	{/if}
 	{#if actions.feedback}
 		<div class="notice {actions.feedback.tone}" role="status">
@@ -148,10 +156,17 @@
 			<button
 				type="button"
 				class="action primary-subtle"
+				aria-label={compact && !isRunning && !actions.busy ? 'Update forecast' : undefined}
 				disabled={actions.busy || isRunning}
 				onclick={() => actions.runNow()}
 			>
-				{isRunning ? 'Running…' : actions.busy ? 'Checking…' : 'Update forecast'}
+				{isRunning
+					? 'Running…'
+					: actions.busy
+						? 'Checking…'
+						: compact
+							? 'Update'
+							: 'Update forecast'}
 			</button>
 		{/if}
 		{#if onEdit}
@@ -188,7 +203,8 @@
 		font-size: var(--text-size-caption);
 	}
 	.schedule-card.compact {
-		padding: var(--space-1) var(--space-2);
+		padding: var(--space-2);
+		gap: var(--space-2);
 	}
 	.schedule-card.selected {
 		background: var(--color-accent-light);
@@ -213,17 +229,18 @@
 	}
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: space-between;
-		align-items: center;
+		align-items: flex-start;
 		gap: var(--space-1);
 		min-width: 0;
 	}
 	.name {
-		flex: 1;
+		flex: 1 1 6rem;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
+		line-height: 1.45;
 		font-size: var(--text-size-body);
 		font-weight: 650;
 		color: var(--color-text);
@@ -258,16 +275,22 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.12rem var(--space-1);
+		gap: 0.2rem var(--space-3);
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
 		line-height: 1.3;
 		color: var(--color-text-muted);
+	}
+	.schedule-card:not(.compact) .meta > span:first-child {
+		flex-basis: 100%;
 	}
 	.meta strong {
 		color: var(--color-text);
 		font-weight: 600;
 	}
-	.dot {
-		color: var(--color-text-dim);
+	.compact .meta {
+		flex-direction: column;
+		align-items: stretch;
 	}
 	.link-btn {
 		padding: 0;
@@ -282,6 +305,7 @@
 	}
 	.notice {
 		display: flex;
+		flex-direction: column;
 		flex-wrap: wrap;
 		gap: 0.15rem var(--space-1);
 		min-width: 0;
@@ -290,21 +314,15 @@
 		font: inherit;
 		line-height: 1.35;
 		text-align: left;
+		overflow-wrap: anywhere;
 	}
-	button.notice {
-		flex-direction: column;
-		align-items: flex-start;
-		width: 100%;
+	details.notice,
+	.note {
+		display: block;
+	}
+	summary {
+		font-weight: 600;
 		cursor: pointer;
-	}
-	.notice-text {
-		width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.notice.expanded .notice-text {
-		white-space: normal;
 	}
 	.notice.warn {
 		background: var(--color-status-running-bg);
@@ -330,7 +348,7 @@
 		gap: var(--space-1);
 	}
 	.action {
-		padding: 0.15rem var(--space-2);
+		padding: 0.25rem 0.375rem;
 		border: 1px solid var(--color-border);
 		border-radius: 0.3rem;
 		background: var(--color-surface);
@@ -338,6 +356,13 @@
 		font: inherit;
 		font-weight: 600;
 		cursor: pointer;
+	}
+	.compact .action {
+		flex: 1 1 auto;
+		padding-inline: 0.32rem;
+	}
+	.compact .actions:has(> :nth-child(4)) .action {
+		flex-basis: 40%;
 	}
 	.action.primary-subtle {
 		border-color: var(--color-accent-border);

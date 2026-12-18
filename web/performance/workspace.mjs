@@ -99,11 +99,17 @@ function rainfall(model, key, shortFirstModel) {
 export async function openWorkspace(
 	page,
 	build,
-	{ secondProduct = false, shortFirstModel = false, blended = true } = {}
+	{
+		blended = true,
+		jobs = [{ ...workspace.jobs[0], blended }],
+		schedules = [],
+		responses = {},
+		secondProduct = false,
+		shortFirstModel = false
+	} = {}
 ) {
 	const reads = [];
 	const errors = [];
-	const jobs = [{ ...workspace.jobs[0], blended }];
 	const other = {
 		...workspace.jobs[0],
 		id: 'previous',
@@ -146,11 +152,14 @@ export async function openWorkspace(
 					capabilities: { can_use_workspaces: true }
 				}
 			});
-		if (path === '/config/capabilities') return route.fulfill({ json: { chat: false } });
+		if (path === '/config/capabilities')
+			return route.fulfill({ json: { chat: false, forecast_scheduling: schedules.length > 0 } });
+		if (path === '/forecast-schedules') return route.fulfill({ json: schedules });
 		if (path === '/workspaces/sample')
 			return route.fulfill({
 				json: { ...workspace, jobs: secondProduct ? [...jobs, other] : jobs }
 			});
+		if (Object.hasOwn(responses, path)) return route.fulfill({ json: responses[path] });
 		if (path.endsWith('/summary'))
 			return route.fulfill({ status: 404, json: { detail: 'No summary' } });
 		if (path.endsWith('/events')) return route.fulfill({ status: 204 });

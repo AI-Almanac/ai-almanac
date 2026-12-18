@@ -59,7 +59,9 @@ export function scheduleDisplayStatus(schedule: ForecastScheduleOut): ScheduleDi
 		case 'paused':
 			return { label: 'Paused', short: 'Paused', tone: 'paused' };
 		case 'completed':
-			return { label: 'Completed', short: 'Done', tone: 'completed' };
+			return schedule.last_error
+				? { label: 'Ended with an error', short: 'Ended', tone: 'completed' }
+				: { label: 'Completed', short: 'Done', tone: 'completed' };
 	}
 }
 
@@ -67,7 +69,7 @@ export function scheduleDisplayStatus(schedule: ForecastScheduleOut): ScheduleDi
 export function scheduleCadenceLine(
 	schedule: Pick<ForecastScheduleOut, 'cadence_description' | 'init_source'>
 ): string {
-	return `${schedule.cadence_description} · ${schedule.init_source.toUpperCase()}`;
+	return `${schedule.cadence_description} using\u00a0${schedule.init_source.toUpperCase()}`;
 }
 
 export function formatScheduleDay(iso: string | null | undefined): string {
@@ -95,15 +97,19 @@ export function scheduleForJobs(
  */
 export function defaultSeasonDates(
 	seasonWindow: SeasonWindow | null | undefined,
-	now: Date = new Date()
+	now: Date = new Date(),
+	seasonYear?: number
 ): { startDate: string; endDate: string } {
 	if (seasonWindow) {
-		const year = seasonStartYearOn(seasonWindow, now);
+		const year = seasonYear ?? seasonStartYearOn(seasonWindow, now);
 		const endYear = crossesNewYear(seasonWindow) ? year + 1 : year;
 		return {
 			startDate: `${year}-${seasonWindow.starts}`,
 			endDate: `${endYear}-${seasonWindow.ends}`
 		};
+	}
+	if (seasonYear != null) {
+		return { startDate: `${seasonYear}-01-01`, endDate: `${seasonYear}-12-31` };
 	}
 	const startDate = now.toISOString().slice(0, 10);
 	const end = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
@@ -151,7 +157,7 @@ export function cadenceValid(
 	isBlend: boolean
 ): boolean {
 	const endDate = chosenEndDate(cadence, isBlend);
-	if (endDate && endDate < startDate) return false;
+	if ((isBlend || !cadence.noEndDate) && (!endDate || endDate < startDate)) return false;
 	if (isBlend) return true;
 	if (needsWeekdays(cadence.cadenceKind) && cadence.cadenceWeekdays.length === 0) return false;
 	return cadence.leadDay >= 1 && cadence.leadDay <= BLEND_LEAD_DAY;

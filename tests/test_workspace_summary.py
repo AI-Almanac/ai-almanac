@@ -11,7 +11,7 @@ import pytest
 from ai_almanac.server.services import workspace_display
 from ai_almanac.server.services import workspace_summary as summary
 from ai_almanac.server.services.forecast_pipeline import ArchiveLayout, ForecastModel, plan_season
-from ai_almanac.server.services.metrics import JobMetrics
+from ai_almanac.server.services.metrics import GridInfo, JobMetrics
 from ai_almanac.server.services.seasons import SeasonWindow
 from ai_almanac.server.services.workspace_settings import WorkspaceSettings
 from tests.helpers.records import insert_job
@@ -118,6 +118,108 @@ def test_setup_names_the_observations_and_deduplicates_models_with_display_names
     assert setup.observations == "CHIRPS Ethiopia"
     assert setup.models == ["AIFS v2", "fuxi", "Graphcast 0.25"]
     assert summary.most_common_region(jobs) == "ethiopia"
+
+
+@pytest.mark.asyncio
+async def test_headline_preserves_single_scores_without_claiming_comparable_coverage(monkeypatch):
+    area = {"level": "adm2", "units": ["Shewa"]}
+    job = _job("benchmark", {"romp_params": {"focus_area": area}})
+    cached = _metrics(job["id"], {"AIFS": {"mean_mae": 3}, "climatology": {"mean_mae": 6}})
+    cached.grid = GridInfo(lats=[9.0], lons=[38.0])
+    job["metrics_cache"] = cached.model_dump(mode="json")
+
+    async def jobs(_workspace_id):
+        return [job]
+
+    monkeypatch.setattr(summary, "_linked_jobs", jobs)
+    headlines = await summary.job_headlines("workspace")
+    assert headlines[job["id"]].mae_days == 3
+    assert headlines[job["id"]].coverage is None
+    assert headlines[job["id"]].climatology_mae_days is None
+    job["config"]["romp_params"]["focus_area"] = {
+        "lat_min": 8,
+        "lat_max": 10,
+        "lon_min": 37,
+        "lon_max": 39,
+    }
+    headlines = await summary.job_headlines("workspace")
+    assert headlines[job["id"]].mae_days == 3
+    assert headlines[job["id"]].coverage is None
+    assert headlines[job["id"]].climatology_mae_days is None
+
+
+@pytest.mark.asyncio
+async def test_unknown_legacy_samples_never_produce_a_winner(monkeypatch):
+    jobs = []
+    for model, lon, score in [("AIFS", 38.0, 3), ("FuXi", 39.0, 5)]:
+        area = {"level": "adm2", "units": ["Shewa"]}
+        job = _job("benchmark", {"romp_params": {"focus_area": area}}, run_id="comparison")
+        job["id"] = model
+        cached = _metrics(model, {model: {"mean_mae": score}, "climatology": {"mean_mae": 8}})
+        cached.grid = GridInfo(lats=[9], lons=[lon])
+        job["metrics_cache"] = cached.model_dump(mode="json")
+        jobs.append(job)
+
+    async def linked(_workspace_id):
+        return jobs
+
+    monkeypatch.setattr(summary, "_linked_jobs", linked)
+    assert await summary.job_headlines("workspace") == {}
+    assert await summary._skill(jobs) is None
+
+
+def test_headline_names_scored_places_and_does_not_rank_different_coverage() -> None:
+    from ai_almanac.server.services.focus_area import CellCoverage
+
+    a = _metrics("a", {"AIFS": {"mean_mae": 5.0}})
+    b = _metrics("b", {"FuXi": {"mean_mae": 4.0}})
+    selected = CellCoverage(cells=7, by_area={"South West Shewa": 7, "West Shewa": 0})
+    for result in (a, b):
+        result.windows[0].coverage = selected
+    headline = summary.benchmark_skill({"a": a, "b": b})
+    assert headline and headline.coverage == selected and headline.model == "FuXi"
+    b.windows[0].coverage_by_metric["mean_mae"] = CellCoverage(
+        cells=4, by_area={"South West Shewa": 4, "West Shewa": 0}
+    )
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+
+
+def test_headline_requires_all_scores_and_compares_the_winners_own_baseline():
+    from ai_almanac.server.services.focus_area import CellCoverage
+
+    a = _metrics("a", {"AIFS": {"mean_mae": 2}, "climatology": {"mean_mae": 3}})
+    b = _metrics("b", {"FuXi": {"mean_mae": 7}, "climatology": {"mean_mae": 10}})
+    west = CellCoverage(cells=1, by_area={"Shewa": 1}, cell_signature="west")
+    east = west.model_copy(update={"cell_signature": "east"})
+    for row in [*a.windows, *b.windows]:
+        row.coverage = west
+    assert summary.benchmark_skill({"a": a, "b": None}) is None
+    best = summary.benchmark_skill({"a": a, "b": b})
+    assert best and best.climatology_mae_days == 3
+    a.windows[1].coverage = east
+    best = summary.benchmark_skill({"a": a, "b": b})
+    assert best and best.climatology_mae_days is None
+    b.windows[0].coverage = east
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+    del b.windows[0].metrics["mean_mae"]
+    assert summary.benchmark_skill({"a": a, "b": b}) is None
+
+
+def test_custom_reference_is_not_a_competing_forecast_model() -> None:
+    job = _metrics("a", {"AIFS": {"mean_mae": 2}, "FuXi": {"mean_mae": 3}})
+    assert summary.benchmark_skill({"a": job}) is None
+    skill = summary.benchmark_skill({"a": job}, {"a": "FuXi"})
+    assert skill and skill.model == "FuXi" and skill.mae_days == 3
+    assert skill.climatology_mae_days is None
+    ids = summary.benchmark_model_ids(
+        [{"id": "a", "config": {"model_name": "FuXi", "ref_model": "AIFS"}}]
+    )
+    renamed = summary.benchmark_skill({"a": job}, {"a": "FuXi operational"}, ids)
+    assert renamed and renamed.model == "FuXi operational" and renamed.mae_days == 3
+    reference_only = _metrics("a", {"AIFS": {"mean_mae": 2}})
+    assert summary.benchmark_skill({"a": reference_only}, {"a": "FuXi operational"}, ids) is None
+    del job.windows[1].metrics["mean_mae"]
+    assert summary.benchmark_skill({"a": job}, {"a": "FuXi"}) is None
 
 
 def test_benchmark_skill_is_the_lowest_onset_error_over_the_shortest_window() -> None:

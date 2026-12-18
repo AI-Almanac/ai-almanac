@@ -13,7 +13,7 @@
 	} from '#lib/api/index.js';
 	import FilePicker from '#lib/FilePicker.svelte';
 	import ValidationProblems from '#lib/components/ValidationProblems.svelte';
-	import { describeDataExtent, missingYears } from '#lib/source-coverage.js';
+	import { describeDataExtent, initializationSample, missingYears } from '#lib/source-coverage.js';
 	import { account } from '#lib/account.svelte.js';
 	import { WEEKDAY_OPTIONS } from '#lib/components/forecast-setup/schedule-helpers.js';
 
@@ -372,8 +372,8 @@
 						<fieldset class="weekday-fieldset">
 							<legend>Forecast initialization days</legend>
 							<p>
-								Confirm the days this model initializes. Benchmarks will use this schedule by
-								default.
+								Choose the reference weekdays for the benchmark. The same calendar dates can fall on
+								different weekdays in other years.
 							</p>
 							<div class="weekday-options">
 								{#each WEEKDAY_OPTIONS as weekday (weekday.value)}
@@ -393,7 +393,7 @@
 							</div>
 							<small>
 								{formInitDaysSource === 'inferred'
-									? 'Inferred from the NetCDF initialization-time coordinate.'
+									? initializationSample(validationDraft.metadata)
 									: 'Using your configured schedule.'}
 							</small>
 						</fieldset>

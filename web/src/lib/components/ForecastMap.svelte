@@ -134,8 +134,7 @@
 	} from '#lib/components/metric-map/forecastBriefingCsv.js';
 	import {
 		buildBriefingPackZip,
-		downloadBriefingPackZip,
-		forecastBriefingPackFilename
+		downloadBriefingPackZip
 	} from '#lib/components/metric-map/forecastBriefingPack.js';
 	import type { MapInitialView } from '#lib/components/metric-map/initialView.js';
 	import {
@@ -1903,7 +1902,13 @@
 			cellConsensus
 		});
 		downloadForecastCsv(
-			forecastBriefingFilename(exportContext?.area ?? regionId, selectedDate, view.resolution),
+			forecastBriefingFilename(
+				exportContext?.area ?? data.region_name ?? regionId,
+				selectedDate,
+				view,
+				bins.labels[selectedBin],
+				'csv'
+			),
 			csv
 		);
 	}
@@ -1961,7 +1966,13 @@
 				mapPngBytes
 			});
 			downloadBriefingPackZip(
-				forecastBriefingPackFilename(snapshotArea, snapshotDate, snapshotResolution),
+				forecastBriefingFilename(
+					snapshotArea,
+					snapshotDate,
+					{ model: snapshotModel, resolution: snapshotResolution },
+					snapshotBins.labels[snapshotBin],
+					'zip'
+				),
 				zipBytes
 			);
 		} catch {

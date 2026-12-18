@@ -26,16 +26,14 @@
 </script>
 
 {#if schedule}
-	<li class="scheduled">
+	<li>
 		<ScheduleCard
 			{schedule}
 			compact
 			{selected}
 			onSelect={() => onOpen(product)}
 			onEdit={onEditSchedule ? () => onEditSchedule(schedule) : undefined}
-		>
-			{#snippet title()}{product.label}{/snippet}
-		</ScheduleCard>
+		/>
 	</li>
 {:else}
 	<li class="run" class:selected>
@@ -55,12 +53,10 @@
 {/if}
 
 <style>
-	.scheduled {
-		padding: 0.15rem 0;
-	}
 	.run {
 		display: flex;
-		align-items: center;
+		flex-wrap: wrap;
+		align-items: flex-start;
 		gap: var(--space-1);
 		padding: var(--space-1) var(--space-2);
 		border-radius: 0.3rem;
@@ -77,7 +73,7 @@
 	}
 	.open {
 		display: flex;
-		flex: 1;
+		flex: 1 1 min(8rem, 70%);
 		flex-direction: column;
 		min-width: 0;
 		padding: 0;
@@ -88,22 +84,22 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	/* The parts that tell runs apart come first, so two lines keep them in view. */
+
 	.title {
 		display: -webkit-box;
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
 		overflow: hidden;
 		overflow-wrap: anywhere;
 		font-size: var(--text-size-label);
+		line-height: 1.4;
 		font-weight: 500;
 	}
 	.context,
 	.headline {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
 		font-size: var(--text-size-caption);
 		color: var(--color-text-muted);
 	}

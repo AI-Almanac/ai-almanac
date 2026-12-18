@@ -289,7 +289,17 @@ export type MetricStats = {
 	unit: string;
 };
 
+export type CellCoverage = components['schemas']['CellCoverage'];
+export type BenchmarkCoverageRequest = components['schemas']['BenchmarkCoverageRequest'];
+
+export function previewBenchmarkCoverage(body: BenchmarkCoverageRequest) {
+	return request<CellCoverage>('/jobs/coverage', { method: 'POST', body: JSON.stringify(body) });
+}
+
 export type WindowMetrics = {
+	coverage?: CellCoverage | null;
+	coverage_unavailable?: boolean;
+	coverage_by_metric?: Record<string, CellCoverage>;
 	window: string;
 	model: string;
 	tolerance_days: number | null;

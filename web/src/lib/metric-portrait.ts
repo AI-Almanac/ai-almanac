@@ -25,6 +25,7 @@ import type {
 	MetricDefinition,
 	ReliabilityBin
 } from '#lib/api/index.js';
+import { modelWindow, rowsShareCoverage } from './benchmark-coverage';
 import { isPercentageMetric, lowerIsBetter, parseLeadWindow } from '#lib/metric-metadata.js';
 import { modelDisplayName } from '#lib/model-names.js';
 
@@ -65,6 +66,7 @@ export type PortraitCell = {
 };
 
 export type PortraitRow = {
+	unequalCoverage?: string[];
 	metric: string;
 	label: string;
 	group: 'spatial' | 'probabilistic';
@@ -364,56 +366,20 @@ function rowReferenceLabel(sources: Set<string>): string | null {
 	return `${model}, or climatology where it is missing`;
 }
 
-/** Exact-model spatial value for a window (used for reference lookups). */
-function exactSpatialValue(
-	metrics: JobMetrics | undefined,
-	window: string,
-	metric: string,
-	model: string
-): number | null {
-	const match = metrics?.windows.find((w) => w.window === window && w.model === model);
-	return match?.metrics[metric]?.mean ?? null;
-}
-
-/**
- * Region-mean of a spatial metric for one model and window.
- * Matches `w.model === model` first so a custom reference model that sorts
- * alphabetically before the forecast model is never picked instead; falls back
- * to the first non-reference window only for legacy runs whose NetCDF model
- * label differs from `job.model_name`.
- */
-function spatialValue(
-	metrics: JobMetrics | undefined,
-	window: string,
-	metric: string,
-	model?: string,
-	refModel?: string | null
-): number | null {
-	if (model) {
-		const exact = metrics?.windows.find((w) => w.window === window && w.model === model);
-		if (exact) return exact.metrics[metric]?.mean ?? null;
-	}
-	const refName = refModel?.trim() || 'climatology';
-	const fallback = metrics?.windows.find(
-		(w) => w.window === window && w.model !== 'climatology' && w.model !== refName
-	);
-	return fallback?.metrics[metric]?.mean ?? null;
-}
-
-type SourcedReference = { value: number; source: string };
-
-/** Spatial reference for a window: the job's reference model, falling back to climatology. */
 function spatialReference(
 	metrics: JobMetrics | undefined,
 	window: string,
 	metric: string,
 	refName: string
-): SourcedReference | null {
-	const direct = exactSpatialValue(metrics, window, metric, refName);
-	if (direct != null) return { value: direct, source: referenceDisplayName(refName) };
-	if (refName.toLowerCase() === 'climatology') return null;
-	const climatology = exactSpatialValue(metrics, window, metric, 'climatology');
-	return climatology == null ? null : { value: climatology, source: CLIMATOLOGY_LABEL };
+) {
+	const find = (name: string) =>
+		metrics?.windows.find(
+			(row) => row.window === window && row.model === name && row.metrics[metric]
+		);
+	const row = find(refName) ?? find('climatology');
+	return row
+		? { row, value: row.metrics[metric].mean, source: referenceDisplayName(row.model) }
+		: null;
 }
 
 /** Probabilistic overall score for one model and window. */
@@ -494,7 +460,8 @@ function buildRow(
 	group: 'spatial' | 'probabilistic',
 	valuesByWindow: Record<string, (number | null)[]>,
 	reference: RowReference,
-	input: PortraitInput
+	input: PortraitInput,
+	different?: Set<string>
 ): PortraitRow {
 	const definition =
 		input.definitions instanceof Map
@@ -513,7 +480,8 @@ function buildRow(
 		const displayed = values.map((value) =>
 			value == null ? null : Number(portraitNumber(metric, definition?.unit ?? null, value))
 		);
-		const ranks = rankValues(displayed, input.comparable === false ? null : lower);
+		const canCompare = input.comparable !== false && !different?.has(window);
+		const ranks = rankValues(displayed, canCompare ? lower : null);
 		const windowReference = referenceByWindow[window] ?? null;
 		// With one model, or an all-tied group, "best" is not a claim worth making.
 		const comparable = new Set(displayed.filter((v): v is number => v != null)).size >= 2;
@@ -522,10 +490,7 @@ function buildRow(
 			model: model.label,
 			window,
 			value: values[index],
-			skill:
-				input.comparable === false
-					? null
-					: skillAgainstReference(values[index], windowReference, scale),
+			skill: !canCompare ? null : skillAgainstReference(values[index], windowReference, scale),
 			rank: ranks[index],
 			isBest: comparable && ranks[index] === 1,
 			worseThanReference:
@@ -538,6 +503,7 @@ function buildRow(
 	}
 
 	return {
+		...(different?.size ? { unequalCoverage: [...different] } : {}),
 		metric,
 		label: metric === 'reliability' ? 'Mean Calibration Error' : (definition?.label ?? metric),
 		group,
@@ -584,25 +550,32 @@ export function buildPortrait(input: PortraitInput): Portrait {
 		const valuesByWindow: Record<string, (number | null)[]> = {};
 		const referenceByWindow: Record<string, number | null> = {};
 		const sources = new Set<string>();
+		const different = new Set<string>();
 		for (const window of windows) {
-			valuesByWindow[window] = models.map((model) =>
-				spatialValue(metricsByJob[model.key], window, metric, model.model, model.refModel)
+			const entries = models.map((model) =>
+				modelWindow(metricsByJob[model.key], model.model, window, model.refModel)
 			);
-			// Runs scored against different baselines share no single reference.
-			const found =
+			valuesByWindow[window] = entries.map((row) => row?.metrics[metric]?.mean ?? null);
+			const references =
 				mixedReferences || !sharesReference
-					? null
+					? []
 					: models
 							.map((model) =>
 								spatialReference(metricsByJob[model.key], window, metric, referenceName(model))
 							)
-							.find((ref) => ref != null);
+							.filter((ref) => ref != null);
+			if (!rowsShareCoverage([...entries, ...references.map((ref) => ref.row)], metric)) {
+				different.add(window);
+				referenceByWindow[window] = null;
+				continue;
+			}
+			const found = references[0];
 			referenceByWindow[window] = found?.value ?? null;
 			if (found) sources.add(found.source);
 		}
 		if (Object.values(valuesByWindow).some((values) => values.some((v) => v != null))) {
 			const reference = { byWindow: referenceByWindow, label: rowReferenceLabel(sources) };
-			rows.push(buildRow(metric, 'spatial', valuesByWindow, reference, input));
+			rows.push(buildRow(metric, 'spatial', valuesByWindow, reference, input, different));
 		}
 	}
 

@@ -53,7 +53,7 @@
 			<button type="button" class="quiet" onclick={close}>Cancel</button>
 		</div>
 		<p class="note">
-			New benchmarks and blends here start in this area. Runs already made keep theirs.
+			New benchmarks and blends use this area. Existing runs keep their original area.
 		</p>
 	{/snippet}
 </SettingPopover>

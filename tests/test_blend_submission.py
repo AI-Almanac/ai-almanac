@@ -778,6 +778,15 @@ async def test_linking_member_data_after_training_makes_the_blend_forecastable(
     listed = (await client.get("/blends", headers=as_new_user)).json()
     linked = {"fuxi_india_0_25": "fuxi", "graphcast_india_0_25": "graphcast_operational"}
     assert next(b for b in listed if b["id"] == blend.id)["forecast_models"] == linked
+    detail = await client.get(f"/blends/{blend.id}", headers=as_new_user)
+    assert detail.status_code == 200
+    assert detail.json() == next(b for b in listed if b["id"] == blend.id)
+    from ai_almanac.server.services import job_access
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job_access, "can_read", lambda *_: False)
+        hidden = await client.get(f"/blends/{blend.id}", headers=as_new_user)
+        assert hidden.status_code == 404
 
     forecast = await job_submission.create_forecast_for_user(
         job_submission.ForecastCreate(blend_id=blend.id),

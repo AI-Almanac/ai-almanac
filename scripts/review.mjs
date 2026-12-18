@@ -158,6 +158,7 @@ export function plan(role, target, head, comments) {
 }
 
 const string = { type: 'string' };
+const minEvidenceLength = 12;
 const integer = { type: 'integer' };
 const object = (properties) => ({
   type: 'object',
@@ -174,6 +175,7 @@ export const schema = object({
     path: string,
     status: { enum: ['covered', 'partial'], type: 'string' },
     line: integer,
+    // A short explanation should send this file back for review, not discard the report.
     evidence: string,
   }),
   findings: list({
@@ -234,7 +236,7 @@ function prepare() {
 }
 
 function validText(value) {
-  return typeof value === 'string' && value.trim().length >= 12 && !value.includes('<!--');
+  return typeof value === 'string' && value.trim().length >= minEvidenceLength && !value.includes('<!--');
 }
 
 function ranges(from, head, path) {
@@ -283,11 +285,15 @@ export function parseReport(raw, state) {
       !['covered', 'partial'].includes(status) ||
       !Number.isSafeInteger(line) ||
       line < 1 ||
-      !validText(evidence)
+      typeof evidence !== 'string'
     )
       throw Error('Invalid coverage entry');
     seen.add(path);
-    if (status === 'partial') continue;
+    if (!validText(evidence)) {
+      entry.status = 'partial';
+      entry.evidence = 'Give specific evidence of the behavior checked in this file.';
+    }
+    if (entry.status === 'partial') continue;
     const hunks = ranges(state.since ?? state.base, state.head, path);
     if (
       hunks.length
@@ -301,14 +307,16 @@ export function parseReport(raw, state) {
       entry.evidence = 'Reference outside the changed lines. Check the diff again.';
     }
   }
-  for (const { path, line, side, severity, preexisting, detail } of report.findings) {
+  const findings = [];
+  for (const finding of report.findings) {
+    const { path, line, side, severity, preexisting, detail } = finding;
     if (
       !state.files.includes(path) ||
       !Number.isSafeInteger(line) ||
       line < 1 ||
       !severities.includes(severity) ||
       typeof preexisting !== 'boolean' ||
-      !validText(detail)
+      typeof detail !== 'string'
     )
       throw Error('Invalid finding');
     const valid = ranges(state.base, state.head, path).some((h) =>
@@ -317,8 +325,17 @@ export function parseReport(raw, state) {
         : side === 'LEFT' && contains(h.old, h.deleted, line),
     );
     if (!valid) throw Error('Finding outside PR diff');
+    if (validText(detail)) {
+      findings.push(finding);
+    } else {
+      const entry = report.coverage.find((c) => c.path === path);
+      if (entry) {
+        entry.status = 'partial';
+        entry.evidence = 'Recheck the finding at ' + side + ' ' + line + ' and explain the trigger, consequence and fix.';
+      }
+    }
   }
-  return report;
+  return { ...report, findings };
 }
 
 export function collect(state, raw, prior = { coverage: [], findings: [], resolved: '' }) {

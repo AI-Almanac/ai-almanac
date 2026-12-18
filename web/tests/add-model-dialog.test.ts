@@ -13,10 +13,10 @@ vi.mock('../src/lib/api', async () => {
 	};
 });
 
-import AddModelDialog from '../src/lib/components/benchmark-setup/AddModelDialog.svelte';
+import AddSourceDialog from '../src/lib/components/benchmark-setup/AddSourceDialog.svelte';
 
 function openDialog(onClose = () => {}) {
-	render(AddModelDialog, { props: { regions: [], onClose, onAdded: () => {} } });
+	render(AddSourceDialog, { props: { kind: 'model', regions: [], onClose, onAdded: () => {} } });
 }
 
 function pressEscape() {
@@ -46,6 +46,17 @@ describe('adding a model on a local install', () => {
 
 		expect(onClose).toHaveBeenCalledOnce();
 	});
+});
+
+it('adds observations without offering model settings or changing the data kind', () => {
+	accountMock.canBrowseFs = true;
+	render(AddSourceDialog, {
+		props: { kind: 'obs', regions: [], onClose: vi.fn(), onAdded: vi.fn() }
+	});
+	expect(screen.getByRole('dialog', { name: 'Add observations' })).toBeTruthy();
+	expect(screen.getByDisplayValue('RAINFALL')).toBeTruthy();
+	expect(screen.queryByLabelText(/Live forecast model/)).toBeNull();
+	expect(screen.queryByLabelText('Kind')).toBeNull();
 });
 
 describe('adding a model on the shared site', () => {

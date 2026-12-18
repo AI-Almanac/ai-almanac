@@ -8,8 +8,10 @@ user's "blends" mental model.
 
 from __future__ import annotations
 
+import json
+
 import sqlalchemy as sa
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 
 from ai_almanac.server.auth import CurrentUser, OptionalCurrentUser
 from ai_almanac.server.db import get_db
@@ -30,6 +32,16 @@ router = APIRouter(prefix="/blends", tags=["blends"])
 @router.post("", response_model=BlendOut, status_code=status.HTTP_201_CREATED)
 async def create_blend(body: BlendCreate, user: CurrentUser):
     return await create_blend_for_user(body, user.id, attribution=Attribution.by_user(user.id))
+
+
+@router.get("/{blend_id}", response_model=BlendOut)
+async def get_blend(blend_id: str, user: OptionalCurrentUser):
+    row = await job_access.fetch_job(blend_id)
+    if not row or row["job_type"] != "blend" or not job_access.can_read(row, user):
+        raise HTTPException(status_code=404, detail="Blend not found")
+    ids = json.loads(row.get("config_json") or "{}").get("model_source_ids") or []
+    members = await data_source_service.list_sources(kind="model", source_ids=ids)
+    return blend_row_to_out(row, user.id if user else "", {s["id"]: s for s in members})
 
 
 @router.get("", response_model=list[BlendOut])

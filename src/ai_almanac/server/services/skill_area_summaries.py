@@ -18,15 +18,9 @@ from pydantic import BaseModel
 from .area_summaries import Area
 from .focus_area import cells_inside_shape
 from .run_summaries import FINISHED
-from .skill_files import SkillFileName, window_start
+from .skill_files import METRIC_VARIABLES, SkillFileName, window_start
 from .workspace_display import model_display_name
 
-# Table column -> the variable holding it in a skill grid.
-METRIC_VARIABLES = {
-    "onset_error_days": "mean_mae",
-    "false_alarm_rate": "false_alarm_rate",
-    "miss_rate": "miss_rate",
-}
 CLIMATOLOGY = "climatology"
 # The most areas one table may hold: every district of a large country, with room to
 # spare. Past it a request is asked to narrow down rather than left to run.

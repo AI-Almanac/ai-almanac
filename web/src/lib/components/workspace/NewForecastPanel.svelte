@@ -13,6 +13,7 @@
 	import type { SeasonWindow } from '#lib/api/workspace-settings.js';
 	import { failureOf, settled } from '#lib/api/core.js';
 	import type { WorkspaceJob } from '#lib/api/workspaces.js';
+	import { useScheduling } from '#lib/components/forecast-setup/scheduling-context.js';
 	import ForecastForm from '#lib/components/forecast-setup/ForecastForm.svelte';
 	import type { ForecastDraft } from '#lib/interface-actions/actions.js';
 	import { attachFailure, latestBlendId } from '#lib/workspace/setup-start.js';
@@ -108,11 +109,13 @@
 		}
 	}
 
+	const scheduling = useScheduling();
 	const submitted = (forecast: Forecast) => started(forecast.id);
 
 	/** A schedule whose first issue date is ready starts on creation; show that run. */
 	async function scheduleCreated(schedule: ForecastScheduleOut) {
 		if (schedule.active_job_id) await started(schedule.active_job_id);
+		else if (scheduling.onCreated) scheduling.onCreated(schedule);
 		else onCancel();
 	}
 </script>

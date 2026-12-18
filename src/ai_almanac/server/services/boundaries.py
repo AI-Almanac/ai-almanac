@@ -13,9 +13,7 @@ import asyncio
 import json
 import logging
 import math
-import re
 import ssl
-import unicodedata
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -28,8 +26,10 @@ from ai_almanac.server.services import boundary_copies
 from ai_almanac.server.services.focus_area import (
     FocusArea,
     FocusUnits,
+    normalize_area_name,
     points_inside,
     polygons_of,
+    unit_name,
 )
 from ai_almanac.settings import get_packaged_regions
 
@@ -55,8 +55,6 @@ PARENT_LEVEL: dict[str, str] = {"adm2": "adm1", "adm3": "adm2"}
 # towns included), so its names line up with blend outputs. gbOpen covers the
 # countries the COD set does not.
 _RELEASES = ("gbHumanitarian", "gbOpen")
-
-_NAME_FIELDS = ("shapeName", "ADM2_EN", "ADM3_EN", "adm3_name", "name", "NAME")
 
 _CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 _ENCODED: dict[tuple[str, str], bytes] = {}
@@ -252,23 +250,6 @@ async def fetch_boundary(iso: str, boundary_type: str) -> dict[str, Any]:
         },
         "geojson": geojson,
     }
-
-
-def normalize_area_name(value: str) -> str:
-    """Match the frontend's normalisation so a name picked on the map resolves here."""
-    text = unicodedata.normalize("NFKD", value)
-    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
-    text = re.sub(r"['’`]", "", text)
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
-
-
-def unit_name(feature: dict) -> str | None:
-    properties = feature.get("properties") or {}
-    for field in _NAME_FIELDS:
-        value = properties.get(field)
-        if isinstance(value, str) and value.strip():
-            return value
-    return None
 
 
 def select_units(geojson: dict, names: list[str]) -> dict:

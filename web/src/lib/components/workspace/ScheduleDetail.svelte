@@ -5,6 +5,8 @@
 		failureMessage,
 		getForecastModels,
 		getInitSources,
+		getBlend,
+		type Blend,
 		updateForecastSchedule,
 		type ForecastModel,
 		type ForecastScheduleOut,
@@ -44,7 +46,12 @@
 	let settings = $state(scheduleSettingsOf(schedule));
 	let saving = $state(false);
 	let feedback = $state<{ tone: 'info' | 'error'; text: string } | null>(null);
-	type Choices = { models: ForecastModel[]; sources: InitSource[]; archives: DataSource[] };
+	type Choices = {
+		models: ForecastModel[];
+		sources: InitSource[];
+		archives: DataSource[];
+		blend?: Blend;
+	};
 	let choices = $state<Choices | null>(null);
 	let choicesFailure = $state<string | null>(null);
 	let loadingChoices = $state(false);
@@ -56,21 +63,52 @@
 			: []
 	);
 
+	const members = $derived.by(() => {
+		const blend = choices?.blend;
+		if (!blend) return [];
+		const saved = schedule.params.forecast_model_ids;
+		return blend.model_names.filter(
+			(name) => !Array.isArray(saved) || !saved.length || saved.includes(name)
+		);
+	});
+	const blendIds = $derived(
+		members.flatMap((name) => choices?.blend?.forecast_models?.[name] ?? [])
+	);
+	const modelNames = $derived.by(() => {
+		if (!choices) return [];
+		if (isBlend)
+			return members.map((name) => {
+				const linked = choices?.blend?.forecast_models?.[name];
+				return choices?.models.find((model) => model.id === linked)?.display_name ?? name;
+			});
+		return (schedule.model_source_ids ?? []).map(
+			(id) =>
+				choices?.models.find((model) => model.id === id)?.display_name ??
+				registeredModels.find((entry) => entry.id === id)?.name ??
+				'Registered model'
+		);
+	});
+
 	/** The model and source lists the fields need; archive names only label older schedules. */
 	async function loadChoices() {
 		loadingChoices = true;
-		const [models, sources, archives] = await Promise.allSettled([
+		const [models, sources, archives, blends] = await Promise.allSettled([
 			getForecastModels(),
 			getInitSources(),
-			listDataSources('model')
+			isBlend ? [] : listDataSources('model'),
+			schedule.blend_id ? getBlend(schedule.blend_id) : undefined
 		]);
-		choicesFailure = failureOf(models, sources);
+		const blend = settled(blends, undefined);
+		choicesFailure =
+			failureOf(models, sources, blends) ??
+			(isBlend && !blend ? 'The trained blend is unavailable.' : null);
 		choices = choicesFailure
 			? null
 			: {
 					models: settled(models, []),
 					sources: settled(sources, []),
-					archives: settled(archives, [])
+					archives: settled(archives, []),
+					blend
 				};
 		loadingChoices = false;
 	}
@@ -96,7 +134,17 @@
 </script>
 
 <div class="schedule-detail">
-	<ScheduleCard {schedule} {onDeleted} />
+	<ScheduleCard
+		{schedule}
+		{modelNames}
+		{onDeleted}
+		title={schedule.season_window && schedule.season_year
+			? `${schedule.season_window.name} ${schedule.season_year}`
+			: 'Automatic updates'}
+	/>
+	{#if choices?.blend}<p class="note">
+			Uses the models and study area of <strong>{choices.blend.name}</strong>.
+		</p>{/if}
 
 	<section class="edit-card">
 		<h3>Schedule settings</h3>
@@ -122,11 +170,12 @@
 				bind:coverage={settings.coverage}
 				forecastModels={choices.models}
 				{registeredModels}
+				{blendIds}
 				initSources={choices.sources}
 				area={coveredArea}
 				{isBlend}
 			/>
-			<p class="note">Changes apply from the next run; finished runs keep their settings.</p>
+			<p class="note">Changes apply to future forecasts.</p>
 		{:else if choicesFailure}
 			<p class="error" role="alert">
 				Couldn’t load the models and data sources: {choicesFailure}
