@@ -1,15 +1,20 @@
 import type { ChatMessage, GuardrailNotice } from '#lib/api/index.js';
 
 /**
- * The guardrail notices still worth showing, by turn id. Each validation
- * describes the whole config as it stood, so only the latest notice per config
- * kind is current; a clean latest validation shows nothing.
+ * Each page draft has one current validation. Workspace proposals are independent,
+ * so later proposals cannot clear an earlier run's warnings.
  */
-export function currentGuardrails(turns: ChatMessage[]): Map<string, GuardrailNotice[]> {
+export function currentGuardrails(
+	turns: ChatMessage[],
+	workspace = false
+): Map<string, GuardrailNotice[]> {
 	const latest = new Map<string, { turnId: string; notice: GuardrailNotice }>();
 	for (const turn of turns) {
 		for (const notice of turn.guardrails ?? []) {
-			latest.set(notice.config_kind ?? 'config', { turnId: turn.id, notice });
+			const key = workspace
+				? `${turn.id}:${notice.tool_call_id ?? notice.config_kind}`
+				: (notice.config_kind ?? 'config');
+			latest.set(key, { turnId: turn.id, notice });
 		}
 	}
 	const byTurn = new Map<string, GuardrailNotice[]>();

@@ -7,6 +7,23 @@ import {
 } from '../src/lib/interface-actions/actions';
 
 describe('reading an action the assistant sent', () => {
+	it.each(['benchmark_setup', 'blend_setup'])(
+		'keeps the country, a box and a deliberate clear in %s',
+		(panel) => {
+			const draftOf = (focus_area: unknown) =>
+				parseAction({ kind: 'open_panel', panel, draft: { focus_area } });
+			for (const focus_area of [
+				{ level: 'adm1', units: ['Amhara'], iso: 'ETH' },
+				{ level: 'adm0', units: ['Kenya'], iso: 'KEN' },
+				{ lat_min: 0, lat_max: 1, lon_min: 2, lon_max: 3 },
+				null
+			])
+				expect(draftOf(focus_area)).toMatchObject({ draft: { focus_area } });
+			expect(draftOf({ level: 'adm3', units: ['Unknown'] })).toMatchObject({
+				draft: { model_ids: [] }
+			});
+		}
+	);
 	it('takes a setup panel with the fields that were filled in, and nothing else', () => {
 		const action = parseAction({
 			kind: 'open_panel',

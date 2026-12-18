@@ -519,12 +519,13 @@ describe('workspace page', () => {
 			screen
 				.getByRole('complementary', { name: 'Assistant' })
 				.querySelector('[data-testid="stub-component"]');
-		const conversation = mounted();
-		expect(conversation).not.toBeNull();
+		expect(mounted()).toBeNull();
 		expect(screen.queryByRole('separator', { name: /Resize the assistant/ })).toBeNull();
 
 		await fireEvent.click(bar);
 		const close = await screen.findByRole('button', { name: 'Collapse the assistant' });
+		const conversation = mounted();
+		expect(conversation).not.toBeNull();
 		await waitFor(() =>
 			expect(document.activeElement).toBe(
 				screen.getByRole('textbox', { name: 'Ask the assistant' })

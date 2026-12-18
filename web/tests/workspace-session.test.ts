@@ -23,6 +23,7 @@ vi.mock('../src/lib/api', async () => {
 
 const settingsApi = vi.hoisted(() => ({
 	getEffectiveWorkspaceSettings: vi.fn(),
+	getWorkspaceSettings: vi.fn(),
 	updateWorkspaceSettings: vi.fn()
 }));
 vi.mock('../src/lib/api/workspace-settings', () => settingsApi);
@@ -69,6 +70,41 @@ describe('a workspace kept current', () => {
 		vi.clearAllMocks();
 		api.getWorkspace.mockResolvedValue(snapshot([job('a')]));
 		api.getWorkspaceSummary.mockResolvedValue({ season: {} });
+	});
+
+	it('shares settings changes between the assistant and live updates without refreshing twice', async () => {
+		const session = new WorkspaceSession('ws-1');
+		const send = await opened(session);
+		const settings = {
+			season_year: 2023,
+			blend_search_start: '05-01'
+		} as WorkspaceDetail['settings'];
+		settingsApi.getWorkspaceSettings.mockResolvedValue(settings);
+		await session.refreshSettings();
+		send({ type: 'settings', settings });
+		expect(session.workspace?.settings).toEqual(settings);
+		expect(api.getWorkspaceSummary).toHaveBeenCalledTimes(2);
+		send({ type: 'settings', settings: { ...settings, season_year: 2025 } });
+		expect(session.yearInForce()).toBe(2025);
+		expect(api.getWorkspaceSummary).toHaveBeenCalledTimes(3);
+	});
+
+	it('ignores an older settings response when a newer event has arrived', async () => {
+		const session = new WorkspaceSession('ws-1');
+		const send = await opened(session);
+		const current = { season_year: 2025 } as WorkspaceDetail['settings'];
+		const older = { season_year: 2022 };
+		settingsApi.getWorkspaceSettings.mockResolvedValueOnce(older);
+		const refresh = session.refreshSettings();
+		send({ type: 'settings', settings: current });
+		await refresh;
+		expect(session.yearInForce()).toBe(2025);
+		settingsApi.updateWorkspaceSettings.mockResolvedValueOnce(older);
+		const save = session.saveSettings(older);
+		settingsApi.getWorkspaceSettings.mockResolvedValueOnce({ season_year: 2027 });
+		send({ type: 'settings', settings: { ...current, season_year: 2026 } });
+		await save;
+		expect(session.yearInForce()).toBe(2027);
 	});
 
 	it('loads the workspace and its runs, then applies the updates that stream in', async () => {

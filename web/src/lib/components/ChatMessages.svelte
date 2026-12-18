@@ -30,6 +30,7 @@
 
 	interface Props {
 		chat: ChatSessionState;
+		visible?: boolean;
 		emptyMessage: string;
 		suggestions: string[];
 		/** Comparison mode is the opt-in for all feedback UI, thumbs included. */
@@ -46,6 +47,7 @@
 
 	const {
 		chat,
+		visible = true,
 		emptyMessage,
 		suggestions,
 		canRate = false,
@@ -60,10 +62,15 @@
 
 	let messagesEl = $state<HTMLElement | null>(null);
 
+	// Keep the reader's scroll position and ratings while the column is collapsed.
+	let displayed = $state.raw<ChatMessage[]>([]);
+	$effect.pre(() => {
+		if (visible) displayed = chat.visibleTurns;
+	});
 	const conversation = $derived(
-		conversationItems(chat.visibleTurns, chat.jobActivity.events, !chat.sending)
+		conversationItems(displayed, chat.jobActivity.events, !chat.sending)
 	);
-	const liveGuardrails = $derived(currentGuardrails(chat.visibleTurns));
+	const liveGuardrails = $derived(currentGuardrails(displayed, chat.workspace));
 	const resultContext: StepContext = {
 		get jobStatuses() {
 			return jobStatuses;
@@ -154,7 +161,7 @@
 	let followingLatest = true;
 
 	function trackFollowing() {
-		if (!messagesEl) return;
+		if (!messagesEl || !visible) return;
 		const { scrollTop, scrollHeight, clientHeight } = messagesEl;
 		followingLatest = scrollHeight - scrollTop - clientHeight < 48;
 	}
@@ -164,20 +171,21 @@
 	});
 
 	$effect(() => {
-		void chat.messages;
-		void chat.streamingTurn;
+		if (!visible) return;
+		void displayed;
 		void chat.jobActivity;
 		// The approval card appears once the stream ends, below everything else.
 		void chat.pendingApproval;
 		void chat.sending;
 		tick().then(() => {
-			if (messagesEl && followingLatest) messagesEl.scrollTop = messagesEl.scrollHeight;
+			if (visible && messagesEl && followingLatest) messagesEl.scrollTop = messagesEl.scrollHeight;
 		});
 	});
 
 	// Registered after the bottom scroll so a requested turn wins when both run.
 	$effect(() => {
-		void chat.messages;
+		if (!visible) return;
+		void displayed;
 		const turnId = focusTurnId;
 		// The host clears the request between two for the same turn, so the second scrolls too.
 		if (!turnId) {
@@ -187,7 +195,7 @@
 		if (turnId === scrolledToTurnId) return;
 		tick().then(() => {
 			const el = messagesEl?.querySelector(`[data-turn-id="${CSS.escape(turnId)}"]`);
-			if (!el) return;
+			if (!el || !visible || turnId !== focusTurnId) return;
 			scrolledToTurnId = turnId;
 			el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
 			highlightedTurnId = turnId;
@@ -249,7 +257,11 @@
 								group={item}
 								drawFigures={!hosted}
 								showTechnicalDetails={hosted}
-								live={streaming && ii === timeline.length - 1}
+								live={(streaming && ii === timeline.length - 1) ||
+									(!!chat.deciding &&
+										item.steps.some(
+											(step) => step.kind === 'tool' && step.toolCall.id === chat.deciding
+										))}
 								onOpenArtifact={(artifactId) => openFigure(item, artifactId)}
 							/>
 							{#if hosted}
@@ -271,6 +283,10 @@
 						<p class="system-note">
 							The assistant couldn't finish its report on your runs. Ask it to carry on when you're
 							ready.
+						</p>
+					{:else if msg.status === 'failed' && msg.trigger?.startsWith('approval:')}
+						<p class="system-note">
+							The reply was interrupted. Check the step above for its outcome.
 						</p>
 					{:else if msg.status === 'failed'}
 						<p class="system-note">This reply didn't finish. Send your message again to retry.</p>

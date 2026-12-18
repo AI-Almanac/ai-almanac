@@ -16,6 +16,7 @@ from ai_almanac.server.services import (
     approval_display,
     chat_tools,
     proposed_run_facts,
+    workspaces,
 )
 from ai_almanac.server.services.primitives import registry, runs
 from ai_almanac.settings import settings
@@ -26,6 +27,7 @@ from tests.helpers.records import (
     ran_for,
     seed_source,
 )
+from tests.helpers.specs import benchmark_dates
 from tests.helpers.tool_calls import tool_ctx
 from tests.helpers.workspaces import workspace_with_session
 
@@ -36,7 +38,11 @@ def _facts(raised: pytest.ExceptionInfo[ApprovalRequired]) -> dict[str, str]:
 
 async def _named_source(kind: str, name: str) -> str:
     return await seed_source(
-        kind, f"{name}-{uuid.uuid4().hex[:6]}", region="ethiopia", years=(1981, 2024)
+        kind,
+        f"{name}-{uuid.uuid4().hex[:6]}",
+        region="ethiopia",
+        years=(1981, 2024),
+        extra_metadata=benchmark_dates(1981, 2024) if kind == "model" else None,
     )
 
 
@@ -54,6 +60,8 @@ async def test_a_blend_approval_names_its_data_and_shows_exactly_the_params(
         training_years="2000:2019",
         cv_holdout_years="2000:2019",
         true_holdout_years="2020,2021",
+        threshold_mm=80.0,
+        train_day_level_blend=False,
     )
 
     with pytest.raises(ApprovalRequired) as raised:
@@ -65,6 +73,9 @@ async def test_a_blend_approval_names_its_data_and_shows_exactly_the_params(
     assert facts["Observations"].startswith("CHIRPS-") and "(1981–2024)" in facts["Observations"]
     assert [name.split("-")[0] for name in facts["Models"].split(", ")] == ["AIFS", "FuXi"]
     assert facts["Training years"] == "2000–2019"
+    assert facts["Onset threshold"] == "80 mm"
+    assert facts["Day-level probabilities"] == "No"
+    assert raised.value.metadata["validation"]["can_run"]
     assert not {obs, *models} & set(" ".join(facts.values()).replace(",", " ").split())
     assert raised.value.metadata["params"] == registry.json_params({"spec": spec})
 
@@ -75,6 +86,7 @@ async def test_a_rerun_approval_names_the_job_and_lists_only_what_changes(
 ) -> None:
     workspace, session = await workspace_with_session(client, as_new_user)
     job_id = insert_job(user_id, BENCHMARK_CONFIG)
+    await workspaces.link_job(workspace["id"], job_id)
 
     with pytest.raises(ApprovalRequired) as raised:
         await runs.rerun_job(

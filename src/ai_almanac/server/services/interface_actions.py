@@ -34,7 +34,8 @@ class BenchmarkDraft(BaseModel):
     )
     model_ids: list[str] = Field(default_factory=list, description="Model ids from list_models.")
     focus_area: FocusArea | None = Field(
-        default=None, description="Area of interest, as for submit_benchmark."
+        default=None,
+        description="Omit to inherit the workspace area. Set null to use the whole region.",
     )
 
 
@@ -53,7 +54,8 @@ class BlendDraft(BaseModel):
     true_holdout_years: str = ""
     formula_text: str = ""
     focus_area: FocusArea | None = Field(
-        default=None, description="Area of interest, as for submit_blend."
+        default=None,
+        description="Omit to inherit the workspace area. Set null to use the whole region.",
     )
     threshold_mm: float | None = None
     cutoff_month_day: str = Field(default="", description="MM-DD the onset search starts.")
@@ -162,11 +164,14 @@ async def panel_refusal(draft: PanelDraft, user_id: str, scope: ChatScope) -> di
 
 
 def open_panel_action(draft: PanelDraft) -> dict:
+    fields = draft.model_dump(mode="json", exclude={"panel"}, exclude_none=True)
+    if "focus_area" in draft.model_fields_set and "focus_area" not in fields:
+        fields["focus_area"] = None
     return offered(
         {
             "kind": "open_panel",
             "panel": draft.panel,
-            "draft": draft.model_dump(mode="json", exclude={"panel"}, exclude_none=True),
+            "draft": fields,
         },
         f"The {_PANEL_WORDS[draft.panel]} form is offered to the user, filled in with this "
         "draft. Nothing has been started: they review it, change what they like and start "

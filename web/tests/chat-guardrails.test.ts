@@ -19,6 +19,19 @@ const benchmarkWarning: GuardrailNotice = {
 };
 
 describe('currentGuardrails', () => {
+	it('keeps a workspace proposal’s warnings when a different blend validates cleanly', () => {
+		const first = {
+			...blendError,
+			errors: [],
+			warnings: ['Only two training years'],
+			tool_call_id: 'first'
+		};
+		const shown = currentGuardrails(
+			[turn('a', [first]), turn('b', [{ ...blendClean, tool_call_id: 'second' }])],
+			true
+		);
+		expect(shown.get('a')).toEqual([first]);
+	});
 	it('drops errors once a later validation of the same config is clean', () => {
 		const shown = currentGuardrails([turn('a', [blendError, blendError, blendClean])]);
 		expect(shown.size).toBe(0);

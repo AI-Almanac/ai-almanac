@@ -1,4 +1,4 @@
-import { failureMessage } from '#lib/api/core.js';
+import { ApiError, failureMessage } from '#lib/api/core.js';
 import {
 	createChatSession,
 	getChatSessions,
@@ -19,6 +19,7 @@ import {
 	type ChatMessage,
 	type ChatScope,
 	type ChatSession,
+	type ChatSessionDetail,
 	type Job
 } from '#lib/api/index.js';
 import {
@@ -40,6 +41,7 @@ export interface ChatSessionCallbacks {
 	onBlendSubmitted?: (runId: string, jobs: Blend[], sessionId: string | null) => void;
 	/** The assistant asked the interface to act, in a reply that is streaming now. */
 	onInterfaceAction?: (action: InterfaceAction) => void;
+	onSettingsChange?: () => Promise<void>;
 }
 
 /** What the assistant is told when the user declines its card, by what the card proposed. */
@@ -122,7 +124,10 @@ export class ChatSessionState {
 	);
 	readonly currentSession = $derived(this.sessions.find((s) => s.id === this.sessionId));
 
-	private sendLocked = false;
+	private selection = 0;
+	private turnLookup = 0;
+	deciding = $state<string | null>(null);
+	private recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 	private loadedScopeToken: string | null = null;
 
 	constructor(
@@ -131,89 +136,173 @@ export class ChatSessionState {
 	) {}
 
 	get canSend(): boolean {
-		return !this.sending && !this.sendLocked && !this.loadingSession;
+		return !this.sending && !this.loadingSession;
 	}
 
-	/** Reload the session list when the scope identity changes. */
+	get workspace(): boolean {
+		return this.getScope().kind === 'workspace';
+	}
+
+	dispose() {
+		++this.selection;
+		++this.turnLookup;
+		clearTimeout(this.recoveryTimer);
+		this.recoveryTimer = undefined;
+	}
+
+	private beginSelection() {
+		this.dispose();
+		this.loadingSession = true;
+		this.sessionId = null;
+		this.deciding = null;
+		this.error = null;
+		this.sending = false;
+		this.assistantWaking = false;
+		this.streamingTurn = null;
+		this.pendingApproval = null;
+		this.pendingSubmission = null;
+		this.messages = [];
+		this.jobActivity = { events: [], active: 0 };
+		return this.selection;
+	}
+
+	/** Reload the session list only when the scope identity changes. */
 	syncScope(preferredSessionId: string | null = null) {
 		const scope = this.getScope();
 		const token = scopeToken(scope);
 		if (!scope.key || token === this.loadedScopeToken) return;
 		this.loadedScopeToken = token;
-		this.streamingTurn = null;
-		void this.refreshSessionsForScope(preferredSessionId).catch(() => {
-			this.error = 'Failed to load chat sessions.';
-		});
+		const previous = this.sessionId;
+		const selection = this.beginSelection();
+		this.sessions = [];
+		void this.refreshSessionsForScope(scope, selection, preferredSessionId, previous);
 	}
 
-	private async refreshSessionsForScope(preferredSessionId: string | null) {
-		const scope = this.getScope();
-		const all = await getChatSessions(scope);
-		this.sessions = all;
-
-		if (preferredSessionId && !all.some((session) => session.id === preferredSessionId)) {
-			try {
-				await this.loadSession(preferredSessionId);
-				return;
-			} catch {
-				// Fall back to scope sessions below; the preferred setup chat may no longer exist.
+	private async refreshSessionsForScope(
+		scope: ChatScope,
+		selection: number,
+		preferred: string | null,
+		previous: string | null
+	) {
+		try {
+			const all = await getChatSessions(scope);
+			if (selection !== this.selection) return;
+			this.sessions = all;
+			const next =
+				all.find((s) => s.id === preferred) ?? all.find((s) => s.id === previous) ?? all[0];
+			if (next) await this.loadSession(next.id);
+			else await this.createNewSession();
+		} catch {
+			if (selection === this.selection) {
+				this.loadingSession = false;
+				this.error = 'Failed to load chat sessions.';
 			}
 		}
+	}
 
-		const nextSessionId =
-			preferredSessionId && all.some((session) => session.id === preferredSessionId)
-				? preferredSessionId
-				: this.sessionId && all.some((session) => session.id === this.sessionId)
-					? this.sessionId
-					: (all[0]?.id ?? null);
-
-		if (nextSessionId) {
-			await this.loadSession(nextSessionId);
-			return;
+	async showTurn(turnId: string | null) {
+		const lookup = ++this.turnLookup;
+		if (!turnId) return false;
+		if (this.messages.some((turn) => turn.id === turnId)) return true;
+		const unavailable = 'The original conversation is no longer available in this workspace.';
+		try {
+			const [source] = await getChatSessions(this.getScope(), turnId);
+			if (lookup !== this.turnLookup) return false;
+			if (source) {
+				const detail = await getChatSession(source.id);
+				if (lookup !== this.turnLookup) return false;
+				if (detail.transcript.some((turn) => turn.id === turnId)) {
+					this.beginSelection();
+					this.sessions = [source, ...this.sessions.filter((item) => item.id !== source.id)];
+					this.select(detail);
+					this.loadingSession = false;
+					return true;
+				}
+			}
+			this.error = unavailable;
+		} catch {
+			if (lookup === this.turnLookup) this.error = unavailable;
 		}
-		await this.createNewSession();
+		return false;
+	}
+
+	private select(detail: ChatSessionDetail) {
+		this.sessionId = detail.id;
+		this.applyDetail(detail);
+		this.callbacks.onSessionReady?.(detail.id);
+		void this.refreshJobActivity();
 	}
 
 	async loadSession(id: string) {
-		this.loadingSession = true;
-		this.error = null;
+		const selection = this.beginSelection();
 		try {
 			const detail = await getChatSession(id);
-			this.sessionId = id;
-			this.callbacks.onSessionReady?.(id);
-			this.messages = detail.transcript;
-			void this.refreshJobActivity();
-			if (detail.benchmark_config) {
-				this.callbacks.onBenchmarkConfig?.(
-					detail.benchmark_config,
-					detail.benchmark_validation ?? null
-				);
-			}
-			if (detail.blend_config) {
-				this.callbacks.onBlendConfig?.(detail.blend_config, detail.blend_validation ?? null);
-			}
-			this.pendingApproval = null;
-			if (detail.pending_approval) this.askForApproval(detail.pending_approval);
-			this.sessions = this.sessions.map((session) =>
-				session.id === id ? { ...session, scope: detail.scope } : session
-			);
+			if (selection !== this.selection) return;
+			this.select(detail);
 		} catch {
-			this.error = 'Failed to load session.';
+			if (selection === this.selection) this.error = 'Failed to load session.';
 		} finally {
-			this.loadingSession = false;
+			if (selection === this.selection) this.loadingSession = false;
 		}
 	}
 
+	private applyDetail(detail: ChatSessionDetail) {
+		const { transcript, pending_approval, ...summary } = detail;
+		const recovering = transcript.at(-1)?.status === 'streaming';
+		this.streamingTurn = null;
+		this.messages = recovering ? transcript.slice(0, -1) : transcript;
+		this.sending = recovering;
+		this.deciding = recovering ? (transcript.at(-1)?.trigger?.split('approval:')[1] ?? null) : null;
+		this.pendingApproval = null;
+		if (pending_approval) this.askForApproval(pending_approval);
+		if (detail.benchmark_config)
+			this.callbacks.onBenchmarkConfig?.(
+				detail.benchmark_config,
+				detail.benchmark_validation ?? null
+			);
+		if (detail.blend_config)
+			this.callbacks.onBlendConfig?.(detail.blend_config, detail.blend_validation ?? null);
+		this.sessions = this.sessions.map((session) => (session.id === detail.id ? summary : session));
+		if (recovering) this.watchTurn(detail.id, this.selection);
+	}
+
+	/** Only a turn whose original stream we missed needs polling. The server decides liveness. */
+	private watchTurn(
+		id: string,
+		selection: number,
+		reconcile?: (detail: ChatSessionDetail) => void
+	) {
+		this.recoveryTimer = setTimeout(async () => {
+			this.recoveryTimer = undefined;
+			try {
+				const detail = await getChatSession(id);
+				if (selection !== this.selection) return;
+				if (detail.transcript.at(-1)?.status === 'streaming') {
+					this.watchTurn(id, selection, reconcile);
+					return;
+				}
+				this.error = null;
+				reconcile?.(detail);
+				this.applyDetail(detail);
+				void this.refreshJobActivity();
+			} catch (e) {
+				if (selection !== this.selection) return;
+				this.error = failureMessage(e);
+				if (e instanceof ApiError && e.status < 500) {
+					this.sending = false;
+					this.deciding = null;
+				} else this.watchTurn(id, selection, reconcile);
+			}
+		}, 1500);
+	}
+
 	async createNewSession(): Promise<string | null> {
-		this.error = null;
+		const style = this.currentSession?.ruleset_id;
+		const selection = this.beginSelection();
 		try {
 			const scope = this.getScope();
-			// A new chat keeps the assistant style the user picked for this one.
-			const session = await createChatSession(
-				scope,
-				scope.title ?? undefined,
-				this.currentSession?.ruleset_id ?? undefined
-			);
+			const session = await createChatSession(scope, scope.title ?? undefined, style ?? undefined);
+			if (selection !== this.selection) return null;
 			if (session.benchmark_config) {
 				this.callbacks.onBenchmarkConfig?.(
 					session.benchmark_config,
@@ -226,47 +315,53 @@ export class ChatSessionState {
 			this.sessions = [session, ...this.sessions].sort(byUpdatedAt);
 			this.sessionId = session.id;
 			this.callbacks.onSessionReady?.(session.id);
-			this.messages = [];
-			this.pendingApproval = null;
-			this.jobActivity = { events: [], active: 0 };
+
 			this.loadedScopeToken = scopeToken(scope);
 			return session.id;
 		} catch {
-			this.error = 'Failed to create session.';
+			if (selection === this.selection) this.error = 'Failed to create session.';
+		} finally {
+			if (selection === this.selection) this.loadingSession = false;
 		}
 		return null;
 	}
 
 	async renameSession(id: string, title: string): Promise<boolean> {
+		const selection = this.selection;
 		this.error = null;
 		try {
 			const updated = await updateChatSession(id, { title: title.trim() || null });
+			if (selection !== this.selection) return false;
 			this.sessions = this.sessions
 				.map((s) => (s.id === updated.id ? updated : s))
 				.sort(byUpdatedAt);
 			return true;
 		} catch {
-			this.error = 'Failed to rename session.';
+			if (selection === this.selection) this.error = 'Failed to rename session.';
 			return false;
 		}
 	}
 
 	async setSessionRuleset(rulesetId: string | null): Promise<boolean> {
+		const selection = this.selection;
 		if (!this.sessionId) return false;
 		this.error = null;
 		try {
 			const updated = await updateChatSession(this.sessionId, { ruleset_id: rulesetId });
+			if (selection !== this.selection) return false;
 			this.sessions = this.sessions.map((s) => (s.id === updated.id ? updated : s));
 			return true;
 		} catch {
-			this.error = 'Failed to switch the assistant style.';
+			if (selection === this.selection) this.error = 'Failed to switch the assistant style.';
 			return false;
 		}
 	}
 
 	async deleteSession(id: string) {
+		const selection = this.selection;
 		try {
 			await deleteChatSession(id);
+			if (selection !== this.selection) return;
 			const nextSessions = this.sessions.filter((s) => s.id !== id);
 			this.sessions = nextSessions;
 			if (this.sessionId === id) {
@@ -277,24 +372,16 @@ export class ChatSessionState {
 				}
 			}
 		} catch {
-			this.error = 'Failed to delete session.';
+			if (selection === this.selection) this.error = 'Failed to delete session.';
 		}
 	}
 
-	async submit(text: string) {
+	async submit(text: string, onAccepted?: () => void) {
 		if (!text || !this.canSend) return;
-		this.sendLocked = true;
 		const activeSessionId = this.sessionId ?? (await this.createNewSession());
-		if (!activeSessionId) {
-			this.sendLocked = false;
-			return;
-		}
-		this.sending = true;
-		this.assistantWaking = false;
-		this.error = null;
-		this.pendingSubmission = null;
+		if (!activeSessionId || this.sessionId !== activeSessionId) return;
+		const scope = this.getScope();
 		this.leaveApprovalUnanswered();
-
 		this.messages = [
 			...this.messages,
 			{
@@ -306,31 +393,111 @@ export class ChatSessionState {
 			}
 		];
 
+		await this.stream(
+			activeSessionId,
+			sendChatMessage(activeSessionId, text, scope),
+			undefined,
+			onAccepted
+		);
+	}
+
+	private async stream(
+		id: string,
+		events: AsyncGenerator<ChatEvent>,
+		decision?: string,
+		onAccepted?: () => void
+	) {
+		const selection = this.selection;
+		++this.turnLookup;
+		const scope = this.getScope();
+		this.sending = true;
+		this.deciding = decision ?? null;
+		this.assistantWaking = false;
+		this.error = null;
+		this.pendingSubmission = null;
+		let delta: Extract<ChatEvent, { type: 'text_delta' | 'thinking_delta' }> | undefined;
+		let frame: number | undefined;
+		const flush = () => {
+			if (frame !== undefined) cancelAnimationFrame(frame);
+			frame = undefined;
+			if (delta && selection === this.selection) this.applyStreamEvent(delta, id, scope);
+			delta = undefined;
+		};
 		try {
-			const scope = this.getScope();
-			for await (const event of sendChatMessage(activeSessionId, text, scope)) {
-				this.applyStreamEvent(event, activeSessionId, scope);
+			for await (const event of events) {
+				// Drain a previous selection without interrupting work on the server.
+				if (selection !== this.selection) continue;
+				if (event.type !== 'error' && onAccepted) {
+					onAccepted();
+					onAccepted = undefined;
+				}
+				if (event.type === 'text_delta' || event.type === 'thinking_delta') {
+					if (delta && (delta.type !== event.type || delta.turn_id !== event.turn_id)) flush();
+					if (delta) delta.content += event.content;
+					else delta = { ...event };
+					frame ??= requestAnimationFrame(flush);
+					continue;
+				}
+				flush();
+				if (event.type === 'tool_call' && event.tool_call.id === decision) continue;
+				this.applyStreamEvent(event, id, scope, decision);
+				if (
+					event.type === 'tool_result' &&
+					event.status === 'completed' &&
+					this.workspace &&
+					this.streamingTurn?.tool_calls?.some(
+						(call) => call.id === event.tool_call_id && call.name.startsWith('set_workspace_')
+					)
+				) {
+					await this.callbacks.onSettingsChange?.();
+				}
 			}
 		} catch (e) {
-			const message = failureMessage(e);
+			if (selection !== this.selection) return;
+			const index = this.messages.length - 1;
+			const optimistic = this.messages[index];
+			const reconcile = (detail: ChatSessionDetail) => {
+				const saved = detail.transcript[index];
+				if (
+					!(e instanceof ApiError) &&
+					saved?.role === 'user' &&
+					saved.content === optimistic?.content
+				)
+					onAccepted?.();
+			};
 			this.streamingTurn = null;
-			await this.loadSession(activeSessionId);
-			this.error = message;
+			try {
+				const detail = await getChatSession(id);
+				if (selection !== this.selection) return;
+				reconcile(detail);
+				this.applyDetail(detail);
+			} catch (recoveryError) {
+				if (selection !== this.selection) return;
+				if (onAccepted && optimistic?.role === 'user')
+					this.messages = this.messages.slice(0, index);
+				if (!(recoveryError instanceof ApiError) || recoveryError.status >= 500) {
+					this.watchTurn(id, selection, reconcile);
+				}
+			}
+			this.error = failureMessage(e);
 		} finally {
-			this.sending = false;
-			this.sendLocked = false;
-			// A turn can start or rerun a job, or move the chat onto a new run.
-			void this.refreshJobActivity();
+			if (frame !== undefined) cancelAnimationFrame(frame);
+			if (selection === this.selection && !this.recoveryTimer) {
+				this.deciding = null;
+				this.sending = false;
+				void this.refreshJobActivity();
+			}
 		}
 	}
 
 	/** Re-read which runs in scope have finished; failures keep the last known state. */
 	refreshJobActivity = async () => {
 		const sessionId = this.sessionId;
-		if (!sessionId) return;
+		const selection = this.selection;
+		if (!sessionId || this.workspace) return;
 		try {
 			const activity = await getChatJobActivity(sessionId);
-			if (this.sessionId === sessionId) this.jobActivity = activity;
+			if (selection === this.selection) this.jobActivity = activity;
 		} catch {
 			// Job notices are a convenience; the conversation works without them.
 		}
@@ -360,7 +527,7 @@ export class ChatSessionState {
 		event: ChatEvent,
 		activeSessionId: string,
 		scope: ChatScope,
-		addedTurns = 2
+		decision?: string
 	) {
 		if (event.type === 'assistant_status') {
 			this.assistantWaking = event.status === 'waking';
@@ -380,11 +547,8 @@ export class ChatSessionState {
 			const call = this.streamingTurn?.tool_calls?.find((tc) => tc.id === event.tool_call_id);
 			const action = call ? actionFromToolCall({ name: call.name, result: event.result }) : null;
 			if (action) this.callbacks.onInterfaceAction?.(action);
-			const inStreamingTurn = this.streamingTurn?.tool_calls?.some(
-				(tc) => tc.id === event.tool_call_id
-			);
-			// An approved step reports back in the turn that continues after it.
-			if (!inStreamingTurn) {
+			if (decision === event.tool_call_id) {
+				this.deciding = null;
 				this.messages = withToolResult(
 					this.messages,
 					event.tool_call_id,
@@ -432,7 +596,7 @@ export class ChatSessionState {
 					s.id === activeSessionId
 						? {
 								...s,
-								message_count: s.message_count + addedTurns,
+								message_count: s.message_count + (decision ? 1 : 2),
 								updated_at: new Date().toISOString(),
 								scope
 							}
@@ -447,41 +611,15 @@ export class ChatSessionState {
 
 	/** Answer the card on show; the assistant carries on from the decision as a turn of its own. */
 	private async answerApproval(approved: boolean) {
-		if (!this.sessionId || !this.pendingApproval) return;
+		if (!this.sessionId || !this.pendingApproval || !this.canSend) return;
 		const approval = this.pendingApproval;
 		this.pendingApproval = null;
 		if (!approved) this.markNotRun(approval.toolCallId);
-		try {
-			const message = approved ? undefined : DECLINED[approval.kind];
-			await this.decideStep(approval.toolCallId, approved, message);
-		} catch (e) {
-			this.error = failureMessage(e);
-		}
-	}
-
-	/** Decide a paused step, then stream the assistant carrying on from it as its own turn. */
-	private async decideStep(toolCallId: string, approved: boolean, message?: string) {
-		const sessionId = this.sessionId!;
-		const scope = this.getScope();
-		this.sending = true;
-		this.sendLocked = true;
-		try {
-			for await (const event of decideChatToolApproval(sessionId, {
-				tool_call_id: toolCallId,
-				approved,
-				message
-			})) {
-				this.applyStreamEvent(event, sessionId, scope, 1);
-			}
-		} catch (e) {
-			this.streamingTurn = null;
-			await this.loadSession(sessionId);
-			throw e;
-		} finally {
-			this.sending = false;
-			this.sendLocked = false;
-			// An approved step can start a run.
-			void this.refreshJobActivity();
-		}
+		const events = decideChatToolApproval(this.sessionId, {
+			tool_call_id: approval.toolCallId,
+			approved,
+			message: approved ? undefined : DECLINED[approval.kind]
+		});
+		await this.stream(this.sessionId, events, approval.toolCallId);
 	}
 }

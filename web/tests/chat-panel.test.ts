@@ -139,6 +139,18 @@ describe('ChatPanel', () => {
 		await waitFor(() => expect(onWorkingChange.mock.calls).toEqual([[true], [false]]));
 	});
 
+	it('keeps the unsent question in the composer after a refusal', async () => {
+		api.sendChatMessage.mockImplementation(async function* () {
+			yield { type: 'error', error_type: 'session_busy' };
+		});
+		await renderIdleChat();
+		await ask('When does the rainy season start?');
+		await screen.findByText(/still replying/);
+		expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+			'When does the rainy season start?'
+		);
+	});
+
 	it('reloads authoritative session state after a send failure', async () => {
 		api.getChatSessions.mockResolvedValue([baseSession()]);
 		api.getChatSession.mockResolvedValueOnce(sessionDetail([])).mockResolvedValueOnce(

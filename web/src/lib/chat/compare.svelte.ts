@@ -113,7 +113,12 @@ export class ComparisonState {
 		const answer = round.answers[this.variantToArm[event.variant] ?? -1];
 		if (!answer) return;
 		if (event.type === 'text_delta') answer.text += event.content ?? '';
-		if (event.type === 'tool_call') answer.tools.push(event.tool_call.name);
+		// The same step is announced first as pending, then again when its arguments arrive.
+		if (
+			event.type === 'tool_call' &&
+			!('status' in event.tool_call && event.tool_call.status === 'pending')
+		)
+			answer.tools.push(event.tool_call.name);
 		if (event.type === 'guardrail') {
 			// Every tool call re-emits the current validation, so one turn that
 			// updates and then validates a config carries the same caution twice —

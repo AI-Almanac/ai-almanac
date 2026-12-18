@@ -19,6 +19,7 @@ import { call } from './fixtures/chat';
 
 const api = vi.hoisted(() => ({
 	getChatSession: vi.fn(),
+	getChatSessions: vi.fn(),
 	getChatJobActivity: vi.fn(),
 	sendChatMessage: vi.fn(),
 	decideChatToolApproval: vi.fn()
@@ -121,6 +122,122 @@ beforeEach(() => {
 });
 
 describe('a run waiting for approval', () => {
+	it('settles a refused call once even if the continuation echoes the proposal', async () => {
+		const chat = await reloadedChat();
+		api.decideChatToolApproval.mockImplementation(
+			stream([
+				{ type: 'tool_call', turn_id: 'turn-2', tool_call: submitCall() },
+				{
+					type: 'tool_result',
+					turn_id: 'turn-2',
+					tool_call_id: 'call-1',
+					status: 'failed',
+					result: { error: 'Settings changed.' }
+				},
+				doneEvent({
+					id: 'turn-2',
+					role: 'assistant',
+					content: 'Review the settings.',
+					created_at: ''
+				})
+			])
+		);
+		await chat.approveSubmit();
+		expect(chat.visibleTurns.flatMap((t) => t.tool_calls ?? [])).toMatchObject([
+			{ id: 'call-1', status: 'failed' }
+		]);
+		expect(chat.pendingApproval).toBeNull();
+		expect(api.getChatJobActivity).not.toHaveBeenCalled();
+	});
+
+	it('follows a turn started elsewhere through approval and stops checking when settled', async () => {
+		vi.useFakeTimers();
+		try {
+			const chat = new ChatSessionState(() => scope);
+			api.getChatSession
+				.mockResolvedValueOnce(detail({ transcript: [{ ...askingTurn(), status: 'streaming' }] }))
+				.mockResolvedValue(detail({ pending_approval: stepRequest() }));
+			await chat.loadSession('session-1');
+			expect(chat.canSend).toBe(false);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(chat.pendingApproval?.toolCallId).toBe('call-1');
+			expect(api.getChatSession).toHaveBeenCalledTimes(2);
+			expect(chat.canSend).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('rechecks a lost decision after the connection recovers without repeating the approval', async () => {
+		vi.useFakeTimers();
+		try {
+			const chat = await reloadedChat();
+			api.decideChatToolApproval.mockImplementation(async function* () {
+				yield { type: 'assistant_status', status: 'waking' };
+				throw new Error('Offline');
+			});
+			api.getChatSession
+				.mockRejectedValueOnce(new Error('Offline'))
+				.mockResolvedValue(
+					detail({ transcript: [askingTurn(submitCall({ status: 'completed' }))] })
+				);
+			await chat.approveSubmit();
+			expect(chat.canSend).toBe(false);
+			await vi.advanceTimersByTimeAsync(1600);
+			expect(stepLabels(chat)).toEqual(['Submitted the benchmark']);
+			expect(chat.canSend).toBe(true);
+			expect(api.decideChatToolApproval).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('keeps a newer selection when an earlier lookup or decision finishes late', async () => {
+		const chat = await reloadedChat();
+		api.getChatSessions.mockResolvedValueOnce([detail({ id: 'other' })]);
+		api.getChatSession.mockResolvedValue(
+			detail({ id: 'other', transcript: [{ ...askingTurn(), id: 'old' }] })
+		);
+		const lookup = chat.showTurn('old');
+		expect(await chat.showTurn('turn-1')).toBe(true);
+		expect(await lookup).toBe(false);
+		expect(chat.sessionId).toBe('session-1');
+		api.decideChatToolApproval.mockImplementation(stream([stepRequest(), doneEvent(askingTurn())]));
+		const decision = chat.approveSubmit();
+		await chat.loadSession('other');
+		await decision;
+		expect(chat.pendingApproval).toBeNull();
+		expect(chat.visibleTurns.map((t) => t.id)).toEqual(['old']);
+	});
+
+	it('keeps an old stream from opening a panel or prompting for approval in the new conversation', async () => {
+		const onInterfaceAction = vi.fn();
+		const chat = new ChatSessionState(() => scope, { onInterfaceAction });
+		api.getChatSession
+			.mockResolvedValueOnce(detail({ transcript: [] }))
+			.mockResolvedValueOnce(detail({ id: 'other', transcript: [] }));
+		await chat.loadSession('session-1');
+		api.sendChatMessage.mockImplementation(
+			stream([
+				{ type: 'tool_call', turn_id: 'turn-1', tool_call: call('open_panel', { id: 'show' }) },
+				{
+					type: 'tool_result',
+					turn_id: 'turn-1',
+					tool_call_id: 'show',
+					status: 'completed',
+					result: { action: { kind: 'open_panel', panel: 'blend_setup' } }
+				},
+				stepRequest(),
+				doneEvent(askingTurn())
+			])
+		);
+		const original = chat.submit('Draft it.');
+		await chat.loadSession('other');
+		await original;
+		expect(onInterfaceAction).not.toHaveBeenCalled();
+		expect(chat.visibleTurns).toEqual([]);
+		expect(chat.pendingApproval).toBeNull();
+	});
 	it('shows its card again when the conversation is loaded', async () => {
 		const chat = await reloadedChat();
 
