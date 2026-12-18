@@ -10,7 +10,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { AreaMask } from '#lib/map-fields/areaMask.js';
 import { bandRamp, type ColourBands } from '#lib/map-fields/colourBands.js';
 import { FieldLayer } from '#lib/map-fields/FieldLayer.js';
-import type { FieldFrames } from '#lib/map-fields/fieldStore.js';
+import { wrapsLongitude, type FieldFrames } from '#lib/map-fields/fieldStore.js';
 import { binAcrossIssues } from '#lib/map-fields/onsetFrames.js';
 import { fillBands, fillView, type LayerDisplay, type MapOverlay } from './overlays';
 
@@ -37,16 +37,30 @@ type Drawn = {
 	next: FieldFrames | null;
 	frame: number;
 	uploaded: FieldFrames;
+	first: number;
 };
 
-/** The frames to upload: every step of one date, or the window from this date and the next. */
-function uploadFor(drawing: OverlayDrawing, kept: Drawn | null): FieldFrames {
+/** Keep small rollouts resident. A global map only needs the slices the shader samples. */
+function uploadFor(drawing: OverlayDrawing, motion: OverlayMotion, kept: Drawn | null) {
 	const { frames, next } = drawing;
 	const frame = Math.round(drawing.frame);
-	const same =
-		kept && kept.frames === frames && kept.next === next && (!next || kept.frame === frame);
-	if (same) return kept.uploaded;
-	return next ? binAcrossIssues([frames, next], frame) : frames;
+	const same = kept && kept.frames === frames && kept.next === next;
+	if (next) {
+		if (same && kept.frame === frame) return kept;
+		return { first: 0, uploaded: binAcrossIssues([frames, next], frame) };
+	}
+	if (!wrapsLongitude(frames.grid)) return { first: 0, uploaded: frames };
+	const first = Math.floor(motion.frame);
+	const end = Math.min(frames.steps, Math.ceil(motion.frame) + 1);
+	if (same && kept.first <= first && kept.first + kept.uploaded.steps >= end) return kept;
+	const size = frames.grid.nx * frames.grid.ny;
+	const uploaded = {
+		...frames,
+		steps: end - first,
+		codes: frames.codes.subarray(first * size, end * size),
+		muted: frames.muted?.subarray(first * size, end * size)
+	};
+	return { first, uploaded };
 }
 
 export class OverlayOnMap {
@@ -67,9 +81,9 @@ export class OverlayOnMap {
 	): void {
 		if (!drawing) return this.remove(map);
 		const { overlay, frames, next, display, area } = drawing;
-		const uploaded = uploadFor(drawing, this.drawn);
+		const { uploaded, first } = uploadFor(drawing, motion, this.drawn);
 		const bands = fillBands(overlay.style, frames);
-		const frame = next ? motion.nextShare : motion.frame;
+		const frame = next ? motion.nextShare : motion.frame - first;
 		const view = fillView(overlay.style, frames, frame, display);
 		const kept = this.drawn;
 		if (this.renderer && kept?.overlay === overlay && map.getLayer(this.layerId)) {
@@ -84,7 +98,16 @@ export class OverlayOnMap {
 			const beforeId = beneath();
 			map.addLayer(this.renderer, beforeId && map.getLayer(beforeId) ? beforeId : undefined);
 		}
-		this.drawn = { overlay, bands, area, frames, next, frame: Math.round(drawing.frame), uploaded };
+		this.drawn = {
+			overlay,
+			bands,
+			area,
+			frames,
+			next,
+			frame: Math.round(drawing.frame),
+			uploaded,
+			first
+		};
 	}
 
 	remove(map: maplibregl.Map): void {

@@ -24,8 +24,8 @@ const schedule = makeSchedule({
 	next_due_at: '2027-05-03T04:00:00Z'
 });
 
-test('the benchmark map resizes and closes the topmost view on Escape', async ({ page }) => {
-	const job = workspaceJob({ id: 'aifs', run_id: 'latest' });
+function benchmarkFixture(runId) {
+	const job = workspaceJob({ id: 'aifs', run_id: runId });
 	const grid = {
 		job_id: job.id,
 		model: 'aifs',
@@ -41,7 +41,7 @@ test('the benchmark map resizes and closes the topmost view on Escape', async ({
 		max: 6,
 		unit: 'days'
 	};
-	const { errors } = await openWorkspace(page, 'build', {
+	return {
 		jobs: [job],
 		responses: {
 			'/jobs/aifs': { ...job, params: {} },
@@ -59,7 +59,56 @@ test('the benchmark map resizes and closes the topmost view on Escape', async ({
 				mae_series: []
 			}
 		}
+	};
+}
+
+test('a global forecast reads one tile per extra model on hover and releases comparison maps offstage', async ({
+	page
+}) => {
+	test.setTimeout(90000);
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	const benchmark = benchmarkFixture('earlier');
+	const forecast = workspaceJob({
+		id: 'forecast',
+		run_id: 'latest',
+		job_type: 'forecast',
+		models: ['fuxi', 'aifs', 'graphcast'],
+		scope: { place: 'Global', years: null, lead_days: null }
 	});
+	const { reads, errors } = await openWorkspace(page, 'build', {
+		globalGrid: true,
+		jobs: [forecast, ...benchmark.jobs],
+		responses: benchmark.responses
+	});
+	const button = (name) => page.getByRole('button', { name, exact: true });
+	const products = page.getByRole('navigation', { name: 'Products' });
+	const visit = (name) => products.getByRole('button', { name }).click();
+	const chunks = () => reads.filter((path) => path.includes('/tp/0/c/'));
+	const maps = page.locator('.forecast-map canvas.maplibregl-canvas');
+	const benchmarkMap = page.locator('.map-root canvas.maplibregl-canvas');
+	await expect(button('Compare')).toBeVisible();
+	await expect.poll(() => chunks().length).toBe(6);
+	await maps.first().hover();
+	await expect.poll(() => chunks().length).toBe(8);
+	await expect(page.getByRole('tooltip').locator('dd')).toHaveText(['11 mm', '21 mm', '31 mm']);
+	expect(chunks().every((path) => path.includes('/tp/0/c/1/'))).toBe(true);
+	await visit(/Ethiopia/);
+	await expect(benchmarkMap).toBeVisible();
+	await visit(/Global/);
+	await button('Compare').click();
+	await expect(page.getByLabel(/ map\. .*mm/)).toHaveCount(4);
+	expect(chunks()).toHaveLength(20);
+	await visit(/Ethiopia/);
+	await expect(benchmarkMap).toBeVisible();
+	await expect(maps).toHaveCount(1);
+	await visit(/Global/);
+	await expect(page.getByLabel(/ map\. .*mm/)).toHaveCount(4);
+	expect(chunks()).toHaveLength(20);
+	expect(errors).toEqual([]);
+});
+
+test('the benchmark map resizes and closes the topmost view on Escape', async ({ page }) => {
+	const { errors } = await openWorkspace(page, 'build', benchmarkFixture('latest'));
 	const map = page.locator('.map-root:visible').first();
 	const canvas = map.locator('canvas.maplibregl-canvas');
 	async function expectSized() {
