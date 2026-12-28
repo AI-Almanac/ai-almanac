@@ -53,7 +53,7 @@ jobs:
 
       - name: Authenticate to GCP
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/251618530185/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: almanac-ci@ai-almanac.iam.gserviceaccount.com
@@ -114,7 +114,7 @@ jobs:
       # never drift from the release.
       # Installs the Modal CLI from pixi.lock (hash-pinned) rather than a fresh
       # PyPI resolve, since this step holds the Modal tokens.
-      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         if: steps.plan.outputs.modal == 'true'
         with:
           environments: default
@@ -178,7 +178,7 @@ jobs:
           fetch-depth: 0
 
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/251618530185/locations/global/workloadIdentityPools/github/providers/github-oidc
           service_account: almanac-ci@ai-almanac.iam.gserviceaccount.com
@@ -231,7 +231,7 @@ jobs:
 
       - name: AI triage
         id: triage
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
